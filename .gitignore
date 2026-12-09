@@ -29,3 +29,9 @@ htmlcov/
 # Secrets
 .env
 .env.*
+
+# Private working notes (never committed)
+_WIP/
+
+# pyenv: names the local virtualenv `corewsp` (pyenv virtualenv 3.13.15 corewsp); machine-local
+.python-version

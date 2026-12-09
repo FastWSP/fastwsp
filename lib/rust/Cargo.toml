@@ -1,0 +1,14 @@
+# The Rust library, published to crates.io as `corewsp`.
+# A standalone crate: its own lockfile and target/. Its version must equal ../python/Cargo.toml's and the release tag.
+[package]
+name = "corewsp"
+version = "0.0.2"
+edition = "2021"
+authors = ["Peter Styk <peter@styk.tv>"]
+license = "Apache-2.0"
+repository = "https://github.com/corewsp/corewsp"
+description = "corewsp"
+readme = "README.md"
+
+# Its own workspace root, so no Cargo.toml above this folder can ever adopt it.
+[workspace]
