@@ -1,0 +1,10 @@
+[workspace]
+members = ["rust", "python"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+authors = ["Peter Styk <peter@styk.tv>"]
+license = "Apache-2.0"
+repository = "https://github.com/corewsp/corewsp"

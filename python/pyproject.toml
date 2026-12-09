@@ -1,0 +1,20 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "corewsp"
+description = "TBC"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Peter Styk", email = "peter@styk.tv" }]
+requires-python = ">=3.9"
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/corewsp/corewsp"
+
+[tool.maturin]
+module-name = "corewsp._corewsp"
+features = ["pyo3/extension-module"]
