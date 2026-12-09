@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "corewsp"
-description = "TBC"
+description = "corewsp"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

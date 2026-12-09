@@ -5,5 +5,5 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "TBC"
+description = "corewsp"
 readme = "README.md"

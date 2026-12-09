@@ -1,5 +1,7 @@
 # corewsp
 
-License: Apache-2.0
+A Rust core with Python bindings, published as `corewsp` on crates.io and PyPI. Details to follow.
 
-TBC
+## License
+
+Apache-2.0

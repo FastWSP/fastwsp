@@ -1,4 +1,4 @@
-"""corewsp — TBC"""
+"""corewsp"""
 
 from corewsp._corewsp import __version__
 
