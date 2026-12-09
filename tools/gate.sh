@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# tools/gate.sh: the whole local gate, from outside the libraries.
+#
+#   1. lib/rust, on its own: fmt, clippy (warnings denied), tests        the same steps release.yml runs
+#   2. lib/python, on its own: fmt, clippy (warnings denied)
+#   3. build lib/python into the local virtualenv (maturin develop)
+#   4. the cross-library tests in tests/, against that build
+#   5. the README's generated index section is current (tools/cds.py)
+#
+# The Python is the one pyenv selects here (.python-version), or $PYTHON. It must be a virtualenv with maturin.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+py=${PYTHON:-$(pyenv which python 2>/dev/null || command -v python3)}
+venv=$("$py" -c 'import sys; print(sys.prefix if sys.prefix != sys.base_prefix else "")')
+if [ -z "$venv" ]; then
+  echo "gate: $py is not in a virtualenv; create one (pyenv virtualenv <python> corewsp && pyenv local corewsp)" >&2
+  exit 1
+fi
+if ! "$py" -m maturin --version >/dev/null 2>&1; then
+  echo "gate: maturin is missing; install it with: $py -m pip install 'maturin>=1.16,<2'" >&2
+  exit 1
+fi
+
+step() { printf '\n== %s\n' "$*"; }
+
+step "lib/rust"
+(cd lib/rust && cargo fmt --check && cargo clippy --all-targets --locked -q -- -D warnings && cargo test --locked -q)
+
+step "lib/python"
+(cd lib/python && cargo fmt --check && cargo clippy --all-targets --locked -q -- -D warnings)
+
+step "build lib/python into $venv"
+(cd lib/python && VIRTUAL_ENV="$venv" "$py" -m maturin develop --locked -q)
+
+step "tests/"
+"$py" -m unittest discover -s tests
+
+step "README index"
+"$py" tools/cds.py --readme-check README.md lib/rust/README.md lib/python/README.md
+
+printf '\ngate: green\n'

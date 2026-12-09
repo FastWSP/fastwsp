@@ -1,0 +1,212 @@
+//! The capability index is consistent, and it is the index the design publishes.
+
+use corewsp::registry::{
+    self, Band, Capability, Guarantee, Status, Stratum, CAPABILITIES, CONFORMANCE, NOTEBOOK_CHECKS,
+};
+use std::collections::BTreeSet;
+
+fn count<F: Fn(&Capability) -> bool>(f: F) -> usize {
+    CAPABILITIES.iter().filter(|c| f(c)).count()
+}
+
+fn mean_cds<'a>(caps: impl Iterator<Item = &'a Capability>) -> String {
+    let scores: Vec<u32> = caps.map(|c| u32::from(c.cds())).collect();
+    format!(
+        "{:.1}",
+        f64::from(scores.iter().sum::<u32>()) / scores.len() as f64
+    )
+}
+
+#[test]
+fn codes_are_unique_and_read_module_dash_three_digits() {
+    let mut seen = BTreeSet::new();
+    for c in CAPABILITIES {
+        assert!(seen.insert(c.code), "{} appears twice", c.code);
+        let (prefix, number) = c.code.split_once('-').expect("a code has a dash");
+        assert!(
+            !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_uppercase()),
+            "{}: the prefix is an uppercase module name",
+            c.code
+        );
+        assert!(
+            number.len() == 3 && number.bytes().all(|b| b.is_ascii_digit()),
+            "{}: the number has three digits",
+            c.code
+        );
+    }
+}
+
+#[test]
+fn a_code_names_its_module_and_the_module_its_stratum() {
+    for c in CAPABILITIES {
+        let prefix = c.code.split('-').next().unwrap_or_default();
+        assert_eq!(
+            c.module(),
+            prefix.to_ascii_lowercase(),
+            "{}: its entry lies in its own module",
+            c.code
+        );
+        assert_eq!(
+            Stratum::of_module(c.module()),
+            Some(c.stratum),
+            "{}: its module belongs to its stratum",
+            c.code
+        );
+    }
+}
+
+#[test]
+fn module_names_are_unique_and_every_module_has_a_capability() {
+    let mut seen = BTreeSet::new();
+    for s in Stratum::ALL {
+        for m in s.modules() {
+            assert!(seen.insert(*m), "module {m} appears in two strata");
+            assert!(
+                CAPABILITIES.iter().any(|c| c.module() == *m),
+                "module {m} has no capability"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_index_is_grouped_by_stratum_in_dependency_order() {
+    let ranks: Vec<u8> = CAPABILITIES.iter().map(|c| c.stratum.rank()).collect();
+    assert!(ranks.windows(2).all(|w| w[0] <= w[1]));
+}
+
+#[test]
+fn anchors_are_sections_or_problem_statements() {
+    for c in CAPABILITIES {
+        let anchor = c.anchor.strip_prefix("ext ").unwrap_or(c.anchor);
+        for part in anchor.split(", ") {
+            let section = part.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && part.starts_with(|ch: char| ch.is_ascii_digit())
+                && !part.ends_with('.');
+            let problem = part.len() == 2 && part.starts_with('P');
+            assert!(section || problem, "{}: anchor part {part:?}", c.code);
+        }
+    }
+}
+
+#[test]
+fn every_capability_is_found_by_its_code() {
+    for c in CAPABILITIES {
+        assert_eq!(registry::find(c.code), Some(c));
+    }
+    assert_eq!(registry::find("NOPE-001"), None);
+}
+
+#[test]
+fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
+    for c in CAPABILITIES {
+        let sum = c.guarantee.points() + c.check.points() + c.cost.points() + c.scope.points();
+        assert_eq!(c.cds(), sum);
+        assert!(c.cds() <= 100);
+        assert!(c.cds() >= c.band().low());
+    }
+    for (higher, lower) in Band::ALL.iter().zip(Band::ALL.iter().skip(1)) {
+        assert!(higher.low() > lower.low());
+        assert_eq!(Band::of(higher.low()), *higher);
+        assert_eq!(Band::of(higher.low() - 1), *lower);
+    }
+}
+
+#[test]
+fn the_figures_are_the_ones_the_design_publishes() {
+    assert_eq!(CAPABILITIES.len(), 91);
+    let by_class: Vec<usize> = Guarantee::ALL
+        .iter()
+        .map(|g| count(|c| c.guarantee == *g))
+        .collect();
+    assert_eq!(
+        by_class,
+        [67, 7, 8, 3, 6],
+        "exact, certified, bounded, seeded, open"
+    );
+    assert_eq!(count(Capability::is_extension), 15);
+    assert_eq!(mean_cds(CAPABILITIES.iter()), "87.7");
+    let by_band: Vec<usize> = Band::ALL
+        .iter()
+        .map(|b| count(|c| c.band() == *b))
+        .collect();
+    assert_eq!(
+        by_band,
+        [49, 26, 7, 7, 2],
+        "Law, Proof, Bound, Trial, Frontier"
+    );
+    let by_stratum: Vec<(usize, String)> = Stratum::ALL
+        .iter()
+        .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
+        .collect();
+    let want = [
+        (13, "97.0"),
+        (13, "93.9"),
+        (20, "94.2"),
+        (14, "87.4"),
+        (13, "94.2"),
+        (10, "73.2"),
+        (8, "54.4"),
+    ];
+    for ((n, mean), (want_n, want_mean)) in by_stratum.iter().zip(want) {
+        assert_eq!((*n, mean.as_str()), (want_n, want_mean));
+    }
+}
+
+#[test]
+fn nothing_is_implemented_yet_and_nothing_claims_to_be() {
+    // Flip this test as capabilities land: it keeps the index honest about where it stands.
+    assert_eq!(count(|c| c.status == Status::Implemented), 0);
+}
+
+#[test]
+fn the_conformance_groups_hold_the_notebooks_checks() {
+    let chapters: Vec<u8> = CONFORMANCE.iter().map(|g| g.chapter).collect();
+    assert_eq!(
+        chapters,
+        (1..=13).collect::<Vec<u8>>(),
+        "one group per chapter"
+    );
+    assert_eq!(
+        CONFORMANCE.iter().map(|g| g.total()).sum::<u16>(),
+        NOTEBOOK_CHECKS
+    );
+    assert_eq!(NOTEBOOK_CHECKS, 125);
+    for g in CONFORMANCE {
+        assert!(
+            g.stratum().is_some(),
+            "{} touches a module no stratum holds",
+            g.file()
+        );
+    }
+}
+
+#[test]
+fn the_release_ladder_turns_the_checks_green_in_the_published_order() {
+    let mut ladder: Vec<(&str, u16)> = Vec::new();
+    for s in Stratum::ALL {
+        let green: u16 = CONFORMANCE
+            .iter()
+            .filter(|g| g.stratum() == Some(s))
+            .map(|g| g.total())
+            .sum();
+        match ladder.last_mut() {
+            Some((release, n)) if *release == s.release() => *n += green,
+            _ => {
+                let before = ladder.last().map_or(0, |(_, n)| *n);
+                ladder.push((s.release(), before + green));
+            }
+        }
+    }
+    assert_eq!(
+        ladder,
+        [
+            ("0.1.0", 17),
+            ("0.2.0", 89),
+            ("0.3.0", 101),
+            ("0.4.0", 115),
+            ("0.5.0", 125),
+            ("0.6.0", 125)
+        ]
+    );
+}
