@@ -1,6 +1,6 @@
 """The host from Python: the six problems (each view's digest, each kind's scores, refusals that are results), the
 protocol (a counterbalanced order, each call's position, the report pass, and replay), and the sockets (one answer
-with no score, and a budget the programmer spends).
+with no score, a budget the programmer spends, a recipe or nothing, and a healthy network left as it is).
 
 The vectors are D5's: the hot unit (unit 3), the output bias (row 0), and the silent unit grown on L1. The repair
 task is scored on the report part of the split drawn with seed 20261204.
@@ -12,7 +12,7 @@ import corewsp
 from corewsp.ground.edit import apply
 from corewsp.ground.text import render
 from corewsp.host.protocol import order, replay, run
-from corewsp.host.socket import budgeted, once
+from corewsp.host.socket import budgeted, healthy, once, recipe
 from corewsp.host.task import Task, score, view
 from corewsp.make.build import Recipe
 from corewsp.make.data import from_rule, split
@@ -180,6 +180,23 @@ class Sockets(unittest.TestCase):
         self.assertEqual(host.remaining, 3)
         with self.assertRaises(corewsp.OutsideDomain):
             budgeted(task, programmer, self.host(0))
+
+    def test_recipe_takes_only_a_recipe(self):
+        task = Task.write(self.table, NAMES, ARCH, 57, 0)
+        d5 = Recipe('compile_rules("if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0", '
+                    '3, [[0, 7], [0, 7], [0, 7]])')
+        self.assertEqual(recipe(task, lambda view, aim: d5, self.host(0)).verdict, (1, 26, True))
+        self.assertEqual(recipe(task, lambda view, aim: self.right, self.host(0)).verdict, ("refused", ["not a recipe"]))
+        with self.assertRaises(corewsp.OutsideDomain):
+            recipe(Task.healthy(self.table, self.table.reference, 0), lambda view, aim: d5, self.host(0))
+
+    def test_healthy_counts_none_as_unchanged(self):
+        task = Task.healthy(self.table, self.table.reference, 0)
+        out = healthy(task, lambda view, aim: None, self.host(0))
+        self.assertEqual((out.form, out.answer, out.verdict), ("nothing", None, (True, 0)))
+        self.assertEqual(healthy(task, lambda view, aim: "L1.b[0] += 1", self.host(0)).verdict, (False, F(15, 512)))
+        with self.assertRaises(corewsp.OutsideDomain):
+            healthy(task, lambda view, aim: None, self.host(5))
 
 
 if __name__ == "__main__":

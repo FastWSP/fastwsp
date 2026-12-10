@@ -280,6 +280,8 @@ fn exactly_these_capabilities_are_implemented() {
             "SOCKET-PROGRAMMER",
             "SOCKET-ZERO-FEEDBACK",
             "SOCKET-BUDGETED",
+            "SOCKET-RECIPE",
+            "SOCKET-HEALTHY",
         ]
     );
 }

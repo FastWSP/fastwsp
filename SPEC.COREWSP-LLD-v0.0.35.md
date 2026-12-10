@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.34: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.35: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.34.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.35.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.34.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.35.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.34.md              this document
+├── SPEC.COREWSP-LLD-v0.0.35.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -1007,6 +1007,8 @@ pub enum Answer { Network(String), Edit(String), Recipe(Recipe), Reading(String)
 pub struct Outcome { pub answer: Answer, pub verdict: Verdict, pub calls: u32, pub view: String }
 pub fn once(task: &Task, programmer: &mut dyn Programmer, oracle: &mut dyn Oracle) -> Result<Outcome>;
 pub fn budgeted(task: &Task, programmer: &mut dyn Programmer, oracle: &mut dyn Oracle) -> Result<Outcome>;
+pub fn recipe(task: &Task, programmer: &mut dyn Programmer, oracle: &mut dyn Oracle) -> Result<Outcome>;
+pub fn healthy(task: &Task, programmer: &mut dyn Programmer, oracle: &mut dyn Oracle) -> Result<Outcome>;
 ```
 
 **The view** is `Task::bytes` (§6.17): exactly the **Given** of a problem statement (NB §5) and nothing of its **Scored by**. The programmer reads it as bytes; the outcome keeps its digest.
@@ -1019,7 +1021,15 @@ pub fn budgeted(task: &Task, programmer: &mut dyn Programmer, oracle: &mut dyn O
 
 `Answer::text(kind, text)` reads a text as the task's kind asks: a network for write and grow, an edit for repair and healthy, a reading for read, and nothing for choose. `Answer::form` names the variant. `Outcome::calls` is the scored calls the programmer spent.
 
-**Refusals.** `once` refuses an oracle with calls left, so every call the programmer tries is `BudgetSpent` and costs nothing. `budgeted` refuses an oracle with no calls left, which is `once`'s setting.
+**Refusals.**
+- Every socket refuses an oracle whose calls left are not the budget the view states, so the view never lies about the budget.
+- `once` refuses an oracle with calls left, so every call the programmer tries is `BudgetSpent` and costs nothing.
+- `budgeted` refuses an oracle with no calls left, which is `once`'s setting.
+- `recipe` and `healthy` take the budget the oracle holds, 0 or more. `recipe` refuses a task other than write or grow, and `healthy` a task other than P5.
+
+**The recipe socket** takes a `Recipe` and nothing else. Another answer, even a right network as text, is refused in the verdict as "not a recipe", a result like any other. A recipe that does not realize does not read.
+
+**The healthy socket** poses P5, where leaving the network unchanged is a permitted answer. So here nothing is the empty edit and scores as unchanged, where `once` and `budgeted` would refuse it as not reading.
 
 **The six sockets** fix the setting, not the programmer:
 
@@ -1027,9 +1037,9 @@ pub fn budgeted(task: &Task, programmer: &mut dyn Programmer, oracle: &mut dyn O
 |---|---|---|---|
 | `once` | B = 0: one answer, with no look at a score | NB §1.5 | built |
 | `budgeted` | B ∈ {5, 10, 25, 50} | NB §14.1 | built |
-| `recipe` | the answer is a `Recipe`, realized by the crate | NB §9.2: a program's length does not grow with P | planned; either built socket already scores a recipe answer |
+| `recipe` | the answer is a `Recipe`, realized by the crate | NB §9.2: a program's length does not grow with P | built |
 | `reader` | P4, with its three controls: the relabelled twin, a symmetric copy, and random weights | NB §5 | planned |
-| `healthy` | P5, the negative control | NB §12.3 | planned |
+| `healthy` | P5, the negative control | NB §12.3 | built |
 | `Programmer` | the trait itself | (none) | built |
 
 **From Python.** The user's code is the programmer; corewsp is the host.
@@ -1090,7 +1100,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
 - the twenty-eight value classes, among them `data_Table`, `data_Split`, `data_Draws`, `build_Recipe`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `task_Task`, `protocol_Record`, `socket_Outcome`, `ledger_Ledger` and `ledger_Session`;
-- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading`, `socket_once`, `socket_budgeted` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
+- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading`, `socket_once`, `socket_budgeted`, `socket_recipe`, `socket_healthy` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
@@ -1727,7 +1737,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays.; a session fixes its view and the calls before in its header, and a view that is not a digest or a negative count is refused |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
-| `test_host.py` | Each of the six views has its digest and its fields in order; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, and a refused run calls no one. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. |
+| `test_host.py` | Each of the six views has its digest and its fields in order; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, and a refused run calls no one. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. |
 | `test_make.py` | A recipe has one canonical text, a name outside the set or a malformed text is refused with its kind, the leaves build their functions' networks (D5's reference weight for weight), and a composition computes what it claims. |
 
 ### 9.3 CI
@@ -1778,7 +1788,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.34.md](SPEC.COREWSP-LLD-v0.0.34.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.35.md](SPEC.COREWSP-LLD-v0.0.35.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

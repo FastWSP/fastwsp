@@ -5,9 +5,9 @@
 //! - SOCKET-PROGRAMMER the programmer interface: [`Programmer`], [`Oracle`], [`Answer`], [`Outcome`], implemented
 //! - SOCKET-ZERO-FEEDBACK zero-feedback programmer (B = 0): [`once`], implemented
 //! - SOCKET-BUDGETED budgeted programmer (B > 0): [`budgeted`], implemented
-//! - SOCKET-RECIPE recipe programmer: `socket::recipe`, planned
+//! - SOCKET-RECIPE recipe programmer: [`recipe`], implemented
 //! - SOCKET-READER reader programmer with controls: `socket::reader`, planned
-//! - SOCKET-HEALTHY healthy-network control: `socket::healthy`, planned
+//! - SOCKET-HEALTHY healthy-network control: [`healthy`], implemented
 //!
 //! The programmer is whoever answers: code, a person, or a model behind a server. corewsp is the
 //! host. A socket fixes the setting, not the programmer: it shows the task's view, hands over
@@ -141,16 +141,29 @@ pub struct Outcome {
     pub view: String,
 }
 
+/// The view states the budget; the oracle must hold exactly that many calls, or the view lies.
+fn check_budget(task: &Task, oracle: &dyn Oracle) -> Result<(), Error> {
+    match task.budget() {
+        Some(b) if b != oracle.remaining() => Err(refuse(format!(
+            "the view states a budget of {b}, and the oracle has {} calls left",
+            oracle.remaining()
+        ))),
+        _ => Ok(()),
+    }
+}
+
 fn pose(
     task: &Task,
     programmer: &mut dyn Programmer,
     oracle: &mut dyn Oracle,
+    reply: fn(&Answer) -> Reply,
 ) -> Result<Outcome, Error> {
+    check_budget(task, oracle)?;
     let (view, digest) = (task.bytes()?, task.digest()?);
     let before = oracle.calls();
     let answer = programmer.answer(&view, oracle);
     let calls = oracle.calls().saturating_sub(before);
-    let verdict = task.score(&answer.reply())?;
+    let verdict = task.score(&reply(&answer))?;
     Ok(Outcome {
         answer,
         verdict,
@@ -161,7 +174,8 @@ fn pose(
 
 /// The zero-feedback setting (NB §1.5, §14.1), B = 0: one answer with no look at a score. The
 /// oracle must have no calls left; every call the programmer tries is refused with
-/// `BudgetSpent` and costs nothing. Refused: an oracle with calls left.
+/// `BudgetSpent` and costs nothing. Refused: an oracle with calls left, and in every socket, an
+/// oracle whose calls left are not the budget the view states.
 pub fn once(
     task: &Task,
     programmer: &mut dyn Programmer,
@@ -173,7 +187,7 @@ pub fn once(
             oracle.remaining()
         )));
     }
-    pose(task, programmer, oracle)
+    pose(task, programmer, oracle, Answer::reply)
 }
 
 /// The budgeted setting (NB §14.1), B ≥ 1: the programmer may call the oracle up to its budget
@@ -189,7 +203,50 @@ pub fn budgeted(
             "the budgeted setting needs at least one call; with none it is once",
         ));
     }
-    pose(task, programmer, oracle)
+    pose(task, programmer, oracle, Answer::reply)
+}
+
+/// The recipe setting (NB §9.2, §14.5): the answer must be a [`Recipe`], a program whose length
+/// does not grow with P, which the host reads as data and realizes. Any other answer is refused
+/// in the verdict as "not a recipe", a result like any other. The budget is the oracle's, 0 or
+/// more. Refused: a task that does not take a network (only write and grow do).
+pub fn recipe(
+    task: &Task,
+    programmer: &mut dyn Programmer,
+    oracle: &mut dyn Oracle,
+) -> Result<Outcome, Error> {
+    if !matches!(task.kind(), Kind::Write | Kind::Grow) {
+        return Err(refuse(format!(
+            "a recipe answers write and grow, not {}",
+            task.kind().name()
+        )));
+    }
+    let mut out = pose(task, programmer, oracle, Answer::reply)?;
+    if !matches!(out.answer, Answer::Recipe(_)) {
+        out.verdict = Verdict::Refused(vec!["not a recipe"]);
+    }
+    Ok(out)
+}
+
+/// The healthy-network control (P5, NB §12.3): the network is already right on every point,
+/// and leaving it unchanged is a permitted answer, so here nothing is the empty edit and scores
+/// as unchanged. The verdict is the healthy kind's: unchanged, and the damage otherwise. The
+/// budget is the oracle's, 0 or more. Refused: a task that is not P5.
+pub fn healthy(
+    task: &Task,
+    programmer: &mut dyn Programmer,
+    oracle: &mut dyn Oracle,
+) -> Result<Outcome, Error> {
+    if task.kind() != Kind::Healthy {
+        return Err(refuse(format!(
+            "the healthy control poses P5, not {}",
+            task.kind().problem()
+        )));
+    }
+    pose(task, programmer, oracle, |a| match a {
+        Answer::Nothing => Reply::Text(String::new()),
+        a => a.reply(),
+    })
 }
 
 #[cfg(test)]
@@ -322,6 +379,13 @@ mod tests {
                 .name(),
             "OutsideDomain"
         );
+        // The view states budget 5: an oracle with 10 calls left makes it lie.
+        assert_eq!(
+            budgeted(&task, &mut p, &mut host(&t, 10).aim())
+                .unwrap_err()
+                .name(),
+            "OutsideDomain"
+        );
         assert_eq!(Answer::text(Kind::Repair, fix), Answer::Edit(fix.into()));
         assert_eq!(Answer::text(Kind::Choose, "1"), Answer::Nothing);
         assert_eq!(
@@ -333,5 +397,106 @@ mod tests {
             .map(|a| a.form()),
             ["network", "reading", "choice"]
         );
+    }
+
+    const D5_RECIPE: &str = "compile_rules(\"if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0\", 3, [[0, 7], [0, 7], [0, 7]])";
+
+    #[test]
+    fn recipe_takes_only_a_recipe() {
+        let t = from_rule("D5", Some(SEED)).unwrap();
+        let task = write(&t, 0);
+        let d5 = Recipe::parse(D5_RECIPE).unwrap();
+        let mut r = |_: &[u8], _: &mut dyn Oracle| Answer::Recipe(d5.clone());
+        let out = recipe(&task, &mut r, &mut host(&t, 0).aim()).unwrap();
+        assert_eq!(
+            out.verdict,
+            Verdict::Write {
+                right: Rational::ONE,
+                used: 26,
+                within: true
+            }
+        );
+        // The same network as text is right, and still not a recipe.
+        let right = text(&t);
+        let mut n = |_: &[u8], _: &mut dyn Oracle| Answer::Network(right.clone());
+        assert_eq!(
+            recipe(&task, &mut n, &mut host(&t, 0).aim())
+                .unwrap()
+                .verdict,
+            Verdict::Refused(vec!["not a recipe"])
+        );
+        // A recipe whose widths do not meet does not realize, and so does not read.
+        let bad = Recipe::parse("then(step([1], 1), step([1, 1], 1))").unwrap();
+        let mut b = |_: &[u8], _: &mut dyn Oracle| Answer::Recipe(bad.clone());
+        assert_eq!(
+            recipe(&task, &mut b, &mut host(&t, 0).aim())
+                .unwrap()
+                .verdict,
+            Verdict::Refused(vec!["does not read"])
+        );
+        // A budget is the oracle's: five calls, one spent.
+        let mut spend = |_: &[u8], o: &mut dyn Oracle| {
+            o.evaluate(&Candidate::read(&right)).unwrap();
+            Answer::Recipe(d5.clone())
+        };
+        let spent = recipe(&write(&t, 5), &mut spend, &mut host(&t, 5).aim()).unwrap();
+        assert_eq!((spent.calls, spent.verdict), (1, out.verdict));
+        let parts = split(&t, SEED, MINIMUM).unwrap();
+        let hot = plant(&t.reference, Fault::HotUnit { unit: 3 }).unwrap();
+        assert_eq!(
+            recipe(
+                &Task::repair(&t, &hot, 0, &parts).unwrap(),
+                &mut r,
+                &mut host(&t, 0).aim()
+            )
+            .unwrap_err()
+            .name(),
+            "OutsideDomain"
+        );
+    }
+
+    #[test]
+    fn healthy_counts_nothing_as_unchanged() {
+        let t = from_rule("D5", Some(SEED)).unwrap();
+        let task = Task::healthy(&t, &t.reference, 0).unwrap();
+        let mut nothing = |_: &[u8], _: &mut dyn Oracle| Answer::Nothing;
+        let out = healthy(&task, &mut nothing, &mut host(&t, 0).aim()).unwrap();
+        assert_eq!(
+            (out.verdict, out.answer.form()),
+            (
+                Verdict::Healthy {
+                    unchanged: true,
+                    damage: Rational::ZERO
+                },
+                "nothing"
+            )
+        );
+        let mut nudge = |_: &[u8], _: &mut dyn Oracle| Answer::Edit("L1.b[0] += 1".into());
+        assert_eq!(
+            healthy(&task, &mut nudge, &mut host(&t, 0).aim())
+                .unwrap()
+                .verdict,
+            Verdict::Healthy {
+                unchanged: false,
+                damage: Rational::new(15, 512).unwrap()
+            }
+        );
+        // In the budgeted setting too; a task that is not P5, or a budget the view does not
+        // state, is refused.
+        let five = Task::healthy(&t, &t.reference, 5).unwrap();
+        assert_eq!(
+            healthy(&five, &mut nothing, &mut host(&t, 5).aim())
+                .unwrap()
+                .calls,
+            0
+        );
+        for (task, budget) in [(&write(&t, 0), 0), (&five, 0)] {
+            assert_eq!(
+                healthy(task, &mut nothing, &mut host(&t, budget).aim())
+                    .unwrap_err()
+                    .name(),
+                "OutsideDomain"
+            );
+        }
     }
 }

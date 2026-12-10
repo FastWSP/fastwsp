@@ -2589,8 +2589,7 @@ fn socket_answer(kind: task::Kind, ob: &Bound<'_, PyAny>) -> socket::Answer {
     socket::Answer::Nothing
 }
 
-/// Poses `task` to a Python programmer through `setting` (`socket::once` or
-/// `socket::budgeted`). The programmer is called with the view's bytes and the host's `Aim`;
+/// Poses `task` to a Python programmer through `setting`, one of the sockets. The programmer is called with the view's bytes and the host's `Aim`;
 /// one that raises gives nothing.
 fn socket_pose(
     task: &PyTask,
@@ -2692,6 +2691,28 @@ fn socket_budgeted(
     host: &Bound<'_, PyHost>,
 ) -> PyResult<PySocketOutcome> {
     socket_pose(task, programmer, host, socket::budgeted)
+}
+
+/// The recipe setting: `programmer(view, aim)` must answer a `Recipe`; any other answer is
+/// refused in the verdict as "not a recipe". The budget is the host's, 0 or more.
+#[pyfunction]
+fn socket_recipe(
+    task: &PyTask,
+    programmer: &Bound<'_, PyAny>,
+    host: &Bound<'_, PyHost>,
+) -> PyResult<PySocketOutcome> {
+    socket_pose(task, programmer, host, socket::recipe)
+}
+
+/// The healthy-network control, P5: `None` is the permitted answer, the empty edit, and scores
+/// as unchanged. The budget is the host's, 0 or more.
+#[pyfunction]
+fn socket_healthy(
+    task: &PyTask,
+    programmer: &Bound<'_, PyAny>,
+    host: &Bound<'_, PyHost>,
+) -> PyResult<PySocketOutcome> {
+    socket_pose(task, programmer, host, socket::healthy)
 }
 
 /// The budget: at most `calls` scored calls. `Budget(0)` is the zero-feedback setting.
@@ -3785,6 +3806,8 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("socket_Outcome", py.get_type::<PySocketOutcome>())?;
     m.add_function(wrap_pyfunction!(socket_once, m)?)?;
     m.add_function(wrap_pyfunction!(socket_budgeted, m)?)?;
+    m.add_function(wrap_pyfunction!(socket_recipe, m)?)?;
+    m.add_function(wrap_pyfunction!(socket_healthy, m)?)?;
     m.add_function(wrap_pyfunction!(repair_visible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;
