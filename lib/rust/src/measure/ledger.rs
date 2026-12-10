@@ -27,6 +27,7 @@ use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
 use crate::make::data::{from_rule, split, MINIMUM};
 use crate::measure::oracle::{Batch, Budget, Host};
+use crate::measure::stat::SuccessRule;
 use crate::Error;
 
 const K: [u32; 64] = [
@@ -338,6 +339,7 @@ fn header(
     budget: Budget,
     batch: Option<Batch>,
     mode: Mode,
+    rule: Option<&SuccessRule>,
 ) -> Result<(Record, Host), Error> {
     let table = from_rule(task, Some(seed))?;
     let parts = split(&table, seed, MINIMUM)?;
@@ -350,21 +352,21 @@ fn header(
     if batch.is_some() {
         streams.push("oracle.batch".to_string());
     }
-    let record = Record::new(
-        "header",
-        "-",
-        &[
-            ("in.seed", seed.0.to_string()),
-            ("in.task", task.to_string()),
-            ("in.budget", budget.0.to_string()),
-            (
-                "in.batch",
-                batch.map_or("-".into(), |b| b.size().to_string()),
-            ),
-            ("in.mode", mode_name(mode).into()),
-            ("in.streams", streams.join(",")),
-        ],
-    );
+    let mut fields = vec![
+        ("in.seed", seed.0.to_string()),
+        ("in.task", task.to_string()),
+        ("in.budget", budget.0.to_string()),
+        (
+            "in.batch",
+            batch.map_or("-".into(), |b| b.size().to_string()),
+        ),
+        ("in.mode", mode_name(mode).into()),
+        ("in.streams", streams.join(",")),
+    ];
+    if let Some(rule) = rule {
+        fields.push(("in.rule", rule.text()));
+    }
+    let record = Record::new("header", "-", &fields);
     Ok((record, host))
 }
 
@@ -446,7 +448,32 @@ impl Session {
         batch: Option<Batch>,
         mode: Mode,
     ) -> Result<Self, Error> {
-        let (record, host) = header(task, seed, budget, batch, mode)?;
+        Self::begin(task, seed, budget, batch, mode, None)
+    }
+
+    /// A session as [`Session::new`] gives, whose header also fixes the success `rule` it will be
+    /// judged by, as `in.rule`, the rule's text: the rule is in the same chain as the run, before
+    /// any answer.
+    pub fn with_rule(
+        task: &str,
+        seed: Seed,
+        budget: Budget,
+        batch: Option<Batch>,
+        mode: Mode,
+        rule: &SuccessRule,
+    ) -> Result<Self, Error> {
+        Self::begin(task, seed, budget, batch, mode, Some(rule))
+    }
+
+    fn begin(
+        task: &str,
+        seed: Seed,
+        budget: Budget,
+        batch: Option<Batch>,
+        mode: Mode,
+        rule: Option<&SuccessRule>,
+    ) -> Result<Self, Error> {
+        let (record, host) = header(task, seed, budget, batch, mode, rule)?;
         let mut ledger = Ledger::new();
         ledger.push(&record);
         Ok(Self { host, ledger })
@@ -549,7 +576,11 @@ pub fn replay(records: &[Vec<u8>]) -> Option<Divergence> {
             "float" => Mode::Float,
             _ => return Err(at(0, "in.mode")),
         };
-        header(&task, seed, budget, batch, mode).map_err(|_| at(0, "in.task"))
+        let rule = match get(&got, "in.rule") {
+            None => None,
+            Some(text) => Some(SuccessRule::read(&text).ok_or_else(|| at(0, "in.rule"))?),
+        };
+        header(&task, seed, budget, batch, mode, rule.as_ref()).map_err(|_| at(0, "in.task"))
     })();
     let (record, mut host) = match settings {
         Ok(s) => s,
@@ -777,5 +808,41 @@ mod tests {
             .find(|(n, _)| n == "in.candidate")
             .unwrap()
             .1
+    }
+
+    #[test]
+    fn a_rule_in_the_header_is_fixed_before_any_answer() {
+        let t = from_rule("D5", None).unwrap();
+        let rule = SuccessRule::new("P2", &[("budget", Rational::integer(2))]).unwrap();
+        let mut s = Session::with_rule(
+            "D5",
+            Seed(20_261_204),
+            Budget(2),
+            Some(Batch::new(8).unwrap()),
+            Mode::Exact,
+            &rule,
+        )
+        .unwrap();
+        let _ = s.evaluate(&render(&t.reference, Layout::Dense, Digits::Exact));
+        let ledger = s.finish();
+        let records = ledger.records();
+        let header = fields(&records[0]).unwrap();
+        assert_eq!(
+            header.last().unwrap(),
+            &("in.rule".to_string(), rule.text())
+        );
+        assert_eq!(SuccessRule::read(&rule.text()), Some(rule.clone()));
+        assert_eq!(replay(records), None);
+        assert_eq!(records[0].len(), 292);
+        assert_eq!(
+            hex(&sha256(&records[0])),
+            "6959bc166faa26230dd1093c898436423df260ecf9f75be21d3d8d0451bfeac2"
+        );
+        // A rule that does not read is a divergence of the header.
+        let broken = rechain(&with(records, 0, "in.rule", "rule P2\nbudget 2\n"));
+        assert_eq!(replay(&broken), Some(at(0, "in.rule")));
+        // Without a rule the header is as before.
+        let plain = fields(&session().0.records()[0]).unwrap();
+        assert!(plain.iter().all(|(n, _)| n != "in.rule"));
     }
 }

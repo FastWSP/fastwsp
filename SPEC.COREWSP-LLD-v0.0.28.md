@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.27: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.28: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.27.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.28.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.27.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.28.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.27.md              this document
+├── SPEC.COREWSP-LLD-v0.0.28.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -948,6 +948,7 @@ On D5, split with seed 20261204, the hot unit 3 scores 109/255 on the aim part, 
 - **The end.** `Ledger::end` appends `{kind end, streams -, out.records n}`, where n counts the records before it. Without an end, a cut ledger would be a valid prefix of itself. Appending after the end, ending twice, and appending the kind `end` by hand are refused. `first_break` gives the first record whose `prev` is wrong.
 - **A session** (`Session::new(task, seed, budget, batch, mode)`) records an oracle session.
   - The header is `{kind header, streams -, in.seed, in.task, in.budget, in.batch, in.mode, in.streams}`, where `in.batch` is `-` without a batch.
+  - `Session::with_rule(…, rule)` (in Python, `Session(…, rule=rule)`) adds `in.rule`, the success rule's text (§6.16), last in the header. The rule is then fixed in the same chain as the run, before any answer. Without a rule the header is unchanged, so every earlier ledger keeps its bytes. Replay reads the rule back from its text, and a text that is not a rule replays to `(0, in.rule)`. With P2 at budget 2, the vector session's header is 292 bytes and hashes to `6959bc16…feac2`.
   - The one seed fixes the table's draws, the split and the batches: `from_rule(task, seed)`, `split(table, seed)`, and the host's batches.
   - `in.streams` names the session's streams in the order they are used: `data.<task>` when the table draws, then `data.split`, then `oracle.batch` with a batch.
   - `evaluate(answer)` records `{in.candidate, out.score, out.failed, out.refused, out.calls}`, whatever the oracle answers. `report(answer)` records `{in.network, out.score, out.refused}`. A refusal is a result, so it is recorded, then raised, and the call draws nothing. A report whose text does not read records `out.score -` and `out.refused OutsideDomain`, the candidate's own refusal. Nothing reached the report data, so the report is not spent: after `report("not a network")`, `report("arch 3-2 linear")` in the session below still scores 6/65.
@@ -1470,7 +1471,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
 | `test_index.py` | COREWSP-DETERMINISM-SCORE-INDEX-1.csv is what `tools/cds.py --csv` renders from the crate. |
 | `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; no check waits for a release later than its group's (§8). |
-| `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, and a float value is refused. |
+| `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays. |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
 
@@ -1522,7 +1523,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.27.md](SPEC.COREWSP-LLD-v0.0.27.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.28.md](SPEC.COREWSP-LLD-v0.0.28.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

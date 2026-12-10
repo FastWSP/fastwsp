@@ -3043,16 +3043,22 @@ impl PySession {
 #[pymethods]
 impl PySession {
     #[new]
-    #[pyo3(signature = (task, seed, budget, batch = None, mode = "exact"))]
+    #[pyo3(signature = (task, seed, budget, batch = None, mode = "exact", rule = None))]
     fn new(
         task: &str,
         seed: Count<u64>,
         budget: &PyBudget,
         batch: Option<&PyBatch>,
         mode: &str,
+        rule: Option<&PySuccessRule>,
     ) -> PyResult<Self> {
         let mode: net::Mode = mode.parse().map_err(refused)?;
-        ledger::Session::new(task, seed::Seed(seed.0), budget.0, batch.map(|b| b.0), mode)
+        let (seed, batch) = (seed::Seed(seed.0), batch.map(|b| b.0));
+        let session = match rule {
+            None => ledger::Session::new(task, seed, budget.0, batch, mode),
+            Some(r) => ledger::Session::with_rule(task, seed, budget.0, batch, mode, &r.0),
+        };
+        session
             .map(|s| Self(std::sync::Mutex::new(Some(s))))
             .map_err(refused)
     }

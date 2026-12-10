@@ -72,6 +72,13 @@ class Ledgers(unittest.TestCase):
             SuccessRule("P2", budget=5, floor=0.5)
         self.assertFalse(above([F(3, 10), F(1, 10)], 2))
 
+    def test_a_session_can_fix_its_rule_in_the_header(self):
+        rule = SuccessRule("P2", budget=2)
+        session = Session("D5", 20261204, Budget(2), batch=Batch(8), rule=rule)
+        ledger = session.finish()
+        self.assertTrue(ledger.records[0].endswith(b"in.rule %d\n%s\n" % (len(rule.text), rule.text.encode())))
+        self.assertIsNone(replay(ledger.records))
+
 
 if __name__ == "__main__":
     unittest.main()

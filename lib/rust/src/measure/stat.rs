@@ -383,6 +383,20 @@ impl SuccessRule {
         t
     }
 
+    /// The rule its [`SuccessRule::text`] writes, read back; `None` when the text is not one.
+    pub fn read(text: &str) -> Option<Self> {
+        let body = text.strip_suffix('\n')?;
+        let mut lines = body.split('\n');
+        let problem = lines.next()?.strip_prefix("rule ")?;
+        let mut given = Vec::new();
+        for line in lines {
+            let (name, value) = line.split_once(' ')?;
+            given.push((name, value.parse::<Rational>().ok()?));
+        }
+        let rule = Self::new(problem, &given).ok()?;
+        (rule.text() == text).then_some(rule)
+    }
+
     /// The SHA-256 of [`SuccessRule::text`], in hex: what is recorded before the run.
     pub fn digest(&self) -> String {
         crate::measure::ledger::hex(&crate::measure::ledger::sha256(self.text().as_bytes()))
