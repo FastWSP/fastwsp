@@ -2,7 +2,7 @@
 # A standalone crate: its own lockfile and target/. Its version must equal ../rust/Cargo.toml's and the release tag.
 [package]
 name = "corewsp-py"
-version = "0.0.33"
+version = "0.0.34"
 edition = "2021"
 authors = ["Peter Styk <peter@styk.tv>"]
 license = "Apache-2.0"

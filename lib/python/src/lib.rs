@@ -7,7 +7,7 @@
 //! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
 use corewsp::ground::{edit, gate, net, num, seed, text};
-use corewsp::host::{protocol, task};
+use corewsp::host::{protocol, socket, task};
 use corewsp::know::{bound, read, shrink};
 use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
@@ -2551,6 +2551,149 @@ fn build_realize(recipe: &PyRecipe) -> PyResult<PyNetwork> {
     build::realize(&recipe.0).map(PyNetwork).map_err(refused)
 }
 
+/// The Python host as a socket's oracle: each call locks it for that call only, so the
+/// programmer's `Aim` on the same host counts the same calls.
+struct HostOracle<'a>(&'a PyHost);
+
+impl socket::Oracle for HostOracle<'_> {
+    fn evaluate(
+        &mut self,
+        candidate: &gate::Candidate,
+    ) -> Result<(Option<num::Rational>, Vec<gate::Gate>), corewsp::Error> {
+        self.0.host().aim().evaluate(candidate)
+    }
+
+    fn calls(&self) -> u32 {
+        self.0.host().calls()
+    }
+
+    fn remaining(&self) -> u32 {
+        self.0.host().remaining()
+    }
+}
+
+/// A programmer's answer as Python hands it: a `Recipe`; a `str`, read as the task's kind asks;
+/// an `int` (not a `bool`) of at least 0, a choice; anything else, nothing.
+fn socket_answer(kind: task::Kind, ob: &Bound<'_, PyAny>) -> socket::Answer {
+    if let Ok(r) = ob.cast::<PyRecipe>() {
+        return socket::Answer::Recipe(r.get().0.clone());
+    }
+    if let Ok(t) = ob.extract::<String>() {
+        return socket::Answer::text(kind, &t);
+    }
+    if ob.is_instance_of::<PyInt>() && !ob.is_instance_of::<PyBool>() {
+        if let Ok(i) = ob.extract::<usize>() {
+            return socket::Answer::Choice(i);
+        }
+    }
+    socket::Answer::Nothing
+}
+
+/// Poses `task` to a Python programmer through `setting` (`socket::once` or
+/// `socket::budgeted`). The programmer is called with the view's bytes and the host's `Aim`;
+/// one that raises gives nothing.
+fn socket_pose(
+    task: &PyTask,
+    programmer: &Bound<'_, PyAny>,
+    host: &Bound<'_, PyHost>,
+    setting: fn(
+        &task::Task,
+        &mut dyn socket::Programmer,
+        &mut dyn socket::Oracle,
+    ) -> Result<socket::Outcome, corewsp::Error>,
+) -> PyResult<PySocketOutcome> {
+    let kind = task.0.kind();
+    let aim = Py::new(programmer.py(), PyAim(host.clone().unbind()))?;
+    let mut p = |view: &[u8], _: &mut dyn socket::Oracle| {
+        programmer
+            .call1((
+                PyBytes::new(programmer.py(), view),
+                aim.clone_ref(programmer.py()),
+            ))
+            .map_or(socket::Answer::Nothing, |a| socket_answer(kind, &a))
+    };
+    setting(&task.0, &mut p, &mut HostOracle(host.get()))
+        .map(PySocketOutcome)
+        .map_err(refused)
+}
+
+/// What a socket gives back: the answer as given, its verdict (a tuple in the kind's order, or
+/// `("refused", [reasons])`), the scored calls the programmer spent, and the view's digest.
+#[pyclass(frozen, eq, module = "corewsp.host.socket", name = "Outcome")]
+#[derive(PartialEq)]
+struct PySocketOutcome(socket::Outcome);
+
+#[pymethods]
+impl PySocketOutcome {
+    /// The answer: a `str` for a network, an edit or a reading, a `Recipe`, an `int` for a
+    /// choice, or `None`.
+    #[getter]
+    fn answer<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        use socket::Answer as A;
+        Ok(match &self.0.answer {
+            A::Network(t) | A::Edit(t) | A::Reading(t) => t.clone().into_pyobject(py)?.into_any(),
+            A::Recipe(r) => Bound::new(py, PyRecipe(r.clone()))?.into_any(),
+            A::Choice(i) => (*i).into_pyobject(py)?.into_any(),
+            A::Nothing => py.None().into_bound(py),
+        })
+    }
+
+    /// The answer's form: `network`, `edit`, `recipe`, `reading`, `choice` or `nothing`.
+    #[getter]
+    fn form(&self) -> &'static str {
+        self.0.answer.form()
+    }
+
+    /// The verdict, exact: a tuple in the kind's order, or `("refused", [reasons])`.
+    #[getter]
+    fn verdict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        verdict(py, &self.0.verdict)
+    }
+
+    /// The scored calls the programmer spent.
+    #[getter]
+    fn calls(&self) -> u32 {
+        self.0.calls
+    }
+
+    /// The digest of the view shown.
+    #[getter]
+    fn view(&self) -> &str {
+        &self.0.view
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Outcome({}, {} calls, view {})",
+            self.0.answer.form(),
+            self.0.calls,
+            &self.0.view[..12]
+        )
+    }
+}
+
+/// The zero-feedback setting, B = 0: `programmer(view, aim)` answers once, with no look at a
+/// score. The host must have no calls left.
+#[pyfunction]
+fn socket_once(
+    task: &PyTask,
+    programmer: &Bound<'_, PyAny>,
+    host: &Bound<'_, PyHost>,
+) -> PyResult<PySocketOutcome> {
+    socket_pose(task, programmer, host, socket::once)
+}
+
+/// The budgeted setting, B >= 1: `programmer(view, aim)` may call `aim.evaluate` up to the
+/// host's budget before it answers.
+#[pyfunction]
+fn socket_budgeted(
+    task: &PyTask,
+    programmer: &Bound<'_, PyAny>,
+    host: &Bound<'_, PyHost>,
+) -> PyResult<PySocketOutcome> {
+    socket_pose(task, programmer, host, socket::budgeted)
+}
+
 /// The budget: at most `calls` scored calls. `Budget(0)` is the zero-feedback setting.
 #[pyclass(frozen, eq, hash, module = "corewsp.measure.oracle", name = "Budget")]
 #[derive(PartialEq, Eq, Hash)]
@@ -3639,6 +3782,9 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(protocol_order, m)?)?;
     m.add_function(wrap_pyfunction!(protocol_run, m)?)?;
     m.add_function(wrap_pyfunction!(protocol_replay, m)?)?;
+    m.add("socket_Outcome", py.get_type::<PySocketOutcome>())?;
+    m.add_function(wrap_pyfunction!(socket_once, m)?)?;
+    m.add_function(wrap_pyfunction!(socket_budgeted, m)?)?;
     m.add_function(wrap_pyfunction!(repair_visible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;

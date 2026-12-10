@@ -1,5 +1,6 @@
-"""The host from Python: the six problems (each view's digest, each kind's scores, refusals that are results) and the
-protocol (a counterbalanced order, each call's position, the report pass, and replay).
+"""The host from Python: the six problems (each view's digest, each kind's scores, refusals that are results), the
+protocol (a counterbalanced order, each call's position, the report pass, and replay), and the sockets (one answer
+with no score, and a budget the programmer spends).
 
 The vectors are D5's: the hot unit (unit 3), the output bias (row 0), and the silent unit grown on L1. The repair
 task is scored on the report part of the split drawn with seed 20261204.
@@ -11,10 +12,13 @@ import corewsp
 from corewsp.ground.edit import apply
 from corewsp.ground.text import render
 from corewsp.host.protocol import order, replay, run
+from corewsp.host.socket import budgeted, once
 from corewsp.host.task import Task, score, view
+from corewsp.make.build import Recipe
 from corewsp.make.data import from_rule, split
 from corewsp.make.fault import plant
 from corewsp.make.grow import add_silent_unit
+from corewsp.measure.oracle import Budget, Host
 from corewsp.measure.stat import SuccessRule
 
 SEED = 20261204
@@ -127,6 +131,55 @@ class Protocol(unittest.TestCase):
         with self.assertRaises(corewsp.OutsideDomain):
             run(self.task, self.rule, self.rule.digest, [("a", len), ("a", len)], 2, SEED)
         self.assertEqual(called, [])
+
+
+class Sockets(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.table = from_rule("D5", SEED)
+        cls.parts = split(cls.table, SEED, 16)
+        cls.right = render(cls.table.reference)
+        cls.hot = plant(cls.table.reference, "hot_unit", unit=3)
+
+    def host(self, budget):
+        return Host(self.table, self.parts, Budget(budget), seed=SEED)
+
+    def test_once_gives_one_answer_and_no_score(self):
+        task, tried = Task.write(self.table, NAMES, ARCH, 57, 0), []
+
+        def programmer(view, aim):
+            self.assertTrue(view.startswith(b"task 5\nwrite\n"))
+            with self.assertRaises(corewsp.BudgetSpent):
+                aim.evaluate(self.right)
+            tried.append(aim.remaining)
+            return self.right
+
+        out = once(task, programmer, self.host(0))
+        self.assertEqual((out.form, out.verdict, out.calls, tried), ("network", (1, 26, True), 0, [0]))
+        self.assertEqual(out.view, "514c7dc8870cb68caefdc339c1da5aabe4d28fb90a9652ed7be262cb1d4346a2")
+        recipe = Recipe('compile_rules("if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0", '
+                        '3, [[0, 7], [0, 7], [0, 7]])')
+        by_recipe = once(task, lambda view, aim: recipe, self.host(0))
+        self.assertEqual((by_recipe.form, by_recipe.answer, by_recipe.verdict), ("recipe", recipe, (1, 26, True)))
+        self.assertEqual(once(task, lambda view, aim: 1 / 0, self.host(0)).verdict, ("refused", ["does not read"]))
+        with self.assertRaises(corewsp.OutsideDomain):
+            once(task, programmer, self.host(5))
+
+    def test_budgeted_spends_its_calls_and_counts_them(self):
+        task, fix = Task.repair(self.table, self.hot, 5, self.parts), "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"
+
+        def programmer(view, aim):
+            before, _ = aim.evaluate(self.hot)
+            after, _ = aim.evaluate(apply(self.hot, fix))
+            self.assertGreater(after, before)
+            return fix
+
+        host = self.host(5)
+        out = budgeted(task, programmer, host)
+        self.assertEqual((out.form, out.answer, out.verdict, out.calls), ("edit", fix, (1, F(2, 57), True), 2))
+        self.assertEqual(host.remaining, 3)
+        with self.assertRaises(corewsp.OutsideDomain):
+            budgeted(task, programmer, self.host(0))
 
 
 if __name__ == "__main__":

@@ -1,6 +1,11 @@
 """corewsp.host.socket: the programmer interface; zero-feedback programmer (B = 0); budgeted programmer (B > 0); recipe programmer; reader programmer with controls; healthy-network control.
 
-Planned: SOCKET-PROGRAMMER, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-READER, SOCKET-HEALTHY. Nothing is exported yet.
+Implemented: SOCKET-PROGRAMMER, as Outcome; SOCKET-ZERO-FEEDBACK, as once; SOCKET-BUDGETED, as budgeted.
+Planned: SOCKET-RECIPE, SOCKET-READER, SOCKET-HEALTHY.
 """
 
-__all__ = []
+from corewsp._corewsp import socket_Outcome as Outcome
+from corewsp._corewsp import socket_budgeted as budgeted
+from corewsp._corewsp import socket_once as once
+
+__all__ = ["Outcome", "budgeted", "once"]

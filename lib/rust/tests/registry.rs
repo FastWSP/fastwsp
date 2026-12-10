@@ -277,6 +277,9 @@ fn exactly_these_capabilities_are_implemented() {
             "CHOOSE-BEST-OF-K",
             "TASK-PROBLEMS",
             "PROTOCOL-RUN",
+            "SOCKET-PROGRAMMER",
+            "SOCKET-ZERO-FEEDBACK",
+            "SOCKET-BUDGETED",
         ]
     );
 }
