@@ -2159,6 +2159,21 @@ fn read_by_structure(net: &PyNetwork) -> PyResult<Option<PyRuleList>> {
         .map_err(refused)
 }
 
+/// The general reader: a reading of any relu network on a finite domain that agrees with it at
+/// every point, by structure when the normalized network reads, else the least list of the
+/// network's own first-layer steps within `cap` comparisons; `None` when none agrees.
+#[pyfunction]
+#[pyo3(signature = (net, domain, cap = read::GENERAL_CAP))]
+fn read_general(
+    net: &PyNetwork,
+    domain: Vec<Vec<Exact>>,
+    cap: usize,
+) -> PyResult<Option<PyRuleList>> {
+    read::general(&net.0, &self::domain(domain), cap)
+        .map(|r| r.map(PyRuleList))
+        .map_err(refused)
+}
+
 /// The position reader, the control: the reading of a network exactly as the compiler lays it
 /// out, or `None`.
 #[pyfunction]
@@ -3202,6 +3217,7 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(read_grade, m)?)?;
     m.add_function(wrap_pyfunction!(read_by_structure, m)?)?;
     m.add_function(wrap_pyfunction!(read_by_position, m)?)?;
+    m.add_function(wrap_pyfunction!(read_general, m)?)?;
     m.add("read_RuleList", py.get_type::<PyRuleList>())?;
     m.add("oracle_Budget", py.get_type::<PyBudget>())?;
     m.add("oracle_Batch", py.get_type::<PyBatch>())?;

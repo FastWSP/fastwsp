@@ -246,6 +246,7 @@ fn exactly_these_capabilities_are_implemented() {
             "READ-GRADE",
             "READ-STRUCTURE",
             "READ-POSITION",
+            "READ-GENERAL",
             "SHRINK-DEAD",
             "SHRINK-MERGE",
             "SHRINK-SILENT",

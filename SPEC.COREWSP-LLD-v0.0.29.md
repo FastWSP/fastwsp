@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.28: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.29: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.28.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.29.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.28.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.29.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.28.md              this document
+├── SPEC.COREWSP-LLD-v0.0.29.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -838,6 +838,22 @@ The notebook's two readers "read only networks that the compiler wrote" (NB §15
 - The size is minimal within the candidate set and the cap, not globally.
 - The cost is exponential in the cap.
 
+**As built.** `general(net, domain, cap) -> Result<Option<RuleList>>`, with `GENERAL_CAP = 6`; in Python `general(net, domain, cap=6)`.
+- **The labels** are the network's decisions at every point of the domain's grid. A tanh network is refused (`InexactRefused`), as an exact forward pass refuses it.
+- **Normalizing** is the canonical form, then the shrinks in this order: identity layers, unheard units, proportional duplicates, units dead on the domain's box, and unheard units again. None changes a decision on the domain.
+- **A reading by structure** of the normalized network is returned when it agrees at every point. The cap does not bound it.
+- **The candidates.** Each first-layer unit fires when $d \cdot x > t$, with $d$ its whole direction. It gives $d \cdot x \ge \lfloor t \rfloor + 1$ and $d \cdot x \ge \lfloor t \rfloor + 2$, each with its negation $<$. A comparison true at every point or at none is dropped, and so is one true at the same points as an earlier one. They are taken by unit, then threshold, then $\ge$ before $<$.
+- **The search** tries total sizes $0, 1, \dots,$ cap. A list is built rule by rule over the points no earlier rule took. Each rule is a conjunction of $k$ candidates, $k$ ascending and in lexicographic order. It must take at least one remaining point, all with one decision, and every comparison in it must matter. The default is the one decision left. A remaining set that failed within a size is not tried again within it.
+
+**Vectors** (D5 on its 512 points):
+- **D5** and its symmetric copies read as D5's rule, by structure.
+- **The hot unit (unit 3):** `if x0 < 2: 1`, `elif x1 >= 2: 0`, `elif x1 < 1: 0`, `elif x0 - x2 >= 1: 2`, `else: 1`. Its size is 4, and at cap 3 there is no rule.
+- **The output bias (row 0):** `if x0 >= 2: 0`, `else: 1`, size 1.
+- **D5 with rule 1's comparison written twice:** after merging, the merged unit carries weight $-2$ into its AND, which the structure reader does not read. The search finds `if x0 < 2: 1`, `elif x1 < 1: 0`, `elif x0 - x2 >= 1: 2`, `else: 1`. Its size is 3, one less than D5's own rule, and it agrees at all 512 points.
+- **A network no compiler wrote,** `arch 1-1-2 relu linear` with relu$(x_0 - 2)$ against an output bias of $1/2$ on $\{0, \dots, 4\}$, reads `if x0 >= 3: 1`, `else: 0`.
+- **The zero network** reads `else: 0` at size 0.
+- **Random 3-6-3-3 networks, seeds 0–5, at cap 4:** `else: 1`, no rule, `else: 1`, `else: 0`, no rule, no rule.
+
 ### 6.8 Repair with nobody reasoning (FAULT-INVISIBLE, REPAIR-VISIBLE, REPAIR-INVISIBLE, REPAIR-BY-READING)
 
 **Invisibility (FAULT-INVISIBLE).** A fault is invisible when the **multiset of weights is unchanged**: NB §5 lists swapped outputs and mirrored inputs. `is_invisible(faulty, healthy)` holds when the two have the same widths and activations and, **in every layer, the same multiset of weights and the same multiset of biases**. Then no statistic of a layer's weights that ignores their positions can see the fault (NB §15.1, item 3). Several things fail it: a weight exchanged with a bias, a number moved to another layer, and another activation. Two equal networks pass it, since the empty fault moves nothing. The check is exact.
@@ -1472,7 +1488,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_index.py` | COREWSP-DETERMINISM-SCORE-INDEX-1.csv is what `tools/cds.py --csv` renders from the crate. |
 | `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; no check waits for a release later than its group's (§8). |
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays. |
-| `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only. |
+| `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
 
 ### 9.3 CI
@@ -1523,7 +1539,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.28.md](SPEC.COREWSP-LLD-v0.0.28.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.29.md](SPEC.COREWSP-LLD-v0.0.29.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

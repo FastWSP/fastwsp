@@ -6,7 +6,7 @@
 //! - READ-GRADE grader: agreement and size: [`grade`], implemented
 //! - READ-STRUCTURE structure reader: [`by_structure`], implemented
 //! - READ-POSITION position reader (the control): [`by_position`], implemented
-//! - READ-GENERAL general reader: `read::general`, planned
+//! - READ-GENERAL general reader: [`general`], [`GENERAL_CAP`], implemented
 //!
 //! A reading is a first-match rule list (NB §13.2), written as text:
 //!
@@ -958,6 +958,235 @@ fn read_steps(
     })
 }
 
+// ---- The general reader (READ-GENERAL) -----------------------------------------------------
+
+/// The size up to which [`general`] searches, unless another cap is given.
+pub const GENERAL_CAP: usize = 6;
+
+/// Points as bits, 64 to a word.
+type Set = Vec<u64>;
+
+fn and(a: &Set, b: &Set) -> Set {
+    a.iter().zip(b).map(|(x, y)| x & y).collect()
+}
+
+fn without(a: &Set, b: &Set) -> Set {
+    a.iter().zip(b).map(|(x, y)| x & !y).collect()
+}
+
+fn members(s: &Set) -> impl Iterator<Item = usize> + '_ {
+    s.iter().enumerate().flat_map(|(w, bits)| {
+        (0..64)
+            .filter(move |b| bits >> b & 1 == 1)
+            .map(move |b| w * 64 + b)
+    })
+}
+
+/// The one label of a set's points, `Some(None)` for no points, and `None` for several labels.
+fn one_label(s: &Set, labels: &[usize]) -> Option<Option<usize>> {
+    let mut seen = None;
+    for p in members(s) {
+        match seen {
+            None => seen = Some(labels[p]),
+            Some(l) if l != labels[p] => return None,
+            _ => {}
+        }
+    }
+    Some(seen)
+}
+
+/// The search for a first-match list over candidate literals, smallest first.
+struct Synthesis<'a> {
+    literals: &'a [Set],
+    labels: &'a [usize],
+    failed: std::collections::HashSet<(Set, usize)>,
+}
+
+type Found = (Vec<(Vec<usize>, usize)>, usize);
+
+impl Synthesis<'_> {
+    /// A list of total size at most `budget` that answers every point of `remaining` right.
+    fn list(&mut self, remaining: &Set, budget: usize) -> Option<Found> {
+        if let Some(label) = one_label(remaining, self.labels) {
+            return Some((Vec::new(), label.unwrap_or(0)));
+        }
+        if budget == 0 || self.failed.contains(&(remaining.clone(), budget)) {
+            return None;
+        }
+        for k in 1..=budget {
+            let mut chosen = Vec::with_capacity(k);
+            if let Some(found) = self.rule(remaining, remaining, 0, k, budget - k, &mut chosen) {
+                return Some(found);
+            }
+        }
+        self.failed.insert((remaining.clone(), budget));
+        None
+    }
+
+    /// Conjunctions of exactly `k` more literals from `from` on, ascending, covering `cover`.
+    fn rule(
+        &mut self,
+        remaining: &Set,
+        cover: &Set,
+        from: usize,
+        k: usize,
+        rest: usize,
+        chosen: &mut Vec<usize>,
+    ) -> Option<Found> {
+        if k == 0 {
+            let label = one_label(cover, self.labels)??;
+            // Every literal must matter: without any one, the rule covers more.
+            let needed = chosen.iter().all(|&skip| {
+                let mut c = remaining.clone();
+                for &j in chosen.iter().filter(|&&j| j != skip) {
+                    c = and(&c, &self.literals[j]);
+                }
+                c != *cover
+            });
+            if !needed {
+                return None;
+            }
+            let (mut rules, default) = self.list(&without(remaining, cover), rest)?;
+            rules.insert(0, (chosen.clone(), label));
+            return Some((rules, default));
+        }
+        for j in from..self.literals.len() {
+            let c = and(cover, &self.literals[j]);
+            if c.iter().all(|w| *w == 0) {
+                continue;
+            }
+            chosen.push(j);
+            let found = self.rule(remaining, &c, j + 1, k - 1, rest, chosen);
+            chosen.pop();
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+}
+
+/// The general reader (NB §13, extended): a reading of any relu network on a finite domain.
+/// 1. **Normalize.** The canonical form (§2), then the shrinks: identity layers, unheard units,
+///    proportional duplicates, and units dead on the domain's box. The decisions on the domain do
+///    not change.
+/// 2. **Read by structure.** When [`by_structure`] reads the normalized network, and its reading
+///    agrees with the network on the whole domain, that is the answer.
+/// 3. **Synthesize.** Otherwise the candidate comparisons are the steps the network itself draws:
+///    each first-layer unit, `d · x > t` in its whole direction `d`, gives `d · x ≥ ⌊t⌋ + 1` and
+///    its neighbour `d · x ≥ ⌊t⌋ + 2`, each with its negation. A comparison true everywhere or
+///    nowhere on the domain is dropped, and so is one true at the same points as an earlier one.
+///    First-match lists are tried by total size, from 0 up to `cap`: each rule covers at least
+///    one remaining point, all with one decision, and every comparison in it matters. The first
+///    list that agrees on the whole domain is the answer.
+/// 4. **No rule.** `None`, when no list within the cap agrees.
+///
+/// Every answer agrees with the network at every point of the domain. A synthesized answer's
+/// size is the least among the candidate lists within the cap, not over all lists; a reading by
+/// structure is returned as read, and the cap does not bound it. The cost is exponential in the
+/// cap. Refused as the domain is refused; a tanh network is `InexactRefused`.
+pub fn general(
+    net: &Network<Rational>,
+    domain: &[Vec<Rational>],
+    cap: usize,
+) -> Result<Option<RuleList>, Error> {
+    use crate::know::shrink::{drop_dead, drop_identity_layers, drop_unheard, merge_duplicates};
+    let w = net.widths();
+    let (inputs, outputs) = (w[0], w[w.len() - 1]);
+    let points = grid(domain, inputs)?;
+    let labels: Vec<usize> = points
+        .iter()
+        .map(|x| decide(net, x))
+        .collect::<Result<_, _>>()?;
+    let agrees = |r: &RuleList| -> Result<bool, Error> {
+        for (x, y) in points.iter().zip(&labels) {
+            if r.decide(x)? != *y {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    // 1. Normalize.
+    let bounds: Vec<(Rational, Rational)> = domain
+        .iter()
+        .map(|vs| {
+            let lo = vs.iter().min().copied().unwrap_or(ZERO);
+            let hi = vs.iter().max().copied().unwrap_or(ZERO);
+            (lo, hi)
+        })
+        .collect();
+    let mut n = crate::law::sym::canonical(net)?;
+    n = drop_identity_layers(&n)?;
+    n = drop_unheard(&n)?;
+    n = merge_duplicates(&n)?;
+    n = drop_dead(&n, &bounds)?;
+    n = drop_unheard(&n)?;
+    // 2. Read by structure.
+    if let Some(r) = by_structure(&n)? {
+        if agrees(&r)? {
+            return Ok(Some(r));
+        }
+    }
+    // 3. Synthesize.
+    let words = points.len().div_ceil(64);
+    let mut all: Set = vec![0; words];
+    for p in 0..points.len() {
+        all[p / 64] |= 1 << (p % 64);
+    }
+    let l1 = &n.layers()[0];
+    let mut comparisons: Vec<Comparison> = Vec::new();
+    let mut literals: Vec<Set> = Vec::new();
+    for r in 0..l1.rows() {
+        let Some(u) = unit(&row(l1, r), *l1.b(r)) else {
+            continue;
+        };
+        let c = int(u.t.numerator().div_euclid(u.t.denominator()) + 1);
+        for rhs in [c, c.checked_add(&ONE)?] {
+            for relation in [Relation::Ge, Relation::Lt] {
+                let cmp = Comparison {
+                    coefficients: u.d.clone(),
+                    relation,
+                    rhs,
+                };
+                let mut set: Set = vec![0; words];
+                for (p, x) in points.iter().enumerate() {
+                    let mut v = ZERO;
+                    for (a, xi) in cmp.coefficients.iter().zip(x) {
+                        v = v.checked_add(&a.checked_mul(xi)?)?;
+                    }
+                    if (v >= rhs) == (relation == Relation::Ge) {
+                        set[p / 64] |= 1 << (p % 64);
+                    }
+                }
+                if set == all || set.iter().all(|w| *w == 0) || literals.contains(&set) {
+                    continue;
+                }
+                comparisons.push(cmp);
+                literals.push(set);
+            }
+        }
+    }
+    let mut search = Synthesis {
+        literals: &literals,
+        labels: &labels,
+        failed: std::collections::HashSet::new(),
+    };
+    for size in 0..=cap {
+        if let Some((rules, default)) = search.list(&all, size) {
+            let rules: Vec<Rule> = rules
+                .into_iter()
+                .map(|(lits, action)| Rule {
+                    comparisons: lits.iter().map(|&j| comparisons[j].clone()).collect(),
+                    action,
+                })
+                .collect();
+            let reading = RuleList::from_rules(&rules, default, inputs, outputs)?;
+            return Ok(agrees(&reading)?.then_some(reading));
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1232,6 +1461,14 @@ mod tests {
         let r = by_structure(&twice).unwrap().unwrap();
         assert_eq!(r, reading(&t));
         assert_eq!(r.size(), 5);
+        // The general reader merges the copy first. The merged unit has weight -2 into its AND,
+        // which the structure reader does not read, so it synthesizes: three comparisons.
+        let g = general(&twice, &t.domain, GENERAL_CAP).unwrap().unwrap();
+        assert_eq!(
+            g.to_string(),
+            "if x0 < 2: 1\nelif x1 < 1: 0\nelif x0 - x2 >= 1: 2\nelse: 1"
+        );
+        assert_eq!(grade(&g, &twice, &t.domain).unwrap(), (ONE, 3));
         assert_eq!(
             r.to_string().lines().next(),
             Some("if x0 < 2 and x0 < 2: 1")
@@ -1259,6 +1496,74 @@ mod tests {
         assert_eq!(
             read.to_string(),
             "if x1 >= 1: 1\nelif x1 >= 1 and x0 >= 2: 2\nelse: 0"
+        );
+    }
+
+    #[test]
+    fn the_general_reader_reads_what_structure_reads_and_more() {
+        let t = table("D5");
+        let r = reading(&t);
+        assert_eq!(
+            general(&t.reference, &t.domain, GENERAL_CAP).unwrap(),
+            Some(r.clone())
+        );
+        for seed in 0..3 {
+            let copy = symmetric_copy(&t.reference, Seed(seed)).unwrap();
+            assert_eq!(
+                general(&copy, &t.domain, GENERAL_CAP).unwrap(),
+                Some(r.clone())
+            );
+        }
+        // A network no compiler wrote: one unit, relu(x0 - 2), against a constant 1/2.
+        let one = parse_net("arch 1-1-2 relu linear\nL1.W[:, :] = [1]\nL1.b[:] = [-2]\nL2.W[:, :] = [0, 1]\nL2.b[:] = [1/2, 0]").unwrap();
+        assert_eq!(by_structure(&one).unwrap(), None);
+        let read = general(&one, &[range(5)], GENERAL_CAP).unwrap().unwrap();
+        assert_eq!(read.to_string(), "if x0 >= 3: 1\nelse: 0");
+        let zeros = Network::<Rational>::zeros(&[2, 3, 2], &[Act::Relu, Act::Linear]).unwrap();
+        let read = general(&zeros, &[range(3), range(3)], 0).unwrap().unwrap();
+        assert_eq!((read.size(), read.to_string()), (0, "else: 0".to_string()));
+        let tanh = parse_net("arch 1-2-1-2 tanh relu linear").unwrap();
+        assert_eq!(
+            general(&tanh, &[range(3)], 2).unwrap_err().name(),
+            "InexactRefused"
+        );
+    }
+
+    #[test]
+    fn the_general_reader_reads_the_faults_and_stops_at_the_cap() {
+        let t = table("D5");
+        let hot = plant(&t.reference, Fault::HotUnit { unit: 3 }).unwrap();
+        let bias = plant(&t.reference, Fault::OutputBias { row: 0 }).unwrap();
+        for (net, text) in [
+            (
+                &hot,
+                "if x0 < 2: 1\nelif x1 >= 2: 0\nelif x1 < 1: 0\nelif x0 - x2 >= 1: 2\nelse: 1",
+            ),
+            (&bias, "if x0 >= 2: 0\nelse: 1"),
+        ] {
+            let r = general(net, &t.domain, GENERAL_CAP).unwrap().unwrap();
+            assert_eq!(r.to_string(), text);
+            assert_eq!(grade(&r, net, &t.domain).unwrap(), (ONE, r.size()));
+            assert_eq!(general(net, &t.domain, r.size() - 1).unwrap(), None);
+        }
+        // Random networks: constant ones read at size 0, the others have no rule within 4.
+        let read: Vec<Option<String>> = (0..6)
+            .map(|seed| {
+                let net = Network::random(&[3, 6, 3, 3], Seed(seed), None, None, None).unwrap();
+                general(&net, &t.domain, 4).unwrap().map(|r| r.to_string())
+            })
+            .collect();
+        let constant = |label: &str| Some(format!("else: {label}"));
+        assert_eq!(
+            read,
+            [
+                constant("1"),
+                None,
+                constant("1"),
+                constant("0"),
+                None,
+                None
+            ]
         );
     }
 }

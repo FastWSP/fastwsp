@@ -1,4 +1,5 @@
-"""Bounds and shrinking from Python: exact intervals, unit status, and each shrink undoing its growth.
+"""Bounds, shrinking and the general reader from Python: exact intervals, unit status, each shrink undoing its growth,
+and readings of networks no compiler wrote.
 
 The network N0 is a fixed 3-4-4-2 relu network with small rational weights. Each shrink is checked against the growth
 move it undoes, which must come back weight for weight and name for name, and `drop_dead` against a unit that is dead
@@ -11,7 +12,10 @@ import corewsp
 from corewsp.ground.edit import apply
 from corewsp.ground.text import parse, render
 from corewsp.know.bound import complete, decision_safe, interval, linear, query, unit_status, verify
+from corewsp.know.read import general, grade
 from corewsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, merge_duplicates
+from corewsp.make.data import from_rule
+from corewsp.make.fault import plant
 from corewsp.make.grow import add_identity_layer, add_silent_unit, split_unit
 
 N0 = ("arch 3-4-4-2 relu relu linear\n"
@@ -101,6 +105,25 @@ class Shrinks(unittest.TestCase):
         dead = apply(add_silent_unit(self.n0, "L1", [F(1)] * 3, F(-7)), "L2.W[:, 4] = [9, -9, 9, -9]")
         self.assertEqual(render(drop_dead(dead, cube(-2, 2))), render(self.n0))
         self.assertEqual(render(drop_dead(dead, cube(-2, 3))), render(dead))
+
+
+class GeneralReader(unittest.TestCase):
+    D5 = "if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelif x1 >= 1: 1\nelse: 0"
+
+    def test_it_reads_the_reference_and_its_faults(self):
+        table = from_rule("D5")
+        self.assertEqual(str(general(table.reference, table.domain)), self.D5)
+        hot = plant(table.reference, "hot_unit", unit=3)
+        r = general(hot, table.domain)
+        self.assertEqual(str(r), "if x0 < 2: 1\nelif x1 >= 2: 0\nelif x1 < 1: 0\nelif x0 - x2 >= 1: 2\nelse: 1")
+        self.assertEqual(grade(r, hot, table.domain), (1, 4))
+        self.assertIsNone(general(hot, table.domain, cap=3))
+
+    def test_a_network_no_compiler_wrote(self):
+        net = parse("arch 1-1-2 relu linear\nL1.W[:, :] = [1]\nL1.b[:] = [-2]\nL2.W[:, :] = [0, 1]\nL2.b[:] = [1/2, 0]")
+        self.assertEqual(str(general(net, [[0, 1, 2, 3, 4]])), "if x0 >= 3: 1\nelse: 0")
+        with self.assertRaises(corewsp.InexactRefused):
+            general(net, [[0.5, 1]])
 
 
 if __name__ == "__main__":
