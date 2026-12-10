@@ -449,6 +449,38 @@ impl Task {
         &self.table
     }
 
+    /// The budget the view shows; `None` for a read task, which has none.
+    pub const fn budget(&self) -> Option<u32> {
+        match &self.given {
+            Given::Write { budget, .. }
+            | Given::Repair { budget, .. }
+            | Given::Grow { budget, .. }
+            | Given::Healthy { budget, .. }
+            | Given::Choose { budget, .. } => Some(*budget),
+            Given::Read { .. } => None,
+        }
+    }
+
+    /// The one network given, where there is one: the faulty, the grown-from, the read or the
+    /// healthy network.
+    pub(crate) const fn network(&self) -> Option<&Network<Rational>> {
+        match &self.given {
+            Given::Repair { faulty: n, .. }
+            | Given::Grow { net: n, .. }
+            | Given::Read { net: n }
+            | Given::Healthy { net: n, .. } => Some(n),
+            _ => None,
+        }
+    }
+
+    /// The split a repair task is scored on.
+    pub(crate) const fn split(&self) -> Option<&Split> {
+        match &self.given {
+            Given::Repair { split, .. } => Some(split),
+            _ => None,
+        }
+    }
+
     /// The programmer's whole view, `(name, value)` in the kind's order: `task` first,
     /// `allowed` and `forbidden` last. It never holds the table's points, the report part, a
     /// fault's kind or place, or a reference network that is not itself the given.

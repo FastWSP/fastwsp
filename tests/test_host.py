@@ -1,4 +1,5 @@
-"""The six problems from Python: each view's digest, each kind's scores, and refusals that are results.
+"""The host from Python: the six problems (each view's digest, each kind's scores, refusals that are results) and the
+protocol (a counterbalanced order, each call's position, the report pass, and replay).
 
 The vectors are D5's: the hot unit (unit 3), the output bias (row 0), and the silent unit grown on L1. The repair
 task is scored on the report part of the split drawn with seed 20261204.
@@ -9,10 +10,12 @@ from fractions import Fraction as F
 import corewsp
 from corewsp.ground.edit import apply
 from corewsp.ground.text import render
+from corewsp.host.protocol import order, replay, run
 from corewsp.host.task import Task, score, view
 from corewsp.make.data import from_rule, split
 from corewsp.make.fault import plant
 from corewsp.make.grow import add_silent_unit
+from corewsp.measure.stat import SuccessRule
 
 SEED = 20261204
 ARCH = "arch 3-6-3-3 relu relu linear"
@@ -75,6 +78,55 @@ class Problems(unittest.TestCase):
             Task.choose(self.table, [], 0)
         with self.assertRaises(corewsp.OutsideDomain):
             Task.write(self.table, NAMES, ARCH, 0, 10)
+
+
+class Protocol(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.table = from_rule("D5", SEED)
+        cls.task = Task.write(cls.table, NAMES, ARCH, 57, 0)
+        cls.rule = SuccessRule("P1", size_limit=57)
+        cls.right = render(cls.table.reference)
+
+    def served(self, names, before, repeats=4, seed=SEED):
+        count = [before]
+
+        def server(view):
+            count[0] += 1
+            return self.right if (count[0] - 1) % 2 == 0 else ARCH
+
+        return run(self.task, self.rule, self.rule.digest, [(n, server) for n in names], repeats, seed, before)
+
+    def test_the_order_balances_an_alternating_server(self):
+        self.assertEqual(order(SEED, 3, 3), [[1, 2, 0], [2, 0, 1], [0, 1, 2]])
+        for before in (0, 1):
+            r = self.served(["A", "B"], before)
+            self.assertEqual([(n, j[0]) for n, j in r.judgements], [("A", 2), ("B", 2)])
+        with self.assertRaises(corewsp.OutsideDomain):
+            order(SEED, 3, 4)
+
+    def test_each_call_and_each_judgement_is_recorded(self):
+        arms = [("right", lambda view: self.right), ("zero", lambda view: ARCH), ("raises", lambda view: 1 / 0)]
+        r = run(self.task, self.rule, self.rule.digest, arms, 3, SEED)
+        self.assertEqual([c[:4] for c in r.calls][:3], [(0, 0, 0, "zero"), (0, 1, 1, "raises"), (0, 2, 2, "right")])
+        self.assertEqual(r.judgements[0], ("right", (3, 3, None)))
+        self.assertEqual(r.judgements[1], ("zero", (0, 3, "agreement 3/32, not 1")))
+        self.assertEqual(r.judgements[2], ("raises", (0, 3, "does not read")))
+        self.assertEqual({c[5] for c in r.calls if c[3] == "raises"}, {"-"})
+
+    def test_a_replay_names_the_first_difference(self):
+        a = self.served(["A", "B"], 0)
+        self.assertEqual(replay(a, self.served(["A", "B"], 0)), ("yes", 8))
+        self.assertEqual(replay(a, self.served(["A", "B"], 1)), ("no", "call 0: position 0 against 1"))
+        self.assertEqual(replay(a, self.served(["A", "B"], 0, seed=SEED + 5)), ("no", "call 0: arm 'B' against 'A'"))
+
+    def test_a_refused_run_calls_no_one(self):
+        called = []
+        with self.assertRaises(corewsp.OutsideDomain):
+            run(self.task, self.rule, "0" * 64, [("a", lambda view: called.append(1))], 2, SEED)
+        with self.assertRaises(corewsp.OutsideDomain):
+            run(self.task, self.rule, self.rule.digest, [("a", len), ("a", len)], 2, SEED)
+        self.assertEqual(called, [])
 
 
 if __name__ == "__main__":

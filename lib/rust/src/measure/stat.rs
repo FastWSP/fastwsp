@@ -431,12 +431,13 @@ pub enum Evidence {
         /// The placebo runs' bits.
         placebo: Vec<Bits>,
     },
-    /// P3: the decision at every point of the table, before and after growth.
+    /// P3: the outputs at every point of the table, before and after growth: "the same
+    /// function" is equal outputs, as `law::table::same_function` decides it.
     Grow {
         /// Before.
-        before: Vec<usize>,
+        before: Vec<Vec<Rational>>,
         /// After.
-        after: Vec<usize>,
+        after: Vec<Vec<Rational>>,
     },
     /// P4: the reading's agreement on the whole table, its size, and whether the symmetric copy
     /// reads the same.
@@ -560,7 +561,7 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
             if before.len() != after.len() {
                 return Err(refuse(
                     OP,
-                    "the decisions before and after cover different points",
+                    "the outputs before and after cover different points",
                 ));
             }
             let changed = before.iter().zip(after).filter(|(a, b)| a != b).count();
@@ -569,7 +570,7 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
             } else {
                 vec![(
                     "unchanged",
-                    format!("{changed} of {} decisions changed", before.len()),
+                    format!("{changed} of {} points changed", before.len()),
                 )]
             };
             Ok(verdict(unmet, None))
@@ -1147,8 +1148,8 @@ mod tests {
         let g = judge(
             &p3,
             &Evidence::Grow {
-                before: vec![0, 1, 2, 0],
-                after: vec![0, 2, 1, 0],
+                before: [0, 1, 2, 0].map(|v| vec![Rational::integer(v)]).to_vec(),
+                after: [0, 2, 1, 0].map(|v| vec![Rational::integer(v)]).to_vec(),
             },
             &d3,
         )

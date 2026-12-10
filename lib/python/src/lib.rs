@@ -7,7 +7,7 @@
 //! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
 use corewsp::ground::{edit, gate, net, num, seed, text};
-use corewsp::host::task;
+use corewsp::host::{protocol, task};
 use corewsp::know::{bound, read, shrink};
 use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
@@ -2358,6 +2358,159 @@ fn task_score<'py>(py: Python<'py>, task: &PyTask, answer: Answer) -> PyResult<B
     verdict(py, &task.0.score(&answer.0).map_err(refused)?)
 }
 
+/// A protocol run: its seed, the calls declared before it, the order, every call as
+/// `(repeat, slot, position, arm, view digest, answer digest)`, and each arm's judgement:
+/// `(successes, repeats, first reason)` for P1 and P3, `(tag, unmet, figures)` for P2 and P5.
+#[pyclass(frozen, eq, module = "corewsp.host.protocol", name = "Record")]
+#[derive(PartialEq)]
+struct PyProtocolRecord(protocol::Record);
+
+type CallTuple = (usize, usize, u64, String, String, String);
+
+#[pymethods]
+impl PyProtocolRecord {
+    /// The run's seed.
+    #[getter]
+    fn seed(&self) -> u64 {
+        self.0.seed.0
+    }
+
+    /// The calls the server answered before the run, as declared.
+    #[getter]
+    fn before(&self) -> u64 {
+        self.0.before
+    }
+
+    /// The arms' order in each repeat.
+    #[getter]
+    fn order(&self) -> Vec<Vec<usize>> {
+        self.0.order.clone()
+    }
+
+    /// Every call, in the order made.
+    #[getter]
+    fn calls(&self) -> Vec<CallTuple> {
+        self.0
+            .calls
+            .iter()
+            .map(|c| {
+                (
+                    c.repeat,
+                    c.slot,
+                    c.position,
+                    c.arm.clone(),
+                    c.view.clone(),
+                    c.answer.clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// Each arm's name with its judgement.
+    #[getter]
+    fn judgements<'py>(&self, py: Python<'py>) -> PyResult<Vec<(String, Bound<'py, PyAny>)>> {
+        self.0
+            .judgements
+            .iter()
+            .map(|(name, j)| {
+                let value = match j {
+                    protocol::Judgement::Tally {
+                        successes,
+                        repeats,
+                        first,
+                    } => (*successes, *repeats, first.clone())
+                        .into_pyobject(py)?
+                        .into_any(),
+                    protocol::Judgement::Verdict(v) => {
+                        judged(py, v.clone())?.into_pyobject(py)?.into_any()
+                    }
+                };
+                Ok((name.clone(), value))
+            })
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Record({} calls, seed {}, before {})",
+            self.0.calls.len(),
+            self.0.seed.0,
+            self.0.before
+        )
+    }
+}
+
+/// A Python programmer, boxed for a run.
+type Boxed<'a> = Box<dyn FnMut(&[u8]) -> task::Reply + 'a>;
+
+/// The arms' order in each repeat: a cyclic Latin square drawn on the stream `protocol.order`.
+#[pyfunction]
+fn protocol_order(
+    seed: Count<u64>,
+    k: Count<usize>,
+    repeats: Count<usize>,
+) -> PyResult<Vec<Vec<usize>>> {
+    protocol::order(seed::Seed(seed.0), k.0, repeats.0).map_err(refused)
+}
+
+/// A protocol run. `arms` is a list of `(name, programmer)`; a programmer is called with the
+/// view's bytes and returns an answer. A programmer that raises gives nothing for that call.
+#[pyfunction]
+#[pyo3(signature = (task, rule, recorded, arms, repeats, seed, before = Count(0)))]
+fn protocol_run(
+    task: &PyTask,
+    rule: &PySuccessRule,
+    recorded: &str,
+    arms: Vec<(String, Bound<'_, PyAny>)>,
+    repeats: Count<usize>,
+    seed: Count<u64>,
+    before: Count<u64>,
+) -> PyResult<PyProtocolRecord> {
+    let mut calls: Vec<Boxed<'_>> = arms
+        .iter()
+        .map(|(_, f)| {
+            Box::new(move |view: &[u8]| {
+                f.call1((PyBytes::new(f.py(), view),))
+                    .and_then(|a| a.extract::<Answer>())
+                    .map_or(task::Reply::Nothing, |a| a.0)
+            }) as Boxed<'_>
+        })
+        .collect();
+    let mut programmers: Vec<(&str, protocol::Programmer<'_>)> = arms
+        .iter()
+        .map(|(n, _)| n.as_str())
+        .zip(
+            calls
+                .iter_mut()
+                .map(|f| &mut **f as protocol::Programmer<'_>),
+        )
+        .collect();
+    protocol::run(
+        &task.0,
+        &rule.0,
+        recorded,
+        &mut programmers,
+        repeats.0,
+        seed::Seed(seed.0),
+        before.0,
+    )
+    .map(PyProtocolRecord)
+    .map_err(refused)
+}
+
+/// Whether `b` replays `a`: `("yes", equal answers)` or `("no", the first difference)`.
+#[pyfunction]
+fn protocol_replay<'py>(
+    py: Python<'py>,
+    a: &PyProtocolRecord,
+    b: &PyProtocolRecord,
+) -> PyResult<Bound<'py, PyAny>> {
+    Ok(match protocol::replay(&a.0, &b.0) {
+        protocol::Replay::Yes(n) => ("yes", n).into_pyobject(py)?.into_any(),
+        protocol::Replay::No(why) => ("no", why).into_pyobject(py)?.into_any(),
+    })
+}
+
 /// The budget: at most `calls` scored calls. `Budget(0)` is the zero-feedback setting.
 #[pyclass(frozen, eq, hash, module = "corewsp.measure.oracle", name = "Budget")]
 #[derive(PartialEq, Eq, Hash)]
@@ -2895,12 +3048,13 @@ impl PyEvidence {
         }))
     }
 
-    /// P3: the decision at every point of the table, before and after growth.
+    /// P3: the outputs at every point of the table, before and after growth, each a list of
+    /// exact numbers.
     #[staticmethod]
-    fn grow(before: Vec<Count<usize>>, after: Vec<Count<usize>>) -> Self {
+    fn grow(before: Vec<Vec<Exact>>, after: Vec<Vec<Exact>>) -> Self {
         Self(stat::Evidence::Grow {
-            before: before.into_iter().map(|c| c.0).collect(),
-            after: after.into_iter().map(|c| c.0).collect(),
+            before: domain(before),
+            after: domain(after),
         })
     }
 
@@ -2939,7 +3093,14 @@ fn stat_judge<'py>(
     evidence: &PyEvidence,
     recorded: &str,
 ) -> PyResult<Judged<'py>> {
-    let v = stat::judge(&rule.0, &evidence.0, recorded).map_err(refused)?;
+    judged(
+        py,
+        stat::judge(&rule.0, &evidence.0, recorded).map_err(refused)?,
+    )
+}
+
+/// A verdict as `(tag, unmet, figures)`.
+fn judged(py: Python<'_>, v: stat::Verdict) -> PyResult<Judged<'_>> {
     let figures = match v.figures {
         Some((a, b, c, d)) => Some(PyTuple::new(
             py,
@@ -3428,6 +3589,10 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("task_Task", py.get_type::<PyTask>())?;
     m.add_function(wrap_pyfunction!(task_view, m)?)?;
     m.add_function(wrap_pyfunction!(task_score, m)?)?;
+    m.add("protocol_Record", py.get_type::<PyProtocolRecord>())?;
+    m.add_function(wrap_pyfunction!(protocol_order, m)?)?;
+    m.add_function(wrap_pyfunction!(protocol_run, m)?)?;
+    m.add_function(wrap_pyfunction!(protocol_replay, m)?)?;
     m.add_function(wrap_pyfunction!(repair_visible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;
