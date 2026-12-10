@@ -11,7 +11,7 @@
 //! - BUILD-SOFT-STEP saturating soft steps: [`soft_step`], implemented
 //! - BUILD-SYMMETRIC symmetric-function compiler: [`compile_symmetric`], implemented
 //! - BUILD-TRUTH-TABLE truth-table compiler: [`compile_truth_table`], implemented
-//! - BUILD-RECIPE recipes: networks written by code: `build::Recipe, build::realize`, planned
+//! - BUILD-RECIPE recipes: networks written by code: [`Recipe`], [`realize`], implemented
 //!
 //! Every network built here but the soft step is exact: on its declared inputs it equals its rule
 //! at every point, in exact rationals (NB §3). The soft step is tanh, and is bounded instead.
@@ -626,6 +626,944 @@ pub fn compile_rules(
     let name = format!("L{}", layers.len() + 1);
     layers.push(Layer::new(name, actions, r, output, defaults, Act::Linear)?);
     Network::new(layers)
+}
+
+// ---- Recipes (BUILD-RECIPE) --------------------------------------------------------------------
+
+/// The leaves a recipe may name: the build functions that end in a linear layer, and `ident`.
+pub const LEAVES: [&str; 11] = [
+    "step",
+    "conj",
+    "disj",
+    "neg",
+    "xor",
+    "parity",
+    "curve",
+    "compile_symmetric",
+    "compile_truth_table",
+    "compile_rules",
+    "ident",
+];
+
+/// The compositions a recipe may name.
+pub const COMPOSITIONS: [&str; 3] = ["then", "beside", "pad"];
+
+/// The deepest a recipe's expressions may nest, and, separately, its lists.
+pub const RECIPE_DEPTH: usize = 32;
+
+/// An argument of a recipe: a recipe, an exact number, a list, or a text.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Arg {
+    /// A construction.
+    Recipe(Recipe),
+    /// A whole number or a fraction.
+    Number(Rational),
+    /// A list of arguments.
+    List(Vec<Arg>),
+    /// A text: `compile_rules`' rule list, or a layout's name.
+    Text(String),
+}
+
+/// A network written by code, as data (NB §9.2): one expression of named constructions that
+/// [`realize`] builds. Nothing in it is run. Its text does not grow with the network: `parity(8)`
+/// is 9 characters for 81 parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Recipe {
+    name: &'static str,
+    args: Vec<Arg>,
+}
+
+struct Reader {
+    chars: Vec<char>,
+    at: usize,
+}
+
+impl Reader {
+    fn line(&self) -> usize {
+        1 + self.chars[..self.at.min(self.chars.len())]
+            .iter()
+            .filter(|c| **c == '\n')
+            .count()
+    }
+
+    fn bad(&self, reason: impl Into<String>) -> Error {
+        Error::GrammarError {
+            errors: vec![(self.line(), reason.into())],
+        }
+    }
+
+    fn blank(&mut self) {
+        while self.at < self.chars.len() && matches!(self.chars[self.at], ' ' | '\t' | '\n' | '\r')
+        {
+            self.at += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<char> {
+        self.blank();
+        self.chars.get(self.at).copied()
+    }
+
+    fn expect(&mut self, c: char, what: &str) -> Result<(), Error> {
+        if self.peek() == Some(c) {
+            self.at += 1;
+            Ok(())
+        } else {
+            Err(self.bad(what.to_string()))
+        }
+    }
+
+    fn recipe(&mut self, depth: usize) -> Result<Recipe, Error> {
+        if depth > RECIPE_DEPTH {
+            return Err(self.bad(format!("a recipe nests at most {RECIPE_DEPTH} deep")));
+        }
+        self.blank();
+        let start = self.at;
+        while self.at < self.chars.len()
+            && (self.chars[self.at].is_ascii_alphanumeric() || self.chars[self.at] == '_')
+        {
+            self.at += 1;
+        }
+        let word: String = self.chars[start..self.at].iter().collect();
+        if word.is_empty() || word.starts_with(|c: char| c.is_ascii_digit()) {
+            return Err(
+                self.bad("a recipe is a construction's name with its arguments in parentheses")
+            );
+        }
+        let Some(name) = LEAVES.iter().chain(&COMPOSITIONS).find(|n| **n == word) else {
+            return Err(Error::OutsideDomain {
+                operation: "a recipe",
+                reason: format!(
+                    "{word:?} is not a construction: the leaves are {} and the compositions {}",
+                    LEAVES.join(", "),
+                    COMPOSITIONS.join(", ")
+                ),
+            });
+        };
+        self.expect('(', &format!("{name} takes its arguments in parentheses"))?;
+        let mut args = Vec::new();
+        if self.peek() == Some(')') {
+            self.at += 1;
+        } else {
+            loop {
+                args.push(self.arg(depth, 0)?);
+                match self.peek() {
+                    Some(',') => self.at += 1,
+                    Some(')') => {
+                        self.at += 1;
+                        break;
+                    }
+                    None => return Err(self.bad(format!("{name}( is not closed"))),
+                    Some(c) => return Err(self.bad(format!("{c:?} where , or ) was expected"))),
+                }
+            }
+        }
+        Ok(Recipe { name, args })
+    }
+
+    fn arg(&mut self, depth: usize, lists: usize) -> Result<Arg, Error> {
+        match self.peek() {
+            Some(c) if c.is_ascii_alphabetic() || c == '_' => {
+                Ok(Arg::Recipe(self.recipe(depth + 1)?))
+            }
+            Some(c) if c.is_ascii_digit() || c == '-' => self.number(),
+            Some('"') => self.string(),
+            Some('[') => {
+                if lists >= RECIPE_DEPTH {
+                    return Err(self.bad(format!("lists nest at most {RECIPE_DEPTH} deep")));
+                }
+                self.at += 1;
+                let mut items = Vec::new();
+                if self.peek() == Some(']') {
+                    self.at += 1;
+                    return Ok(Arg::List(items));
+                }
+                loop {
+                    items.push(self.arg(depth, lists + 1)?);
+                    match self.peek() {
+                        Some(',') => self.at += 1,
+                        Some(']') => {
+                            self.at += 1;
+                            return Ok(Arg::List(items));
+                        }
+                        None => return Err(self.bad("a list [ is not closed")),
+                        Some(c) => return Err(self.bad(format!("{c:?} where , or ] was expected"))),
+                    }
+                }
+            }
+            None => Err(self.bad("the text ends where an argument was expected")),
+            Some(c) => Err(self.bad(format!("{c:?} does not begin an argument"))),
+        }
+    }
+
+    fn digits(&mut self) -> Result<i128, Error> {
+        let start = self.at;
+        while self.at < self.chars.len() && self.chars[self.at].is_ascii_digit() {
+            self.at += 1;
+        }
+        if start == self.at {
+            return Err(self.bad("a number has digits"));
+        }
+        let d: String = self.chars[start..self.at].iter().collect();
+        d.parse().map_err(|_| Error::Overflow {
+            operation: "a recipe",
+        })
+    }
+
+    fn number(&mut self) -> Result<Arg, Error> {
+        let negative = self.chars[self.at] == '-';
+        if negative {
+            self.at += 1;
+        }
+        let n = self.digits()?;
+        let d = if self.chars.get(self.at) == Some(&'/') {
+            self.at += 1;
+            self.digits()?
+        } else {
+            1
+        };
+        if matches!(self.chars.get(self.at), Some('.' | 'e' | 'E' | '_')) {
+            return Err(
+                self.bad("a number is whole or a fraction a/b: no decimal point, no exponent")
+            );
+        }
+        if d == 0 {
+            return Err(self.bad("a fraction's denominator is not 0"));
+        }
+        Ok(Arg::Number(Rational::new(
+            if negative { -n } else { n },
+            d,
+        )?))
+    }
+
+    fn string(&mut self) -> Result<Arg, Error> {
+        self.at += 1;
+        let mut out = String::new();
+        loop {
+            match self.chars.get(self.at) {
+                None => return Err(self.bad("a text \" is not closed")),
+                Some('"') => {
+                    self.at += 1;
+                    return Ok(Arg::Text(out));
+                }
+                Some('\n') => return Err(self.bad("a text stays on one line; write \\n")),
+                Some('\\') => {
+                    match self.chars.get(self.at + 1) {
+                        Some('n') => out.push('\n'),
+                        Some('"') => out.push('"'),
+                        _ => return Err(self.bad("the only escapes are \\n and \\\"")),
+                    }
+                    self.at += 2;
+                }
+                Some(c) => {
+                    out.push(*c);
+                    self.at += 1;
+                }
+            }
+        }
+    }
+}
+
+impl Recipe {
+    /// A recipe's text read, never run. A name outside [`LEAVES`] and [`COMPOSITIONS`] is
+    /// `OutsideDomain`; any other text outside the grammar is a `GrammarError`:
+    ///
+    /// ```text
+    /// recipe := name "(" [arg ("," arg)*] ")"
+    /// arg    := recipe | number | list | text
+    /// list   := "[" [arg ("," arg)*] "]"
+    /// number := ["-"] digits ["/" digits]        no decimal point, no exponent, no zero denominator
+    /// text   := '"' … '"'                        \n and \" the only escapes
+    /// ```
+    ///
+    /// Spaces, tabs and line breaks are free between tokens; recipes and lists each nest at most
+    /// [`RECIPE_DEPTH`] deep.
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        let mut r = Reader {
+            chars: text.chars().collect(),
+            at: 0,
+        };
+        let recipe = r.recipe(1)?;
+        if r.peek().is_some() {
+            return Err(r.bad("one recipe: text follows it"));
+        }
+        Ok(recipe)
+    }
+
+    /// The construction's name.
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// Its arguments.
+    pub fn args(&self) -> &[Arg] {
+        &self.args
+    }
+
+    /// The length of its canonical text, in characters: the measure NB §9.2 sets beside a
+    /// network's text length.
+    pub fn length(&self) -> usize {
+        self.to_string().chars().count()
+    }
+}
+
+impl fmt::Display for Arg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Recipe(r) => write!(f, "{r}"),
+            Self::Number(n) => write!(f, "{n}"),
+            Self::List(items) => {
+                f.write_str("[")?;
+                for (i, a) in items.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "{a}")?;
+                }
+                f.write_str("]")
+            }
+            Self::Text(t) => write!(f, "\"{}\"", t.replace('"', "\\\"").replace('\n', "\\n")),
+        }
+    }
+}
+
+impl fmt::Display for Recipe {
+    /// The one canonical text: `", "` between arguments, fractions reduced.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}(", self.name)?;
+        for (i, a) in self.args.iter().enumerate() {
+            if i > 0 {
+                f.write_str(", ")?;
+            }
+            write!(f, "{a}")?;
+        }
+        f.write_str(")")
+    }
+}
+
+fn recipe_refuse(reason: impl Into<String>) -> Error {
+    refuse("a recipe", reason)
+}
+
+fn arity(r: &Recipe, least: usize, most: usize, what: &str) -> Result<(), Error> {
+    let n = r.args.len();
+    if n < least || n > most {
+        return Err(recipe_refuse(format!(
+            "{} takes {what}; it was given {n} arguments",
+            r.name
+        )));
+    }
+    Ok(())
+}
+
+fn number_arg(a: &Arg, what: &str) -> Result<Rational, Error> {
+    match a {
+        Arg::Number(n) => Ok(*n),
+        _ => Err(recipe_refuse(format!("{what} is a number, not {a}"))),
+    }
+}
+
+fn count_arg(a: &Arg, what: &str) -> Result<usize, Error> {
+    let n = number_arg(a, what)?;
+    if !n.is_integer() || n < Rational::ZERO {
+        return Err(recipe_refuse(format!(
+            "{what} is a whole number of at least 0, not {n}"
+        )));
+    }
+    usize::try_from(n.numerator()).map_err(|_| Error::Overflow {
+        operation: "a recipe",
+    })
+}
+
+fn list_arg<'a>(a: &'a Arg, what: &str) -> Result<&'a [Arg], Error> {
+    match a {
+        Arg::List(items) => Ok(items),
+        _ => Err(recipe_refuse(format!("{what} is a list, not {a}"))),
+    }
+}
+
+fn numbers_arg(a: &Arg, what: &str) -> Result<Vec<Rational>, Error> {
+    list_arg(a, what)?
+        .iter()
+        .map(|x| number_arg(x, what))
+        .collect()
+}
+
+fn layout_arg(r: &Recipe, at: usize) -> Result<Layout, Error> {
+    match r.args.get(at) {
+        None => Ok(Layout::Weighted),
+        Some(Arg::Text(t)) => t.parse(),
+        Some(a) => Err(recipe_refuse(format!(
+            "a layout is \"weighted\" or \"layered\", not {a}"
+        ))),
+    }
+}
+
+/// The identity on all of `R^m` through `k` relu layers of `2m` units carrying
+/// `(relu(x), relu(−x))`, then the linear layer `[I, −I]`.
+fn ident(m: usize, k: usize) -> Result<Network<Rational>, Error> {
+    if m == 0 || k == 0 {
+        return Err(recipe_refuse("ident(m, k) needs m ≥ 1 and k ≥ 1"));
+    }
+    let (one, zero) = (Rational::ONE, Rational::ZERO);
+    let mut layers = Vec::with_capacity(k + 1);
+    let mut first = vec![zero; 2 * m * m];
+    for i in 0..m {
+        first[i * m + i] = one;
+        first[(m + i) * m + i] = Rational::integer(-1);
+    }
+    layers.push(Layer::new(
+        "L1",
+        2 * m,
+        m,
+        first,
+        vec![zero; 2 * m],
+        Act::Relu,
+    )?);
+    for l in 1..k {
+        let mut w = vec![zero; 4 * m * m];
+        for i in 0..2 * m {
+            w[i * 2 * m + i] = one;
+        }
+        layers.push(Layer::new(
+            format!("L{}", l + 1),
+            2 * m,
+            2 * m,
+            w,
+            vec![zero; 2 * m],
+            Act::Relu,
+        )?);
+    }
+    let mut last = vec![zero; 2 * m * m];
+    for i in 0..m {
+        last[i * 2 * m + i] = one;
+        last[i * 2 * m + m + i] = Rational::integer(-1);
+    }
+    layers.push(Layer::new(
+        format!("L{}", k + 1),
+        m,
+        2 * m,
+        last,
+        vec![zero; m],
+        Act::Linear,
+    )?);
+    Network::new(layers)
+}
+
+fn renamed(layers: Vec<Layer<Rational>>) -> Result<Network<Rational>, Error> {
+    let mut out = Vec::with_capacity(layers.len());
+    for (i, l) in layers.into_iter().enumerate() {
+        out.push(Layer::new(
+            format!("L{}", i + 1),
+            l.rows(),
+            l.cols(),
+            l.w_all().to_vec(),
+            l.b_all().to_vec(),
+            l.act(),
+        )?);
+    }
+    Network::new(out)
+}
+
+/// `b` after `a`: `a`'s last layer, linear `(W, c)`, merges into `b`'s first `(V, d, act)` as
+/// `(V·W, V·c + d, act)`. Depth `depth(a) + depth(b) − 1`.
+fn then(a: &Network<Rational>, b: &Network<Rational>) -> Result<Network<Rational>, Error> {
+    let (wa, wb) = (a.widths(), b.widths());
+    if wa[wa.len() - 1] != wb[0] {
+        return Err(recipe_refuse(format!(
+            "then: the first gives {} outputs and the second reads {} inputs",
+            wa[wa.len() - 1],
+            wb[0]
+        )));
+    }
+    let (la, lb) = (a.layers(), b.layers());
+    let last = &la[la.len() - 1];
+    if last.act() != Act::Linear {
+        return Err(recipe_refuse(
+            "then: the first must end in a linear layer to merge",
+        ));
+    }
+    let first = &lb[0];
+    let (n, o, h) = (first.rows(), first.cols(), last.cols());
+    let mut w = vec![Rational::ZERO; n * h];
+    let mut bias = Vec::with_capacity(n);
+    for i in 0..n {
+        for j in 0..h {
+            let mut s = Rational::ZERO;
+            for k in 0..o {
+                s = s.checked_add(&first.w(i, k).checked_mul(last.w(k, j))?)?;
+            }
+            w[i * h + j] = s;
+        }
+        let mut s = *first.b(i);
+        for k in 0..o {
+            s = s.checked_add(&first.w(i, k).checked_mul(last.b(k))?)?;
+        }
+        bias.push(s);
+    }
+    let mut layers: Vec<Layer<Rational>> = la[..la.len() - 1].to_vec();
+    layers.push(Layer::new("merged", n, h, w, bias, first.act())?);
+    layers.extend(lb[1..].iter().cloned());
+    renamed(layers)
+}
+
+/// `a` and `b` on the same inputs, `a`'s outputs then `b`'s: the first layers stacked, the others
+/// block-diagonal. Equal inputs, depths and activations are needed.
+fn beside(a: &Network<Rational>, b: &Network<Rational>) -> Result<Network<Rational>, Error> {
+    let (wa, wb) = (a.widths(), b.widths());
+    if wa[0] != wb[0] {
+        return Err(recipe_refuse(format!(
+            "beside: {} inputs beside {}",
+            wa[0], wb[0]
+        )));
+    }
+    let (da, db) = (a.layers().len(), b.layers().len());
+    if da != db {
+        return Err(recipe_refuse(format!(
+            "beside: depth {da} beside depth {db}; pad the shallower"
+        )));
+    }
+    if a.acts() != b.acts() {
+        return Err(recipe_refuse(
+            "beside: the activations differ at some layer",
+        ));
+    }
+    let mut layers = Vec::with_capacity(da);
+    for (i, (x, y)) in a.layers().iter().zip(b.layers()).enumerate() {
+        let (rows, cols) = (
+            x.rows() + y.rows(),
+            if i == 0 {
+                x.cols()
+            } else {
+                x.cols() + y.cols()
+            },
+        );
+        let mut w = vec![Rational::ZERO; rows * cols];
+        for r in 0..x.rows() {
+            for c in 0..x.cols() {
+                w[r * cols + c] = *x.w(r, c);
+            }
+        }
+        let shift = if i == 0 { 0 } else { x.cols() };
+        for r in 0..y.rows() {
+            for c in 0..y.cols() {
+                w[(x.rows() + r) * cols + shift + c] = *y.w(r, c);
+            }
+        }
+        let mut bias = x.b_all().to_vec();
+        bias.extend_from_slice(y.b_all());
+        layers.push(Layer::new(
+            format!("L{}", i + 1),
+            rows,
+            cols,
+            w,
+            bias,
+            x.act(),
+        )?);
+    }
+    Network::new(layers)
+}
+
+/// The network a recipe describes, built exactly. A leaf is its build function's network, and a
+/// build function's refusal surfaces as it is. Refused (`OutsideDomain`): an argument of the
+/// wrong kind or count, widths that do not meet in `then`, inputs, depths or activations that
+/// differ in `beside`, and `pad` by fewer than 1 layer.
+///
+/// Leaves: `step(coefficients, threshold)`, `conj(m)`, `disj(m)`, `neg()`, `xor()`,
+/// `parity(n)`, `curve([[x, y], …])`, `compile_symmetric([v0, …, vn])`,
+/// `compile_truth_table([a0, …], default, actions[, layout])`,
+/// `compile_rules(text, actions, [[lo, hi], …][, layout])` and `ident(m, k)`. A layout is
+/// `"weighted"`, the default, or `"layered"`; a truth table's cap is 16 inputs. Compositions:
+/// `then(a, b)`, `beside(a, b)` and `pad(a, k) = then(a, ident(outputs(a), k))`.
+pub fn realize(recipe: &Recipe) -> Result<Network<Rational>, Error> {
+    let r = recipe;
+    let a = &r.args;
+    let sub = |i: usize| match &a[i] {
+        Arg::Recipe(x) => realize(x),
+        other => Err(recipe_refuse(format!(
+            "{} takes recipes, not {other}",
+            r.name
+        ))),
+    };
+    match r.name {
+        "step" => {
+            arity(r, 2, 2, "coefficients and a threshold")?;
+            step(
+                &numbers_arg(&a[0], "the coefficients")?,
+                &number_arg(&a[1], "the threshold")?,
+            )
+        }
+        "conj" => {
+            arity(r, 1, 1, "m")?;
+            conj(count_arg(&a[0], "m")?)
+        }
+        "disj" => {
+            arity(r, 1, 1, "m")?;
+            disj(count_arg(&a[0], "m")?)
+        }
+        "neg" => {
+            arity(r, 0, 0, "no arguments")?;
+            neg()
+        }
+        "xor" => {
+            arity(r, 0, 0, "no arguments")?;
+            xor()
+        }
+        "parity" => {
+            arity(r, 1, 1, "n")?;
+            parity(count_arg(&a[0], "n")?)
+        }
+        "curve" => {
+            arity(r, 1, 1, "its knots")?;
+            let knots = list_arg(&a[0], "the knots")?
+                .iter()
+                .map(|k| match numbers_arg(k, "a knot")?.as_slice() {
+                    [x, y] => Ok((*x, *y)),
+                    _ => Err(recipe_refuse("a knot is [x, y]")),
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            curve(&knots)
+        }
+        "compile_symmetric" => {
+            arity(r, 1, 1, "its values")?;
+            compile_symmetric(&numbers_arg(&a[0], "the values")?)
+        }
+        "compile_truth_table" => {
+            arity(r, 3, 4, "a table, a default, the actions and a layout")?;
+            let table = list_arg(&a[0], "the table")?
+                .iter()
+                .map(|x| count_arg(x, "an entry"))
+                .collect::<Result<Vec<_>, Error>>()?;
+            compile_truth_table(
+                &table,
+                count_arg(&a[1], "the default")?,
+                count_arg(&a[2], "the actions")?,
+                layout_arg(r, 3)?,
+                16,
+            )
+        }
+        "compile_rules" => {
+            arity(
+                r,
+                3,
+                4,
+                "a rule list's text, the actions, the domain and a layout",
+            )?;
+            let Arg::Text(text) = &a[0] else {
+                return Err(recipe_refuse(
+                    "compile_rules takes the rule list's text first",
+                ));
+            };
+            let actions = count_arg(&a[1], "the actions")?;
+            let mut domain = Vec::new();
+            for range in list_arg(&a[2], "the domain")? {
+                match numbers_arg(range, "a range")?.as_slice() {
+                    [lo, hi] if lo.is_integer() && hi.is_integer() && lo <= hi => {
+                        domain.push(if lo == hi { vec![*lo] } else { vec![*lo, *hi] });
+                    }
+                    _ => {
+                        return Err(recipe_refuse(format!(
+                            "a range is [lo, hi], whole, with lo ≤ hi, not {range}"
+                        )))
+                    }
+                }
+            }
+            if domain.is_empty() || actions == 0 {
+                return Err(recipe_refuse(
+                    "compile_rules needs at least one input and one action",
+                ));
+            }
+            let (rules, default) = parse_rules(text, domain.len(), actions)?;
+            compile_rules(&rules, default, actions, &domain, layout_arg(r, 3)?)
+        }
+        "ident" => {
+            arity(r, 2, 2, "m and k")?;
+            ident(count_arg(&a[0], "m")?, count_arg(&a[1], "k")?)
+        }
+        "then" => {
+            arity(r, 2, 2, "two recipes")?;
+            then(&sub(0)?, &sub(1)?)
+        }
+        "beside" => {
+            arity(r, 2, 2, "two recipes")?;
+            beside(&sub(0)?, &sub(1)?)
+        }
+        "pad" => {
+            arity(r, 2, 2, "a recipe and k")?;
+            let k = count_arg(&a[1], "k")?;
+            if k < 1 {
+                return Err(recipe_refuse("pad by at least 1 layer"));
+            }
+            let net = sub(0)?;
+            let w = net.widths();
+            then(&net, &ident(w[w.len() - 1], k)?)
+        }
+        other => Err(recipe_refuse(format!("{other} is not a construction"))),
+    }
+}
+
+// ---- The text of a rule list -----------------------------------------------------------------
+
+/// A rule list's text read into its rules and its default, every comparison as written.
+/// The one grammar of a reading (`know::read::RuleList::parse` is this, then its normal form):
+/// `if …: k`, then `elif …: k` lines, then `else: k`, a condition being comparisons joined by
+/// `and`, each `Σ terms rel n` with a term `xi`, `-xi` or `k*xi` and `rel` one of `>=`, `<`, `<=`,
+/// `>`, `==`. Every line that does not read is reported in one `GrammarError`.
+pub(crate) fn parse_rules(
+    text: &str,
+    inputs: usize,
+    outputs: usize,
+) -> Result<(Vec<Rule>, usize), Error> {
+    let mut errors: Vec<(usize, String)> = Vec::new();
+    let mut lines: Vec<(usize, Kind, Option<Body>)> = Vec::new();
+    for (i, raw) in text.split('\n').enumerate() {
+        let line = raw.trim();
+        if line.is_empty() {
+            continue;
+        }
+        match read_line(line, inputs, outputs) {
+            (Some(kind), Ok(body)) => lines.push((i + 1, kind, Some(body))),
+            (Some(kind), Err(e)) => {
+                errors.push((i + 1, e));
+                lines.push((i + 1, kind, None));
+            }
+            (None, Err(e)) => errors.push((i + 1, e)),
+            (None, Ok(_)) => {}
+        }
+    }
+    let count = lines.len();
+    if count == 0 && errors.is_empty() {
+        errors.push((1, "a reading has at least its else line".into()));
+    }
+    for (k, (n, kind, _)) in lines.iter().enumerate() {
+        let last = k + 1 == count;
+        let wrong = match (kind, k == 0, last) {
+            (Kind::Elif, true, _) => Some("elif cannot come first; a reading starts with if"),
+            (Kind::If, false, _) => Some("if comes only first; a later rule is elif"),
+            (Kind::Else, _, false) => Some("else is the last line"),
+            (Kind::If | Kind::Elif, _, true) => Some("a reading ends with its else line"),
+            _ => None,
+        };
+        if let Some(w) = wrong {
+            errors.push((*n, w.into()));
+        }
+    }
+    if !errors.is_empty() {
+        errors.sort();
+        return Err(Error::GrammarError { errors });
+    }
+    let mut rules = Vec::new();
+    let mut default = 0;
+    for (_, kind, body) in lines {
+        let Some((comparisons, action)) = body else {
+            continue;
+        };
+        if kind == Kind::Else {
+            default = action;
+        } else {
+            rules.push(Rule {
+                comparisons,
+                action,
+            });
+        }
+    }
+    Ok((rules, default))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    If,
+    Elif,
+    Else,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tok {
+    Var(usize),
+    Int(i128),
+    Plus,
+    Minus,
+    Star,
+    Op(Relation),
+    And,
+}
+
+fn tokens(s: &str) -> Result<Vec<Tok>, String> {
+    let b: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c.is_whitespace() {
+            i += 1;
+        } else if c.is_ascii_digit() {
+            let start = i;
+            while i < b.len() && b[i].is_ascii_digit() {
+                i += 1;
+            }
+            let digits: String = b[start..i].iter().collect();
+            let v = digits
+                .parse::<i128>()
+                .map_err(|_| format!("{digits} is too large"))?;
+            out.push(Tok::Int(v));
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == '_') {
+                i += 1;
+            }
+            let word: String = b[start..i].iter().collect();
+            let index = word.strip_prefix('x').filter(|d| {
+                !d.is_empty()
+                    && d.bytes().all(|c| c.is_ascii_digit())
+                    && (d.len() == 1 || !d.starts_with('0'))
+            });
+            match (word.as_str(), index) {
+                ("and", _) => out.push(Tok::And),
+                (_, Some(d)) => out.push(Tok::Var(
+                    d.parse()
+                        .map_err(|_| format!("{word} is too large an input"))?,
+                )),
+                _ => {
+                    return Err(format!(
+                        "{word:?} is not part of a reading: inputs are x0, x1, …, and a condition \
+                         is comparisons joined by and"
+                    ))
+                }
+            }
+        } else {
+            let two: String = b[i..(i + 2).min(b.len())].iter().collect();
+            let (tok, len) = match (c, two.as_str()) {
+                (_, ">=") => (Tok::Op(Relation::Ge), 2),
+                (_, "<=") => (Tok::Op(Relation::Le), 2),
+                (_, "==") => (Tok::Op(Relation::Eq), 2),
+                ('>', _) => (Tok::Op(Relation::Gt), 1),
+                ('<', _) => (Tok::Op(Relation::Lt), 1),
+                ('+', _) => (Tok::Plus, 1),
+                ('-', _) => (Tok::Minus, 1),
+                ('*', _) => (Tok::Star, 1),
+                _ => return Err(format!("{c:?} is not part of a reading")),
+            };
+            out.push(tok);
+            i += len;
+        }
+    }
+    Ok(out)
+}
+
+fn comparison(t: &[Tok], inputs: usize) -> Result<Comparison, String> {
+    let ops: Vec<usize> = (0..t.len())
+        .filter(|&i| matches!(t[i], Tok::Op(_)))
+        .collect();
+    let [at] = ops[..] else {
+        return Err("a comparison has exactly one of >=, <, <=, >, ==".into());
+    };
+    let Tok::Op(relation) = t[at] else {
+        return Err("a comparison has exactly one of >=, <, <=, >, ==".into());
+    };
+    let rhs = match &t[at + 1..] {
+        [Tok::Int(v)] => Rational::integer(*v),
+        [Tok::Minus, Tok::Int(v)] => Rational::integer(-*v),
+        _ => return Err("the right-hand side is one whole number".into()),
+    };
+    let mut coefficients = vec![Rational::ZERO; inputs];
+    let mut set = vec![false; inputs];
+    let left = &t[..at];
+    if left.is_empty() {
+        return Err("a comparison has at least one input".into());
+    }
+    let mut i = 0;
+    let mut sign = 1;
+    if left[0] == Tok::Minus {
+        sign = -1;
+        i = 1;
+    }
+    loop {
+        let (k, var, used) = match left.get(i..) {
+            Some([Tok::Var(v), ..]) => (1, *v, 1),
+            Some([Tok::Int(k), Tok::Star, Tok::Var(v), ..]) => (*k, *v, 3),
+            _ => return Err("a term is xi, -xi or k*xi".into()),
+        };
+        if k < 2 && used == 3 {
+            return Err(format!(
+                "the factor {k} is not allowed: write x{var} for 1, and leave out a term of 0"
+            ));
+        }
+        if var >= inputs {
+            let s = if inputs == 1 { "" } else { "s" };
+            return Err(format!(
+                "x{var} is not an input: there are {inputs} input{s}"
+            ));
+        }
+        if std::mem::replace(&mut set[var], true) {
+            return Err(format!("x{var} is written twice in one comparison"));
+        }
+        coefficients[var] = Rational::integer(sign * k);
+        i += used;
+        match left.get(i) {
+            None => break,
+            Some(Tok::Plus) => sign = 1,
+            Some(Tok::Minus) => sign = -1,
+            Some(_) => return Err("terms are joined by + or -".into()),
+        }
+        i += 1;
+    }
+    Ok(Comparison {
+        coefficients,
+        relation,
+        rhs,
+    })
+}
+
+type Body = (Vec<Comparison>, usize);
+
+fn read_line(line: &str, inputs: usize, outputs: usize) -> (Option<Kind>, Result<Body, String>) {
+    let word_end = line
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(line.len());
+    let kind = match &line[..word_end] {
+        "if" => Kind::If,
+        "elif" => Kind::Elif,
+        "else" => Kind::Else,
+        _ => return (None, Err("a line is if …: k, elif …: k or else: k".into())),
+    };
+    let rest = &line[word_end..];
+    let body = (|| {
+        let Some((condition, action)) = rest.rsplit_once(':') else {
+            return Err("a line ends with : and its action".to_string());
+        };
+        let action = action.trim();
+        if action.is_empty() || !action.bytes().all(|c| c.is_ascii_digit()) {
+            return Err(format!("the action {action:?} is not a whole number"));
+        }
+        let action: usize = action
+            .parse()
+            .map_err(|_| format!("the action {action} is too large"))?;
+        if action >= outputs {
+            return Err(format!(
+                "the action {action} is not one of the {outputs} outputs"
+            ));
+        }
+        if condition.contains(':') {
+            return Err("a line has one :".into());
+        }
+        if kind == Kind::Else {
+            return if condition.trim().is_empty() {
+                Ok((Vec::new(), action))
+            } else {
+                Err("else has no condition".into())
+            };
+        }
+        if !condition.starts_with(char::is_whitespace) {
+            return Err("a condition follows its keyword after a space".into());
+        }
+        let toks = tokens(condition)?;
+        let mut comparisons = Vec::new();
+        for part in toks.split(|t| *t == Tok::And) {
+            comparisons.push(comparison(part, inputs)?);
+        }
+        Ok((comparisons, action))
+    })();
+    (Some(kind), body)
 }
 
 #[cfg(test)]
@@ -1243,5 +2181,215 @@ mod tests {
         let rules = [rule(vec![cmp(&[1, 0], ">=", 3), cmp(&[0, 1], ">=", 2)], 1)];
         let n = compile_rules(&rules, 0, 2, &[range(0, 7), range(0, 7)], Layout::Weighted).unwrap();
         assert_eq!(net(&render(&n, TextLayout::Dense, Digits::Fixed(0))), n);
+    }
+
+    // ---- Recipes ----
+
+    fn recipe(text: &str) -> Recipe {
+        Recipe::parse(text).unwrap()
+    }
+
+    fn built(text: &str) -> Network<Rational> {
+        realize(&recipe(text)).unwrap()
+    }
+
+    fn dense(net: &Network<Rational>) -> String {
+        render(net, TextLayout::Dense, Digits::Exact)
+    }
+
+    fn square(lo: i128, hi: i128, n: usize) -> Vec<Vec<Rational>> {
+        vec![(lo..=hi).map(int).collect(); n]
+    }
+
+    #[test]
+    fn a_recipe_reads_and_renders_one_canonical_text() {
+        let r = recipe("then( beside(step([1,0],2),step([0,1],2)) ,xor( ))");
+        assert_eq!(
+            r.to_string(),
+            "then(beside(step([1, 0], 2), step([0, 1], 2)), xor())"
+        );
+        assert_eq!(
+            recipe("step([-1, 2/4], -3)").to_string(),
+            "step([-1, 1/2], -3)"
+        );
+        let text = "compile_rules(\"if x0 >= 2: 1\\nelse: 0\", 2, [[2, 2]], \"layered\")";
+        assert_eq!(recipe(text).to_string(), text);
+        assert_eq!(
+            Recipe::parse(&recipe(text).to_string()).unwrap(),
+            recipe(text)
+        );
+        for t in ["exec(1)", "__import__(1)", "Step([1], 2)"] {
+            assert_eq!(Recipe::parse(t).unwrap_err().name(), "OutsideDomain", "{t}");
+        }
+        for t in [
+            "step([1.5], 2)",
+            "step([1e3], 2)",
+            "xor() xor()",
+            "xor(",
+            "step([1], 2/0)",
+            "compile_rules(\"\\x\", 2, [[0, 1]])",
+            "1",
+            "xor();",
+            "",
+            "step([1, 2)",
+            "compile_rules(\"if\nx\", 2, [[0, 1]])",
+        ] {
+            assert_eq!(
+                Recipe::parse(t).unwrap_err().name(),
+                "GrammarError",
+                "{t:?}"
+            );
+        }
+        let nested = |n: usize| format!("{}step([1], 3){}", "pad(".repeat(n), ", 1)".repeat(n));
+        assert!(Recipe::parse(&nested(31)).is_ok());
+        assert_eq!(
+            Recipe::parse(&nested(33)).unwrap_err().name(),
+            "GrammarError"
+        );
+        let Err(Error::GrammarError { errors }) = Recipe::parse("xor(\n\n  ;") else {
+            panic!("refused")
+        };
+        assert_eq!(errors[0].0, 3);
+    }
+
+    #[test]
+    fn the_leaves_are_the_build_functions() {
+        let d5 = "if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0";
+        let table = crate::make::data::from_rule("D5", None).unwrap();
+        assert_eq!(
+            built(&format!(
+                "compile_rules(\"{d5}\", 3, [[0, 7], [0, 7], [0, 7]])"
+            )),
+            table.reference
+        );
+        let id = built("ident(2, 3)");
+        assert_eq!(id.widths(), [2, 4, 4, 4, 2]);
+        for x in grid(&square(-3, 3, 2), 2).unwrap() {
+            assert_eq!(forward(&id, &x).unwrap(), x);
+        }
+        assert_eq!(
+            built("compile_rules(\"if x0 >= 2: 1\\nelse: 0\", 2, [[2, 2]])").widths(),
+            [1, 2, 1, 2]
+        );
+        for t in [
+            "compile_rules(\"if x0 >= 2: 1\\nelse: 0\", 2, [[3, 1]])",
+            "compile_rules(\"if x0 >= 2: 1\\nelse: 0\", 2, [[0]])",
+            "conj(0)",
+            "step([1/2], 1)",
+            "step(1, 1)",
+            "xor(1)",
+            "compile_rules(\"if x0 >= 2: 1\\nelse: 0\", 2, [[0, 3]], \"diagonal\")",
+        ] {
+            assert_eq!(
+                realize(&recipe(t)).unwrap_err().name(),
+                "OutsideDomain",
+                "{t}"
+            );
+        }
+        assert_eq!(
+            realize(&recipe(
+                "compile_rules(\"if x0 >> 2: 1\\nelse: 0\", 2, [[0, 3]])"
+            ))
+            .unwrap_err()
+            .name(),
+            "GrammarError"
+        );
+        assert_eq!(
+            built("curve([[0, 0], [1, 1], [2, 0]])"),
+            curve(&[(int(0), int(0)), (int(1), int(1)), (int(2), int(0))]).unwrap()
+        );
+        assert_eq!(
+            built("compile_symmetric([0, 1, 0])"),
+            compile_symmetric(&[int(0), int(1), int(0)]).unwrap()
+        );
+        assert_eq!(
+            built("compile_truth_table([0, 1, 1, 0], 0, 2, \"layered\")"),
+            compile_truth_table(&[0, 1, 1, 0], 0, 2, Layout::Layered, 16).unwrap()
+        );
+        // NB §9.2: the recipe's length does not grow with P.
+        for n in 2..=8usize {
+            let r = recipe(&format!("parity({n})"));
+            let p = params(
+                &built(&r.to_string())
+                    .widths()
+                    .iter()
+                    .map(|&w| w as u64)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            assert_eq!((r.length(), p), (9, (n * n + 2 * n + 1) as u128), "{n}");
+        }
+    }
+
+    #[test]
+    fn the_compositions_compute_what_they_claim() {
+        let net = built("then(beside(step([1, 0], 2), step([0, 1], 2)), xor())");
+        assert_eq!(
+            dense(&net),
+            "arch 2-4-2-1 relu relu linear\nL1.W[:, :] = [1, 0, 1, 0, 0, 1, 0, 1]\nL1.b[:] = [-1, -2, -1, -2]\nL2.W[:, :] = [1, -1, 1, -1, 1, -1, 1, -1]\nL2.b[:] = [0, -1]\nL3.W[:, :] = [1, -2]\nL3.b[:] = [0]"
+        );
+        for x in grid(&square(0, 3, 2), 2).unwrap() {
+            let want = i128::from((x[0] >= int(2)) != (x[1] >= int(2)));
+            assert_eq!(forward(&net, &x).unwrap(), [int(want)]);
+        }
+        let compiled = built("compile_rules(\"if x0 >= 2 and x1 < 2: 1\\nelif x0 < 2 and x1 >= 2: 1\\nelse: 0\", 2, [[0, 3], [0, 3]])");
+        assert_eq!(compiled.widths(), [2, 4, 2, 2]);
+        let padded = built("pad(step([1], 3), 2)");
+        assert_eq!(
+            dense(&padded),
+            "arch 1-2-2-2-1 relu relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-2, -3]\nL2.W[:, :] = [1, -1, -1, 1]\nL2.b[:] = [0, 0]\nL3.W[:, :] = [1, 0, 0, 1]\nL3.b[:] = [0, 0]\nL4.W[:, :] = [1, -1]\nL4.b[:] = [0]"
+        );
+        let step3 = built("step([1], 3)");
+        for x in grid(&square(0, 5, 1), 1).unwrap() {
+            assert_eq!(forward(&padded, &x).unwrap(), forward(&step3, &x).unwrap());
+        }
+        let Err(Error::OutsideDomain { reason, .. }) =
+            realize(&recipe("beside(conj(2), then(conj(2), neg()))"))
+        else {
+            panic!("refused")
+        };
+        assert_eq!(reason, "beside: depth 2 beside depth 3; pad the shallower");
+        let both = built("beside(pad(conj(2), 1), then(conj(2), neg()))");
+        assert_eq!(both.widths(), [2, 2, 3, 2]);
+        for x in grid(&square(0, 1, 2), 2).unwrap() {
+            let and = i128::from(x[0] == int(1) && x[1] == int(1));
+            assert_eq!(forward(&both, &x).unwrap(), [int(and), int(1 - and)]);
+        }
+        for t in [
+            "then(xor(), xor())",
+            "beside(conj(2), conj(3))",
+            "pad(xor(), 0)",
+            "then(xor(), 1)",
+        ] {
+            assert_eq!(
+                realize(&recipe(t)).unwrap_err().name(),
+                "OutsideDomain",
+                "{t}"
+            );
+        }
+        // then is associative on the weights.
+        let (a, b, c) = ("step([1, -1], 0)", "neg()", "step([1], 1)");
+        let left = built(&format!("then(then({a}, {b}), {c})"));
+        assert_eq!(
+            dense(&left),
+            dense(&built(&format!("then({a}, then({b}, {c}))")))
+        );
+        for x in grid(&square(0, 3, 2), 2).unwrap() {
+            assert_eq!(forward(&left, &x).unwrap(), [int(i128::from(x[0] < x[1]))]);
+        }
+        // then(a, b)(x) = b(a(x)) and beside(a, b)(x) = a(x) ++ b(x).
+        let (sa, sb) = (built("step([1, 0], 2)"), built("step([0, 1], 1)"));
+        let side = built("beside(step([1, 0], 2), step([0, 1], 1))");
+        let after = built("then(step([1, 1], 2), neg())");
+        let (s11, n) = (built("step([1, 1], 2)"), built("neg()"));
+        for x in grid(&square(0, 3, 2), 2).unwrap() {
+            let mut both = forward(&sa, &x).unwrap();
+            both.extend(forward(&sb, &x).unwrap());
+            assert_eq!(forward(&side, &x).unwrap(), both);
+            assert_eq!(
+                forward(&after, &x).unwrap(),
+                forward(&n, &forward(&s11, &x).unwrap()).unwrap()
+            );
+        }
     }
 }

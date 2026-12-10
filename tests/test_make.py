@@ -1,0 +1,47 @@
+"""Recipes from Python: one canonical text, leaves that are the build functions, and compositions that compute what
+they claim.
+
+A recipe is data: its text is read by the crate and never run. Its length does not grow with the network it
+describes (NB §9.2).
+"""
+import unittest
+
+import corewsp
+from corewsp.ground.net import forward
+from corewsp.ground.text import render
+from corewsp.make.build import Recipe, parity, realize
+from corewsp.make.data import from_rule
+
+D5 = "if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0"
+
+
+class Recipes(unittest.TestCase):
+    def test_a_recipe_has_one_canonical_text(self):
+        r = Recipe("then( beside(step([1,0],2),step([0,1],2)) ,xor( ))")
+        self.assertEqual(str(r), "then(beside(step([1, 0], 2), step([0, 1], 2)), xor())")
+        self.assertEqual((r.name, r.length), ("then", len(str(r))))
+        self.assertEqual(Recipe(str(r)), r)
+        self.assertEqual(str(Recipe("step([-1, 2/4], -3)")), "step([-1, 1/2], -3)")
+        for text in ["exec(1)", "__import__(1)"]:
+            with self.assertRaises(corewsp.OutsideDomain):
+                Recipe(text)
+        for text in ["step([1.5], 2)", "xor() xor()", "xor(", "1", "xor();"]:
+            with self.assertRaises(corewsp.GrammarError):
+                Recipe(text)
+
+    def test_the_leaves_and_compositions_build_exactly(self):
+        table = from_rule("D5")
+        self.assertEqual(realize(Recipe(f'compile_rules("{D5}", 3, [[0, 7], [0, 7], [0, 7]])')), table.reference)
+        self.assertEqual(realize(Recipe("parity(5)")), parity(5))
+        net = realize(Recipe("then(beside(step([1, 0], 2), step([0, 1], 2)), xor())"))
+        self.assertEqual(render(net).splitlines()[0], "arch 2-4-2-1 relu relu linear")
+        for x0 in range(4):
+            for x1 in range(4):
+                self.assertEqual(forward(net, [x0, x1]), [int((x0 >= 2) != (x1 >= 2))])
+        with self.assertRaises(corewsp.OutsideDomain):
+            realize(Recipe("beside(conj(2), then(conj(2), neg()))"))
+        self.assertEqual(Recipe("parity(8)").length, 9)
+
+
+if __name__ == "__main__":
+    unittest.main()

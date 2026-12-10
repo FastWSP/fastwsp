@@ -227,6 +227,7 @@ fn exactly_these_capabilities_are_implemented() {
             "BUILD-SOFT-STEP",
             "BUILD-SYMMETRIC",
             "BUILD-TRUTH-TABLE",
+            "BUILD-RECIPE",
             "GROW-SILENT-UNIT",
             "GROW-NET2WIDER",
             "GROW-NET2DEEPER",

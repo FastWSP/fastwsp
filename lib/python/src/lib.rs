@@ -2511,6 +2511,46 @@ fn protocol_replay<'py>(
     })
 }
 
+/// A network written by code, as data: one expression of named constructions, read and never
+/// run. `str(recipe)` is its canonical text, and `realize` builds it.
+#[pyclass(frozen, eq, hash, module = "corewsp.make.build", name = "Recipe")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyRecipe(build::Recipe);
+
+#[pymethods]
+impl PyRecipe {
+    #[new]
+    fn new(text: &str) -> PyResult<Self> {
+        build::Recipe::parse(text).map(Self).map_err(refused)
+    }
+
+    /// The construction's name.
+    #[getter]
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+
+    /// The length of the canonical text, in characters.
+    #[getter]
+    fn length(&self) -> usize {
+        self.0.length()
+    }
+
+    fn __str__(&self) -> String {
+        self.0.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Recipe({:?})", self.0.to_string())
+    }
+}
+
+/// The network a recipe describes, built exactly.
+#[pyfunction]
+fn build_realize(recipe: &PyRecipe) -> PyResult<PyNetwork> {
+    build::realize(&recipe.0).map(PyNetwork).map_err(refused)
+}
+
 /// The budget: at most `calls` scored calls. `Budget(0)` is the zero-feedback setting.
 #[pyclass(frozen, eq, hash, module = "corewsp.measure.oracle", name = "Budget")]
 #[derive(PartialEq, Eq, Hash)]
@@ -3589,6 +3629,8 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("task_Task", py.get_type::<PyTask>())?;
     m.add_function(wrap_pyfunction!(task_view, m)?)?;
     m.add_function(wrap_pyfunction!(task_score, m)?)?;
+    m.add("build_Recipe", py.get_type::<PyRecipe>())?;
+    m.add_function(wrap_pyfunction!(build_realize, m)?)?;
     m.add("protocol_Record", py.get_type::<PyProtocolRecord>())?;
     m.add_function(wrap_pyfunction!(protocol_order, m)?)?;
     m.add_function(wrap_pyfunction!(protocol_run, m)?)?;

@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.31: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.32: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.31.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.32.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.31.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.32.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.31.md              this document
+├── SPEC.COREWSP-LLD-v0.0.32.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -204,7 +204,7 @@ corewsp/                               the repository; no Cargo workspace
 │           ├── …
 │           └── host/socket.py         re-export lines only (L1)
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py  test_index.py  test_ledger.py  test_know.py  test_search.py  test_host.py
+│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py  test_index.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py
 └── tools/
     ├── cds.py                         renders the index and its CDS from the crate; writes the CSV; checks the README,
     │                                  this document and the CSV
@@ -1056,7 +1056,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the twenty-six value classes, among them `data_Table`, `data_Split`, `data_Draws`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `task_Task`, `protocol_Record`, `ledger_Ledger` and `ledger_Session`;
+- the twenty-seven value classes, among them `data_Table`, `data_Split`, `data_Draws`, `build_Recipe`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `task_Task`, `protocol_Record`, `ledger_Ledger` and `ledger_Session`;
 - the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
@@ -1514,6 +1514,66 @@ In Python, a programmer that raises gives nothing for that call.
   - No edit fails on floor, over-placebo and over-search, with (0, −7/69, −7/69, 49/4761).
 - **Replay:** the alternating run again gives `Yes(8)`. With `before` 1 it gives `call 0: position 0 against 1`. Seed + 1 draws the same rotation, so `Yes(8)`; seed + 5 gives `call 0: arm 'B' against 'A'`. Two repeats against four give `calls 8 against 4`.
 
+### 6.19 Recipes: networks written by code (BUILD-RECIPE)
+
+NB §9.2: a program that sets weights has a length that does not grow with $P$. In corewsp such a program is a **recipe**. A recipe is one closed expression of named constructions, read by the crate and built by `realize`. Nothing in it is run (L10).
+
+```rust
+pub enum Arg { Recipe(Recipe), Number(Rational), List(Vec<Arg>), Text(String) }
+impl Recipe {
+    pub fn parse(text: &str) -> Result<Recipe>;   // Display gives the one canonical text
+    pub fn length(&self) -> usize;                // characters of the canonical text
+}
+pub fn realize(recipe: &Recipe) -> Result<Network<Rational>>;
+```
+
+In Python: `Recipe(text)`, `str(recipe)`, `recipe.name`, `recipe.length` and `realize(recipe)`.
+
+**The grammar.** It is read by recursive descent and never evaluated.
+
+```text
+recipe := name "(" [arg ("," arg)*] ")"
+arg    := recipe | number | list | text
+list   := "[" [arg ("," arg)*] "]"
+number := ["-"] digits ["/" digits]        no decimal point, no exponent, no zero denominator
+text   := '"' … '"'                        \n and \" the only escapes, on one line
+```
+
+- **Layout.** Spaces, tabs and line breaks are free between tokens. Recipes nest at most 32 deep, and so do lists, counted separately.
+- **Refusals.** A name outside the set is `OutsideDomain` when the text is read. Any other malformation is a `GrammarError` with its line.
+- **The canonical text** puts `", "` between arguments and writes fractions reduced.
+
+**The leaves** are the build functions that end in a linear layer, with the same names, plus `ident`:
+
+| Leaf | Builds |
+|---|---|
+| `step(coefficients, threshold)`, `conj(m)`, `disj(m)`, `neg()`, `xor()`, `parity(n)` | BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY |
+| `curve([[x, y], …])` | BUILD-PIECEWISE |
+| `compile_symmetric([v0, …, vn])` | BUILD-SYMMETRIC |
+| `compile_truth_table([a0, …], default, actions[, layout])` | BUILD-TRUTH-TABLE, cap 16 |
+| `compile_rules(text, actions, [[lo, hi], …][, layout])` | BUILD-DECISION-LIST on a reading's text; each range inclusive and whole |
+| `ident(m, k)` | the identity on all of $\mathbb{R}^m$: $k$ relu layers of $2m$ units carrying $(\mathrm{relu}(x), \mathrm{relu}(-x))$, then $[I, -I]$ |
+
+- **Layouts.** A layout is `"weighted"` (the default) or `"layered"`. Apart from `compile_rules`' first argument, a layout's name is the only text.
+- **Leaves left out.** `priority_layer` ends in relu and `soft_step` is tanh, so both are left out.
+- **One grammar for rule text.** The text of `compile_rules` is read by the same grammar as `RuleList::parse`. The grammar lives in `make::build`, where its `Rule` type is.
+
+**The compositions:**
+- **`then(a, b)`** is $b$ after $a$. The linear last layer $(W, c)$ of $a$ merges into the first layer $(V, d, \text{act})$ of $b$, giving $(VW, Vc + d, \text{act})$. So $\text{depth} = \text{depth}(a) + \text{depth}(b) - 1$. It needs the outputs of $a$ to equal the inputs of $b$.
+- **`beside(a, b)`** puts $a$ and $b$ on the same inputs, with the outputs of $a$ first. The first layers are stacked and the others are block-diagonal. It needs equal inputs, depths and activations. A depth mismatch is refused with its cure, "pad the shallower".
+- **`pad(a, k)`** $=$ `then(a, ident(outputs(a), k))` is the same function, $k$ layers deeper. It needs $k \ge 1$.
+
+A build function's refusal surfaces as it is, and so do an argument of the wrong kind or count, and widths that do not meet, all as `OutsideDomain`.
+
+**Vectors.**
+- **Canonical text.** `then( beside(step([1,0],2),step([0,1],2)) ,xor( ))` renders as `then(beside(step([1, 0], 2), step([0, 1], 2)), xor())`, and `step([-1, 2/4], -3)` as `step([-1, 1/2], -3)`. 31 nested `pad`s read and 33 are refused.
+- **D5.** `compile_rules` of D5's text, with 3 actions on $[0, 7]^3$, is D5's reference weight for weight.
+- **`ident` and a one-point domain.** `ident(2, 3)` has widths [2, 4, 4, 4, 2] and is the identity on $[-3, 3]^2$. A one-point domain `[[2, 2]]` compiles to widths [1, 2, 1, 2].
+- **Exclusive or.** `then(beside(step([1, 0], 2), step([0, 1], 2)), xor())` is `arch 2-4-2-1`, with L1.W = [1, 0, 1, 0, 0, 1, 0, 1], L1.b = [−1, −2, −1, −2], L2.W = [1, −1, 1, −1, 1, −1, 1, −1], L2.b = [0, −1], L3.W = [1, −2] and L3.b = [0]. It computes $[x_0 \ge 2] \oplus [x_1 \ge 2]$ on $[0, 3]^2$ with $P = 25$. The compiler's network for the same list has widths [2, 4, 2, 2].
+- **`pad(step([1], 3), 2)`** is `arch 1-2-2-2-1`, and the same function on $[0, 5]$.
+- **`then` is associative on the weights.** With $a$ = `step([1, -1], 0)`, $b$ = `neg()` and $c$ = `step([1], 1)`, both groupings give one network text, which computes $[x_0 < x_1]$.
+- **Length.** `parity(n)` is 9 characters for $n$ = 2 … 8, while $P$ runs from 9 to 81.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to corewsp
@@ -1635,6 +1695,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
 | `test_host.py` | Each of the six views has its digest and its fields in order; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, and a refused run calls no one. |
+| `test_make.py` | A recipe has one canonical text, a name outside the set or a malformed text is refused with its kind, the leaves build their functions' networks (D5's reference weight for weight), and a composition computes what it claims. |
 
 ### 9.3 CI
 
@@ -1684,7 +1745,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.31.md](SPEC.COREWSP-LLD-v0.0.31.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.32.md](SPEC.COREWSP-LLD-v0.0.32.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

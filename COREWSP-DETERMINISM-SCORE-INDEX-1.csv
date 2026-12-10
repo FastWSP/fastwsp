@@ -34,7 +34,7 @@ BUILD-PIECEWISE,make,build,piecewise-linear curves,build::curve,E,40,25,20,15,10
 BUILD-SOFT-STEP,make,build,saturating soft steps,build::soft_step,B,24,18,20,10,72,Bound,3.7,implemented,
 BUILD-SYMMETRIC,make,build,symmetric-function compiler,build::compile_symmetric,E,40,25,20,10,95,Law,"ext 3.3, 3.6",implemented,
 BUILD-TRUTH-TABLE,make,build,truth-table compiler,build::compile_truth_table,E,40,18,8,15,81,Proof,"ext 3.2, 13.3",implemented,
-BUILD-RECIPE,make,build,recipes: networks written by code,"build::Recipe, build::realize",E,40,25,20,15,100,Law,9.2,planned,"Takehi, Teoh, Zhang & Khattab 2026"
+BUILD-RECIPE,make,build,recipes: networks written by code,"build::Recipe, build::realize",E,40,25,20,15,100,Law,9.2,implemented,"Takehi, Teoh, Zhang & Khattab 2026"
 GROW-SILENT-UNIT,make,grow,wider: a unit nobody listens to,grow::add_silent_unit,E,40,25,20,15,100,Law,6.1,implemented,
 GROW-NET2WIDER,make,grow,wider: a unit split in two,grow::split_unit,E,40,25,20,15,100,Law,6.2,implemented,"Chen, Goodfellow & Shlens 2015"
 GROW-NET2DEEPER,make,grow,deeper with ReLU,grow::add_identity_layer,E,40,25,20,10,95,Law,6.3,implemented,"Chen, Goodfellow & Shlens 2015"
