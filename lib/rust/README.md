@@ -164,10 +164,9 @@ build provenance attestations. `tools/bump.py <version>` moves both crates and t
 ## Acknowledgments
 
 corewsp exists because of the people who opened the subject: Rikiya Takehi, Jayden Teoh, Alex Zhang and Omar Khattab,
-who named weight-space programming; Josh Reini, Nazmus Sakib Ahmed, Dennis Gross, the Charité team of Lindholz et al.
-and the EPFL team of Varam, Aminosharieh Najafi and Atienza, whose studies the notebook checks and builds on.
-[ATTRIBUTIONS.md](https://github.com/corewsp/corewsp/blob/main/ATTRIBUTIONS.md) credits
-every source, dataset and tool by name.
+who named weight-space programming; and Josh Reini, Nazmus Sakib Ahmed, Dennis Gross, the Charité team of Lindholz et
+al. and the EPFL team of Varam, Aminosharieh Najafi and Atienza, whose studies the notebook checks and builds on.
+[ATTRIBUTIONS.md](https://github.com/corewsp/corewsp/blob/main/ATTRIBUTIONS.md) credits every source, dataset and tool by name.
 
 Beneath their work lies older work, and the capability codes are named to credit it: `BUILD-MCCULLOCH-PITTS`, after
 McCulloch and Pitts; `GROW-NET2WIDER` and `GROW-NET2DEEPER`, after Net2Net by Chen, Goodfellow and Shlens;
@@ -177,4 +176,5 @@ of 1931 to the network verifiers of 2019, and the notebook cites each one where 
 
 ## License
 
-Apache-2.0. See [LICENSE](https://github.com/corewsp/corewsp/blob/main/LICENSE).
+corewsp is by [Peter Styk](https://styk.tv), under the Apache License 2.0. See
+[LICENSE](https://github.com/corewsp/corewsp/blob/main/LICENSE) and [NOTICE](https://github.com/corewsp/corewsp/blob/main/NOTICE).

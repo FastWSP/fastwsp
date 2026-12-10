@@ -1,5 +1,7 @@
 # SPEC.COREWSP-LLD-1: the low-level design of corewsp
 
+**Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
+
 **Version 1.** This is corewsp's design authority. It describes the repository as it stands. The structure it describes exists; **no capability is implemented yet**. Every capability below is planned, and the registry's status field says so.
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.

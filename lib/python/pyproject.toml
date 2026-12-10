@@ -7,13 +7,14 @@ name = "corewsp"
 description = "corewsp"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Peter Styk", email = "peter@styk.tv" }]
 requires-python = ">=3.9"
 dynamic = ["version"]
 
 [project.urls]
 Repository = "https://github.com/corewsp/corewsp"
+Author = "https://styk.tv"
 
 [tool.maturin]
 module-name = "corewsp._corewsp"
