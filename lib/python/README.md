@@ -77,7 +77,7 @@ Each stratum answers one question and may use only the strata before it: `ground
 
 ### The Core Determinism Score
 
-CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's result is fixed by mathematics inside the crate (its guarantee, how a second party can check it, its cost law and its scope), and how much is decided outside it. The mean is **87.7**. [The design](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#4-the-core-determinism-score-cds) defines each component. The band says which kind of test a capability needs:
+CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's result is fixed by mathematics inside the crate (its guarantee, how a second party can check it, its cost law and its scope), and how much is decided outside it. The mean is **87.7**. [The design](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.48.md#4-the-core-determinism-score-cds) defines each component. The band says which kind of test a capability needs:
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
@@ -101,7 +101,7 @@ Each release ships whole strata. A group of the notebook's checks turns green in
 | **0.6.0** | host | 91 | (none; the protocol and socket tests are fastwsp's own) | **125 / 125** |
 | **1.0.0** | the API frozen | 91 | all 125 green on every wheel platform and under 100 seeds | **125 / 125** |
 
-The full index lists every capability with its code, scores, notebook anchor and credit (44 of 91 rest on work that can be named): [§5 of the design](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#5-capability-index), or [as CSV](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX-1.csv).
+The full index lists every capability with its code, scores, notebook anchor and credit (44 of 91 rest on work that can be named): [§5 of the design](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.48.md#5-capability-index), or [as CSV](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 <!-- fastwsp:index:end -->
 
@@ -110,7 +110,7 @@ The full index lists every capability with its code, scores, notebook anchor and
 | Document | What it holds |
 |---|---|
 | [NOTEBOOK.FASTWSP.v0.2.ipynb](https://github.com/FastWSP/fastwsp/blob/main/NOTEBOOK.FASTWSP.v0.2.ipynb) | The mathematics, chapters 1–15 and problems P1–P6, with the 125 checks that run through fastwsp |
-| [SPEC.FASTWSP-LLD-v0.0.47.md](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md) | The design: [naming](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#3-naming), [the score](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#4-the-core-determinism-score-cds), [the full index](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#5-capability-index), [the hard parts](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#6-low-level-design-of-the-hard-parts), [the construction order](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#8-construction-order) and [the tests](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#9-conformance-and-ci) |
+| [SPEC.FASTWSP-LLD-v0.0.48.md](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.48.md) | The design: [naming](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.48.md#3-naming), [the score](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.48.md#4-the-core-determinism-score-cds), [the full index](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.48.md#5-capability-index), [the hard parts](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.48.md#6-low-level-design-of-the-hard-parts), [the construction order](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.48.md#8-construction-order) and [the tests](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.48.md#9-conformance-and-ci) |
 | [FASTWSP-DETERMINISM-SCORE-INDEX-1.csv](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor and credit |
 | [ATTRIBUTIONS.md](https://github.com/FastWSP/fastwsp/blob/main/ATTRIBUTIONS.md) | Everyone whose work fastwsp and the notebook rest on |
 
