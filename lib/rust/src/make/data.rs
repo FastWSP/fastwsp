@@ -15,13 +15,17 @@
 //! | | features | classes | rule | drawn |
 //! | --- | --- | --- | --- | --- |
 //! | D1 | x in 0..15 | no, yes | `x >= c` | `c = 4 + below(9)` |
-//! | D2 | x in 0..31 | no, yes | `x >= lo` and `x <= hi` | `lo = 4 + below(9)`, then `hi = lo + 3 + below(8)` |
-//! | D3 | a, b in 0..1 | no, yes | `a + b == 1` | nothing |
+//! | D2 | x in 0..31 | no, yes | `x >= lo` and `x < hi + 1` | `lo = 4 + below(9)`, then `hi = lo + 3 + below(8)` |
+//! | D3 | a, b in 0..1 | no, yes | `a + b >= 1` and `a + b < 2` | nothing |
 //! | D4 | b0 … b5 in 0..1 | even, odd | the sum is odd | nothing |
 //! | D5 | fuel, load, dist in 0..7 | wait, refuel, deliver | `fuel < 2`: refuel; `load >= 1` and `fuel − dist >= 1`: deliver; `load >= 1`: refuel; else wait | nothing |
 //! | D6 | x1, x2 in 0..15 | no, yes | `x1 >= p` and `x2 >= q` and `x1 + 2 x2 < t` | `p = 1 + below(5)`, `q = 1 + below(5)`, `t = 24 + below(13)` |
 //! | D7 | ball, paddle in 0..9 | stay, left, right | `ball − paddle >= 1`: right; `ball − paddle < 0`: left; else stay | nothing |
 //! | D8 | x = i/64, i in 0..64 | (a curve) | piecewise linear through `(i/4, y_i)` | `y_i = (below(9) − 4)/2`, `i = 0 … 4` |
+//!
+//! The rules use only the two basic comparisons, `>=` and `<`, the form a reading stores
+//! (NB §13.2), so `x ≤ hi` is written `x < hi + 1` and `a + b = 1` as `a + b ≥ 1` and `a + b < 2`.
+//! The compiled networks are the same either way.
 //!
 //! Each drawn table reads its own stream, `data.D1`, `data.D2`, `data.D6` or `data.D8`, and draws
 //! its parameters in the order the table names them. The references are the weighted compiled
@@ -190,13 +194,16 @@ fn d1(c: i128) -> Result<Table, Error> {
 }
 
 fn d2(lo: i128, hi: i128) -> Result<Table, Error> {
-    let both = vec![cmp(&[1], Relation::Ge, lo), cmp(&[1], Relation::Le, hi)];
+    let both = vec![cmp(&[1], Relation::Ge, lo), cmp(&[1], Relation::Lt, hi + 1)];
     let rules = vec![rule(both, 1)];
     listed("D2", names(&["x"]), yes_no(), vec![range(0, 31)], rules, 0)
 }
 
 fn d3() -> Result<Table, Error> {
-    let rules = vec![rule(vec![cmp(&[1, 1], Relation::Eq, 1)], 1)];
+    let rules = vec![rule(
+        vec![cmp(&[1, 1], Relation::Ge, 1), cmp(&[1, 1], Relation::Lt, 2)],
+        1,
+    )];
     let domain = vec![range(0, 1); 2];
     listed("D3", names(&["a", "b"]), yes_no(), domain, rules, 0)
 }
@@ -770,11 +777,11 @@ mod tests {
 
     #[test]
     fn the_seed_draws_each_tables_parameters_from_its_own_stream() {
-        // At seed 20261204: D1 c = 10; D2 (4, 7); D6 (5, 2, 35); D8 y = [-3/2, -1/2, -2, 3/2, -3/2].
+        // At seed 20261204: D1 c = 10; D2 (lo, hi) = (4, 7), written x >= 4 and x < 8; D6 (5, 2, 35); D8 y = [-3/2, -1/2, -2, 3/2, -3/2].
         let rhs =
             |t: &Table| -> Vec<Rational> { t.rules[0].comparisons.iter().map(|c| c.rhs).collect() };
         assert_eq!(rhs(&table("D1")), [int(10)]);
-        assert_eq!(rhs(&table("D2")), [int(4), int(7)]);
+        assert_eq!(rhs(&table("D2")), [int(4), int(8)]);
         assert_eq!(rhs(&table("D6")), [int(5), int(2), int(35)]);
         let Points::Values(p) = table("D8").points else {
             panic!("D8 is a curve")

@@ -508,7 +508,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("SYM-RESCALE", Law, "positive rescaling (ReLU)", G::Exact, K::Independent, C::Linear, S::Subclass, "2.2", "sym::rescale", "Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017"),
         implemented("SYM-SIGN-FLIP", Law, "sign flip (tanh)", G::Exact, K::Independent, C::Linear, S::Subclass, "2.3", "sym::flip", "Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993"),
         implemented("SYM-CANONICAL", Law, "canonical form under the symmetries", G::Exact, K::Independent, C::Polynomial, S::Subclass, "2, 13.4", "sym::canonical", "Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997"),
-        planned("SYM-COPY", Law, "symmetric copy", G::Exact, K::Independent, C::Linear, S::Core, "2.4, 14.2", "sym::symmetric_copy", ""),
+        implemented("SYM-COPY", Law, "symmetric copy", G::Exact, K::Independent, C::Linear, S::Core, "2.4, 14.2", "sym::symmetric_copy", ""),
         implemented("TABLE-EXHAUSTIVE", Law, "exhaustive table", G::Exact, K::Independent, C::Exponential, S::Subclass, "4.1", "table::tabulate", ""),
         implemented("TABLE-SAME-FUNCTION", Law, "functional equality on a domain", G::Exact, K::Independent, C::Exponential, S::Subclass, "P3, 14.3", "table::same_function", ""),
         implemented("TABLE-AGREEMENT", Law, "agreement, score, majority floor", G::Exact, K::Independent, C::Exponential, S::Subclass, "P1, 14.1", "table::agreement, table::score, table::majority_floor", ""),

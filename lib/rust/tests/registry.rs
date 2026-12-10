@@ -214,6 +214,7 @@ fn exactly_these_capabilities_are_implemented() {
             "SYM-RESCALE",
             "SYM-SIGN-FLIP",
             "SYM-CANONICAL",
+            "SYM-COPY",
             "TABLE-EXHAUSTIVE",
             "TABLE-SAME-FUNCTION",
             "TABLE-AGREEMENT",

@@ -487,6 +487,16 @@ fn labelled(points: Vec<(Vec<Exact>, Count<usize>)>) -> Vec<table::Point> {
         .collect()
 }
 
+/// A copy drawn from the network's symmetries, from the stream `sym.copy` of `seed`: each hidden
+/// layer's units permuted, then each moved by a scale or a sign its activation admits. Other
+/// weights, the same function.
+#[pyfunction]
+fn sym_symmetric_copy(net: &PyNetwork, seed: Count<u64>) -> PyResult<PyNetwork> {
+    sym::symmetric_copy(&net.0, seed::Seed(seed.0))
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
 /// Reorders the units of a hidden layer: new unit r is old unit `order[r]`.
 #[pyfunction]
 fn sym_permute(net: &PyNetwork, layer: &str, order: Vec<Count<usize>>) -> PyResult<PyNetwork> {
@@ -1762,6 +1772,7 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sym_rescale, m)?)?;
     m.add_function(wrap_pyfunction!(sym_flip, m)?)?;
     m.add_function(wrap_pyfunction!(sym_canonical, m)?)?;
+    m.add_function(wrap_pyfunction!(sym_symmetric_copy, m)?)?;
     m.add_function(wrap_pyfunction!(count_compiled_size, m)?)?;
     m.add_function(wrap_pyfunction!(count_signature, m)?)?;
     m.add_function(wrap_pyfunction!(count_rounding_shift, m)?)?;

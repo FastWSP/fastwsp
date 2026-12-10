@@ -21,7 +21,7 @@ SYM-PERMUTE,law,sym,unit permutation,sym::permute,E,40,25,20,15,100,Law,2.1,impl
 SYM-RESCALE,law,sym,positive rescaling (ReLU),sym::rescale,E,40,25,20,10,95,Law,2.2,implemented,"Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017"
 SYM-SIGN-FLIP,law,sym,sign flip (tanh),sym::flip,E,40,25,20,10,95,Law,2.3,implemented,"Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993"
 SYM-CANONICAL,law,sym,canonical form under the symmetries,sym::canonical,E,40,25,15,10,90,Proof,"2, 13.4",implemented,"Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997"
-SYM-COPY,law,sym,symmetric copy,sym::symmetric_copy,E,40,25,20,15,100,Law,"2.4, 14.2",planned,
+SYM-COPY,law,sym,symmetric copy,sym::symmetric_copy,E,40,25,20,15,100,Law,"2.4, 14.2",implemented,
 TABLE-EXHAUSTIVE,law,table,exhaustive table,table::tabulate,E,40,25,8,10,83,Proof,4.1,implemented,
 TABLE-SAME-FUNCTION,law,table,functional equality on a domain,table::same_function,E,40,25,8,10,83,Proof,"P3, 14.3",implemented,
 TABLE-AGREEMENT,law,table,"agreement, score, majority floor","table::agreement, table::score, table::majority_floor",E,40,25,8,10,83,Proof,"P1, 14.1",implemented,

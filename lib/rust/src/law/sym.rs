@@ -6,7 +6,7 @@
 //! - SYM-RESCALE positive rescaling (ReLU): [`rescale`], implemented
 //! - SYM-SIGN-FLIP sign flip (tanh): [`flip`], implemented
 //! - SYM-CANONICAL canonical form under the symmetries: [`canonical`], implemented
-//! - SYM-COPY symmetric copy: `sym::symmetric_copy`, planned
+//! - SYM-COPY symmetric copy: [`symmetric_copy`], implemented
 //!
 //! Each move acts on one hidden layer and leaves the function unchanged (NB §2). **A move that is
 //! not a symmetry of the layer's activation is refused**, never applied quietly:
@@ -22,6 +22,7 @@
 
 use crate::ground::net::{Act, Layer, Network};
 use crate::ground::num::Rational;
+use crate::ground::seed::Seed;
 use crate::Error;
 use std::cmp::Ordering;
 
@@ -279,6 +280,71 @@ pub fn canonical(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
     Ok(net)
 }
 
+/// The scales a symmetric copy draws for a relu unit: never 1, so every unit with a non-zero row
+/// moves.
+const RELU_SCALES: [(i128, i128); 4] = [(1, 3), (1, 2), (2, 1), (3, 1)];
+
+/// The scales a symmetric copy draws for a linear hidden unit.
+const LINEAR_SCALES: [(i128, i128); 4] = [(-2, 1), (-1, 2), (1, 2), (2, 1)];
+
+/// A copy of the network drawn from its symmetries (NB §2.4, §13.4): other weights, the same
+/// function. It is the control a reader of weights must pass.
+///
+/// For each hidden layer, front to back, from the stream `sym.copy` of `seed`:
+/// 1. a permutation of the layer's units, by Fisher–Yates from the top (for `top = n − 1` down to
+///    `1`, exchange place `top` with place `below(top + 1)`), applied with [`permute`];
+/// 2. then for each unit, in its new place, one move the activation admits: relu, a scale
+///    `[1/3, 1/2, 2, 3][below(4)]`; linear, a scale `[−2, −1/2, 1/2, 2][below(4)]`; tanh, a sign
+///    flip when `below(2)` is 1.
+///
+/// Every move is one of [`permute`], [`rescale`] and [`flip`], so the copy computes the same
+/// function and has the same canonical form. The same seed gives the same copy. Refused: a network
+/// of one layer, which has no hidden unit, and a draw that moves nothing, which happens only when
+/// no hidden unit has a non-zero row.
+pub fn symmetric_copy(net: &Network<Rational>, seed: Seed) -> Result<Network<Rational>, Error> {
+    const OP: &str = "a symmetric copy";
+    let refuse = |reason: &str| Error::OutsideDomain {
+        operation: OP,
+        reason: reason.into(),
+    };
+    let layers = net.layers();
+    if layers.len() < 2 {
+        return Err(refuse("a network of one layer has no hidden unit to move"));
+    }
+    let mut stream = seed.stream("sym.copy");
+    let mut copy = net.clone();
+    for l in &layers[..layers.len() - 1] {
+        let (name, n) = (l.name(), l.rows());
+        let mut order: Vec<usize> = (0..n).collect();
+        for top in (1..n).rev() {
+            let j = stream.below(top as u64 + 1)? as usize;
+            order.swap(top, j);
+        }
+        copy = permute(&copy, name, &order)?;
+        for unit in 0..n {
+            copy = match l.act() {
+                Act::Relu | Act::Linear => {
+                    let scales = if l.act() == Act::Relu {
+                        RELU_SCALES
+                    } else {
+                        LINEAR_SCALES
+                    };
+                    let (p, q) = scales[stream.below(4)? as usize];
+                    rescale(&copy, name, unit, &Rational::new(p, q)?)?
+                }
+                Act::Tanh if stream.below(2)? == 1 => flip(&copy, name, unit)?,
+                Act::Tanh => copy,
+            };
+        }
+    }
+    if copy == *net {
+        return Err(refuse(
+            "the drawn moves change nothing: no hidden unit has a non-zero row",
+        ));
+    }
+    Ok(copy)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,5 +457,44 @@ mod tests {
         assert_eq!(render(&c, Layout::Dense, Digits::Exact), want);
         let g = flip(&permute(&t0, "L1", &[3, 2, 1, 0]).unwrap(), "L2", 1).unwrap();
         assert_eq!(canonical(&g).unwrap(), c);
+    }
+
+    #[test]
+    fn a_symmetric_copy_has_other_weights_and_the_same_function() {
+        let n0 = parse(N0).unwrap();
+        for seed in 0..20 {
+            let copy = symmetric_copy(&n0, Seed(seed)).unwrap();
+            assert!(copy != n0, "seed {seed}");
+            assert_eq!((copy.widths(), copy.acts()), (n0.widths(), n0.acts()));
+            assert!(same_function(&copy, &n0, &cube()).unwrap(), "seed {seed}");
+            assert_eq!(
+                canonical(&copy).unwrap(),
+                canonical(&n0).unwrap(),
+                "seed {seed}"
+            );
+            assert_eq!(symmetric_copy(&n0, Seed(seed)).unwrap(), copy);
+        }
+        assert_ne!(
+            symmetric_copy(&n0, Seed(0)).unwrap(),
+            symmetric_copy(&n0, Seed(1)).unwrap()
+        );
+        // A tanh layer is only flipped and a linear one scaled by a negative factor too; the
+        // canonical form is the same either way.
+        for acts in ["tanh relu linear", "linear tanh linear"] {
+            let net = parse(&N0.replace("relu relu linear", acts)).unwrap();
+            let copy = symmetric_copy(&net, Seed(7)).unwrap();
+            assert!(copy != net);
+            assert_eq!(canonical(&copy).unwrap(), canonical(&net).unwrap());
+        }
+        let one = parse("arch 2-1 linear\nL1.W[:, :] = [1, 2]").unwrap();
+        assert_eq!(
+            symmetric_copy(&one, Seed(0)).unwrap_err().name(),
+            "OutsideDomain"
+        );
+        let silent = parse("arch 1-2-1 relu linear\nL2.W[:, :] = [0, 0]").unwrap();
+        assert_eq!(
+            symmetric_copy(&silent, Seed(0)).unwrap_err().name(),
+            "OutsideDomain"
+        );
     }
 }
