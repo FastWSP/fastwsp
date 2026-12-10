@@ -1042,7 +1042,7 @@ pub struct Readings { pub network: Outcome, pub twin: Outcome, pub copy: Outcome
 pub fn reader(task: &Task, programmer: &mut dyn Programmer, seed: Seed, cap: usize) -> Result<Readings>;
 ```
 
-**The view** is `Task::bytes` (§6.17): exactly the **Given** of a problem statement (NB §5) and nothing of its **Scored by**. The programmer reads it as bytes; the outcome keeps its digest.
+**The view** is `Task::bytes` (§6.17): exactly the **Given** and the **Find** of a problem statement (NB §5) and nothing of its **Scored by**. The programmer reads it as bytes; the outcome keeps its digest.
 
 **A socket's steps.** It writes the view, counts the oracle's calls, takes the one answer, and scores it with `Task::score`. `Answer::reply` gives the reply scored:
 - a network, an edit or a reading is its text;
@@ -1050,7 +1050,7 @@ pub fn reader(task: &Task, programmer: &mut dyn Programmer, seed: Seed, cap: usi
 - a choice is its index;
 - nothing does not read, and the verdict says so.
 
-`Answer::text(kind, text)` reads a text as the task's kind asks: a network for write and grow, an edit for repair and healthy, a reading for read, and nothing for choose. `Answer::form` names the variant. `Outcome::calls` is the scored calls the programmer spent.
+`Answer::text(kind, text)` reads a text as the task's kind asks: a network for write and grow, an edit for repair and healthy, a reading for read, and nothing for choose. `Answer::form` names the variant. The oracle scores networks: a programmer scores an edit by applying it to the network in its view with `edit::apply`, which costs no call and refuses an edit that does not read with its reason, such as `an edit has no arch line`. `Outcome::calls` is the scored calls the programmer spent.
 
 **Refusals.**
 - Every socket refuses an oracle whose calls left are not the budget the view states, so the view never lies about the budget.
@@ -1499,7 +1499,7 @@ impl Task {
 
 In Python: `Task.write(table, names, arch, limit, budget)`, and likewise for the other five; `view(task)`, `score(task, answer)`, `task.bytes()`, `task.digest()`, `task.kind` and `task.problem`.
 
-**The view.** It lists `(name, value)` pairs, `task` first and `allowed`, `forbidden` last. Each is written `<name> SP <byte length> LF <value> LF`, so `ledger::fields` reads a view back. No name holds a space.
+**The view.** It lists `(name, value)` pairs: `task` first, then what the kind gives, then `find`, `allowed` and `forbidden`. `find` is NB §5's **Find**, written as the form the answer takes: `network` for write and grow, `edit` for repair and healthy, `reading` for read and `choice` for choose. Each is written `<name> SP <byte length> LF <value> LF`, so `ledger::fields` reads a view back. No name holds a space.
 
 | Kind | Fields between `task` and `allowed` | Allowed / forbidden |
 |---|---|---|
@@ -1538,13 +1538,12 @@ In Python: `Task.write(table, names, arch, limit, budget)`, and likewise for the
 
 **Vectors** (D5; seed 20261204 for the split, smallest part 16; the hot unit 3; the output bias row 0; the silent unit on L1 with incoming [1, −2, 3] and bias −3).
 - **Digests:**
-  - write (names fuel, load, dist / wait, refuel, deliver; arch 3-6-3-3; limit 57; budget 10): `6de51952…e42e`;
-  - repair (hot, 10): `7cd1382f…5cb5`;
-  - grow (to 3-7-3-3, 10): `7736c17f…8b82`;
-  - read: `64a09adf…44a6`;
-  - healthy (10): `7fa96078…a2f0`;
-  - choose ([hot, D5, bias], 0): `06e0f21d…e12b`.
-  - Spelled with spaces in its three field names, each view but write gives the digest an independent implementation pinned first.
+  - write (names fuel, load, dist / wait, refuel, deliver; arch 3-6-3-3; limit 57; budget 10): `59dbc338…ac21`;
+  - repair (hot, 10): `50d8b382…ea13`;
+  - grow (to 3-7-3-3, 10): `6fafd38b…4c0e`;
+  - read: `c629e931…156c`;
+  - healthy (10): `66c6f11c…9817`;
+  - choose ([hot, D5, bias], 0): `c356fef6…9f24`.
 - **write:** the reference scores (1, 26, true), and its arch line alone (3/32, 0, true). A limit of 26 is within and 25 is not.
 - **repair:** `L1.W[3, :] *= 1/20` with `L1.b[3] *= 1/20` scores (1, 2/57, true), the row alone (40/69, 1/57, false), and the empty program (0, 0, false).
 - **grow:** the silent unit scores (true, 1). The same unit heard by the next layer scores (false, 189/256), and with the output layer doubled (false, 1).
@@ -1634,7 +1633,7 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
 - **An alternating server** is right on its calls 0, 2, 4, …, and two arms A and B share it. In the fixed order A, B over 4 repeats, A would be right 4 times of 4 and B 0. Through `run` each is right 2 of 4, and with one call answered before the run, still 2 and 2.
 - **A server right on every third call,** with three arms over 3 repeats: a fixed order gives 3, 0, 0, and `run` gives 1, 1, 1. Every call of a budget-0 run spends 0.
 - **The write task with budget 0:**
-  - **The calls.** With the arms `right` (the reference's text) and `zero` (the arch line alone) over 2 repeats, the calls are (0, 0, 0, zero), (0, 1, 1, right), (1, 0, 2, right) and (1, 1, 3, zero). Each saw the view `6ed8073d…2e32`.
+  - **The calls.** With the arms `right` (the reference's text) and `zero` (the arch line alone) over 2 repeats, the calls are (0, 0, 0, zero), (0, 1, 1, right), (1, 0, 2, right) and (1, 1, 3, zero). Each saw the view `dda9966b…64ea`.
   - **The judgements.** `right` gives (2, 2, none), and `zero` gives (0, 2, "agreement 3/32, not 1"). Under size-limit 30, the reference gives (0, 1, "57 weights over the limit 30"), because P1 counts parameters, not nonzero ones.
 - **P5** (repeats 3), healthy D5 over 4 repeats: the empty program succeeds. `L3.b[0] += 3` fails with "4 of 4 repeats changed the network".
 - **P3,** D5 grown by the silent unit, over 2 repeats: (2, 2, none). The unit heard by the next layer gives (0, 2, "330 of 512 points changed").
@@ -1833,7 +1832,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays.; a session fixes its view and the calls before in its header, and a view that is not a digest or a negative count is refused |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float; the smallest reading of D5 at weight 1 is exact at size 3 and grades (1, 3), at cap 2 it is unresolved with D5's own rule as the best, and weights 0 and 10 are refused, as is a cap or weight that is not a count. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
-| `test_host.py` | Each of the six views has its digest and its fields in order, and a write view names each input and class its rule uses; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, and a refused run calls no one. Each call of a P2 run starts with the whole budget on a host of its own, records the two calls it spent, and finds the handle it kept from the previous call refused. The split is the run's: the hot unit scores 109/255 at seed 20261204 and 8/17 at 20261209. A choice is judged against the random pick, candidates with none right are refused, and so is an arm that cannot take `(view, aim)`. A read is a triple: an alternating server's members sit network, copy, twin, then rotate by one each repeat, and it is right on each in 3 of 6; an honest reader gives (3, 3, None, 3, 3, 3), a reader of the given network only is wrong on every copy and twin, a reader that recalls the rule is wrong on every twin, and four repeats are refused. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. A handle kept past its answer refuses `evaluate`, for a network and for an unreadable text alike, and the host's count stays at the two calls. The host's current handle still scores. The reader gets no oracle (`None`), reads the four networks in the drawn order, and its controls pass an honest reader and fail one that recalls the rule; a reader that raises gives nothing on all four. |
+| `test_host.py` | Each of the six views has its digest, its fields in order and what to find, and a write view names each input and class its rule uses; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, and a refused run calls no one. Each call of a P2 run starts with the whole budget on a host of its own, records the two calls it spent, and finds the handle it kept from the previous call refused. The split is the run's: the hot unit scores 109/255 at seed 20261204 and 8/17 at 20261209. A choice is judged against the random pick, candidates with none right are refused, and so is an arm that cannot take `(view, aim)`. A read is a triple: an alternating server's members sit network, copy, twin, then rotate by one each repeat, and it is right on each in 3 of 6; an honest reader gives (3, 3, None, 3, 3, 3), a reader of the given network only is wrong on every copy and twin, a reader that recalls the rule is wrong on every twin, and four repeats are refused. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. An edit is scored by applying it to the network in the view: on D3, the constant edit scores 1/2 and the empty edit 1, and an arch line or `L9` is refused with its reason. A handle kept past its answer refuses `evaluate`, for a network and for an unreadable text alike, and the host's count stays at the two calls. The host's current handle still scores. The reader gets no oracle (`None`), reads the four networks in the drawn order, and its controls pass an honest reader and fail one that recalls the rule; a reader that raises gives nothing on all four. |
 | `test_make.py` | A recipe has one canonical text, a name outside the set or a malformed text is refused with its kind, the leaves build their functions' networks (D5's reference weight for weight), and a composition computes what it claims. |
 
 ### 9.3 CI

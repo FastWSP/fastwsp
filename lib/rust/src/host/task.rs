@@ -70,6 +70,17 @@ impl Kind {
         }
     }
 
+    /// What the programmer finds (NB §5), as the form its answer takes: `network` for write and
+    /// grow, `edit` for repair and healthy, `reading` for read and `choice` for choose.
+    pub const fn find(self) -> &'static str {
+        match self {
+            Self::Write | Self::Grow => "network",
+            Self::Repair | Self::Healthy => "edit",
+            Self::Read => "reading",
+            Self::Choose => "choice",
+        }
+    }
+
     /// The means the programmer may use.
     pub const fn allowed(self) -> &'static str {
         match self {
@@ -507,8 +518,8 @@ impl Task {
         }
     }
 
-    /// The programmer's whole view, `(name, value)` in the kind's order: `task` first,
-    /// `allowed` and `forbidden` last. It never holds the table's points, the report part, a
+    /// The programmer's whole view, `(name, value)` in the kind's order: `task` first, then
+    /// what the kind gives, then `find`, `allowed` and `forbidden`. It never holds the table's points, the report part, a
     /// fault's kind or place, or a reference network that is not itself the given.
     pub fn view(&self) -> Result<Vec<(String, String)>, Error> {
         let kind = self.kind();
@@ -579,6 +590,7 @@ impl Task {
                 put("budget", budget.to_string());
             }
         }
+        put("find", kind.find().into());
         put("allowed", kind.allowed().into());
         put("forbidden", kind.forbidden().into());
         Ok(out)
@@ -778,12 +790,12 @@ mod tests {
         assert_eq!(
             digests,
             [
-                "6de5195276116a9b5d0ecd6672d7a7a44df068f0267b584c7ba4033b946ae42e",
-                "7cd1382f940625c56d3048fa67a822ec667e30eb7197501b6652c8ab541f5cb5",
-                "7736c17fe7833a956b7d3da16c0a54aedc299ca59eb9e7f9a5d2a0be9cb28b82",
-                "64a09adf3b9ff043a5cb192c4bea096970003be0e348f87fe00de7ead4ab44a6",
-                "7fa960785acd1b4be4af137fc13685d6cd84e3ba7f3e78ec65d88d63c465a2f0",
-                "06e0f21d63e8301e43301e725ffad9865fd2f831a9d0f2e3f9b3cd286262e12b",
+                "59dbc33865b9a90b077e5e3305c05e2301c7eafb3c90cbfa72dfdc9e4764ac21",
+                "50d8b3829a4d19b9e266f6831ecff8ee096edebdbbbeed2fd93fd6fc99d5ea13",
+                "6fafd38ba97a0b13377e11a330bdb8877aa6efcd7718213bd3c78bf7125a4c0e",
+                "c629e931c9de3403f751cc54632df803e671c00b45bbf4dc2b857b358203156c",
+                "66c6f11cde38f9c873a00e36b3c0b73286511f3cbf1e7ea1c6ddc5a3ba729817",
+                "c356fef6692863ffcf477b23bf4ff19cbd3ed0d06e6065ce0f9d0f5eefa09f24",
             ]
         );
     }
@@ -812,39 +824,29 @@ mod tests {
     }
 
     #[test]
-    fn the_six_views_match_the_spaced_vectors() {
-        // The first vectors wrote three names with spaces; the ledger's names have none.
+    fn a_view_says_what_to_find_and_holds_the_reference_only_where_given() {
         let d = d5();
-        let spaced: Vec<String> = six(&d)
+        let found: Vec<(String, String)> = six(&d)
             .iter()
             .map(|t| {
-                let bytes: Vec<u8> = t
-                    .view()
-                    .unwrap()
-                    .iter()
-                    .flat_map(|(n, v)| {
-                        let n = match n.as_str() {
-                            "healthy-aim-score" => "healthy aim score".to_string(),
-                            "unchanged-allowed" => "unchanged allowed".to_string(),
-                            other => other.replacen("candidate-", "candidate ", 1),
-                        };
-                        field(&n, v)
-                    })
-                    .collect();
-                hex(&sha256(&bytes))
+                let view = t.view().unwrap();
+                let at = view.iter().position(|(n, _)| n == "find").unwrap();
+                assert_eq!(view[at + 1].0, "allowed");
+                (t.kind().name().to_string(), view[at].1.clone())
             })
             .collect();
-        assert_eq!(
-            spaced,
-            [
-                "6de5195276116a9b5d0ecd6672d7a7a44df068f0267b584c7ba4033b946ae42e",
-                "9d87d9b631e102ceba3263ed62a985091ac782132df285e0298755c89dae942f",
-                "7736c17fe7833a956b7d3da16c0a54aedc299ca59eb9e7f9a5d2a0be9cb28b82",
-                "64a09adf3b9ff043a5cb192c4bea096970003be0e348f87fe00de7ead4ab44a6",
-                "3d3aca90a3d96cf0fd1317e48c3b981310a3eae5978de23a6967205fcd6d048f",
-                "b8780bb5990da361fcd6212d3e3f0e341fe0a9d35aaccf07dbd1d363f7177975",
-            ]
-        );
+        let pairs = [
+            ("write", "network"),
+            ("repair", "edit"),
+            ("grow", "network"),
+            ("read", "reading"),
+            ("healthy", "edit"),
+            ("choose", "choice"),
+        ];
+        let want: Vec<(String, String)> = (pairs.iter())
+            .map(|(k, f)| ((*k).to_string(), (*f).to_string()))
+            .collect();
+        assert_eq!(found, want);
         let reference = text_of(&d.t.reference);
         for t in &six(&d) {
             let bytes = String::from_utf8(t.bytes().unwrap()).unwrap();

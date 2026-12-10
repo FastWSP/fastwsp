@@ -808,7 +808,7 @@ mod tests {
         assert!(rec
             .calls
             .iter()
-            .all(|c| c.view == "6ed8073d6ed6c3ec4b70089686a530a8553df11e5129e783f3739dc3d1e32e32"));
+            .all(|c| c.view == "dda9966beaf90ba50a9c2d11691a58a67f5e6df21a56a88be452313ddb3f64ea"));
         assert_eq!(
             rec.judgements,
             [

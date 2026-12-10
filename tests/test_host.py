@@ -61,13 +61,16 @@ class Problems(unittest.TestCase):
 
     def test_each_view_has_its_digest(self):
         digests = {k: t.digest() for k, t in self.tasks.items()}
-        self.assertEqual(digests["write"], "6de5195276116a9b5d0ecd6672d7a7a44df068f0267b584c7ba4033b946ae42e")
-        self.assertEqual(digests["repair"], "7cd1382f940625c56d3048fa67a822ec667e30eb7197501b6652c8ab541f5cb5")
-        self.assertEqual(digests["choose"], "06e0f21d63e8301e43301e725ffad9865fd2f831a9d0f2e3f9b3cd286262e12b")
+        self.assertEqual(digests["write"], "59dbc33865b9a90b077e5e3305c05e2301c7eafb3c90cbfa72dfdc9e4764ac21")
+        self.assertEqual(digests["repair"], "50d8b3829a4d19b9e266f6831ecff8ee096edebdbbbeed2fd93fd6fc99d5ea13")
+        self.assertEqual(digests["choose"], "c356fef6692863ffcf477b23bf4ff19cbd3ed0d06e6065ce0f9d0f5eefa09f24")
         write = self.tasks["write"]
         self.assertTrue(write.bytes().startswith(b"task 5\nwrite\ninputs 46\nx0 = fuel 0..7, x1 = load 0..7, x2 = dist 0..7\noutputs 33\n0 = wait, 1 = refuel, 2 = deliver\n"))
         self.assertEqual([n for n, _ in view(self.tasks["healthy"])],
-                         ["task", "network", "unchanged-allowed", "budget", "allowed", "forbidden"])
+                         ["task", "network", "unchanged-allowed", "budget", "find", "allowed", "forbidden"])
+        self.assertEqual({k: dict(view(t))["find"] for k, t in self.tasks.items()},
+                         {"write": "network", "repair": "edit", "grow": "network", "read": "reading",
+                          "healthy": "edit", "choose": "choice"})
         self.assertEqual((write.kind, write.problem), ("write", "P1"))
 
     def test_a_write_view_names_each_input_and_class_its_rule_uses(self):
@@ -265,7 +268,7 @@ class Sockets(unittest.TestCase):
 
         out = once(task, programmer, self.host(0))
         self.assertEqual((out.form, out.verdict, out.calls, tried), ("network", (1, 26, True), 0, [0]))
-        self.assertEqual(out.view, "6ed8073d6ed6c3ec4b70089686a530a8553df11e5129e783f3739dc3d1e32e32")
+        self.assertEqual(out.view, "dda9966beaf90ba50a9c2d11691a58a67f5e6df21a56a88be452313ddb3f64ea")
         recipe = Recipe('compile_rules("if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0", '
                         '3, [[0, 7], [0, 7], [0, 7]])')
         by_recipe = once(task, lambda view, aim: recipe, self.host(0))
@@ -344,6 +347,24 @@ class Sockets(unittest.TestCase):
         self.assertEqual(healthy(task, lambda view, aim: "L1.b[0] += 1", self.host(0)).verdict, (False, F(15, 512)))
         with self.assertRaises(fastwsp.OutsideDomain):
             healthy(task, lambda view, aim: None, self.host(5))
+
+    def test_an_edit_is_scored_by_applying_it_to_the_network_in_the_view(self):
+        # The oracle scores networks; a programmer applies its edit to the given network first, at no cost.
+        t = from_rule("D3", 1)
+        task, rule, seen = Task.healthy(t, t.reference, 3), SuccessRule("P5", repeats=2), []
+
+        def programmer(view, aim):
+            seen.append(b"\nfind 4\nedit\n" in view)
+            seen.append(aim.evaluate(apply(t.reference, "L3.W[:, :] = [0, 0]\nL3.b[:] = [1, 0]")))
+            seen.append(aim.evaluate(apply(t.reference, "")))
+            seen.append(aim.remaining)
+            return ""
+
+        run(task, rule, rule.digest, [("p", programmer)], 2, 5)
+        self.assertEqual(seen[:4], [True, (F(1, 2), []), (F(1, 1), []), 1])
+        for bad, reason in [(render(t.reference), "an edit has no arch line"), ("L9.b[0] = 1", "there is no layer L9")]:
+            with self.assertRaisesRegex(fastwsp.GrammarError, reason):
+                apply(t.reference, bad)
 
 
 if __name__ == "__main__":

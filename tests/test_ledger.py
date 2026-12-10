@@ -99,7 +99,7 @@ class Ledgers(unittest.TestCase):
         self.assertIsNone(replay(ledger.records))
 
     def test_a_session_can_fix_its_view_and_the_calls_before(self):
-        view = "6ed8073d6ed6c3ec4b70089686a530a8553df11e5129e783f3739dc3d1e32e32"
+        view = "dda9966beaf90ba50a9c2d11691a58a67f5e6df21a56a88be452313ddb3f64ea"
         ledger = Session("D5", 20261204, Budget(0), view=view, before=3).finish()
         self.assertTrue(ledger.records[0].endswith(b"in.view 64\n%s\nin.before 1\n3\n" % view.encode()))
         self.assertIsNone(replay(ledger.records))
