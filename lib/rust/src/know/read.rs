@@ -817,6 +817,11 @@ impl Synthesis<'_> {
             if c.iter().all(|w| *w == 0) {
                 continue;
             }
+            // A conjunction already of one decision is not grown: the shorter rule takes a
+            // superset of its points, so a list with the longer one is never the least.
+            if k > 1 && matches!(one_label(&c, self.labels), Some(Some(_))) {
+                continue;
+            }
             chosen.push(j);
             let found = self.rule(remaining, &c, j + 1, k - 1, rest, chosen);
             chosen.pop();

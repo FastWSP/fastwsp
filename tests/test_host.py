@@ -194,6 +194,10 @@ class Protocol(unittest.TestCase):
                                                                "the random pick's 4/3")], (0, 4, F(4, 3))))])
         with self.assertRaises(corewsp.OutsideDomain):
             run(Task.choose(self.table, [hot, bias], 0), rule, rule.digest, arms, 4, SEED)
+        # A text, a bool and None answered to a choice all have the form nothing, digest "-".
+        odd = [("text", lambda view, aim: "1"), ("bool", lambda view, aim: True), ("none", lambda view, aim: None)]
+        r = run(Task.choose(self.table, [hot, ref, bias], 0), rule, rule.digest, odd, 3, SEED)
+        self.assertEqual({c[5] for c in r.calls}, {"-"})
 
     def test_a_read_is_a_triple_of_the_network_its_copy_and_its_twin(self):
         domain, count = self.table.domain, [0]

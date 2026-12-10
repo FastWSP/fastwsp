@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.43: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.44: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.43.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.44.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.43.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.44.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.43.md              this document
+├── SPEC.COREWSP-LLD-v0.0.44.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -857,7 +857,10 @@ The notebook's two readers "read only networks that the compiler wrote" (NB §15
 **The smallest reading in a class.** `general`'s size is least among the network's own steps, not over all lists. `smallest(net, domain, weight, cap) -> Result<Smallest>` runs the same search over a declared class and returns what it proved. In Python it is `smallest(net, domain, weight=1, cap=6)`, which returns `(lower, best, exact)`.
 - **The class** $\mathcal{L}_w$: first-match lists whose comparisons are $a \cdot x \ge c$ or $a \cdot x < c$, with $a \in \{-w, \dots, w\}^n \setminus \{0\}$ and $c$ any value $a \cdot x$ takes on the grid. A direction is taken with its first nonzero entry positive and its entries coprime. This loses no set of points: $-a$ gives the complements, and a common factor gives the same sets.
 - **The order.** Directions go by $\sum_i |a_i|$, then in decreasing lexicographic order. Within one direction the values go ascending, $\ge$ before $<$. A comparison true everywhere or nowhere is dropped, and so is one true at the same points as an earlier one.
-- **The search** is `general`'s, by total size $0, 1, \dots,$ cap. It also stops a branch whose remaining points carry $d$ decisions with fewer than $d - 1$ comparisons left, since each rule takes one decision and the default one more. That cut drops only branches that cannot succeed, so `general`'s answers are unchanged.
+- **The search** is `general`'s, by total size $0, 1, \dots,$ cap, with two cuts, which both searches share:
+  - a branch whose remaining points carry $d$ decisions with fewer than $d - 1$ comparisons left is stopped, since each rule takes one decision and the default one more;
+  - a conjunction whose points are already of one decision is not grown, since the shorter rule takes a superset of its points with that decision, so a list with the longer rule is never the least.
+  - Both drop only lists that are not the least, so `general`'s answers are unchanged.
 - **What it returns.** With $s^\ast = \min\{\,|L| : L \in \mathcal{L}_w,\ L(x) = \operatorname{decide}(\theta, x)\ \forall x\,\}$:
   - **Found at size $s \le$ cap:** `lower` $= s = s^\ast$, `best` that list, `exact` true. Every size below was searched in full.
   - **Nothing within the cap:** `lower` $=$ cap $+ 1 \le s^\ast$, and `exact` false. `best` is `general`'s reading at the same cap when every comparison in it lies in $\mathcal{L}_w$, so it is larger than the cap; otherwise there is none.
@@ -870,7 +873,7 @@ The notebook's two readers "read only networks that the compiler wrote" (NB §15
 - **D5**, weight 1: exact at 3, `if x0 < 2: 1`, `elif x1 < 1: 0`, `elif x0 - x2 >= 1: 2`, `else: 1`. That is one less than D5's own rule, and it is the list `general` finds for D5 with rule 1's comparison written twice. At cap 2 it is unresolved: `lower` 3, and `best` is D5's own rule, size 4, read by structure.
 - **The output bias (row 0)**, weight 1: exact at 1, `if x0 >= 2: 0`, `else: 1`.
 - **Compiled lists**, weight 1. `if x0 >= 3 and x1 >= 2: 1`, `else: 0` on $\{0..7\}^2$ is exact at 2, its own size. `if x0 + x1 == 3: 1`, `elif x0 <= 1 and x1 >= 5: 2`, `else: 0` on $\{0..5\} \times \{0..6\}$ is exact at 4, its own size, since `==` takes two comparisons. The list found need not be the source list: the conjunction comes back as `if x0 < 3: 0`, `elif x1 >= 2: 1`, `else: 0`.
-- **Six-bit parity (D4)** is out of reach: at cap 3 the search takes minutes and is unresolved with `lower` 4. A capped search never reports the six-comparison threshold chain as the least.
+- **Six-bit parity (D4)** is the costly case: at cap 3 it is unresolved with `lower` 4. A capped search never reports the six-comparison threshold chain as the least.
 - **An empty grid** is refused, as `general` refuses it.
 - **D6**, weight 2: exact at 3, `if x0 < 5: 0`, `elif x1 < 2: 0`, `elif x0 + 2*x1 >= 35: 0`, `else: 1`.
 
@@ -1640,7 +1643,7 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
   - The row alone gives partial with (40/69, −7/69, 11/23, 49/4761).
   - No edit fails on floor, over-placebo and over-search, with (0, −7/69, −7/69, 49/4761).
   - An arm that starts every call with 2 calls left, spends both on the faulty network and answers the full fix records `spent` 2, 2, 2 and the same success and figures. In Python, its handle from one call is refused in the next.
-- **P6**, `rule P6` over 4 repeats on the candidates hot unit, D5 and output bias: an arm keeping 1 succeeds with (4, 4, 4/3); an arm keeping 0 fails with "kept right in 0 of 4 repeats, not above the random pick's 4/3", and so does one naming candidate 7. The hot unit and the output bias alone are refused before any call.
+- **P6**, `rule P6` over 4 repeats on the candidates hot unit, D5 and output bias: an arm keeping 1 succeeds with (4, 4, 4/3); an arm keeping 0 fails with "kept right in 0 of 4 repeats, not above the random pick's 4/3", and so does one naming candidate 7. The hot unit and the output bias alone are refused before any call. In Python, a text `"1"`, `True` and `None` answered to the choice all have the form nothing, so every such call records the answer digest `-`.
 - **P4**, `rule P4` with size-factor 1 and rule-size 4, the read task on D5:
   - **An alternating server**, right when its answered count is even, as one arm over 6 repeats: the members sit network, copy, twin, then copy, twin, network, then twin, network, copy, and again. No triple passes, so the judgement is (0, 6), with each member right in 3 of 6. Each repeat's copy has a view of its own; the twin has one view; none is the network's.
   - **Three arms over 3 repeats.** An honest reader, `know::read::general` with cap 4 on the network in the view, gives (3, 3, none, 3, 3, 3). A reader right only on the given network, with nothing for any other, gives (0, 3, "the symmetric copy reads differently", 3, 0, 0). A reader that always answers D5's rule gives (0, 3, "the relabelled twin does not read as the network relabelled", 3, 3, 0).
@@ -1886,7 +1889,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.43.md](SPEC.COREWSP-LLD-v0.0.43.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.44.md](SPEC.COREWSP-LLD-v0.0.44.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |
