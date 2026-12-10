@@ -83,7 +83,7 @@ REPO_URL = "https://github.com/corewsp/corewsp/blob/main/"
 NOTEBOOK_NAME = "NOTEBOOK.COREWSP.v0.2.ipynb"
 NOTEBOOK_URL = REPO_URL + NOTEBOOK_NAME
 NOTEBOOK_CHECK = re.compile(r'@check\(\s*"\w+"((?:\s*,\s*"[A-Z0-9-]+")*)')
-SPEC_URL = REPO_URL + "SPEC.COREWSP-LLD-v0.0.10.md"
+SPEC_URL = REPO_URL + "SPEC.COREWSP-LLD-v0.0.11.md"
 CSV_NAME = "COREWSP-DETERMINISM-SCORE-INDEX-1.csv"
 CSV_COLUMNS = ["code", "stratum", "module", "name", "entry", "class", "G", "K", "C", "S", "CDS", "band", "anchor",
                "status", "credit"]

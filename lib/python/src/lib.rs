@@ -8,7 +8,7 @@
 
 use corewsp::ground::{edit, net, num, seed, text};
 use corewsp::law::{count, sym, table};
-use corewsp::make::build;
+use corewsp::make::{build, grow};
 use corewsp::registry;
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
@@ -606,6 +606,29 @@ fn build_compile_truth_table(
     let table: Vec<usize> = table.into_iter().map(|t| t.0).collect();
     let layout = layout.parse().map_err(refused)?;
     build::compile_truth_table(&table, default.0, actions.0, layout, cap.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// `layer` gains one unit, last, with these `incoming` weights and `bias`; the next layer gives it
+/// weight 0, so the outputs do not change.
+#[pyfunction]
+fn grow_add_silent_unit(
+    net: &PyNetwork,
+    layer: &str,
+    incoming: Vec<Exact>,
+    bias: Exact,
+) -> PyResult<PyNetwork> {
+    let incoming: Vec<num::Rational> = incoming.into_iter().map(|v| v.0).collect();
+    grow::add_silent_unit(&net.0, layer, &incoming, &bias.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// `unit` of `layer` is copied, the copy last, and each copy sends half of its outgoing weights.
+#[pyfunction]
+fn grow_split_unit(net: &PyNetwork, layer: &str, unit: Count<usize>) -> PyResult<PyNetwork> {
+    grow::split_unit(&net.0, layer, unit.0)
         .map(PyNetwork)
         .map_err(refused)
 }
@@ -1232,6 +1255,8 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(build_soft_step, m)?)?;
     m.add_function(wrap_pyfunction!(build_compile_symmetric, m)?)?;
     m.add_function(wrap_pyfunction!(build_compile_truth_table, m)?)?;
+    m.add_function(wrap_pyfunction!(grow_add_silent_unit, m)?)?;
+    m.add_function(wrap_pyfunction!(grow_split_unit, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
