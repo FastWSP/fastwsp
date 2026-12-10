@@ -270,6 +270,7 @@ fn exactly_these_capabilities_are_implemented() {
             "REPAIR-VISIBLE",
             "REPAIR-INVISIBLE",
             "REPAIR-BY-READING",
+            "CHOOSE-BEST-OF-K",
         ]
     );
 }

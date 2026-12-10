@@ -12,7 +12,7 @@ use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
 use corewsp::measure::{ledger, oracle, stat};
 use corewsp::registry;
-use corewsp::search::{arm, repair};
+use corewsp::search::{arm, choose, repair};
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
@@ -2631,6 +2631,18 @@ fn arm_majority(host: &PyHost, net: &PyNetwork) -> PyResult<PyRun> {
     run.map(PyRun).map_err(refused)
 }
 
+/// The candidate to keep, by index: the one scoring highest on the host's select part, a tie
+/// going to the lowest index; one that does not read or fails a free gate is never kept, and
+/// `None` when none is left. It costs no call, and no score leaves the host.
+#[pyfunction]
+fn choose_pick(host: &PyHost, candidates: Vec<String>) -> PyResult<Option<usize>> {
+    let candidates: Vec<gate::Candidate> = candidates
+        .iter()
+        .map(|c| gate::Candidate::read(c))
+        .collect();
+    choose::pick(&host.host(), &candidates).map_err(refused)
+}
+
 type Repaired<'py> = (Option<PyNetwork>, Option<Bound<'py, PyTuple>>);
 
 /// A repair as Python: `(network, move)`, `(network, None)` for a network left as it is, or
@@ -2983,6 +2995,7 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(arm_placebo, m)?)?;
     m.add_function(wrap_pyfunction!(arm_random_search, m)?)?;
     m.add_function(wrap_pyfunction!(arm_majority, m)?)?;
+    m.add_function(wrap_pyfunction!(choose_pick, m)?)?;
     m.add_function(wrap_pyfunction!(repair_visible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;

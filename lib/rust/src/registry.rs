@@ -572,7 +572,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("REPAIR-VISIBLE", Search, "visible faults by structure", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext P2", "repair::visible", ""),
         implemented("REPAIR-INVISIBLE", Search, "invisible faults by class enumeration", G::Exact, K::Exhaustive, C::Polynomial, S::Family, "ext P2, 12", "repair::invisible, repair::invisible_candidates", ""),
         implemented("REPAIR-BY-READING", Search, "repair guided by a reading", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext 15.1", "repair::from_reading", ""),
-        planned("CHOOSE-BEST-OF-K", Search, "choose among k candidates", G::Bounded, K::Statistical, C::Linear, S::Core, "P6, 8.3", "choose::pick", ""),
+        implemented("CHOOSE-BEST-OF-K", Search, "choose among k candidates", G::Bounded, K::Statistical, C::Linear, S::Core, "P6, 8.3", "choose::pick", ""),
         // host
         planned("TASK-PROBLEMS", Host, "problems P1-P6 as typed values", G::Exact, K::Independent, C::Linear, S::Core, "5", "task::Task", ""),
         planned("PROTOCOL-RUN", Host, "arms x controls x repeats", G::Exact, K::Statistical, C::Linear, S::Core, "14.1, 14.2", "protocol::run", "Gross 2026"),

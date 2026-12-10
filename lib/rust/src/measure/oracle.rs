@@ -174,6 +174,18 @@ impl Host {
         Ok(share(candidate, select, self.mode)? >= share(incumbent, select, self.mode)?)
     }
 
+    /// The free gates `candidate` fails, as an answer to this host: shape, finiteness, bound and
+    /// size (NB §11.2). It costs no call.
+    pub(crate) fn gates(&self, candidate: &Candidate) -> Vec<Gate> {
+        check(candidate, self.inputs, self.outputs, self.max_params)
+    }
+
+    /// The score on the select part, which the host keeps and the programmer never sees. It costs
+    /// no call.
+    pub(crate) fn select(&self, net: &Network<Rational>) -> Result<Rational, Error> {
+        share(net, &self.parts.select, self.mode)
+    }
+
     /// The score on the report part. It costs no call and may be read after the budget is spent,
     /// but only once: the second reading is refused with `ReportRead`, whatever the network.
     pub fn report(&mut self, net: &Network<Rational>) -> Result<Rational, Error> {

@@ -1,6 +1,8 @@
 """corewsp.search.choose: choose among k candidates.
 
-Planned: CHOOSE-BEST-OF-K. Nothing is exported yet.
+Implemented: CHOOSE-BEST-OF-K, as pick.
 """
 
-__all__ = []
+from corewsp._corewsp import choose_pick as pick
+
+__all__ = ["pick"]
