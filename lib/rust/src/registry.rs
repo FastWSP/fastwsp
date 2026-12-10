@@ -486,8 +486,8 @@ pub static CAPABILITIES: &[Capability] = {
     &[
         // ground
         implemented("NUM-RATIONAL", Ground, "exact rationals", G::Exact, K::Independent, C::Polynomial, S::Core, "11.3, 15.2", "num::Rational", ""),
-        planned("NUM-INTERVAL", Ground, "outward-rounded intervals", G::Certified, K::Independent, C::Linear, S::Core, "ext 9.4", "num::Interval", "Young 1931; Sunaga 1958; Moore 1966"),
-        planned("NUM-FLOAT", Ground, "float mode with an error bound", G::Bounded, K::Independent, C::Linear, S::Core, "9.4, 11.3", "num::float_error", ""),
+        implemented("NUM-INTERVAL", Ground, "outward-rounded intervals", G::Certified, K::Independent, C::Linear, S::Core, "ext 9.4", "num::Interval", "Young 1931; Sunaga 1958; Moore 1966"),
+        implemented("NUM-FLOAT", Ground, "float mode with an error bound", G::Bounded, K::Independent, C::Linear, S::Core, "9.4, 11.3", "num::float_error", ""),
         implemented("SEED-STREAMS", Ground, "one seed, named substreams", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "seed::Seed::stream", "Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014"),
         implemented("NET-VALUE", Ground, "network value, architecture, addresses", G::Exact, K::Independent, C::Linear, S::Core, "1.1, 2.4", "net::Network, net::Address", ""),
         implemented("NET-FORWARD", Ground, "forward pass and decision", G::Exact, K::Independent, C::Linear, S::Subclass, "1.1", "net::forward, net::decide", ""),

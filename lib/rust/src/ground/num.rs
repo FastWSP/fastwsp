@@ -3,17 +3,19 @@
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - NUM-RATIONAL exact rationals: [`Rational`], implemented
-//! - NUM-INTERVAL outward-rounded intervals: `num::Interval`, planned
-//! - NUM-FLOAT float mode with an error bound: `num::float_error`, planned
+//! - NUM-INTERVAL outward-rounded intervals: [`Interval`], implemented
+//! - NUM-FLOAT float mode with an error bound: [`float_error`], implemented
 //!
 //! [`Float`] is the number type of float mode: an `f64` whose tanh is computed in the crate, so
-//! that every platform gets the same bits. Its error bound is NUM-FLOAT's, still planned.
+//! that every platform gets the same bits. [`float_error`] bounds how far it lies from the exact
+//! value.
 //!
 //! A [`Rational`] is a numerator and a positive denominator, both `i128`, always reduced. Every
 //! operation is checked: one that would overflow is refused with [`Error::Overflow`], never
 //! wrapped, and one outside its domain, such as a division by zero, with
 //! [`Error::OutsideDomain`].
 
+use crate::ground::net::{grid, to_float, Act, Network};
 use crate::Error;
 use std::cmp::Ordering;
 use std::fmt;
@@ -177,6 +179,100 @@ impl Rational {
     pub fn to_f64(&self) -> f64 {
         self.num as f64 / self.den as f64
     }
+
+    /// The exact value of a finite `f64`. A value whose numerator or denominator needs more than
+    /// 127 bits is refused with `Overflow`; NaN and the infinities with `OutsideDomain`.
+    pub fn from_f64(x: f64) -> Result<Self, Error> {
+        if !x.is_finite() {
+            return Err(Error::OutsideDomain {
+                operation: "an exact float",
+                reason: format!("{x} is not a finite number"),
+            });
+        }
+        if x == 0.0 {
+            return Ok(Self::ZERO);
+        }
+        let bits = x.to_bits();
+        let negative = bits >> 63 == 1;
+        let exp = ((bits >> 52) & 0x7ff) as i32;
+        let frac = bits & ((1u64 << 52) - 1);
+        let (mut m, mut e) = if exp == 0 {
+            (frac, -1074)
+        } else {
+            (frac | (1u64 << 52), exp - 1075)
+        };
+        let tz = m.trailing_zeros().min(e.unsigned_abs()) as i32;
+        if e < 0 {
+            m >>= tz;
+            e += tz;
+        }
+        let overflow = || overflow("an exact float");
+        let m = i128::from(m);
+        let (num, den) = if e >= 0 {
+            let num = if e > 126 {
+                None
+            } else {
+                m.checked_mul(1i128 << e)
+            };
+            (num.ok_or_else(overflow)?, 1)
+        } else if -e > 126 {
+            return Err(overflow());
+        } else {
+            (m, 1i128 << -e)
+        };
+        Self::new(if negative { -num } else { num }, den)
+    }
+
+    /// The two adjacent doubles that enclose this value, `lo ≤ self ≤ hi`, or one double twice
+    /// when it is exactly a double. Where a double near it cannot be read exactly, the enclosure
+    /// widens by two units in the last place each side of [`to_f64`](Self::to_f64).
+    pub fn enclose(&self) -> (f64, f64) {
+        let f = self.to_f64();
+        let exact = |g: f64| Self::from_f64(g).ok();
+        match exact(f).map(|g| g.cmp(self)) {
+            Some(Ordering::Equal) => (f, f),
+            Some(Ordering::Less) => {
+                let mut hi = next_up(f);
+                while exact(hi).is_some_and(|g| g < *self) {
+                    hi = next_up(hi);
+                }
+                if exact(hi) == Some(*self) {
+                    (hi, hi)
+                } else {
+                    (next_down(hi), hi)
+                }
+            }
+            Some(Ordering::Greater) => {
+                let mut lo = next_down(f);
+                while exact(lo).is_some_and(|g| g > *self) {
+                    lo = next_down(lo);
+                }
+                if exact(lo) == Some(*self) {
+                    (lo, lo)
+                } else {
+                    (lo, next_up(lo))
+                }
+            }
+            None => (next_down(next_down(f)), next_up(next_up(f))),
+        }
+    }
+}
+
+/// The next double above `x`: `x` itself for NaN and +∞.
+pub fn next_up(x: f64) -> f64 {
+    if x.is_nan() || x == f64::INFINITY {
+        return x;
+    }
+    if x == 0.0 {
+        return f64::from_bits(1);
+    }
+    let b = x.to_bits();
+    f64::from_bits(if x > 0.0 { b + 1 } else { b - 1 })
+}
+
+/// The next double below `x`: `x` itself for NaN and −∞.
+pub fn next_down(x: f64) -> f64 {
+    -next_up(-x)
 }
 
 /// `a/b` against `c/d` for positive `b` and `d`, exactly, without overflow: when the cross
@@ -398,6 +494,255 @@ impl Scalar for Float {
     }
 }
 
+/// An interval `[lo, hi]` of doubles that contains a true value: after every operation that can
+/// round (`+`, `×`), its ends move outward by one unit in the last place, so the true result
+/// stays inside. `relu` maps ends to ends exactly and never widens (Moore 1966).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Interval {
+    lo: f64,
+    hi: f64,
+}
+
+impl Interval {
+    /// `[lo, hi]`, with finite ends and `lo ≤ hi`.
+    pub fn new(lo: f64, hi: f64) -> Result<Self, Error> {
+        if lo.is_finite() && hi.is_finite() && lo <= hi {
+            Ok(Self { lo, hi })
+        } else {
+            Err(Error::OutsideDomain {
+                operation: "an interval",
+                reason: format!("[{lo}, {hi}] is not a finite interval with lo ≤ hi"),
+            })
+        }
+    }
+
+    /// The tightest interval of doubles around an exact value.
+    pub fn of(r: &Rational) -> Self {
+        let (lo, hi) = r.enclose();
+        Self { lo, hi }
+    }
+
+    /// An interval around `[r − radius, r + radius]`, the exact ends enclosed.
+    pub fn around(r: &Rational, radius: &Rational) -> Result<Self, Error> {
+        Ok(Self {
+            lo: r.checked_sub(radius)?.enclose().0,
+            hi: r.checked_add(radius)?.enclose().1,
+        })
+    }
+
+    /// The lower end.
+    pub const fn lo(&self) -> f64 {
+        self.lo
+    }
+
+    /// The upper end.
+    pub const fn hi(&self) -> f64 {
+        self.hi
+    }
+
+    /// True when the exact value lies inside, ends included.
+    pub fn contains(&self, r: &Rational) -> bool {
+        let (lo, hi) = r.enclose();
+        self.lo <= lo && hi <= self.hi
+    }
+
+    fn outward(lo: f64, hi: f64, operation: &'static str) -> Result<Self, Error> {
+        let (lo, hi) = (next_down(lo), next_up(hi));
+        if lo.is_finite() && hi.is_finite() {
+            Ok(Self { lo, hi })
+        } else {
+            Err(overflow(operation))
+        }
+    }
+}
+
+impl PartialOrd for Interval {
+    /// Ordered only when the intervals do not overlap, or are the same point.
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        if self.lo == self.hi && self == o {
+            Some(Ordering::Equal)
+        } else if self.hi < o.lo {
+            Some(Ordering::Less)
+        } else if self.lo > o.hi {
+            Some(Ordering::Greater)
+        } else {
+            None
+        }
+    }
+}
+
+impl fmt::Display for Interval {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "[{:e}, {:e}]", self.lo, self.hi)
+    }
+}
+
+impl Scalar for Interval {
+    fn zero() -> Self {
+        Self { lo: 0.0, hi: 0.0 }
+    }
+
+    fn one() -> Self {
+        Self { lo: 1.0, hi: 1.0 }
+    }
+
+    fn add(&self, o: &Self) -> Result<Self, Error> {
+        Self::outward(self.lo + o.lo, self.hi + o.hi, "interval addition")
+    }
+
+    fn mul(&self, o: &Self) -> Result<Self, Error> {
+        let p = [
+            self.lo * o.lo,
+            self.lo * o.hi,
+            self.hi * o.lo,
+            self.hi * o.hi,
+        ];
+        let lo = p.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = p.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        Self::outward(lo, hi, "interval multiplication")
+    }
+
+    /// Exact on the ends, so it never widens: `relu[−2, −1] = [0, 0]`.
+    fn relu(&self) -> Self {
+        let r = |x: f64| if x > 0.0 { x } else { 0.0 };
+        Self {
+            lo: r(self.lo),
+            hi: r(self.hi),
+        }
+    }
+
+    /// Refused: the crate's tanh has no proven error bound yet, so an interval through it would
+    /// not be known to contain the true value.
+    fn tanh(&self) -> Result<Self, Error> {
+        Err(Error::OutsideDomain {
+            operation: "interval tanh",
+            reason: "the crate's tanh has no proven error bound yet".into(),
+        })
+    }
+}
+
+/// `a + b` rounded up, for non-negative `a` and `b`.
+fn add_up(a: f64, b: f64) -> f64 {
+    next_up(a + b)
+}
+
+/// `a × b` rounded up, for non-negative `a` and `b`.
+fn mul_up(a: f64, b: f64) -> f64 {
+    next_up(a * b)
+}
+
+/// `|r|`, rounded up to a double.
+fn abs_up(r: &Rational) -> Result<f64, Error> {
+    Ok(r.checked_abs()?.enclose().1)
+}
+
+/// `γ_k = k u / (1 − k u)` with `u = 2^-53`, rounded up.
+fn gamma(k: usize) -> f64 {
+    let ku = k as f64 * (1.0 / (1u64 << 53) as f64);
+    next_up(ku / (1.0 - ku))
+}
+
+/// True when every weight, input, product and partial sum of the exact pass at `x`, in the
+/// float pass's order, is exactly a double. The float pass is then exact.
+fn exact_in_floats(net: &Network<Rational>, x: &[Rational]) -> Result<bool, Error> {
+    let is_double = |r: &Rational| {
+        let (lo, hi) = r.enclose();
+        lo == hi
+    };
+    if !x.iter().all(is_double) {
+        return Ok(false);
+    }
+    let mut h = x.to_vec();
+    for l in net.layers() {
+        if l.act() == Act::Tanh {
+            return Ok(false);
+        }
+        let mut next = Vec::with_capacity(l.rows());
+        for i in 0..l.rows() {
+            let mut z = Rational::ZERO;
+            for (j, hj) in h.iter().enumerate() {
+                let w = l.w(i, j);
+                let p = w.checked_mul(hj)?;
+                z = z.checked_add(&p)?;
+                if !(is_double(w) && is_double(&p) && is_double(&z)) {
+                    return Ok(false);
+                }
+            }
+            z = z.checked_add(l.b(i))?;
+            if !(is_double(l.b(i)) && is_double(&z)) {
+                return Ok(false);
+            }
+            next.push(if l.act() == Act::Relu { z.relu() } else { z });
+        }
+        h = next;
+    }
+    Ok(true)
+}
+
+/// A bound on how far float mode's outputs can lie from the exact ones, over every point of a
+/// domain (NUM-FLOAT, NB §9.4, §11.3). The float pass sums each unit's products left to right,
+/// adds the bias last, and fuses nothing. For a layer with fan-in `n`, with `ĥ` the computed
+/// inputs and `fl(·)` a weight as a double, the error of unit `i` is at most
+///
+/// $$e_i = \gamma_{n+1}\Bigl(\sum_j \lvert \mathrm{fl}(W_{ij})\rvert \lvert \hat h_j\rvert + \lvert \mathrm{fl}(b_i)\rvert\Bigr) + \sum_j \lvert W_{ij} - \mathrm{fl}(W_{ij})\rvert \lvert \hat h_j\rvert + \lvert b_i - \mathrm{fl}(b_i)\rvert + \sum_j \lvert W_{ij}\rvert\, e_j^{(\ell-1)}$$
+///
+/// relu is 1-Lipschitz and exact, so the error passes through it. The bound is computed with
+/// every operation rounded up, so it is itself an upper bound. A point where every weight,
+/// input, product and partial sum is exactly a double has error 0. A tanh layer is refused: the
+/// crate's tanh has no proven error bound yet.
+pub fn float_error(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<f64, Error> {
+    if net.acts().contains(&Act::Tanh) {
+        return Err(Error::OutsideDomain {
+            operation: "the float error bound",
+            reason: "the crate's tanh has no proven error bound yet".into(),
+        });
+    }
+    let float = to_float(net);
+    let mut worst: f64 = 0.0;
+    for x in grid(domain, net.widths()[0])? {
+        if exact_in_floats(net, &x)? {
+            continue;
+        }
+        let mut h: Vec<f64> = x.iter().map(Rational::to_f64).collect();
+        let mut e: Vec<f64> = x
+            .iter()
+            .zip(&h)
+            .map(|(r, f)| abs_up(&r.checked_sub(&Rational::from_f64(*f)?)?))
+            .collect::<Result<_, _>>()?;
+        for (l, fl) in net.layers().iter().zip(float.layers()) {
+            let g = gamma(l.cols() + 1);
+            let mut next_h = Vec::with_capacity(l.rows());
+            let mut next_e = Vec::with_capacity(l.rows());
+            for i in 0..l.rows() {
+                let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
+                let mut z = 0.0;
+                for j in 0..l.cols() {
+                    let (w, fw) = (l.w(i, j), fl.w(i, j).0);
+                    z += fw * h[j];
+                    a = add_up(a, mul_up(fw.abs(), h[j].abs()));
+                    let dw = abs_up(&w.checked_sub(&Rational::from_f64(fw)?)?)?;
+                    b = add_up(b, mul_up(dw, h[j].abs()));
+                    c = add_up(c, mul_up(abs_up(w)?, e[j]));
+                }
+                let fb = fl.b(i).0;
+                z += fb;
+                a = add_up(a, fb.abs());
+                b = add_up(b, abs_up(&l.b(i).checked_sub(&Rational::from_f64(fb)?)?)?);
+                next_e.push(add_up(add_up(mul_up(g, a), b), c));
+                next_h.push(if l.act() == Act::Relu && z <= 0.0 {
+                    0.0
+                } else {
+                    z
+                });
+            }
+            h = next_h;
+            e = next_e;
+        }
+        worst = e.iter().copied().fold(worst, f64::max);
+    }
+    Ok(worst)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,5 +871,102 @@ mod tests {
         assert_eq!(q(-3, 2).relu(), Rational::ZERO);
         assert_eq!(q(3, 2).relu(), q(3, 2));
         assert_eq!(Rational::ONE.tanh().unwrap_err().name(), "InexactRefused");
+    }
+
+    #[test]
+    fn a_double_reads_exactly_and_a_rational_is_enclosed_tightly() {
+        assert_eq!(Rational::from_f64(0.375).unwrap(), q(3, 8));
+        assert_eq!(Rational::from_f64(-6.0).unwrap(), q(-6, 1));
+        assert_eq!(
+            Rational::from_f64(f64::NAN).unwrap_err().name(),
+            "OutsideDomain"
+        );
+        assert_eq!(Rational::from_f64(1e300).unwrap_err().name(), "Overflow");
+        let (lo, hi) = q(1, 3).enclose();
+        assert_eq!(
+            (lo.to_bits(), hi.to_bits()),
+            (0x3fd5_5555_5555_5555, 0x3fd5_5555_5555_5556)
+        );
+        assert_eq!(q(3, 4).enclose(), (0.75, 0.75));
+        let (lo, hi) = q(-1, 10).enclose();
+        assert!(
+            Rational::from_f64(lo).unwrap() < q(-1, 10)
+                && q(-1, 10) < Rational::from_f64(hi).unwrap()
+        );
+        assert_eq!(next_up(lo), hi);
+    }
+
+    #[test]
+    fn intervals_widen_after_rounding_and_relu_is_exact() {
+        let one = Interval::one();
+        let two = Interval::new(2.0, 2.0).unwrap();
+        let s = one.add(&two).unwrap();
+        assert_eq!(
+            (s.lo().to_bits(), s.hi().to_bits()),
+            (0x4007_ffff_ffff_ffff, 0x4008_0000_0000_0001)
+        );
+        let r = |lo, hi| Interval::new(lo, hi).unwrap().relu();
+        assert_eq!(r(-2.0, -1.0), Interval::new(0.0, 0.0).unwrap());
+        assert_eq!(r(-1.0, 2.0), Interval::new(0.0, 2.0).unwrap());
+        assert_eq!(r(0.5, 3.0), Interval::new(0.5, 3.0).unwrap());
+        // The sum and product of two enclosures contain the exact sum and product.
+        for (a, b) in [
+            (q(1, 3), q(2, 7)),
+            (q(-5, 11), q(13, 17)),
+            (q(22, 7), q(-1, 9)),
+        ] {
+            let (x, y) = (Interval::of(&a), Interval::of(&b));
+            assert!(x.add(&y).unwrap().contains(&a.checked_add(&b).unwrap()));
+            assert!(x.mul(&y).unwrap().contains(&a.checked_mul(&b).unwrap()));
+        }
+        assert_eq!(Interval::new(1.0, 0.0).unwrap_err().name(), "OutsideDomain");
+        assert_eq!(one.tanh().unwrap_err().name(), "OutsideDomain");
+    }
+
+    #[test]
+    fn the_float_bound_holds_on_cancellation_and_is_zero_where_floats_are_exact() {
+        use crate::ground::net::{evaluate, Mode, Outputs};
+        use crate::ground::text::parse;
+        let big = parse("arch 3-1 linear\nL1.W[:, :] = [9007199254740992, 1, -9007199254740992]")
+            .unwrap();
+        let x = [Rational::ONE; 3];
+        let ones = vec![vec![Rational::ONE]; 3];
+        assert_eq!(
+            evaluate(&big, &x, Mode::Float).unwrap(),
+            Outputs::Float(vec![0.0])
+        );
+        let bound = float_error(&big, &ones).unwrap();
+        assert!((8.0..8.000_001).contains(&bound), "{bound}");
+        let n0 = parse(
+            "arch 3-4-4-2 relu relu linear\n\
+             L1.W[:, :] = [1, -1/2, 3/4, -3/2, 1, 1/4, 1/2, 2, -1, -1/4, -3/4, 3/2]\n\
+             L1.b[:] = [1/2, -1, 1/4, 0]\n\
+             L2.W[:, :] = [3/4, -1, 1/2, 1, -1/2, 3/2, -3/4, 1/4, 1, 1/4, -2, -1/2, -1, 1/2, 1, -3/2]\n\
+             L2.b[:] = [-1/4, 1/2, 0, 3/4]\n\
+             L3.W[:, :] = [1, -3/4, 1/2, -1, -1/2, 1, -1/4, 3/2]\nL3.b[:] = [0, 1/4]",
+        )
+        .unwrap();
+        let cube = vec![(-2..=2).map(Rational::integer).collect::<Vec<_>>(); 3];
+        assert_eq!(float_error(&n0, &cube).unwrap(), 0.0);
+        // Thirds are not doubles: the bound is positive, small, and holds at every point.
+        let thirds = parse(
+            "arch 2-3-1 relu linear\nL1.W[:, :] = [1/3, -2/3, 1/7, 5/3, -1/10, 2/9]\n\
+             L1.b[:] = [1/3, -1/5, 2/7]\nL2.W[:, :] = [3/7, -1/3, 5/11]\nL2.b[:] = [1/13]",
+        )
+        .unwrap();
+        let square = vec![(-3..=3).map(Rational::integer).collect::<Vec<_>>(); 2];
+        let bound = float_error(&thirds, &square).unwrap();
+        assert!(bound > 0.0 && bound < 1e-13, "{bound}");
+        for x in grid(&square, 2).unwrap() {
+            let exact = crate::ground::net::forward(&thirds, &x).unwrap()[0];
+            let Outputs::Float(f) = evaluate(&thirds, &x, Mode::Float).unwrap() else {
+                panic!()
+            };
+            let diff = Rational::from_f64(f[0])
+                .unwrap()
+                .checked_sub(&exact)
+                .unwrap();
+            assert!(diff.to_f64().abs() <= bound);
+        }
     }
 }

@@ -10,7 +10,7 @@
 //! `act(W h + b)` (NB §1.1). Its weights are always listed in one order: layer by layer, `W`
 //! row by row, then `b`.
 
-use crate::ground::num::{Float, Rational, Scalar};
+use crate::ground::num::{Float, Interval, Rational, Scalar};
 use crate::Error;
 use std::fmt;
 
@@ -552,6 +552,10 @@ pub fn decide_in(net: &Network<Rational>, x: &[Rational], mode: Mode) -> Result<
             let x: Vec<Float> = x.iter().map(|v| Float(v.to_f64())).collect();
             decide(&to_float(net), &x)
         }
+        Mode::Interval(_) => Err(Error::OutsideDomain {
+            operation: "a decision",
+            reason: "intervals bound the outputs and may overlap, so they decide nothing".into(),
+        }),
     }
 }
 
@@ -575,21 +579,42 @@ pub enum Mode {
     Exact,
     /// `f64`, with the crate's own `tanh`.
     Float,
+    /// Outward-rounded intervals, every weight widened to `[w − radius, w + radius]`.
+    Interval(Rational),
+}
+
+impl Mode {
+    /// The mode with this name: `exact`, `float`, or `interval` with a radius of at least 0
+    /// (0 when none is given). Only interval mode takes a radius.
+    pub fn named(name: &str, radius: Option<Rational>) -> Result<Self, Error> {
+        let refuse = |reason: String| Error::OutsideDomain {
+            operation: "the forward pass",
+            reason,
+        };
+        match (name, radius) {
+            ("exact", None) => Ok(Self::Exact),
+            ("float", None) => Ok(Self::Float),
+            ("interval", r) => {
+                let r = r.unwrap_or(Rational::ZERO);
+                if r < Rational::ZERO {
+                    return Err(refuse(format!("a radius of {r}; a radius is at least 0")));
+                }
+                Ok(Self::Interval(r))
+            }
+            ("exact" | "float", Some(_)) => Err(refuse(format!("mode {name:?} takes no radius"))),
+            _ => Err(refuse(format!(
+                "there is no mode {name:?}; the modes are \"exact\", \"float\" and \"interval\""
+            ))),
+        }
+    }
 }
 
 impl std::str::FromStr for Mode {
     type Err = Error;
 
-    /// `exact` or `float`.
+    /// `exact`, `float` or `interval` (radius 0).
     fn from_str(name: &str) -> Result<Self, Error> {
-        match name {
-            "exact" => Ok(Self::Exact),
-            "float" => Ok(Self::Float),
-            _ => Err(Error::OutsideDomain {
-                operation: "the forward pass",
-                reason: format!("there is no mode {name:?}; the modes are \"exact\" and \"float\""),
-            }),
-        }
+        Self::named(name, None)
     }
 }
 
@@ -600,10 +625,13 @@ pub enum Outputs {
     Exact(Vec<Rational>),
     /// `f64` outputs.
     Float(Vec<f64>),
+    /// Intervals that contain the exact output of every network within the radius.
+    Interval(Vec<Interval>),
 }
 
-/// The forward pass of an exact network in a mode: exactly, or in `f64` on the nearest doubles of
-/// its weights and input.
+/// The forward pass of an exact network in a mode: exactly; in `f64` on the nearest doubles of
+/// its weights and input; or in intervals that contain every exact output of the networks whose
+/// weights lie within the radius of these.
 pub fn evaluate(net: &Network<Rational>, x: &[Rational], mode: Mode) -> Result<Outputs, Error> {
     match mode {
         Mode::Exact => forward(net, x).map(Outputs::Exact),
@@ -611,6 +639,66 @@ pub fn evaluate(net: &Network<Rational>, x: &[Rational], mode: Mode) -> Result<O
             let x: Vec<Float> = x.iter().map(|v| Float(v.to_f64())).collect();
             let out = forward(&to_float(net), &x)?;
             Ok(Outputs::Float(out.into_iter().map(|v| v.0).collect()))
+        }
+        Mode::Interval(radius) => {
+            let mut layers = Vec::with_capacity(net.layers.len());
+            for l in &net.layers {
+                let widen = |v: &Vec<Rational>| -> Result<Vec<Interval>, Error> {
+                    v.iter().map(|w| Interval::around(w, &radius)).collect()
+                };
+                layers.push(Layer::new(
+                    l.name.clone(),
+                    l.rows,
+                    l.cols,
+                    widen(&l.w)?,
+                    widen(&l.b)?,
+                    l.act,
+                )?);
+            }
+            let x: Vec<Interval> = x.iter().map(Interval::of).collect();
+            forward(&Network::new(layers)?, &x).map(Outputs::Interval)
+        }
+    }
+}
+
+/// Every point of a domain, first input slowest, as `itertools.product` orders them. The domain
+/// gives each of the `inputs` inputs a non-empty list of values, and the number of points must
+/// fit in `usize`.
+pub fn grid(domain: &[Vec<Rational>], inputs: usize) -> Result<Vec<Vec<Rational>>, Error> {
+    let refuse = |reason: String| Error::OutsideDomain {
+        operation: "a table",
+        reason,
+    };
+    if domain.len() != inputs {
+        return Err(refuse(format!(
+            "the domain gives {} inputs and the network reads {inputs}",
+            domain.len()
+        )));
+    }
+    if let Some(i) = domain.iter().position(Vec::is_empty) {
+        return Err(refuse(format!("input {i} has no values")));
+    }
+    let count = domain
+        .iter()
+        .try_fold(1usize, |n, v| n.checked_mul(v.len()))
+        .ok_or(Error::Overflow {
+            operation: "a table",
+        })?;
+    let mut out = Vec::with_capacity(count);
+    let mut at = vec![0usize; domain.len()];
+    loop {
+        out.push(at.iter().zip(domain).map(|(&i, v)| v[i]).collect());
+        let mut k = domain.len();
+        loop {
+            if k == 0 {
+                return Ok(out);
+            }
+            k -= 1;
+            at[k] += 1;
+            if at[k] < domain[k].len() {
+                break;
+            }
+            at[k] = 0;
         }
     }
 }

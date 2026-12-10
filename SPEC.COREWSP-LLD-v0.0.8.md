@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.7: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.8: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.7.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.8.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.7.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.8.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.7.md              this document
+├── SPEC.COREWSP-LLD-v0.0.8.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -483,17 +483,25 @@ pub trait Scalar: Clone + PartialOrd {
 - **tanh is implemented in the crate** from `+ − × ÷`. The standard tanh calls the platform's maths library, whose last bit differs between the seven wheel targets; the in-crate one gives identical bits everywhere. The cross-platform ledger identity (§9) depends on this.
 
 **`Interval`.**
-- A pair `[lo, hi]` of `f64`, widened outward by one unit in the last place after every operation, so the true value is always inside.
-- `relu` and `tanh` are monotone, so they map endpoints to endpoints. The in-crate tanh's own error bound is added before the result widens.
+- A pair `[lo, hi]` of finite `f64` with `lo ≤ hi`. `Interval::new` refuses anything else with `OutsideDomain`.
+- After every `+` and `×` the ends move outward by one unit in the last place (`next_down(lo)`, `next_up(hi)`), so the true value stays inside. An end that leaves the finite doubles is `Overflow`.
+- `Interval::of(r)` is the tightest pair of doubles around an exact `r`: one point when `r` is a double, otherwise its two neighbours. `Interval::around(r, ρ)` encloses `[r − ρ, r + ρ]`.
+- `relu` maps ends to ends exactly and **never widens**: it is a maximum with 0, and that rounds nothing. `[1, 1] + [2, 2]` widens to `[3 − 2^{-51}, 3 + 2^{-51}]`; `relu([−1, 2])` stays `[0, 2]`.
+- `tanh` is **refused** with `OutsideDomain`: the in-crate tanh has no proven error bound yet, and an interval must not claim to hold a value it may miss.
+- Two intervals are ordered only when they do not overlap, or are one and the same point.
 
 **Float error bound (NUM-FLOAT).**
-- For one layer with fan-in n:
+- **The pass it bounds.** Float mode converts each weight, bias and input to its nearest double, sums each unit's products left to right, adds the bias last, and fuses nothing. The bound is a theorem about that order only.
+- **One unit.** For a layer with fan-in n, with $\hat h$ the computed inputs and $\mathrm{fl}(\cdot)$ a weight as a double, unit i errs by at most
 
-  $$\lvert \mathrm{fl}(Wh + b) - (Wh + b) \rvert \le \gamma_{n+1}\,(\lvert W\rvert \lvert h\rvert + \lvert b\rvert), \qquad \gamma_k = \frac{k u}{1 - k u}, \quad u = 2^{-53}$$
+  $$e_i = \gamma_{n+1}\Bigl(\sum_j \lvert \mathrm{fl}(W_{ij})\rvert \lvert \hat h_j\rvert + \lvert \mathrm{fl}(b_i)\rvert\Bigr) + \sum_j \lvert W_{ij} - \mathrm{fl}(W_{ij})\rvert \lvert \hat h_j\rvert + \lvert b_i - \mathrm{fl}(b_i)\rvert + \sum_j \lvert W_{ij}\rvert\, e_j^{(\ell-1)}$$
 
-- relu and tanh are both 1-Lipschitz, so the error carried in from layer ℓ−1 passes through layer ℓ multiplied by $\lvert W_\ell\rvert$.
-- The per-output bound adds up layer by layer. A decision is float-safe when the margin between the best output and the second exceeds twice the bound.
-- When every weight, input and intermediate sum is a whole number below $2^{53}$, every operation is exact. NUM-FLOAT detects that case and reports a bound of 0. This is the law behind NB §11.3's remark that float mode gives the same scores on such networks.
+  with $\gamma_k = k u / (1 - k u)$ and $u = 2^{-53}$. The first term is the rounding of the sums, the next two are the rounding of the weights, and the last carries the error of the layer before.
+- relu is 1-Lipschitz and exact, so an error passes through it unchanged.
+- `num::float_error(net, domain)` is the largest $e_i$ of the output layer over every point of the domain. It is computed with every operation rounded up, so it is itself an upper bound.
+- **Exactness.** At a point where every weight, input, product and partial sum is exactly a double, the pass rounds nothing and the bound there is 0. A network of small integers, such as the notebook's N0, has bound 0 on its whole domain. This is the law behind NB §11.3's remark that float mode gives the same scores on such networks.
+- A decision is float-safe when the margin between the best output and the second exceeds twice the bound.
+- A tanh layer is refused with `OutsideDomain`, for the reason given under `Interval`.
 
 ### 6.2 Network, address, text (NET-VALUE, NET-FORWARD, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT)
 
@@ -536,7 +544,7 @@ L3.b[:] = [1, 0]
   - for the `arch` line: `a width of 0 has no units`, `arch needs at least two widths`, `k activations for m layers` and `there is no activation x`.
 - **Edits.** `edit::Edit::parse(text)` reads an edit alone, and its places are checked when it is applied. `edit::apply(net, edit)` takes a text or an `Edit` (`edit::Source`). The statements apply in order, each to the result of the one before, and the edit applies whole or not at all. An arithmetic overflow while applying is `Overflow`.
 - **Difference.** `edit::diff(a, b)` needs one architecture: the same widths, activations and layer names. Otherwise it refuses with `OutsideDomain`. It writes one `=` statement for each weight that differs, in the one order, so `apply(a, diff(a, b)) == b` and its length is $\lVert \Delta \rVert_0$.
-- **Modes.** `net::evaluate(net, x, Mode::{Exact, Float})` evaluates an exact network exactly, or in `f64` on the nearest doubles of its weights and input. Mode `interval` arrives with NUM-INTERVAL.
+- **Modes.** `net::evaluate(net, x, mode)` evaluates an exact network in one of three modes. `Mode::Exact` is exact. `Mode::Float` uses `f64` on the nearest doubles of the weights and the input. `Mode::Interval(ρ)` widens every weight and bias to `Interval::around(w, ρ)` and carries intervals through. `Mode::named(name, radius)` reads `"exact"`, `"float"` or `"interval"`. Only interval mode takes a radius, 0 when none is given; a negative radius is refused. Agreement and decisions refuse interval mode, since an interval does not pick one output.
 
 **Layer names.**
 - A new network names its layers `L1 … Lk`, so the notebook's texts read unchanged.
@@ -840,10 +848,10 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **The carrier contract.**
 
 1. A `#[pyfunction]` body is one call to one `corewsp::` path, plus conversions. It has no branch beyond `?`.
-2. A value crosses as a frozen `#[pyclass]` that mirrors one Rust type and computes nothing of its own. Its methods are its getters, `__repr__`, equality and hashing, and single calls into the crate, such as `Rational`'s arithmetic or a network's `weights`. Today there are nine: `Capability`, `Stratum`, `Band`, `CheckGroup`, `Rational`, `Seed`, `Network`, `Address` and `Edit`. `RuleList` and the rest follow as their capabilities ship.
+2. A value crosses as a frozen `#[pyclass]` that mirrors one Rust type and computes nothing of its own. Its methods are its getters, `__repr__`, equality and hashing, and single calls into the crate, such as `Rational`'s arithmetic or a network's `weights`. Today there are ten: `Capability`, `Stratum`, `Band`, `CheckGroup`, `Rational`, `Interval`, `Seed`, `Network`, `Address` and `Edit`. `RuleList` and the rest follow as their capabilities ship.
 3. A flat name in `corewsp._corewsp` is `<module>_<name>` (`registry_capabilities` today, `sym_canonical` later), and a Python file re-exports it as `<name>`.
 4. A Python file contains a docstring, `from corewsp._corewsp import … as …` lines and `__all__`, and nothing else. It exports exactly what it imports.
-5. Exact numbers cross as `fractions.Fraction`, never as `float`. Network and edit texts cross as `str`.
+5. Exact numbers cross as `fractions.Fraction`, never as `float`. Only what is a double by its law crosses as `float`: a float-mode output and a float error bound. An interval crosses as `Interval`. Network and edit texts cross as `str`.
 6. Long calls release the interpreter lock. The core is pure and needs none.
 7. A Python programmer is wrapped once, as `PyProgrammer: Programmer`. If it raises an exception, the result is `Answer::Nothing` and the exception's text is recorded in the ledger. **A programmer's crash is a result, not a corewsp error.**
 8. Errors (L13): `corewsp.Refused` is the base class, and there is one subclass for each `Error` variant, with the same name. Each variant's fields cross with the first function that returns it.
@@ -851,8 +859,8 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the nine value classes;
-- the functions of the implemented capabilities, among them `count_params`, `net_forward`, `text_parse`, `edit_apply`, `sym_canonical` and `table_agreement`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
+- the ten value classes;
+- the functions of the implemented capabilities, among them `count_params`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical` and `table_agreement`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
@@ -1033,7 +1041,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.7.md](SPEC.COREWSP-LLD-v0.0.7.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.8.md](SPEC.COREWSP-LLD-v0.0.8.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

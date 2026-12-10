@@ -647,24 +647,96 @@ impl PySeed {
     }
 }
 
-/// The outputs of `net` at input `x`: `Fraction`s in mode `"exact"`, `float`s in mode `"float"`.
-/// Exact mode refuses a tanh layer with `InexactRefused`.
+/// An interval `[lo, hi]` of doubles holding a true value. Interval mode rounds every `+` and `×`
+/// outward by one unit in the last place, so the exact output stays inside.
+#[pyclass(frozen, eq, module = "corewsp.ground.num", name = "Interval")]
+#[derive(PartialEq)]
+struct PyInterval(num::Interval);
+
+#[pymethods]
+impl PyInterval {
+    /// `[lo, hi]`, with finite ends and `lo <= hi`; anything else is refused with `OutsideDomain`.
+    #[new]
+    fn new(lo: f64, hi: f64) -> PyResult<Self> {
+        num::Interval::new(lo, hi).map(Self).map_err(refused)
+    }
+
+    /// The tightest interval of doubles around an exact value.
+    #[staticmethod]
+    fn of(x: Exact) -> Self {
+        Self(num::Interval::of(&x.0))
+    }
+
+    /// An interval holding every value within `radius` of `x`.
+    #[staticmethod]
+    fn around(x: Exact, radius: Exact) -> PyResult<Self> {
+        num::Interval::around(&x.0, &radius.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    #[getter]
+    fn lo(&self) -> f64 {
+        self.0.lo()
+    }
+
+    #[getter]
+    fn hi(&self) -> f64 {
+        self.0.hi()
+    }
+
+    /// True when the exact value `x` lies inside, ends included.
+    fn contains(&self, x: Exact) -> bool {
+        self.0.contains(&x.0)
+    }
+
+    fn __contains__(&self, x: Exact) -> bool {
+        self.0.contains(&x.0)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Interval({:?}, {:?})", self.0.lo(), self.0.hi())
+    }
+
+    fn __str__(&self) -> String {
+        self.0.to_string()
+    }
+}
+
+/// The outputs of `net` at input `x`: `Fraction`s in mode `"exact"`, `float`s in mode `"float"`,
+/// `Interval`s in mode `"interval"`, where every weight is first widened by `radius` (0 when
+/// none is given). Exact mode refuses a tanh layer with `InexactRefused`; interval mode refuses
+/// tanh with `OutsideDomain`.
 #[pyfunction]
-#[pyo3(signature = (net, x, mode = "exact"))]
+#[pyo3(signature = (net, x, mode = "exact", radius = None))]
 fn net_forward<'py>(
     py: Python<'py>,
     net: &PyNetwork,
     x: Vec<Exact>,
     mode: &str,
+    radius: Option<Exact>,
 ) -> PyResult<Vec<Bound<'py, PyAny>>> {
     let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
-    match net::evaluate(&net.0, &x, mode.parse().map_err(refused)?).map_err(refused)? {
+    let mode = net::Mode::named(mode, radius.map(|r| r.0)).map_err(refused)?;
+    match net::evaluate(&net.0, &x, mode).map_err(refused)? {
         net::Outputs::Exact(out) => fractions(py, &out),
         net::Outputs::Float(out) => out
             .into_iter()
             .map(|v| Ok(v.into_pyobject(py)?.into_any()))
             .collect(),
+        net::Outputs::Interval(out) => out
+            .into_iter()
+            .map(|v| Ok(Bound::new(py, PyInterval(v))?.into_any()))
+            .collect(),
     }
+}
+
+/// A bound on how far float mode's outputs can lie from the exact ones, over every point of
+/// `domain` (one list of exact values per input). It is 0 where every value is exactly a double.
+/// A tanh layer is refused with `OutsideDomain`.
+#[pyfunction]
+fn num_float_error(net: &PyNetwork, domain: Vec<Vec<Exact>>) -> PyResult<f64> {
+    num::float_error(&net.0, &self::domain(domain)).map_err(refused)
 }
 
 /// The decision at input `x`: the index of the largest exact output, a tie going to the lowest.
@@ -960,6 +1032,8 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("Overflow", py.get_type::<Overflow>())?;
     m.add("OutsideDomain", py.get_type::<OutsideDomain>())?;
     m.add("num_Rational", py.get_type::<PyRational>())?;
+    m.add("num_Interval", py.get_type::<PyInterval>())?;
+    m.add_function(wrap_pyfunction!(num_float_error, m)?)?;
     m.add_function(wrap_pyfunction!(count_params, m)?)?;
     m.add_function(wrap_pyfunction!(count_edit_size, m)?)?;
     m.add_function(wrap_pyfunction!(count_edit_share, m)?)?;

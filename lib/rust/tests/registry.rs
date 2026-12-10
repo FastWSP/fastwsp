@@ -193,6 +193,8 @@ fn exactly_these_capabilities_are_implemented() {
         implemented,
         [
             "NUM-RATIONAL",
+            "NUM-INTERVAL",
+            "NUM-FLOAT",
             "SEED-STREAMS",
             "NET-VALUE",
             "NET-FORWARD",

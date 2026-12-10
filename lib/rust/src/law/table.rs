@@ -10,51 +10,13 @@
 //! lexicographic order: the first input changes slowest, as in Python's `itertools.product`. Every
 //! point is evaluated exactly, so a table has no sampling error (NB §4.1).
 
-use crate::ground::net::{decide, forward, to_float, Mode, Network};
+use crate::ground::net::{decide, forward, grid, to_float, Mode, Network};
 use crate::ground::num::Float;
 use crate::ground::num::Rational;
 use crate::Error;
 
-/// Every point of a domain, first input slowest. Each input needs at least one value, and the
-/// number of points must fit in `usize`.
 fn points(domain: &[Vec<Rational>], inputs: usize) -> Result<Vec<Vec<Rational>>, Error> {
-    let refuse = |reason: String| Error::OutsideDomain {
-        operation: "a table",
-        reason,
-    };
-    if domain.len() != inputs {
-        return Err(refuse(format!(
-            "the domain gives {} inputs and the network reads {inputs}",
-            domain.len()
-        )));
-    }
-    if let Some(i) = domain.iter().position(Vec::is_empty) {
-        return Err(refuse(format!("input {i} has no values")));
-    }
-    let count = domain
-        .iter()
-        .try_fold(1usize, |n, v| n.checked_mul(v.len()))
-        .ok_or(Error::Overflow {
-            operation: "a table",
-        })?;
-    let mut out = Vec::with_capacity(count);
-    let mut at = vec![0usize; domain.len()];
-    loop {
-        out.push(at.iter().zip(domain).map(|(&i, v)| v[i]).collect());
-        // Advance the last input fastest, carrying leftward.
-        let mut k = domain.len();
-        loop {
-            if k == 0 {
-                return Ok(out);
-            }
-            k -= 1;
-            at[k] += 1;
-            if at[k] < domain[k].len() {
-                break;
-            }
-            at[k] = 0;
-        }
-    }
+    grid(domain, inputs)
 }
 
 /// One row of a table: a point and the network's exact outputs there.
@@ -133,6 +95,12 @@ pub fn agreement(net: &Network<Rational>, points: &[Point], mode: Mode) -> Resul
                 let x: Vec<Float> = x.iter().map(|v| Float(v.to_f64())).collect();
                 Ok::<_, Error>(n + usize::from(decide(&f, &x)? == *y))
             })?
+        }
+        Mode::Interval(_) => {
+            return Err(Error::OutsideDomain {
+                operation: "agreement",
+                reason: "intervals decide nothing; use exact or float mode".into(),
+            })
         }
     };
     share(right, points.len(), "agreement")
