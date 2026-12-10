@@ -7,6 +7,7 @@
 //! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
 use corewsp::ground::{edit, gate, net, num, seed, text};
+use corewsp::host::task;
 use corewsp::know::{bound, read, shrink};
 use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
@@ -2181,6 +2182,182 @@ fn read_by_position(net: &PyNetwork) -> Option<PyRuleList> {
     read::by_position(&net.0).map(PyRuleList)
 }
 
+/// A problem posed on a table (NB §5): what it gives the programmer, and how an answer is
+/// scored. Built by `write`, `repair`, `grow`, `read`, `healthy` or `choose`.
+#[pyclass(frozen, eq, module = "corewsp.host.task", name = "Task")]
+#[derive(PartialEq)]
+struct PyTask(task::Task);
+
+#[pymethods]
+impl PyTask {
+    /// P1: write a network at `arch` (an arch line) for the table's rule, using at most `limit`
+    /// weights. `names` is `(input names, output names)`.
+    #[staticmethod]
+    fn write(
+        table: &PyTable,
+        names: (Vec<String>, Vec<String>),
+        arch: &str,
+        limit: Count<u64>,
+        budget: Count<u32>,
+    ) -> PyResult<Self> {
+        task::Task::write(&table.0, (&names.0, &names.1), arch, limit.0, budget.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// P2: repair `faulty`, scored on the report part of `split`.
+    #[staticmethod]
+    fn repair(
+        table: &PyTable,
+        faulty: &PyNetwork,
+        budget: Count<u32>,
+        split: &PySplit,
+    ) -> PyResult<Self> {
+        task::Task::repair(&table.0, &faulty.0, budget.0, &split.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// P3: grow `net` to `arch`, one unit or one layer larger, keeping its outputs.
+    #[staticmethod]
+    fn grow(table: &PyTable, net: &PyNetwork, arch: &str, budget: Count<u32>) -> PyResult<Self> {
+        task::Task::grow(&table.0, &net.0, arch, budget.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// P4: read `net` as a rule.
+    #[staticmethod]
+    fn read(table: &PyTable, net: &PyNetwork) -> PyResult<Self> {
+        task::Task::read(&table.0, &net.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// P5: the negative control, a network right on the whole table.
+    #[staticmethod]
+    fn healthy(table: &PyTable, net: &PyNetwork, budget: Count<u32>) -> PyResult<Self> {
+        task::Task::healthy(&table.0, &net.0, budget.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// P6: keep one of `candidates`, a list of networks.
+    #[staticmethod]
+    fn choose(
+        table: &PyTable,
+        candidates: Vec<PyRef<'_, PyNetwork>>,
+        budget: Count<u32>,
+    ) -> PyResult<Self> {
+        let nets: Vec<net::Network<num::Rational>> =
+            candidates.iter().map(|c| c.0.clone()).collect();
+        task::Task::choose(&table.0, &nets, budget.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The kind: `write`, `repair`, `grow`, `read`, `healthy` or `choose`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        self.0.kind().name()
+    }
+
+    /// The problem's number in NB §5: `P1` to `P6`.
+    #[getter]
+    fn problem(&self) -> &'static str {
+        self.0.kind().problem()
+    }
+
+    /// The view's bytes, each field as the ledger writes one.
+    fn bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let b = self.0.bytes().map_err(refused)?;
+        Ok(PyBytes::new(py, &b))
+    }
+
+    /// The SHA-256 of the view's bytes, in hex.
+    fn digest(&self) -> PyResult<String> {
+        self.0.digest().map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Task.{}({})", self.0.kind().name(), self.0.table().name)
+    }
+}
+
+/// An answer as a programmer hands it: a `str` is a text, an `int` (not a `bool`) of at least 0
+/// is an index, and anything else is nothing, which the score refuses.
+struct Answer(task::Reply);
+
+impl<'py> FromPyObject<'_, 'py> for Answer {
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(t) = ob.extract::<String>() {
+            return Ok(Answer(task::Reply::Text(t)));
+        }
+        if ob.is_instance_of::<PyInt>() && !ob.is_instance_of::<PyBool>() {
+            if let Ok(i) = ob.extract::<usize>() {
+                return Ok(Answer(task::Reply::Index(i)));
+            }
+        }
+        Ok(Answer(task::Reply::Nothing))
+    }
+}
+
+/// A verdict as a tuple: its figures in the kind's order, or `("refused", [reasons])`.
+fn verdict<'py>(py: Python<'py>, v: &task::Verdict) -> PyResult<Bound<'py, PyAny>> {
+    use task::Verdict as V;
+    Ok(match v {
+        V::Write {
+            right,
+            used,
+            within,
+        } => (fraction(py, right)?, *used, *within)
+            .into_pyobject(py)?
+            .into_any(),
+        V::Repair {
+            recovery,
+            edit,
+            full,
+        } => {
+            let r = recovery.as_ref().map(|r| fraction(py, r)).transpose()?;
+            (r, fraction(py, edit)?, *full)
+                .into_pyobject(py)?
+                .into_any()
+        }
+        V::Grow { unchanged, right } => (*unchanged, fraction(py, right)?)
+            .into_pyobject(py)?
+            .into_any(),
+        V::Read { agreement, size } => (fraction(py, agreement)?, *size)
+            .into_pyobject(py)?
+            .into_any(),
+        V::Healthy { unchanged, damage } => (*unchanged, fraction(py, damage)?)
+            .into_pyobject(py)?
+            .into_any(),
+        V::Choose {
+            any_right,
+            kept_right,
+            chance,
+        } => (*any_right, *kept_right, fraction(py, chance)?)
+            .into_pyobject(py)?
+            .into_any(),
+        V::Refused(reasons) => ("refused", reasons.clone()).into_pyobject(py)?.into_any(),
+    })
+}
+
+/// The programmer's whole view: `(name, value)` pairs in the kind's order.
+#[pyfunction]
+fn task_view(task: &PyTask) -> PyResult<Vec<(String, String)>> {
+    task.0.view().map_err(refused)
+}
+
+/// The score of an answer, exact: a tuple in the kind's order, or `("refused", [reasons])`.
+/// A bad answer is never raised.
+#[pyfunction]
+fn task_score<'py>(py: Python<'py>, task: &PyTask, answer: Answer) -> PyResult<Bound<'py, PyAny>> {
+    verdict(py, &task.0.score(&answer.0).map_err(refused)?)
+}
+
 /// The budget: at most `calls` scored calls. `Budget(0)` is the zero-feedback setting.
 #[pyclass(frozen, eq, hash, module = "corewsp.measure.oracle", name = "Budget")]
 #[derive(PartialEq, Eq, Hash)]
@@ -3248,6 +3425,9 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(arm_majority, m)?)?;
     m.add_function(wrap_pyfunction!(arm_trained, m)?)?;
     m.add_function(wrap_pyfunction!(choose_pick, m)?)?;
+    m.add("task_Task", py.get_type::<PyTask>())?;
+    m.add_function(wrap_pyfunction!(task_view, m)?)?;
+    m.add_function(wrap_pyfunction!(task_score, m)?)?;
     m.add_function(wrap_pyfunction!(repair_visible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;

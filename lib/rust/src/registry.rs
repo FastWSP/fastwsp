@@ -574,7 +574,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("REPAIR-BY-READING", Search, "repair guided by a reading", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext 15.1", "repair::from_reading", ""),
         implemented("CHOOSE-BEST-OF-K", Search, "choose among k candidates", G::Bounded, K::Statistical, C::Linear, S::Core, "P6, 8.3", "choose::pick", ""),
         // host
-        planned("TASK-PROBLEMS", Host, "problems P1-P6 as typed values", G::Exact, K::Independent, C::Linear, S::Core, "5", "task::Task", ""),
+        implemented("TASK-PROBLEMS", Host, "problems P1-P6 as typed values", G::Exact, K::Independent, C::Linear, S::Core, "5", "task::Task", ""),
         planned("PROTOCOL-RUN", Host, "arms x controls x repeats", G::Exact, K::Statistical, C::Linear, S::Core, "14.1, 14.2", "protocol::run", "Gross 2026"),
         planned("SOCKET-PROGRAMMER", Host, "the programmer interface", G::Open, K::Statistical, C::Open, S::Core, "1.3", "socket::Programmer", "Takehi, Teoh, Zhang & Khattab 2026"),
         planned("SOCKET-ZERO-FEEDBACK", Host, "zero-feedback programmer (B = 0)", G::Open, K::Exhaustive, C::Linear, S::Core, "1.5, 14.1", "socket::once", "Takehi, Teoh, Zhang & Khattab 2026"),

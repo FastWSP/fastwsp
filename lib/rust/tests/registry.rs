@@ -274,6 +274,7 @@ fn exactly_these_capabilities_are_implemented() {
             "REPAIR-INVISIBLE",
             "REPAIR-BY-READING",
             "CHOOSE-BEST-OF-K",
+            "TASK-PROBLEMS",
         ]
     );
 }

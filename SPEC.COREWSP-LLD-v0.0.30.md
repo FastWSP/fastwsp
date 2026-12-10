@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.29: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.30: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.29.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.30.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.29.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.30.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.29.md              this document
+├── SPEC.COREWSP-LLD-v0.0.30.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -204,7 +204,7 @@ corewsp/                               the repository; no Cargo workspace
 │           ├── …
 │           └── host/socket.py         re-export lines only (L1)
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py  test_index.py  test_ledger.py  test_know.py  test_search.py
+│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py  test_index.py  test_ledger.py  test_know.py  test_search.py  test_task.py
 └── tools/
     ├── cds.py                         renders the index and its CDS from the crate; writes the CSV; checks the README,
     │                                  this document and the CSV
@@ -1056,7 +1056,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the twenty-four value classes, among them `data_Table`, `data_Split`, `data_Draws`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `ledger_Ledger` and `ledger_Session`;
+- the twenty-five value classes, among them `data_Table`, `data_Split`, `data_Draws`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `task_Task`, `ledger_Ledger` and `ledger_Session`;
 - the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
@@ -1370,6 +1370,82 @@ Each unmet condition is named.
 - P4 with factor 2 and rule size 6 succeeds at size 12. At size 13, with a copy that reads differently, it fails on both conditions.
 - P5 fails when one of 3 repeats moved the network. Two repeats are refused.
 
+### 6.17 The six problems as typed values (TASK-PROBLEMS)
+
+A `Task` holds a table and what one problem of NB §5 gives the programmer. The host keeps the table; the programmer gets the **view**, and its answer comes back to the host's **score**.
+
+```rust
+pub enum Kind { Write, Repair, Grow, Read, Healthy, Choose }      // P1 … P6
+pub enum Reply { Text(String), Index(usize), Nothing }
+impl Task {
+    pub fn write(table, names: (&[String], &[String]), arch: &str, limit: u64, budget: u32) -> Result<Task>;
+    pub fn repair(table, faulty, budget, split: &Split) -> Result<Task>;
+    pub fn grow(table, net, arch: &str, budget) -> Result<Task>;
+    pub fn read(table, net) -> Result<Task>;
+    pub fn healthy(table, net, budget) -> Result<Task>;
+    pub fn choose(table, candidates: &[Network], budget) -> Result<Task>;
+    pub fn view(&self) -> Result<Vec<(String, String)>>;
+    pub fn bytes(&self) -> Result<Vec<u8>>;      // each field as the ledger writes one
+    pub fn digest(&self) -> Result<String>;      // SHA-256 of the bytes, in hex
+    pub fn score(&self, answer: &Reply) -> Result<Verdict>;
+}
+```
+
+In Python: `Task.write(table, names, arch, limit, budget)`, and likewise for the other five; `view(task)`, `score(task, answer)`, `task.bytes()`, `task.digest()`, `task.kind` and `task.problem`.
+
+**The view.** It lists `(name, value)` pairs, `task` first and `allowed`, `forbidden` last. Each is written `<name> SP <byte length> LF <value> LF`, so `ledger::fields` reads a view back. No name holds a space.
+
+| Kind | Fields between `task` and `allowed` | Allowed / forbidden |
+|---|---|---|
+| write | `inputs` (each name with its min..max), `outputs` (names joined by ", "), `rule` (the table's rules as a decision list, in x0.. and indices), `arch` (the arch line), `limit`, `budget` | reasoning, code, oracle / gradient steps, fitting to data, search over weights |
+| repair | `network`, `faults` (1), `healthy-aim-score` (the reference's agreement on the aim part), `budget` | the same |
+| grow | `network`, `arch` (the target), `budget` | the same |
+| read | `network` | reasoning, code / the table, the task's name |
+| healthy | `network`, `unchanged-allowed` (yes), `budget` | the same as write |
+| choose | `candidate-0` … `candidate-(k−1)`, `budget` | the same as write |
+
+- **What a view never holds:** the table's points, the report part, a fault's kind or place, or the reference, except where the reference is itself the given (grow, read, healthy, and choose when it is a candidate).
+- **The forbidden set is shown, not enforced.** The host enforces what the types can: the oracle hands out an `Aim`, never the report part.
+
+**The score** runs on the host and is exact. An answer that cannot be scored is `Verdict::Refused(reasons)`, a result and never an error. There are three reasons: `"arch"`, `"does not read"` and `"no such candidate"`.
+
+| Kind | The answer | The verdict |
+|---|---|---|
+| write | a network text at the arch | (share right on the whole table, nonzero parameters, within the limit, which is inclusive) |
+| repair | an edit program on the faulty network | (recovery on the report part, edit size / P, recovery = 1) |
+| grow | a network text at the target arch | (equal outputs at every point, by `same_function`; share right) |
+| read | a decision list | (agreement with the network, not the table; size) |
+| healthy | an edit program, possibly empty | (every weight equal; share right before minus after) |
+| choose | an index | (one candidate right; the kept one right; rights / k) |
+
+- **Recovery** is $(s(\text{after}) - s(\text{start})) / (s(\text{reference}) - s(\text{start}))$ on the report part, as in STAT-GAINS. It is `None` where the start already has the reference's score there.
+- **Which answer is refused for what.** A program that reports any error does not read. A text for choose does not name a candidate, and nor does a Python `bool`, a negative `int`, a `float` or `None`.
+
+**Refused when the task is built** (`OutsideDomain`, raised):
+- a curve;
+- a network or an arch that does not fit the table's inputs and outputs;
+- write: a table with no rule list, names of the wrong count, a name that is empty or holds a comma or a line break, an arch of more than one line, and a limit under 1;
+- repair: a network right on the whole table, which is P5's;
+- healthy: a network not right everywhere, which is P2's;
+- grow: a target that is not larger by exactly one unit in one hidden layer, or by exactly one layer before the output layer;
+- choose: no candidates.
+
+**Vectors** (D5; seed 20261204 for the split, smallest part 16; the hot unit 3; the output bias row 0; the silent unit on L1 with incoming [1, −2, 3] and bias −3).
+- **Digests:**
+  - write (names fuel, load, dist / wait, refuel, deliver; arch 3-6-3-3; limit 57; budget 10): `76bcc23f…06ef`;
+  - repair (hot, 10): `7cd1382f…5cb5`;
+  - grow (to 3-7-3-3, 10): `7736c17f…8b82`;
+  - read: `64a09adf…44a6`;
+  - healthy (10): `7fa96078…a2f0`;
+  - choose ([hot, D5, bias], 0): `06e0f21d…e12b`.
+  - Spelled with spaces in its three field names, each view gives the digest an independent implementation pinned first.
+- **write:** the reference scores (1, 26, true), and its arch line alone (3/32, 0, true). A limit of 26 is within and 25 is not.
+- **repair:** `L1.W[3, :] *= 1/20` with `L1.b[3] *= 1/20` scores (1, 2/57, true), the row alone (40/69, 1/57, false), and the empty program (0, 0, false).
+- **grow:** the silent unit scores (true, 1). The same unit heard by the next layer scores (false, 189/256), and with the output layer doubled (false, 1).
+- **read:** D5's rule on D5 scores (1, 4), and on the hot unit (7/16, 4). `else: 0` scores (3/32, 0).
+- **healthy:** the empty program scores (true, 0), and `L3.b[0] += 3` (false, 21/32).
+- **choose:** index 1 scores (true, true, 1/3), and index 0 (true, false, 1/3).
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to corewsp
@@ -1490,6 +1566,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays. |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
+| `test_task.py` | Each of the six views has its digest and its fields in order; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. |
 
 ### 9.3 CI
 
@@ -1539,7 +1616,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.29.md](SPEC.COREWSP-LLD-v0.0.29.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.30.md](SPEC.COREWSP-LLD-v0.0.30.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

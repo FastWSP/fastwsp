@@ -1,0 +1,81 @@
+"""The six problems from Python: each view's digest, each kind's scores, and refusals that are results.
+
+The vectors are D5's: the hot unit (unit 3), the output bias (row 0), and the silent unit grown on L1. The repair
+task is scored on the report part of the split drawn with seed 20261204.
+"""
+import unittest
+from fractions import Fraction as F
+
+import corewsp
+from corewsp.ground.edit import apply
+from corewsp.ground.text import render
+from corewsp.host.task import Task, score, view
+from corewsp.make.data import from_rule, split
+from corewsp.make.fault import plant
+from corewsp.make.grow import add_silent_unit
+
+SEED = 20261204
+ARCH = "arch 3-6-3-3 relu relu linear"
+NAMES = (["fuel", "load", "dist"], ["wait", "refuel", "deliver"])
+
+
+class Problems(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.table = from_rule("D5", SEED)
+        cls.parts = split(cls.table, SEED, 16)
+        ref = cls.table.reference
+        cls.hot = plant(ref, "hot_unit", unit=3)
+        cls.bias = plant(ref, "output_bias", row=0)
+        cls.grown = add_silent_unit(ref, "L1", [1, -2, 3], -3)
+        cls.tasks = {
+            "write": Task.write(cls.table, NAMES, ARCH, 57, 10),
+            "repair": Task.repair(cls.table, cls.hot, 10, cls.parts),
+            "grow": Task.grow(cls.table, ref, "arch 3-7-3-3 relu relu linear", 10),
+            "read": Task.read(cls.table, ref),
+            "healthy": Task.healthy(cls.table, ref, 10),
+            "choose": Task.choose(cls.table, [cls.hot, ref, cls.bias], 0),
+        }
+
+    def test_each_view_has_its_digest(self):
+        digests = {k: t.digest() for k, t in self.tasks.items()}
+        self.assertEqual(digests["write"], "76bcc23f187cc4c9cab4744d098bc5e716eff21a82c6e0ae97997401920306ef")
+        self.assertEqual(digests["repair"], "7cd1382f940625c56d3048fa67a822ec667e30eb7197501b6652c8ab541f5cb5")
+        self.assertEqual(digests["choose"], "06e0f21d63e8301e43301e725ffad9865fd2f831a9d0f2e3f9b3cd286262e12b")
+        write = self.tasks["write"]
+        self.assertTrue(write.bytes().startswith(b"task 5\nwrite\ninputs 31\nfuel 0..7, load 0..7, dist 0..7\n"))
+        self.assertEqual([n for n, _ in view(self.tasks["healthy"])],
+                         ["task", "network", "unchanged-allowed", "budget", "allowed", "forbidden"])
+        self.assertEqual((write.kind, write.problem), ("write", "P1"))
+
+    def test_each_kind_scores_its_answers(self):
+        t, ref = self.tasks, render(self.table.reference)
+        self.assertEqual(score(t["write"], ref), (1, 26, True))
+        self.assertEqual(score(t["write"], ARCH), (F(3, 32), 0, True))
+        self.assertEqual(score(t["write"], "not a network"), ("refused", ["does not read"]))
+        self.assertEqual(score(t["repair"], "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"), (1, F(2, 57), True))
+        self.assertEqual(score(t["repair"], "L1.W[3, :] *= 1/20"), (F(40, 69), F(1, 57), False))
+        self.assertEqual(score(t["grow"], render(self.grown)), (True, 1))
+        self.assertEqual(score(t["grow"], render(apply(self.grown, "L2.W[0, 6] = 1"))), (False, F(189, 256)))
+        self.assertEqual(score(t["read"], "else: 0"), (F(3, 32), 0))
+        self.assertEqual(score(t["healthy"], ""), (True, 0))
+        self.assertEqual(score(t["healthy"], "L3.b[0] += 3"), (False, F(21, 32)))
+        self.assertEqual(score(t["choose"], 1), (True, True, F(1, 3)))
+        self.assertEqual(score(t["choose"], 0), (True, False, F(1, 3)))
+
+    def test_a_bad_answer_is_a_result_and_a_bad_task_is_raised(self):
+        for answer in [3, True, -1, 1.0, "1", None]:
+            self.assertEqual(score(self.tasks["choose"], answer), ("refused", ["no such candidate"]))
+        self.assertEqual(score(self.tasks["read"], 0), ("refused", ["does not read"]))
+        with self.assertRaises(corewsp.OutsideDomain):
+            Task.repair(self.table, self.table.reference, 10, self.parts)
+        with self.assertRaises(corewsp.OutsideDomain):
+            Task.healthy(self.table, self.hot, 10)
+        with self.assertRaises(corewsp.OutsideDomain):
+            Task.choose(self.table, [], 0)
+        with self.assertRaises(corewsp.OutsideDomain):
+            Task.write(self.table, NAMES, ARCH, 0, 10)
+
+
+if __name__ == "__main__":
+    unittest.main()
