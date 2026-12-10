@@ -3,9 +3,8 @@
 [![crates.io](https://img.shields.io/crates/v/corewsp.svg?logo=rust)](https://crates.io/crates/corewsp)
 [![PyPI](https://img.shields.io/pypi/v/corewsp.svg?logo=python&logoColor=white)](https://pypi.org/project/corewsp/)
 [![docs.rs](https://img.shields.io/docsrs/corewsp?logo=docsdotrs)](https://docs.rs/corewsp)
-[![release](https://github.com/corewsp/corewsp/actions/workflows/release.yml/badge.svg)](https://github.com/corewsp/corewsp/actions/workflows/release.yml)
 [![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/corewsp/corewsp/blob/main/LICENSE)
-[![status: early design](https://img.shields.io/badge/status-early%20design-lightgrey.svg)](https://github.com/corewsp/corewsp#status)
+[![status: early design](https://img.shields.io/badge/status-early%20design-lightgrey.svg)](https://github.com/corewsp/corewsp#release-plan)
 
 **The core of weight-space programming**, as a Rust library with Python bindings: small feed-forward networks
 written, read, grown, repaired and measured directly in their weights, in exact arithmetic, with no training loop.
