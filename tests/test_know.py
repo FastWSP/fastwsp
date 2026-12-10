@@ -133,9 +133,14 @@ class GeneralReader(unittest.TestCase):
         self.assertEqual(grade(best, table.reference, table.domain), (1, 3))
         lower, best, exact = smallest(table.reference, table.domain, cap=2)
         self.assertEqual((lower, str(best), exact), (3, self.D5, False))
-        for weight in (0, 10):
+        for weight in (0, 10, -1, True):
             with self.assertRaises(corewsp.OutsideDomain):
                 smallest(table.reference, table.domain, weight=weight, cap=1)
+        for cap in (-1, True, 1.0):
+            with self.assertRaises(corewsp.OutsideDomain):
+                smallest(table.reference, table.domain, cap=cap)
+            with self.assertRaises(corewsp.OutsideDomain):
+                general(table.reference, table.domain, cap=cap)
 
 
 if __name__ == "__main__":

@@ -2164,13 +2164,13 @@ fn read_by_structure(net: &PyNetwork) -> PyResult<Option<PyRuleList>> {
 /// every point, by structure when the normalized network reads, else the least list of the
 /// network's own first-layer steps within `cap` comparisons; `None` when none agrees.
 #[pyfunction]
-#[pyo3(signature = (net, domain, cap = read::GENERAL_CAP))]
+#[pyo3(signature = (net, domain, cap = Count(read::GENERAL_CAP)))]
 fn read_general(
     net: &PyNetwork,
     domain: Vec<Vec<Exact>>,
-    cap: usize,
+    cap: Count<usize>,
 ) -> PyResult<Option<PyRuleList>> {
-    read::general(&net.0, &self::domain(domain), cap)
+    read::general(&net.0, &self::domain(domain), cap.0)
         .map(|r| r.map(PyRuleList))
         .map_err(refused)
 }
@@ -2180,14 +2180,14 @@ fn read_general(
 /// the class smaller than `lower` agrees; `best` agrees at every point, or is `None`; and
 /// `exact` when `best` has size `lower`. The bound holds for the class only.
 #[pyfunction]
-#[pyo3(signature = (net, domain, weight = 1, cap = read::GENERAL_CAP))]
+#[pyo3(signature = (net, domain, weight = Count(1), cap = Count(read::GENERAL_CAP)))]
 fn read_smallest(
     net: &PyNetwork,
     domain: Vec<Vec<Exact>>,
-    weight: u32,
-    cap: usize,
+    weight: Count<u32>,
+    cap: Count<usize>,
 ) -> PyResult<(usize, Option<PyRuleList>, bool)> {
-    read::smallest(&net.0, &self::domain(domain), weight, cap)
+    read::smallest(&net.0, &self::domain(domain), weight.0, cap.0)
         .map(|s| (s.lower, s.best.map(PyRuleList), s.exact))
         .map_err(refused)
 }
@@ -2875,12 +2875,12 @@ impl PyReadings {
 /// symmetric copy and random weights, in an order drawn from `seed`, with no oracle. A
 /// programmer that raises gives nothing.
 #[pyfunction]
-#[pyo3(signature = (task, programmer, seed, cap = read::GENERAL_CAP))]
+#[pyo3(signature = (task, programmer, seed, cap = Count(read::GENERAL_CAP)))]
 fn socket_reader(
     task: &PyTask,
     programmer: &Bound<'_, PyAny>,
     seed: Count<u64>,
-    cap: usize,
+    cap: Count<usize>,
 ) -> PyResult<PyReadings> {
     two_arguments(programmer, "a socket", "the programmer")?;
     let kind = task.0.kind();
@@ -2889,7 +2889,7 @@ fn socket_reader(
             .call1((PyBytes::new(programmer.py(), view), programmer.py().None()))
             .map_or(socket::Answer::Nothing, |a| socket_answer(kind, &a))
     };
-    socket::reader(&task.0, &mut p, seed::Seed(seed.0), cap)
+    socket::reader(&task.0, &mut p, seed::Seed(seed.0), cap.0)
         .map(PyReadings)
         .map_err(refused)
 }
