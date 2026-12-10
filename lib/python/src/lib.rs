@@ -565,6 +565,51 @@ fn build_priority_layer(r: Count<usize>) -> PyResult<PyNetwork> {
     build::priority_layer(r.0).map(PyNetwork).map_err(refused)
 }
 
+/// The piecewise-linear curve through `knots`, a list of `(x, y)` with `x` increasing: one
+/// hidden unit for each segment, exact at every knot.
+#[pyfunction]
+fn build_curve(knots: Vec<(Exact, Exact)>) -> PyResult<PyNetwork> {
+    let knots: Vec<(num::Rational, num::Rational)> =
+        knots.into_iter().map(|(x, y)| (x.0, y.0)).collect();
+    build::curve(&knots).map(PyNetwork).map_err(refused)
+}
+
+/// The soft step `tanh(gain · (x − threshold))`, one tanh unit. Evaluate it in float mode.
+#[pyfunction]
+fn build_soft_step(threshold: Exact, gain: Exact) -> PyResult<PyNetwork> {
+    build::soft_step(&threshold.0, &gain.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// The network of a symmetric function of `n` bits: `values[s]` is its whole-number value when
+/// `s` bits are 1, for `s = 0 … n`. Widths `[n, n, 1]`.
+#[pyfunction]
+fn build_compile_symmetric(values: Vec<Exact>) -> PyResult<PyNetwork> {
+    let values: Vec<num::Rational> = values.into_iter().map(|v| v.0).collect();
+    build::compile_symmetric(&values)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// The network of a truth table: `table` has an action for each of the `2^n` inputs in product
+/// order, `x0` the most significant bit. One rule per entry that is not `default`.
+#[pyfunction]
+#[pyo3(signature = (table, default, actions, layout = "weighted", cap = Count(16)))]
+fn build_compile_truth_table(
+    table: Vec<Count<usize>>,
+    default: Count<usize>,
+    actions: Count<usize>,
+    layout: &str,
+    cap: Count<u32>,
+) -> PyResult<PyNetwork> {
+    let table: Vec<usize> = table.into_iter().map(|t| t.0).collect();
+    let layout = layout.parse().map_err(refused)?;
+    build::compile_truth_table(&table, default.0, actions.0, layout, cap.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
 /// A rule: its comparisons `(coefficients, op, rhs)` and its action.
 type PyRule = (Vec<(Vec<Exact>, String, Exact)>, Count<usize>);
 
@@ -1183,6 +1228,10 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(build_priority, m)?)?;
     m.add_function(wrap_pyfunction!(build_priority_layer, m)?)?;
     m.add_function(wrap_pyfunction!(build_compile_rules, m)?)?;
+    m.add_function(wrap_pyfunction!(build_curve, m)?)?;
+    m.add_function(wrap_pyfunction!(build_soft_step, m)?)?;
+    m.add_function(wrap_pyfunction!(build_compile_symmetric, m)?)?;
+    m.add_function(wrap_pyfunction!(build_compile_truth_table, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;

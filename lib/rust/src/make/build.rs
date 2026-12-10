@@ -7,14 +7,14 @@
 //! - BUILD-PARITY parity with n units: [`parity`], implemented
 //! - BUILD-PRIORITY priority weights and priority layer: [`priority`], [`priority_layer`], implemented
 //! - BUILD-DECISION-LIST rule-list compiler: [`compile_rules`], implemented
-//! - BUILD-PIECEWISE piecewise-linear curves: `build::curve`, planned
-//! - BUILD-SOFT-STEP saturating soft steps: `build::soft_step`, planned
-//! - BUILD-SYMMETRIC symmetric-function compiler: `build::compile_symmetric`, planned
-//! - BUILD-TRUTH-TABLE truth-table compiler: `build::compile_truth_table`, planned
+//! - BUILD-PIECEWISE piecewise-linear curves: [`curve`], implemented
+//! - BUILD-SOFT-STEP saturating soft steps: [`soft_step`], implemented
+//! - BUILD-SYMMETRIC symmetric-function compiler: [`compile_symmetric`], implemented
+//! - BUILD-TRUTH-TABLE truth-table compiler: [`compile_truth_table`], implemented
 //! - BUILD-RECIPE recipes: networks written by code: `build::Recipe, build::realize`, planned
 //!
-//! Every network built here is exact: its weights are whole numbers, and on whole-number inputs it
-//! equals its rule at every point, in exact rationals (NB §3).
+//! Every network built here but the soft step is exact: on its declared inputs it equals its rule
+//! at every point, in exact rationals (NB §3). The soft step is tanh, and is bounded instead.
 
 use std::fmt;
 use std::str::FromStr;
@@ -188,6 +188,176 @@ fn priority_rows(name: &str, r: usize) -> Result<Layer<Rational>, Error> {
         })
         .collect();
     Layer::new(name, r, r, w, vec![int(0); r], Act::Relu)
+}
+
+/// The piecewise-linear curve through `knots` `(x_0, y_0) … (x_k, y_k)`, with `x` strictly
+/// increasing (NB §3.6): one hidden unit `relu(x − x_i)` for each segment, `i = 0 … k−1`, output
+/// weights `s_0, s_1 − s_0, …, s_{k−1} − s_{k−2}` for the slopes `s_i`, and bias `y_0`. Widths
+/// `[1, k, 1]`.
+///
+/// It passes through every knot exactly, is constant `y_0` before the first and keeps the last
+/// slope after the last. A zero weight keeps its unit, so collinear knots still give one unit for
+/// each segment. Fewer than two knots, or an `x` that does not increase, is refused.
+pub fn curve(knots: &[(Rational, Rational)]) -> Result<Network<Rational>, Error> {
+    const OP: &str = "a curve";
+    if knots.len() < 2 {
+        return Err(refuse(OP, "a curve needs at least two knots"));
+    }
+    let mut slopes = Vec::with_capacity(knots.len() - 1);
+    for (i, pair) in knots.windows(2).enumerate() {
+        let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+        if x1 <= x0 {
+            return Err(refuse(
+                OP,
+                format!(
+                    "knot {} has x = {x1}, not above knot {i}'s x = {x0}; x must increase",
+                    i + 1
+                ),
+            ));
+        }
+        slopes.push(y1.checked_sub(&y0)?.checked_div(&x1.checked_sub(&x0)?)?);
+    }
+    let k = slopes.len();
+    let b = knots[..k]
+        .iter()
+        .map(|(x, _)| x.checked_neg())
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut out = Vec::with_capacity(k);
+    let mut before = Rational::ZERO;
+    for s in &slopes {
+        out.push(s.checked_sub(&before)?);
+        before = *s;
+    }
+    two_layers(1, (vec![int(1); k], b), (out, vec![knots[0].1]))
+}
+
+/// The soft step at `threshold` with `gain` (NB §3.7): one tanh unit, `tanh(g (x − c))`, widths
+/// `[1, 1]`, `W = [g]`, `b = [−g c]`. At distance `m` past the threshold it misses 1 by
+/// `1 − tanh(g m) = 2/(e^{2gm} + 1)`, between `e^{−2gm}` and `2 e^{−2gm}`. It is 0 at the
+/// threshold and odd around it. Float mode evaluates it; exact mode refuses tanh. The gain must be
+/// positive.
+pub fn soft_step(threshold: &Rational, gain: &Rational) -> Result<Network<Rational>, Error> {
+    if *gain <= Rational::ZERO {
+        return Err(refuse(
+            "a soft step",
+            format!("a gain of {gain}; the gain is positive"),
+        ));
+    }
+    let b = gain.checked_mul(threshold)?.checked_neg()?;
+    Network::new(vec![Layer::new(
+        "L1",
+        1,
+        1,
+        vec![*gain],
+        vec![b],
+        Act::Tanh,
+    )?])
+}
+
+/// The network of a symmetric function: `values[s]` is `f(s)` for `s = Σ z = 0 … n`, whole
+/// numbers. With `Δ_k = f(k+1) − f(k)` and `Δ_{−1} = 0`,
+///
+/// $$\hat f(s) = f(0) + \sum_{k=0}^{n-1} (\Delta_k - \Delta_{k-1})\,\operatorname{relu}(s - k)$$
+///
+/// Widths `[n, n, 1]`: hidden unit `k` is `relu(s − k)`, as in [`parity`], and a zero
+/// coefficient keeps its unit, so the shape depends on `n` alone. Parity, `f(s) = s mod 2`, gives
+/// [`parity`]`(n)` exactly. Fewer than two values, or a value that is not whole, is refused.
+pub fn compile_symmetric(values: &[Rational]) -> Result<Network<Rational>, Error> {
+    const OP: &str = "the symmetric compiler";
+    if values.len() < 2 {
+        return Err(refuse(
+            OP,
+            "a symmetric function of n ≥ 1 inputs has n + 1 values",
+        ));
+    }
+    if let Some(v) = values.iter().find(|v| !v.is_integer()) {
+        return Err(refuse(
+            OP,
+            format!("the value {v} is not a whole number; f maps to the whole numbers"),
+        ));
+    }
+    let n = values.len() - 1;
+    let mut out = Vec::with_capacity(n);
+    let mut before = Rational::ZERO;
+    for k in 0..n {
+        let delta = values[k + 1].checked_sub(&values[k])?;
+        out.push(delta.checked_sub(&before)?);
+        before = delta;
+    }
+    let b = (0..n)
+        .map(|k| Ok(int(-count(k, OP)?)))
+        .collect::<Result<Vec<_>, Error>>()?;
+    two_layers(n, (vec![int(1); n * n], b), (out, vec![values[0]]))
+}
+
+/// The network of a truth table: `table` gives an action for each of the `2^n` inputs in
+/// `{0, 1}^n`, in product order, `x_0` the most significant bit. It is [`compile_rules`] of one
+/// rule per entry that is not `default`, in table order, each the AND of its bits in input order:
+/// `x_i >= 1` where the bit is 1 and `x_i < 1` where it is 0. So `λ = n`, and `r` is the number
+/// of entries that are not the default.
+///
+/// Its size grows as `2^n`, so `n` is capped (16 by default). A length that is not a power of
+/// two of at least 2, an `n` past the cap, an entry outside `0..actions` and a table that is all
+/// `default` are refused.
+pub fn compile_truth_table(
+    table: &[usize],
+    default: usize,
+    actions: usize,
+    layout: Layout,
+    cap: u32,
+) -> Result<Network<Rational>, Error> {
+    const OP: &str = "the truth-table compiler";
+    if table.len() < 2 || !table.len().is_power_of_two() {
+        return Err(refuse(
+            OP,
+            format!(
+                "a table of {} entries; a table has 2^n entries, n ≥ 1",
+                table.len()
+            ),
+        ));
+    }
+    let n = table.len().trailing_zeros();
+    if n > cap {
+        return Err(refuse(
+            OP,
+            format!("a table of {n} inputs is past the cap of {cap}"),
+        ));
+    }
+    if let Some((t, a)) = table.iter().enumerate().find(|(_, &a)| a >= actions) {
+        return Err(refuse(
+            OP,
+            format!("entry {t} is {a}, which is not one of the {actions} actions"),
+        ));
+    }
+    let n = n as usize;
+    let unit = |i: usize| -> Vec<Rational> { (0..n).map(|j| int(i128::from(i == j))).collect() };
+    let rules: Vec<Rule> = table
+        .iter()
+        .enumerate()
+        .filter(|(_, &a)| a != default)
+        .map(|(t, &action)| Rule {
+            comparisons: (0..n)
+                .map(|i| Comparison {
+                    coefficients: unit(i),
+                    relation: if (t >> (n - 1 - i)) & 1 == 1 {
+                        Relation::Ge
+                    } else {
+                        Relation::Lt
+                    },
+                    rhs: int(1),
+                })
+                .collect(),
+            action,
+        })
+        .collect();
+    if rules.is_empty() {
+        return Err(refuse(
+            OP,
+            format!("every entry is the default {default}; there is nothing to compile"),
+        ));
+    }
+    let domain = vec![vec![int(0), int(1)]; n];
+    compile_rules(&rules, default, actions, &domain, layout)
 }
 
 /// A comparison operator of a rule (NB §13.2).
@@ -900,6 +1070,171 @@ mod tests {
             w
         ))
         .contains("whole numbers"));
+    }
+
+    #[test]
+    fn a_curve_passes_through_its_knots() {
+        let square: Vec<(Rational, Rational)> = (0..=4).map(|i| (q(i, 4), q(i * i, 16))).collect();
+        let c = curve(&square).unwrap();
+        assert_eq!(
+            text(&c),
+            "arch 1-4-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1/4, -1/2, -3/4]\n\
+             L2.W[:, :] = [1/4, 1/2, 1/2, 1/2]\nL2.b[:] = [0]\n"
+        );
+        let mut worst = (Rational::ZERO, Vec::new());
+        for j in 0..=64 {
+            let x = q(j, 64);
+            let err = forward(&c, &[x]).unwrap()[0]
+                .checked_sub(&x.checked_mul(&x).unwrap())
+                .unwrap()
+                .checked_abs()
+                .unwrap();
+            if err > worst.0 {
+                worst = (err, vec![j]);
+            } else if err == worst.0 {
+                worst.1.push(j);
+            }
+        }
+        assert_eq!(worst, (q(1, 64), vec![8, 24, 40, 56]));
+        let bent = curve(&[(int(-2), int(2)), (int(0), int(0)), (int(3), int(3))]).unwrap();
+        assert_eq!(
+            text(&bent),
+            "arch 1-2-1 relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [2, 0]\nL2.W[:, :] = [-1, 2]\nL2.b[:] = [2]\n"
+        );
+        for (x, y) in [(-7, 2), (-2, 2), (-1, 1), (0, 0), (2, 2), (3, 3), (5, 5)] {
+            assert_eq!(forward(&bent, &[int(x)]).unwrap(), vec![int(y)]);
+        }
+        let line = curve(&[(int(0), int(1)), (int(1), int(2)), (int(2), int(3))]).unwrap();
+        assert_eq!(line.weights_of(Some("L2")).unwrap(), ints(&[1, 0, 1]));
+        assert!(refused(curve(&[(int(0), int(0))])).contains("two knots"));
+        assert!(refused(curve(&[(int(0), int(0)), (int(0), int(1))])).contains("must increase"));
+        assert!(refused(curve(&[(int(1), int(0)), (int(0), int(1))])).contains("must increase"));
+    }
+
+    #[test]
+    fn a_soft_step_misses_by_at_most_twice_the_exponential() {
+        use crate::ground::net::{evaluate, Mode, Outputs};
+        let s = soft_step(&q(3, 2), &int(4)).unwrap();
+        assert_eq!(
+            text(&s),
+            "arch 1-1 tanh\nL1.W[:, :] = [4]\nL1.b[:] = [-6]\n"
+        );
+        let float = |net: &Network<Rational>, x: Rational| match evaluate(net, &[x], Mode::Float) {
+            Ok(Outputs::Float(v)) => v[0],
+            other => panic!("{other:?}"),
+        };
+        for g in [1, 4, 16] {
+            let step = soft_step(&int(0), &int(g)).unwrap();
+            for k in 0..=12 {
+                let t = (g * k) as f64 / 4.0;
+                let miss = 1.0 - float(&step, q(k, 4));
+                assert!(miss <= 2.0 * (-2.0 * t).exp() + 1e-15, "g {g} k {k}");
+                // Odd around the threshold; at it, the exact input 0 has no sign.
+                if k > 0 {
+                    assert_eq!(
+                        float(&step, q(-k, 4)).to_bits(),
+                        (-float(&step, q(k, 4))).to_bits()
+                    );
+                }
+            }
+        }
+        assert_eq!(float(&s, q(3, 2)), 0.0);
+        assert!(matches!(
+            forward(&s, &[int(1)]),
+            Err(Error::InexactRefused { .. })
+        ));
+        assert!(refused(soft_step(&int(0), &int(0))).contains("gain is positive"));
+        assert!(refused(soft_step(&int(0), &int(-1))).contains("gain is positive"));
+    }
+
+    #[test]
+    fn a_symmetric_function_is_a_hinge_curve_in_the_sum() {
+        for n in 1..=8 {
+            let values: Vec<Rational> = (0..=n).map(|s| int(s % 2)).collect();
+            assert_eq!(
+                compile_symmetric(&values).unwrap(),
+                parity(n as usize).unwrap()
+            );
+        }
+        let cases: [(&[i128], &[i128], i128); 5] = [
+            (&[0, 0, 0, 1, 1], &[0, 0, 1, -1], 0),
+            (&[0, 0, 1, 0, 0], &[0, 1, -2, 1], 0),
+            (&[0, 1, 2, 3, 4], &[1, 0, 0, 0], 0),
+            (&[5, 5, 5, 5, 5], &[0, 0, 0, 0], 5),
+            (&[0, -2, -2, 0, 4], &[-2, 2, 2, 2], 0),
+        ];
+        for (values, out, bias) in cases {
+            let net = compile_symmetric(&ints(values)).unwrap();
+            let mut want = ints(out);
+            want.push(int(bias));
+            assert_eq!(net.weights_of(Some("L2")).unwrap(), want);
+            for x in grid(&vec![range(0, 1); 4], 4).unwrap() {
+                let s = x.iter().filter(|v| **v == int(1)).count();
+                assert_eq!(forward(&net, &x).unwrap(), vec![int(values[s])]);
+            }
+        }
+        assert_eq!(
+            text(&compile_symmetric(&ints(&[0, 0, 1, 0, 0])).unwrap()),
+            "arch 4-4-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]\n\
+             L1.b[:] = [0, -1, -2, -3]\nL2.W[:, :] = [0, 1, -2, 1]\nL2.b[:] = [0]\n"
+        );
+        assert!(refused(compile_symmetric(&ints(&[1]))).contains("n + 1 values"));
+        assert!(refused(compile_symmetric(&[int(0), q(1, 2)])).contains("1/2"));
+    }
+
+    #[test]
+    fn a_truth_table_is_one_rule_per_entry() {
+        let table = [0, 2, 1, 0, 2, 2, 0, 1];
+        let net = compile_truth_table(&table, 0, 3, Layout::Weighted, 16).unwrap();
+        assert_eq!(
+            text(&net),
+            "arch 3-6-5-3 relu relu linear\n\
+             L1.W[:, :] = [1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1]\n\
+             L1.b[:] = [0, -1, 0, -1, 0, -1]\n\
+             L2.W[:, :] = [-1, 1, -1, 1, 1, -1, -1, 1, 1, -1, -1, 1, 1, -1, -1, 1, -1, 1, 1, -1, -1, 1, 1, -1, 1, -1, 1, -1, 1, -1]\n\
+             L2.b[:] = [0, 0, 0, -1, -2]\n\
+             L3.W[:, :] = [0, 0, 0, 0, 0, 0, 16, 0, 0, 2, 32, 0, 8, 4, 0]\n\
+             L3.b[:] = [1, 0, 0]\n"
+        );
+        let bits = vec![range(0, 1); 3];
+        for (t, x) in grid(&bits, 3).unwrap().into_iter().enumerate() {
+            assert_eq!(decide(&net, &x).unwrap(), table[t]);
+        }
+        let odd: Vec<usize> = (0..8usize).map(|t| t.count_ones() as usize % 2).collect();
+        for layout in [Layout::Weighted, Layout::Layered] {
+            let p = compile_truth_table(&odd, 0, 2, layout, 16).unwrap();
+            for (t, x) in grid(&bits, 3).unwrap().into_iter().enumerate() {
+                assert_eq!(decide(&p, &x).unwrap(), odd[t]);
+            }
+            let widths: Vec<u64> = p.widths().iter().map(|&w| w as u64).collect();
+            assert_eq!(
+                params(&widths).unwrap(),
+                compiled_size(3, 3, 4, 2, layout).unwrap()
+            );
+        }
+        assert_eq!(
+            compile_truth_table(&odd, 0, 2, Layout::Weighted, 16)
+                .unwrap()
+                .widths(),
+            vec![3, 6, 4, 2]
+        );
+        let six: Vec<usize> = (0..64usize).map(|t| t.count_ones() as usize % 2).collect();
+        let layered = compile_truth_table(&six, 0, 2, Layout::Layered, 16).unwrap();
+        assert_eq!(layered.widths(), vec![6, 12, 32, 32, 2]);
+        assert!(compile_truth_table(&six, 0, 2, Layout::Weighted, 16).is_ok());
+        assert!(
+            refused(compile_truth_table(&[0, 1, 0], 0, 2, Layout::Weighted, 16))
+                .contains("3 entries")
+        );
+        assert!(refused(compile_truth_table(&odd, 0, 2, Layout::Weighted, 2)).contains("cap of 2"));
+        assert!(
+            refused(compile_truth_table(&[0; 4], 0, 2, Layout::Weighted, 16))
+                .contains("every entry")
+        );
+        assert!(
+            refused(compile_truth_table(&[0, 2], 0, 2, Layout::Weighted, 16))
+                .contains("entry 1 is 2")
+        );
     }
 
     #[test]

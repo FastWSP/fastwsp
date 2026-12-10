@@ -474,7 +474,8 @@ fn expm1(x: f64) -> f64 {
     (1.0 + expm1_series(r)) * two_k - 1.0
 }
 
-/// tanh, odd by construction: tanh(−x) is exactly −tanh(x).
+/// tanh, odd by construction: it is computed on |x| and the sign applied last, so tanh(−x) is
+/// −tanh(x) bit for bit, zero's sign included. tanh(0) is 0 exactly and |tanh(x)| ≤ 1.
 fn tanh(x: f64) -> f64 {
     if x.is_nan() {
         return x;
@@ -487,7 +488,7 @@ fn tanh(x: f64) -> f64 {
         let e = expm1(2.0 * a);
         e / (e + 2.0)
     };
-    if x < 0.0 {
+    if x.is_sign_negative() {
         -t
     } else {
         t
@@ -776,6 +777,28 @@ pub fn float_error(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_crate_tanh_is_odd_bounded_and_zero_at_zero() {
+        assert_eq!(tanh(0.0).to_bits(), 0.0f64.to_bits());
+        assert_eq!(tanh(-0.0).to_bits(), (-0.0f64).to_bits());
+        for k in -400..=400 {
+            let t = f64::from(k) / 16.0;
+            let (p, m) = (tanh(t), tanh(-t));
+            assert_eq!(m.to_bits(), (-p).to_bits(), "t = {t}");
+            assert!(p.abs() <= 1.0);
+        }
+        // The miss of a soft step: e^(-2t) <= 1 - tanh(t) <= 2 e^(-2t), at t = g m.
+        for g in [1.0, 4.0, 16.0] {
+            for k in 0..=12 {
+                let t = g * f64::from(k) / 4.0;
+                let miss = 1.0 - tanh(t);
+                let e = (-2.0 * t).exp();
+                assert!(miss <= 2.0 * e + 1e-15, "g {g} k {k}");
+                assert!(miss + 1e-15 >= e || miss == 0.0, "g {g} k {k}");
+            }
+        }
+    }
 
     #[test]
     fn rounding_takes_a_tie_to_the_even_neighbour() {

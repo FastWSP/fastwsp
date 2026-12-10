@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.9: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.10: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.9.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.10.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.9.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.10.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.9.md              this document
+├── SPEC.COREWSP-LLD-v0.0.10.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -679,7 +679,9 @@ else: 0
 - `step(a, c)` is $\operatorname{relu}(a \cdot x - c + 1) - \operatorname{relu}(a \cdot x - c)$, widths `[d, 2, 1]`. It equals $[a \cdot x \ge c]$ when $a \cdot x$ is a whole number, so a coefficient or a threshold that is not whole is refused. Halfway between two whole numbers it gives 1/2.
 - `conj(m)` is $\operatorname{relu}(\sum z - (m-1))$ and `disj(m)` is $1 - \operatorname{relu}(1 - \sum z)$, widths `[m, 1, 1]`. `neg()` is $\operatorname{relu}(1 - z)$ followed by the identity, in the same shape; NOT has no one-unit form of its own, so this is a choice. `xor()` is $\operatorname{relu}(a+b) - 2\operatorname{relu}(a+b-1)$.
 - `parity(n)`: hidden unit k is $\operatorname{relu}(s - k)$ for $k = 0..n-1$, and the output weights are $1, -2, 2, -2, \ldots$ with bias 0.
-- Zero inputs, zero units and a missing coefficient are refused.
+- `curve(knots)` through $(x_0, y_0) \ldots (x_k, y_k)$, x strictly increasing (NB §3.6): hidden unit i is $\operatorname{relu}(x - x_i)$ for $i = 0..k-1$, the output weights are $s_0, s_1 - s_0, \ldots, s_{k-1} - s_{k-2}$ for the slopes $s_i$, and the bias is $y_0$. It passes through every knot, is constant before the first and keeps the last slope after the last. A zero weight keeps its unit, so there is always one unit for each segment. Four segments through $x^2$ on [0, 1] err by exactly $h^2/4 = 1/64$ at worst, at the four midpoints.
+- `soft_step(c, g)` is one tanh unit, $W = [g]$, $b = [-gc]$ (NB §3.7). At $t = g m \ge 0$ past the threshold, $1 - \tanh t = 2/(e^{2t} + 1)$, so $e^{-2t} \le 1 - \tanh t \le 2 e^{-2t}$. The gain is positive. Exact mode refuses it; float mode evaluates it with the in-crate tanh, which is computed on |t| with the sign applied last, so $\tanh(-t) = -\tanh(t)$ bit for bit, zero's sign included, $\tanh(0) = 0$ and $|\tanh| \le 1$.
+- Zero inputs, zero units, a missing coefficient and fewer than two knots are refused.
 
 **Size law (COUNT-COMPILED).** The size is computed *before* compiling and asserted after:
 
@@ -699,12 +701,13 @@ $$P = (d+1)\,2\lambda + (2\lambda+1)\,r + (r+1)\,a$$
 
 $$\hat f(s) = f(0) + \sum_{k=0}^{n-1} (\Delta_k - \Delta_{k-1})\,\operatorname{relu}(s - k)$$
 
-- This uses at most n units and is exact on every integer s.
-- It joins NB §3.6's hinges with NB §3.3's parity. Parity is the case $f(s) = s \bmod 2$, and the test requires NB §3.3's coefficients, $1, -2, 2, -2, \ldots$, to come out exactly.
+- `compile_symmetric(values)` takes $f(0), \ldots, f(n)$, whole numbers, $n \ge 1$. It always has n units, hidden unit k being $\operatorname{relu}(s - k)$ as in parity, and a zero coefficient keeps its unit: the shape depends on n alone, and removing a silent unit is shrink's work. The bias is $f(0)$. It is exact on every integer s.
+- It joins NB §3.6's hinges with NB §3.3's parity. Parity is the case $f(s) = s \bmod 2$, and `compile_symmetric` then equals `parity(n)` exactly, NB §3.3's coefficients $1, -2, 2, -2, \ldots$ included.
 
 **Truth tables (BUILD-TRUTH-TABLE).**
-- Any $f:\{0,1\}^n \to$ actions becomes one AND unit per minterm of each non-default action, followed by the priority output.
-- Its size is exponential in n. n is declared, with a default cap of 16.
+- `compile_truth_table(table, default, actions, layout = Weighted, cap = 16)`. The table gives an action for each of the $2^n$ inputs in product order, $x_0$ the most significant bit.
+- It is `compile_rules` of one rule per entry that is not the default, in table order. A rule is the AND of its bits in input order: `x_i >= 1` where the bit is 1 and `x_i < 1` where it is 0. Both normalize to the one comparison $(e_i, 1)$, so λ = n, and the size is COUNT-COMPILED's $(n, n, r, a)$.
+- Its size is exponential in n, so n is capped. A length that is not $2^n$ with $n \ge 1$, an n past the cap, an entry outside `0..actions` and a table that is all default are refused.
 - This is the compiler of last resort. Its size is **the lookup table of NB §13.3**: the length every reading has to beat.
 
 ### 6.5 Bounds on a box (BOUND-INTERVAL, BOUND-LINEAR-RELAXATION, BOUND-BRANCH-AND-BOUND, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS)
@@ -1059,7 +1062,8 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
     - `InexactRefused { operation }`.
 
     `GateFailed` (`gate`, `reason`), `BudgetSpent` (`budget`) and `ReportRead` stay provisional until the first function that returns them, and each crosses to Python with it (L13).
-11. **Structured entries.** A registry entry is text today, for example `build::conj, disj, neg, xor` or `oracle::Aim::evaluate (refusals)`. From 0.1.0 it should be a list of paths that the architecture test resolves against the crate's public items.
+11. **An output for exclusive rules.** A truth table's minterms are mutually exclusive, so at most one AND unit fires. Weight 2 on every rule and the default's bias of 1 would then decide with margin 1, with every weight in {0, 1, 2}, at any r. It would be a third output, valid only for lists whose rules cannot hold together, and `compile_rules` cannot check that for a general list. `Layered` already keeps the weights small. Is the third output worth its precondition?
+12. **Structured entries.** A registry entry is text today, for example `build::conj, disj, neg, xor` or `oracle::Aim::evaluate (refusals)`. From 0.1.0 it should be a list of paths that the architecture test resolves against the crate's public items.
 
 **LLD-2** will replace *planned* with *measured* once 0.1.0 ships. For each capability it will record: implemented or not, its tests, its CDS re-scored on the implementation, and the conformance count actually green.
 
@@ -1070,7 +1074,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.9.md](SPEC.COREWSP-LLD-v0.0.9.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.10.md](SPEC.COREWSP-LLD-v0.0.10.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

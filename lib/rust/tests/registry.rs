@@ -220,6 +220,10 @@ fn exactly_these_capabilities_are_implemented() {
             "BUILD-PARITY",
             "BUILD-PRIORITY",
             "BUILD-DECISION-LIST",
+            "BUILD-PIECEWISE",
+            "BUILD-SOFT-STEP",
+            "BUILD-SYMMETRIC",
+            "BUILD-TRUTH-TABLE",
         ]
     );
 }
