@@ -10,7 +10,7 @@ from fractions import Fraction as F
 import corewsp
 from corewsp.ground.edit import apply
 from corewsp.ground.text import parse, render
-from corewsp.know.bound import interval, unit_status
+from corewsp.know.bound import decision_safe, interval, linear, unit_status
 from corewsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, merge_duplicates
 from corewsp.make.grow import add_identity_layer, add_silent_unit, split_unit
 
@@ -36,6 +36,18 @@ class Bounds(unittest.TestCase):
         layers = interval(self.n0, cube(-2, 2), layers=True)
         self.assertEqual(len(layers), 3)
         self.assertEqual(layers[-1], interval(self.n0, cube(-2, 2)))
+
+    def test_linear_bounds_sit_inside_the_interval(self):
+        self.assertEqual(linear(self.n0, cube(-2, 2)), [(F(-133, 8), F(1297, 112)), (F(-1241, 224), F(193, 8))])
+        self.assertEqual(linear(self.n0, cube(-2, 2), layers=True)[0], interval(self.n0, cube(-2, 2), layers=True)[0])
+
+    def test_a_decision_is_safe_only_strictly(self):
+        line = parse("arch 1-2 linear\nL1.W[:, 0] = [1, 0]\nL1.b[:] = [0, 1]")
+        self.assertFalse(decision_safe(line, [F(1)], F(0)))
+        self.assertTrue(decision_safe(line, [F(2)], F(1, 7)))
+        self.assertFalse(decision_safe(line, [F(2)], F(1, 6)))
+        with self.assertRaises(corewsp.OutsideDomain):
+            decision_safe(line, [F(2)], F(-1, 2))
 
     def test_unit_status_names_each_relu_unit(self):
         self.assertEqual(unit_status(self.n0, cube(-2, 2)), [["unstable"] * 4, ["unstable"] * 4, None])

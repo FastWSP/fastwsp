@@ -1,6 +1,6 @@
 """The design specification quotes the crate's registry, and cannot drift from it.
 
-SPEC.COREWSP-LLD-v0.0.22.md carries the index as tables: the strata, the scoring components, the bands, the worked
+SPEC.COREWSP-LLD-v0.0.23.md carries the index as tables: the strata, the scoring components, the bands, the worked
 examples, every capability and the release ladder. tools/cds.py renders each of those blocks from the installed
 crate; this test confirms that the specification quotes every block verbatim and names every capability code, and no
 code the registry does not hold.
@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = ROOT / "SPEC.COREWSP-LLD-v0.0.22.md"
+SPEC = ROOT / "SPEC.COREWSP-LLD-v0.0.23.md"
 
 
 def load_tool():

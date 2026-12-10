@@ -898,6 +898,38 @@ fn bound_interval<'py>(
     Ok(range_pairs(py, &out)?.into_pyobject(py)?.into_any())
 }
 
+/// The bounds of each output over the box by linear relaxation, back-substituted to the input and
+/// intersected with the interval step; with `layers`, every layer's pre-activation bounds. Never
+/// looser than `interval`.
+#[pyfunction]
+#[pyo3(signature = (net, r#box, layers = false))]
+fn bound_linear<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    r#box: Vec<(Exact, Exact)>,
+    layers: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let domain = ranges(r#box);
+    if layers {
+        let all = bound::linear_layers(&net.0, &domain).map_err(refused)?;
+        let out: Vec<_> = all
+            .iter()
+            .map(|l| range_pairs(py, l))
+            .collect::<PyResult<_>>()?;
+        return Ok(out.into_pyobject(py)?.into_any());
+    }
+    let out = bound::linear(&net.0, &domain).map_err(refused)?;
+    Ok(range_pairs(py, &out)?.into_pyobject(py)?.into_any())
+}
+
+/// Whether the decision at `x` survives rounding every weight and bias by at most `delta`: its
+/// output's lower bound strictly above every other's upper bound, so a tie is never safe.
+#[pyfunction]
+fn bound_decision_safe(net: &PyNetwork, x: Vec<Exact>, delta: Exact) -> PyResult<bool> {
+    let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
+    bound::decision_safe(&net.0, &x, &delta.0).map_err(refused)
+}
+
 /// Each relu layer's units as `"dead"`, `"active"` or `"unstable"` over the box; `None` for a
 /// layer that is not relu.
 #[pyfunction]
@@ -2744,6 +2776,8 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(grow_add_near_identity_layer, m)?)?;
     m.add_function(wrap_pyfunction!(bound_interval, m)?)?;
     m.add_function(wrap_pyfunction!(bound_unit_status, m)?)?;
+    m.add_function(wrap_pyfunction!(bound_linear, m)?)?;
+    m.add_function(wrap_pyfunction!(bound_decision_safe, m)?)?;
     m.add_function(wrap_pyfunction!(shrink_drop_unheard, m)?)?;
     m.add_function(wrap_pyfunction!(shrink_merge_duplicates, m)?)?;
     m.add_function(wrap_pyfunction!(shrink_drop_identity_layers, m)?)?;

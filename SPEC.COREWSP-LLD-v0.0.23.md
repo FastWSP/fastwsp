@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.22: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.23: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.22.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.23.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.22.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.23.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.22.md              this document
+├── SPEC.COREWSP-LLD-v0.0.23.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -746,13 +746,22 @@ The domain is a box of reals, or a finite integer grid inside one.
 |---|---|---|---|
 | BOUND-INTERVAL interval | exact rational endpoints through the network: $W$'s positive part takes the upper end, its negative part the lower | sound, loose | linear |
 | BOUND-UNIT-STATUS unit status | from the pre-activation bounds $[l, u]$: **dead** if $u \le 0$, **active** if $l \ge 0$, **unstable** otherwise | sound: "dead" and "active" are proofs; "unstable" may be a false alarm | linear |
-| BOUND-LINEAR-RELAXATION linear relaxation | for an unstable unit, $\alpha z \le \operatorname{relu}(z) \le \frac{u}{u - l}(z - l)$ for any $\alpha \in [0, 1]$. Substituting these back, layer by layer, makes each output's bounds linear functions of the input, maximized over the box in closed form (each coefficient's sign picks a corner) | sound; much tighter than intervals | polynomial |
+| BOUND-LINEAR-RELAXATION linear relaxation | for an unstable unit, $\alpha z \le \operatorname{relu}(z) \le \frac{u}{u - l}(z - l)$, with $\alpha = 1$ when $u > -l$ and $\alpha = 0$ otherwise, a tie going to 0 (Singh et al. 2019). Substituting these back, layer by layer, makes each output's bounds linear functions of the input, maximized over the box in closed form (each coefficient's sign picks a corner) | sound; much tighter than intervals | polynomial |
 | BOUND-BRANCH-AND-BOUND complete | branch on an unstable unit (each branch fixes its phase, which adds one linear constraint), re-bound, prune. A leaf with no unstable unit is linear; its exact maximum over the leaf's polyhedron is **an exact rational linear program solved in the crate** | exact. The answer is a `Certificate`: `Proven { bound, tree, multipliers }` or `Counterexample(x)` | exponential in the number of unstable units, with a declared cap; beyond it the call is refused |
 | BOUND-SAFE-DECISION decision safety | NB §9.4: rounding each weight by at most δ moves a unit by at most $\delta(\lVert x\rVert_1 + 1)$. This is carried as an interval through the remaining layers; the decision is safe when the best output's lower bound exceeds every other output's upper bound | sound | linear |
 
 **Intervals and unit status, as built.** `interval(net, box)` gives each output's exact $[lo, hi]$ over the box, one `(lo, hi)` per input; `interval_layers(net, box)` (in Python, `interval(net, box, layers=True)`) gives every layer's pre-activation interval, the last after its activation. The endpoints are exact rationals, never rounded, so a unit whose upper bound is exactly 0 is dead and not a false alarm. A box of the wrong length or with $lo > hi$ is refused as `OutsideDomain`. A tanh network is refused: its bounds are not exact. `unit_status(net, box)` gives each relu layer's units as dead, active or unstable, and nothing for a layer that is not relu.
 - N0 on $[-2, 2]^3$: outputs $[-133/8, 243/16]$ and $[-235/32, 193/8]$; every hidden unit is unstable. At the single point 0 no unit is unstable.
 - The compiled list of §6.4 on $[0, 7]^3$: outputs $[1, 1]$, $[0, 62]$ and $[0, 52]$; the third first-layer unit is active and the rest are unstable.
+
+**Linear relaxation and decision safety, as built.** `linear(net, box)` and `linear_layers(net, box)` (in Python, `linear(net, box, layers=True)`) have the shapes of `interval` and `interval_layers`. Each layer's bounds are back-substituted to the input and then intersected with the interval step from the layer before, so they are never looser than the intervals and equal them on the first layer.
+- N0 on $[-2, 2]^3$: outputs $[-133/8, 1297/112]$ and $[-1241/224, 193/8]$.
+- The compiled list of §6.4 on $[0, 7]^3$: outputs $[1, 1]$, $[0, 18]$ and $[0, 28]$; output 0 is the constant 1 on the whole box.
+- The tie: $2\operatorname{relu}(x) - \operatorname{relu}(x)$ on $[-1, 1]$ has $u = -l$, so $\alpha = 0$ and the bound is $[-1, 2]$; with $\alpha = 1$ at the tie it would be $[-1, 1]$.
+
+`decision_safe(net, x, δ)` widens each unit by $\delta(\lVert h\rVert_1 + 1)$, where $h$ is the unit's input as intervals and $\lVert h\rVert_1 = \sum \max(|lo|, |hi|)$, and carries the intervals through the layers with relu applied to the ends. The decision is the exact one at $x$, a tie going to the lowest index. It is safe when that output's lower bound is **strictly** above every other output's upper bound, so an exact tie is never safe, not even at δ = 0. A point of the wrong length, a negative δ, or a tanh layer is refused as `OutsideDomain`.
+- The outputs $[x, 1]$ at $x = 2$ move by $3\delta$ each: safe at δ = 1/7, not at 1/6, which is the exact tie.
+- The compiled list of §6.4 is safe at all 512 points for δ = 0, 5/10000 and 17/10000. At 18/10000 it is not; the first point to fail, in grid order, is (7, 7, 4).
 
 **Checking a certificate.** The checker of a BOUND-BRANCH-AND-BOUND certificate is independent of the solver:
 - it verifies the multipliers at each leaf;
@@ -1332,7 +1341,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_index.py` | COREWSP-DETERMINISM-SCORE-INDEX-1.csv is what `tools/cds.py --csv` renders from the crate. |
 | `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; no check waits for a release later than its group's (§8). |
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found. |
-| `test_know.py` | Intervals are exact on N0, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only. |
+| `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only. |
 
 ### 9.3 CI
 
@@ -1382,7 +1391,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.22.md](SPEC.COREWSP-LLD-v0.0.22.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.23.md](SPEC.COREWSP-LLD-v0.0.23.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

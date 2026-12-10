@@ -46,9 +46,9 @@ DATA-SPLIT,make,data,"aim, select, report split",data::split,E,40,25,20,15,100,L
 FAULT-VARAM,make,fault,the four planted faults,fault::plant,E,40,25,20,15,100,Law,P2,implemented,"Varam, Aminosharieh Najafi & Atienza 2026"
 FAULT-INVISIBLE,make,fault,invisibility check,fault::is_invisible,E,40,25,15,15,95,Law,15.1,implemented,
 BOUND-INTERVAL,know,bound,interval propagation,bound::interval,C,32,25,20,15,92,Proof,ext 9.4,implemented,Moore 1966; Gowal et al. 2018
-BOUND-LINEAR-RELAXATION,know,bound,"linear relaxation, back-substituted",bound::linear,C,32,25,15,10,82,Proof,ext 9.4,planned,Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019
+BOUND-LINEAR-RELAXATION,know,bound,"linear relaxation, back-substituted",bound::linear,C,32,25,15,10,82,Proof,ext 9.4,implemented,Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019
 BOUND-BRANCH-AND-BOUND,know,bound,complete bound by branch and bound,bound::complete,E,40,25,8,10,83,Proof,ext 4.1,planned,Land & Doig 1960; Bunel et al. 2018
-BOUND-SAFE-DECISION,know,bound,decision safety under rounding,bound::decision_safe,C,32,25,20,15,92,Proof,9.4,planned,Ahmed 2026
+BOUND-SAFE-DECISION,know,bound,decision safety under rounding,bound::decision_safe,C,32,25,20,15,92,Proof,9.4,implemented,Ahmed 2026
 BOUND-UNIT-STATUS,know,bound,"unit status: dead, active, unstable",bound::unit_status,C,32,25,20,10,87,Proof,ext 6.1,implemented,"Katz et al. 2017; Tjeng, Xiao & Tedrake 2019"
 READ-DECISION-LIST,know,read,the form of a reading,read::RuleList,E,40,25,20,15,100,Law,13.2,implemented,Rivest 1987
 READ-GRADE,know,read,grader: agreement and size,read::grade,E,40,25,8,10,83,Proof,13.3,implemented,

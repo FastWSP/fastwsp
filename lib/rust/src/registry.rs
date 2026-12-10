@@ -535,9 +535,9 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("FAULT-INVISIBLE", Make, "invisibility check", G::Exact, K::Independent, C::Polynomial, S::Core, "15.1", "fault::is_invisible", ""),
         // know
         implemented("BOUND-INTERVAL", Know, "interval propagation", G::Certified, K::Independent, C::Linear, S::Core, "ext 9.4", "bound::interval", "Moore 1966; Gowal et al. 2018"),
-        planned("BOUND-LINEAR-RELAXATION", Know, "linear relaxation, back-substituted", G::Certified, K::Independent, C::Polynomial, S::Subclass, "ext 9.4", "bound::linear", "Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019"),
+        implemented("BOUND-LINEAR-RELAXATION", Know, "linear relaxation, back-substituted", G::Certified, K::Independent, C::Polynomial, S::Subclass, "ext 9.4", "bound::linear", "Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019"),
         planned("BOUND-BRANCH-AND-BOUND", Know, "complete bound by branch and bound", G::Exact, K::Independent, C::Exponential, S::Subclass, "ext 4.1", "bound::complete", "Land & Doig 1960; Bunel et al. 2018"),
-        planned("BOUND-SAFE-DECISION", Know, "decision safety under rounding", G::Certified, K::Independent, C::Linear, S::Core, "9.4", "bound::decision_safe", "Ahmed 2026"),
+        implemented("BOUND-SAFE-DECISION", Know, "decision safety under rounding", G::Certified, K::Independent, C::Linear, S::Core, "9.4", "bound::decision_safe", "Ahmed 2026"),
         implemented("BOUND-UNIT-STATUS", Know, "unit status: dead, active, unstable", G::Certified, K::Independent, C::Linear, S::Subclass, "ext 6.1", "bound::unit_status", "Katz et al. 2017; Tjeng, Xiao & Tedrake 2019"),
         implemented("READ-DECISION-LIST", Know, "the form of a reading", G::Exact, K::Independent, C::Linear, S::Core, "13.2", "read::RuleList", "Rivest 1987"),
         implemented("READ-GRADE", Know, "grader: agreement and size", G::Exact, K::Independent, C::Exponential, S::Subclass, "13.3", "read::grade", ""),
