@@ -101,8 +101,9 @@ class Problems(unittest.TestCase):
         self.assertEqual(score(t["choose"], 0), (True, False, F(1, 3)))
 
     def test_a_bad_answer_is_a_result_and_a_bad_task_is_raised(self):
-        for answer in [3, True, -1, 1.0, "1", None]:
-            self.assertEqual(score(self.tasks["choose"], answer), ("refused", ["no such candidate"]))
+        self.assertEqual(score(self.tasks["choose"], 3), ("refused", ["no such candidate"]))
+        for answer in [-1, True, 1.0, "1", "candidate-1", None]:
+            self.assertEqual(score(self.tasks["choose"], answer), ("refused", ["does not read"]))
         self.assertEqual(score(self.tasks["read"], 0), ("refused", ["does not read"]))
         with self.assertRaises(fastwsp.OutsideDomain):
             Task.repair(self.table, self.table.reference, 10, self.parts)

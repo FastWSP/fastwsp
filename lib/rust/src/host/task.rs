@@ -422,7 +422,7 @@ impl Task {
         Ok(task)
     }
 
-    /// P6: keep one of `candidates`. Refused: no candidates.
+    /// P6: keep one of `candidates`, answered by its index from 0. Refused: no candidates.
     pub fn choose(
         table: &Table,
         candidates: &[Network<Rational>],
@@ -708,7 +708,9 @@ impl Task {
                         chance: Rational::new(count as i128, candidates.len() as i128)?,
                     })
                 }
-                _ => refused(NO_SUCH),
+                // An index past the candidates names none; any other answer is not an index.
+                Reply::Index(_) => refused(NO_SUCH),
+                _ => refused(UNREAD),
             },
         }
     }
@@ -1010,14 +1012,12 @@ mod tests {
         };
         assert_eq!((c(1), c(0)), (kept(true), kept(false)));
         assert_eq!(c(3), refused("no such candidate"));
+        // An answer that is not an index does not read, as in every other kind.
         assert_eq!(
             choose.score(&Reply::Nothing).unwrap(),
-            refused("no such candidate")
+            refused("does not read")
         );
-        assert_eq!(
-            choose.score(&text("1")).unwrap(),
-            refused("no such candidate")
-        );
+        assert_eq!(choose.score(&text("1")).unwrap(), refused("does not read"));
     }
 
     #[test]

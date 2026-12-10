@@ -2264,7 +2264,8 @@ impl PyTask {
             .map_err(refused)
     }
 
-    /// P6: keep one of `candidates`, a list of networks.
+    /// P6: keep one of `candidates`, a list of networks. The answer is the kept one's index, an
+    /// `int` from 0.
     #[staticmethod]
     fn choose(
         table: &PyTable,

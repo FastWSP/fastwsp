@@ -1525,7 +1525,7 @@ In Python: `Task.write(table, names, arch, limit, budget)`, and likewise for the
 | choose | an index | (one candidate right; the kept one right; rights / k) |
 
 - **Recovery** is $(s(\text{after}) - s(\text{start})) / (s(\text{reference}) - s(\text{start}))$ on the report part, as in STAT-GAINS. It is `None` where the start already has the reference's score there.
-- **Which answer is refused for what.** A program that reports any error does not read. A text for choose does not name a candidate, and nor does a Python `bool`, a negative `int`, a `float` or `None`.
+- **Which answer is refused for what.** A program that reports any error does not read. An answer of another form than the kind's does not read, in every kind: for choose, anything but an index, an integer from 0, such as a text, a Python `bool`, a negative `int`, a `float` or `None`. Only an index past the candidates names no candidate.
 
 **Refused when the task is built** (`OutsideDomain`, raised):
 - a curve;
@@ -1610,7 +1610,7 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
 | P4 | each repeat's triple alone: `(successes, repeats, first reason, network right, copy right, twin right)` | the network's reading's agreement and size, whether the copy reads the same, and whether the twin reads as the network relabelled |
 | P5 | the repeats together: `(tag, unmet, figures)` | whether each repeat changed the network; an answer that does not read leaves it as it is |
 | P2 | the repeats together | per-item bits on the report part, for the arm and for controls the run makes itself |
-| P6 | the repeats together | whether a right candidate is among them, whether the kept one is right, and the random pick's chance; an answer that names no candidate keeps none |
+| P6 | the repeats together | whether a right candidate is among them, whether the kept one is right, and the random pick's chance; an answer that names no candidate, or does not read, keeps none |
 
 - **The P2 controls.** In repeat $r$ there is one placebo and one random search, at the rule's budget. Both are at the size of the arm's own edit in $r$, and at least 1. Both use the seed drawn $r$-th below $2^{32}$ from `protocol.controls`, on a host with no batch, in exact mode.
 - **An answer that does not read** is no edit, for the arm.
