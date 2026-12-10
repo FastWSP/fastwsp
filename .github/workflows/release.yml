@@ -124,6 +124,17 @@ jobs:
           python -m pip install --no-index --find-links lib/python/dist corewsp
           python -c "import os, corewsp; assert corewsp.__version__ == os.environ['WANT'], corewsp.__version__; print('corewsp', corewsp.__version__)"
 
+      # The repository's cross-library tests (tests/), run against the installed wheel rather than a source
+      # build: the same shape in both languages, Python files that only carry calls, one version, the README
+      # and the spec generated from the crate. From the repository root, `import corewsp` finds the wheel,
+      # because the package's source lives under lib/python/.
+      - name: Cross-library tests against the installed wheel
+        if: matrix.platform.smoke
+        shell: bash
+        run: |
+          python -c "import corewsp, pathlib; p = pathlib.Path(corewsp.__file__).resolve(); assert 'site-packages' in p.parts, p; print('testing', p)"
+          python -m unittest discover -s tests -v
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-wheel-${{ matrix.platform.name }}
