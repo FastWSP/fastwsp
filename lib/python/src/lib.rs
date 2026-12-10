@@ -6,7 +6,7 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
-use corewsp::ground::{edit, net, num, seed, text};
+use corewsp::ground::{edit, gate, net, num, seed, text};
 use corewsp::law::{count, sym, table};
 use corewsp::make::{build, grow};
 use corewsp::registry;
@@ -14,7 +14,7 @@ use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyInt};
+use pyo3::types::{PyBool, PyFloat, PyInt, PyList, PyString, PyTuple};
 
 create_exception!(
     corewsp,
@@ -633,6 +633,132 @@ fn grow_split_unit(net: &PyNetwork, layer: &str, unit: Count<usize>) -> PyResult
         .map_err(refused)
 }
 
+/// A list or a tuple, as its items; anything else, including text, is not one.
+fn items<'py>(ob: &Bound<'py, PyAny>) -> Option<Vec<Bound<'py, PyAny>>> {
+    if ob.is_instance_of::<PyList>() || ob.is_instance_of::<PyTuple>() {
+        ob.try_iter().ok()?.collect::<PyResult<Vec<_>>>().ok()
+    } else {
+        None
+    }
+}
+
+/// One value as the gates read it: an exact number, a double, or something that is not a number.
+/// A whole number past 128 bits reads as its double, or as the largest double of its sign.
+fn gate_value(ob: &Bound<'_, PyAny>) -> gate::Value {
+    if ob.is_instance_of::<PyBool>() || ob.is_instance_of::<PyString>() {
+        return gate::Value::Other;
+    }
+    if let Ok(r) = ob.cast::<PyRational>() {
+        return gate::Value::Exact(r.get().0);
+    }
+    if ob.is_instance_of::<PyFloat>() {
+        return ob.extract().map_or(gate::Value::Other, gate::Value::Float);
+    }
+    let part = |name: &str| {
+        ob.getattr(name)
+            .ok()
+            .filter(|v| v.is_instance_of::<PyInt>())
+    };
+    let (Some(n), Some(d)) = (part("numerator"), part("denominator")) else {
+        return gate::Value::Other;
+    };
+    if let (Ok(n), Ok(d)) = (n.extract::<i128>(), d.extract::<i128>()) {
+        if let Ok(r) = num::Rational::new(n, d) {
+            return gate::Value::Exact(r);
+        }
+    }
+    let negative = ob.lt(0).unwrap_or(false);
+    gate::Value::Float(
+        ob.extract::<f64>()
+            .unwrap_or(if negative { -f64::MAX } else { f64::MAX }),
+    )
+}
+
+fn written(layer: &Bound<'_, PyAny>) -> Option<gate::Written> {
+    let parts = items(layer)?;
+    let [w, b, act] = parts.as_slice() else {
+        return None;
+    };
+    let w = items(w)?
+        .iter()
+        .map(|row| Some(items(row)?.iter().map(gate_value).collect()))
+        .collect::<Option<Vec<_>>>()?;
+    let b = items(b)?.iter().map(gate_value).collect();
+    if !act.is_instance_of::<PyString>() {
+        return None;
+    }
+    Some(gate::Written {
+        w,
+        b,
+        act: act.extract().ok()?,
+    })
+}
+
+/// Whatever the gates are handed: a `Network`, or layers as plain lists. Reading it never fails;
+/// what does not read as layers is unreadable, and fails the shape gate.
+struct Candidate(gate::Candidate);
+
+impl<'py> FromPyObject<'_, 'py> for Candidate {
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(n) = ob.cast::<PyNetwork>() {
+            return Ok(Self(gate::Candidate::from(&n.get().0)));
+        }
+        let layers = items(&ob).and_then(|l| l.iter().map(written).collect::<Option<Vec<_>>>());
+        Ok(Self(layers.map_or(
+            gate::Candidate::Unreadable,
+            gate::Candidate::Layers,
+        )))
+    }
+}
+
+/// The validity gates a candidate fails, in the order `"shape"`, `"finite"`, `"bound"`, `"size"`;
+/// an empty list when it passes them all. The candidate is a `Network` or plain lists
+/// `[(W, b, activation), ...]`, and whatever it is, the answer is a list, never an error.
+#[pyfunction]
+fn gate_check(
+    candidate: Candidate,
+    inputs: Count<usize>,
+    outputs: Count<usize>,
+    max_params: Count<u128>,
+) -> Vec<&'static str> {
+    gate::check(&candidate.0, inputs.0, outputs.0, max_params.0)
+        .into_iter()
+        .map(gate::Gate::name)
+        .collect()
+}
+
+/// What a case of the spot check states: an `int` is the decision, a list the exact outputs.
+struct Stated(gate::Stated);
+
+impl<'py> FromPyObject<'_, 'py> for Stated {
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if ob.is_instance_of::<PyInt>() && !ob.is_instance_of::<PyBool>() {
+            let d: Count<usize> = ob.extract()?;
+            return Ok(Self(gate::Stated::Decision(d.0)));
+        }
+        let outs: Vec<Exact> = ob.extract()?;
+        Ok(Self(gate::Stated::Outputs(
+            outs.into_iter().map(|v| v.0).collect(),
+        )))
+    }
+}
+
+/// The spot check: `cases` is a list of `(x, stated)`, where `stated` is the intended decision
+/// (an `int`) or the intended outputs (a list). The answer is the indices of the cases the network
+/// gets wrong, empty when it gets them all right.
+#[pyfunction]
+fn gate_spot_check(net: &PyNetwork, cases: Vec<(Vec<Exact>, Stated)>) -> PyResult<Vec<usize>> {
+    let cases: Vec<(Vec<num::Rational>, gate::Stated)> = cases
+        .into_iter()
+        .map(|(x, s)| (x.into_iter().map(|v| v.0).collect(), s.0))
+        .collect();
+    gate::spot_check(&net.0, &cases).map_err(refused)
+}
+
 /// A rule: its comparisons `(coefficients, op, rhs)` and its action.
 type PyRule = (Vec<(Vec<Exact>, String, Exact)>, Count<usize>);
 
@@ -678,6 +804,13 @@ fn build_compile_rules(
 fn table_same_function(a: &PyNetwork, b: &PyNetwork, domain: Vec<Vec<Exact>>) -> PyResult<bool> {
     table::same_function(&a.0, &b.0, &self::domain(domain)).map_err(refused)
 }
+
+/// A layer as plain lists: `W` row by row, `b`, and the activation's name.
+type Plain<'py> = (
+    Vec<Vec<Bound<'py, PyAny>>>,
+    Vec<Bound<'py, PyAny>>,
+    &'static str,
+);
 
 /// A feed-forward network with exact weights. Built by `text.parse`, changed by `edit.apply`;
 /// equal networks have equal hashes. `str(net)` is its dense, exact text.
@@ -748,6 +881,23 @@ impl PyNetwork {
         layer: Option<&str>,
     ) -> PyResult<Vec<Bound<'py, PyAny>>> {
         fractions(py, &self.0.weights_of(layer).map_err(refused)?)
+    }
+
+    /// The layers as plain lists: `(W, b, activation)` for each, `W` a list of rows, every weight a
+    /// `Fraction`.
+    fn layers<'py>(&self, py: Python<'py>) -> PyResult<Vec<Plain<'py>>> {
+        self.0
+            .layers()
+            .iter()
+            .map(|l| {
+                let w = l
+                    .w_all()
+                    .chunks(l.cols())
+                    .map(|row| fractions(py, row))
+                    .collect::<PyResult<Vec<_>>>()?;
+                Ok((w, fractions(py, l.b_all())?, l.act().name()))
+            })
+            .collect()
     }
 
     /// The weight at an address, as a `Fraction`.
@@ -1257,6 +1407,8 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(build_compile_truth_table, m)?)?;
     m.add_function(wrap_pyfunction!(grow_add_silent_unit, m)?)?;
     m.add_function(wrap_pyfunction!(grow_split_unit, m)?)?;
+    m.add_function(wrap_pyfunction!(gate_check, m)?)?;
+    m.add_function(wrap_pyfunction!(gate_spot_check, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;

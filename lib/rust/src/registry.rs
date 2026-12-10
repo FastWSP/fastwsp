@@ -496,8 +496,8 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("EDIT-PROGRAM", Ground, "edits as short programs", G::Exact, K::Independent, C::Linear, S::Core, "7.1, 10.2", "edit::Edit, edit::apply", "Reini 2026"),
         implemented("EDIT-DIFF", Ground, "difference of two networks", G::Exact, K::Independent, C::Linear, S::Core, "10.4, 1.4", "edit::diff", ""),
         implemented("EDIT-PROJECT", Ground, "projection edit", G::Exact, K::Independent, C::Polynomial, S::Core, "7.1", "edit::project_out", "Takehi, Teoh, Zhang & Khattab 2026"),
-        planned("GATE-VALIDITY", Ground, "four validity gates, total", G::Exact, K::Independent, C::Linear, S::Core, "7.2", "gate::check", "Gross 2026; Reini 2026"),
-        planned("GATE-SPOT-CHECK", Ground, "stated-output spot check", G::Exact, K::Independent, C::Linear, S::Core, "7.2", "gate::spot_check", "Gross 2026"),
+        implemented("GATE-VALIDITY", Ground, "four validity gates, total", G::Exact, K::Independent, C::Linear, S::Core, "7.2", "gate::check", "Gross 2026; Reini 2026"),
+        implemented("GATE-SPOT-CHECK", Ground, "stated-output spot check", G::Exact, K::Independent, C::Linear, S::Core, "7.2", "gate::spot_check", "Gross 2026"),
         // law
         implemented("COUNT-PARAMS", Law, "parameter-count law", G::Exact, K::Independent, C::Linear, S::Core, "1.2", "count::params", ""),
         implemented("COUNT-EDIT", Law, "edit size and share", G::Exact, K::Independent, C::Linear, S::Core, "1.4", "count::edit_size, count::edit_share", ""),

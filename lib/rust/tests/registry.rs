@@ -203,6 +203,8 @@ fn exactly_these_capabilities_are_implemented() {
             "EDIT-PROGRAM",
             "EDIT-DIFF",
             "EDIT-PROJECT",
+            "GATE-VALIDITY",
+            "GATE-SPOT-CHECK",
             "COUNT-PARAMS",
             "COUNT-EDIT",
             "COUNT-COMPILED",

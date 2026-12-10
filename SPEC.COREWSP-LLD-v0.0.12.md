@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.11: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.12: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.11.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.12.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.11.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.12.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.11.md              this document
+├── SPEC.COREWSP-LLD-v0.0.12.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -590,6 +590,16 @@ with ‖d‖ = 1 (NB §7.1).
 - `tabulate(net, domain)` evaluates every point exactly, first input slowest, as `itertools.product` orders them. It returns `(point, outputs)` pairs. In Python a point's integers cross as `int` and its other values as `Fraction`, so a point reads as the domain gave it.
 - `same_function(a, b, domain)` is true when the outputs are equal at every point. It decides equality on that domain only, and says nothing beyond it. Two networks with different numbers of outputs are different functions; two with different numbers of inputs are refused.
 
+**The gates (GATE-VALIDITY, GATE-SPOT-CHECK).** NB §7.2: a candidate is scored only if $G_{\text{shape}} \cdot G_{\text{finite}} \cdot G_{\text{bound}} \cdot G_{\text{size}} = 1$.
+- `gate::check(candidate, inputs, outputs, max_params)` returns the gates the candidate fails, in the order shape, finite, bound, size, and is empty when it passes them all. A verdict is a value, never an error.
+- **The gates are total.** A candidate is a `Network`, or layers written as plain lists `[(W, b, activation), …]` with `W` a list of rows (`gate::Candidate::Layers`). Anything that does not read as such layers is `Candidate::Unreadable`. Reading a candidate in Python never raises.
+- **shape** holds when there is at least one layer, every `W` has at least one row, its rows have one length of at least 1, `b` has one value per row, the activation is `relu`, `tanh` or `linear`, the first layer reads `inputs` values, each next layer reads as many as the one before has units, the last gives `outputs`, and every value is a number. A `bool`, a `str` or `None` in place of a number is a shape failure. When the shape fails, the other gates cannot be read, and `["shape"]` is the whole answer.
+- **finite** fails on a double that is infinite or not a number. An exact network cannot fail it; only a plain-list or float candidate can.
+- **bound** fails on a finite value with $|v| > 10^6$; $10^6$ itself passes. A whole number past 128 bits is read as the largest double of its sign, so it fails the bound, not the shape.
+- **size** fails when $P = \sum_\ell n_\ell (n_{\ell-1} + 1) > P_{\max}$.
+- `Network.layers()` gives a network as those plain lists, every weight a `Fraction`, so a candidate can be built from a network by list operations (NB, "Using corewsp").
+- **The spot check.** `gate::spot_check(net, cases)`: the programmer states the intended output for a few inputs and tests the written network on them first (Gross 2026). A case is `(x, Stated::Decision(d))` or `(x, Stated::Outputs(y))`; in Python the stated value is an `int` or a list. The answer is the indices of the cases the network gets wrong, empty when it gets them all right. The network is evaluated exactly. A tanh layer is `InexactRefused`. A stated decision outside the outputs, stated outputs of the wrong length and an input of the wrong length are `OutsideDomain`.
+
 ### 6.3 Canonical form under the symmetries (SYM-CANONICAL)
 
 **Purpose.**
@@ -897,7 +907,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
 - the ten value classes;
-- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement` and `build_compile_rules`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
+- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules` and `gate_check`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
@@ -1079,7 +1089,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.11.md](SPEC.COREWSP-LLD-v0.0.11.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.12.md](SPEC.COREWSP-LLD-v0.0.12.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

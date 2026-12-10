@@ -10,8 +10,8 @@ TEXT-LENGTH,ground,text,text-length law,text::length,E,40,25,20,15,100,Law,"9.1,
 EDIT-PROGRAM,ground,edit,edits as short programs,"edit::Edit, edit::apply",E,40,25,20,15,100,Law,"7.1, 10.2",implemented,Reini 2026
 EDIT-DIFF,ground,edit,difference of two networks,edit::diff,E,40,25,20,15,100,Law,"10.4, 1.4",implemented,
 EDIT-PROJECT,ground,edit,projection edit,edit::project_out,E,40,25,15,15,95,Law,7.1,implemented,"Takehi, Teoh, Zhang & Khattab 2026"
-GATE-VALIDITY,ground,gate,"four validity gates, total",gate::check,E,40,25,20,15,100,Law,7.2,planned,Gross 2026; Reini 2026
-GATE-SPOT-CHECK,ground,gate,stated-output spot check,gate::spot_check,E,40,25,20,15,100,Law,7.2,planned,Gross 2026
+GATE-VALIDITY,ground,gate,"four validity gates, total",gate::check,E,40,25,20,15,100,Law,7.2,implemented,Gross 2026; Reini 2026
+GATE-SPOT-CHECK,ground,gate,stated-output spot check,gate::spot_check,E,40,25,20,15,100,Law,7.2,implemented,Gross 2026
 COUNT-PARAMS,law,count,parameter-count law,count::params,E,40,25,20,15,100,Law,1.2,implemented,
 COUNT-EDIT,law,count,edit size and share,"count::edit_size, count::edit_share",E,40,25,20,15,100,Law,1.4,implemented,
 COUNT-COMPILED,law,count,compiled-size law,count::compiled_size,E,40,25,20,15,100,Law,3.5,implemented,
