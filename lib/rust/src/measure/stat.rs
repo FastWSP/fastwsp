@@ -612,7 +612,7 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
                 return Err(refuse(
                     OP,
                     format!(
-                        "{} repeats, fewer than the rule's {}",
+                        "{} repeats, fewer than the rule's repeats {}",
                         changed.len(),
                         rule.get("repeats")
                     ),
@@ -647,7 +647,7 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
                 return Err(refuse(
                     OP,
                     format!(
-                        "{} repeats, fewer than the rule's {}",
+                        "{} repeats, fewer than the rule's repeats {}",
                         arm.len(),
                         rule.get("repeats")
                     ),
@@ -755,7 +755,10 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
             if whole(n as u64) < rule.get("repeats") {
                 return Err(refuse(
                     OP,
-                    format!("{n} repeats, fewer than the rule's {}", rule.get("repeats")),
+                    format!(
+                        "{n} repeats, fewer than the rule's repeats {}",
+                        rule.get("repeats")
+                    ),
                 ));
             }
             let mut e = Rational::ZERO;

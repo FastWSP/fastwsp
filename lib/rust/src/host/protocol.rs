@@ -281,7 +281,7 @@ pub fn run(
     if let Some(least) = value("repeats") {
         if Rational::integer(repeats as i128) < least {
             return Err(refuse(format!(
-                "{repeats} repeats, fewer than the rule's {least}"
+                "{repeats} repeats, fewer than the rule's repeats {least}"
             )));
         }
     }
@@ -298,7 +298,7 @@ pub fn run(
         let given = task.budget().map(|b| Rational::integer(i128::from(b)));
         if given != budget {
             return Err(refuse(format!(
-                "the task's budget {} is not the rule's {}",
+                "the task's budget {} is not the rule's budget {}",
                 task.budget().unwrap_or(0),
                 budget.unwrap_or(Rational::ZERO)
             )));

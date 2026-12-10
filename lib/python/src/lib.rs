@@ -3323,7 +3323,8 @@ fn outside(operation: &'static str, reason: impl Into<String>) -> PyErr {
 }
 
 /// A success rule fixed before a run: `SuccessRule("P2", budget=50)`. A keyword's underscores are
-/// the rule's hyphens, so `over_placebo` is the value `over-placebo`.
+/// the rule's hyphens, so `over_placebo` is the value `over-placebo`. A value left out takes its
+/// default, and `text` shows every value: `SuccessRule("P2", budget=50)` also has `repeats` 3.
 #[pyclass(
     frozen,
     eq,

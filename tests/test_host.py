@@ -195,6 +195,14 @@ class Protocol(unittest.TestCase):
             run(self.task, self.rule, self.rule.digest, [("old", lambda view: called.append(1))], 2, SEED)
         with self.assertRaises(fastwsp.OutsideDomain):
             once(self.task, lambda view: called.append(1), Host(self.table, split(self.table, SEED, 16), Budget(0)))
+        # A refusal names the rule's field it compares with.
+        hot, parts = plant(self.table.reference, "hot_unit", unit=3), split(self.table, SEED, 16)
+        for budget, rule_budget, repeats, reason in [(3, 2, 2, "2 repeats, fewer than the rule's repeats 3"),
+                                                     (2, 3, 3, "the task's budget 2 is not the rule's budget 3")]:
+            rule = SuccessRule("P2", budget=rule_budget)
+            with self.assertRaisesRegex(fastwsp.OutsideDomain, re.escape(reason)):
+                run(Task.repair(self.table, hot, budget, parts), rule, rule.digest,
+                    [("a", lambda view, aim: called.append(1))], repeats, SEED)
         self.assertEqual(called, [])
 
     def test_the_split_is_the_runs(self):
