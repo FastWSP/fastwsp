@@ -7,7 +7,7 @@
 //! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
 use corewsp::ground::{edit, gate, net, num, seed, text};
-use corewsp::know::read;
+use corewsp::know::{bound, read, shrink};
 use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
 use corewsp::measure::{ledger, oracle, stat};
@@ -855,6 +855,89 @@ fn grow_add_identity_layer(net: &PyNetwork, after: &str, paired: bool) -> PyResu
 #[pyfunction]
 fn grow_add_near_identity_layer(net: &PyNetwork, after: &str, eps: Exact) -> PyResult<PyNetwork> {
     grow::add_near_identity_layer(&net.0, after, &eps.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// A box: one `(lo, hi)` per input, exact.
+fn ranges(r#box: Vec<(Exact, Exact)>) -> Vec<bound::Range> {
+    r#box.into_iter().map(|(lo, hi)| (lo.0, hi.0)).collect()
+}
+
+/// Exact `(lo, hi)` pairs as `(Fraction, Fraction)` tuples.
+fn range_pairs<'py>(
+    py: Python<'py>,
+    rs: &[bound::Range],
+) -> PyResult<Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
+    rs.iter()
+        .map(|(lo, hi)| Ok((fraction(py, lo)?, fraction(py, hi)?)))
+        .collect()
+}
+
+/// The exact interval of each output over the box, one `(lo, hi)` per input; with `layers`, the
+/// pre-activation interval of every layer instead. Refused for a tanh network, a box of the wrong
+/// length, or `lo > hi`.
+#[pyfunction]
+#[pyo3(signature = (net, r#box, layers = false))]
+fn bound_interval<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    r#box: Vec<(Exact, Exact)>,
+    layers: bool,
+) -> PyResult<Bound<'py, PyAny>> {
+    let domain = ranges(r#box);
+    if layers {
+        let all = bound::interval_layers(&net.0, &domain).map_err(refused)?;
+        let out: Vec<_> = all
+            .iter()
+            .map(|l| range_pairs(py, l))
+            .collect::<PyResult<_>>()?;
+        return Ok(out.into_pyobject(py)?.into_any());
+    }
+    let out = bound::interval(&net.0, &domain).map_err(refused)?;
+    Ok(range_pairs(py, &out)?.into_pyobject(py)?.into_any())
+}
+
+/// Each relu layer's units as `"dead"`, `"active"` or `"unstable"` over the box; `None` for a
+/// layer that is not relu.
+#[pyfunction]
+fn bound_unit_status(
+    net: &PyNetwork,
+    r#box: Vec<(Exact, Exact)>,
+) -> PyResult<Vec<Option<Vec<&'static str>>>> {
+    let status = bound::unit_status(&net.0, &ranges(r#box)).map_err(refused)?;
+    Ok(status
+        .into_iter()
+        .map(|l| l.map(|units| units.iter().map(|s| s.name()).collect()))
+        .collect())
+}
+
+/// The network without the hidden units nothing hears; the function is unchanged everywhere.
+#[pyfunction]
+fn shrink_drop_unheard(net: &PyNetwork) -> PyResult<PyNetwork> {
+    shrink::drop_unheard(&net.0).map(PyNetwork).map_err(refused)
+}
+
+/// The network with proportional duplicate units merged into the earlier one.
+#[pyfunction]
+fn shrink_merge_duplicates(net: &PyNetwork) -> PyResult<PyNetwork> {
+    shrink::merge_duplicates(&net.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// The network without its exact identity layers, plain or paired.
+#[pyfunction]
+fn shrink_drop_identity_layers(net: &PyNetwork) -> PyResult<PyNetwork> {
+    shrink::drop_identity_layers(&net.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// The network without the relu units dead on the box; unchanged on the box, no claim off it.
+#[pyfunction]
+fn shrink_drop_dead(net: &PyNetwork, r#box: Vec<(Exact, Exact)>) -> PyResult<PyNetwork> {
+    shrink::drop_dead(&net.0, &ranges(r#box))
         .map(PyNetwork)
         .map_err(refused)
 }
@@ -2659,6 +2742,12 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(grow_split_unit, m)?)?;
     m.add_function(wrap_pyfunction!(grow_add_identity_layer, m)?)?;
     m.add_function(wrap_pyfunction!(grow_add_near_identity_layer, m)?)?;
+    m.add_function(wrap_pyfunction!(bound_interval, m)?)?;
+    m.add_function(wrap_pyfunction!(bound_unit_status, m)?)?;
+    m.add_function(wrap_pyfunction!(shrink_drop_unheard, m)?)?;
+    m.add_function(wrap_pyfunction!(shrink_merge_duplicates, m)?)?;
+    m.add_function(wrap_pyfunction!(shrink_drop_identity_layers, m)?)?;
+    m.add_function(wrap_pyfunction!(shrink_drop_dead, m)?)?;
     m.add_function(wrap_pyfunction!(gate_check, m)?)?;
     m.add_function(wrap_pyfunction!(gate_spot_check, m)?)?;
     m.add_function(wrap_pyfunction!(data_from_rule, m)?)?;
