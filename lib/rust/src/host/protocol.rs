@@ -627,10 +627,30 @@ pub enum Replay {
     No(String),
 }
 
-/// `b` replays `a` only when the two runs made the same calls in the same order: the same
-/// repeat, slot, arm, position and view at every call, compared in that order. Equal answers
-/// are not required; they are what a replay measures.
+/// `b` replays `a` only when it is the same run: the same seed, the same calls declared
+/// before it, the same order, and the same calls in the same order, with the same repeat, slot,
+/// arm, position and view at every call. They are compared in that order, and the first
+/// difference is named, `a`'s value first. Equal answers are not required; they are what a
+/// replay measures. A run on another seed is another run, even where its order coincides.
 pub fn replay(a: &Record, b: &Record) -> Replay {
+    if a.seed != b.seed {
+        return Replay::No(format!("seed {} against {}", a.seed.0, b.seed.0));
+    }
+    if a.before != b.before {
+        return Replay::No(format!("before {} against {}", a.before, b.before));
+    }
+    if a.order.len() != b.order.len() {
+        return Replay::No(format!(
+            "repeats {} against {}",
+            a.order.len(),
+            b.order.len()
+        ));
+    }
+    for (r, (p, q)) in a.order.iter().zip(&b.order).enumerate() {
+        if p != q {
+            return Replay::No(format!("order of repeat {r}: {p:?} against {q:?}"));
+        }
+    }
     for (i, (x, y)) in a.calls.iter().zip(&b.calls).enumerate() {
         let differ = |what: &str, p: String, q: String| {
             Replay::No(format!("call {i}: {what} {p} against {q}"))
@@ -1183,19 +1203,27 @@ mod tests {
         );
         assert_eq!(
             replay(&a, &handles(&["A", "B"], 2, 1, 4, SEED)),
-            Replay::No("call 0: position 0 against 1".into())
+            Replay::No("before 0 against 1".into())
         );
+        // Seed + 1 draws the same order as SEED, and is still another run.
+        let next = handles(&["A", "B"], 2, 0, 4, Seed(SEED.0 + 1));
+        assert_eq!(next.order, a.order);
         assert_eq!(
-            replay(&a, &handles(&["A", "B"], 2, 0, 4, Seed(SEED.0 + 1))),
-            Replay::Yes(8)
-        );
-        assert_eq!(
-            replay(&a, &handles(&["A", "B"], 2, 0, 4, Seed(SEED.0 + 5))),
-            Replay::No("call 0: arm 'B' against 'A'".into())
+            replay(&a, &next),
+            Replay::No(format!("seed {} against {}", SEED.0, SEED.0 + 1))
         );
         assert_eq!(
             replay(&a, &handles(&["A", "B"], 2, 0, 2, SEED)),
-            Replay::No("calls 8 against 4".into())
+            Replay::No("repeats 4 against 2".into())
+        );
+        assert_eq!(
+            replay(&a, &handles(&["A", "B", "C", "D"], 2, 0, 4, SEED)),
+            Replay::No("order of repeat 0: [1, 0] against [1, 2, 3, 0]".into())
+        );
+        // The same seed and repeats with the arms renamed: the order agrees, the first call not.
+        assert_eq!(
+            replay(&a, &handles(&["B", "A"], 2, 0, 4, SEED)),
+            Replay::No("call 0: arm 'B' against 'A'".into())
         );
     }
 }

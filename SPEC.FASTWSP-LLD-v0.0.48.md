@@ -1626,7 +1626,7 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
 - repeats that are not a whole multiple of the arms;
 - for P2, a task budget that is not the rule's.
 
-**Replay.** `b` replays `a` only when the two runs made the same calls in the same order: the same repeat, slot, arm, position and view at every call, compared in that order. Equal answers are not required, since they are what a replay measures. The first difference is named, for example `call 0: position 0 against 1`.
+**Replay.** `b` replays `a` only when it is the same run: the same seed, the same `before`, the same order, and the same calls in the same order, with the same repeat, slot, arm, position and view at every call, compared in that order. A run on another seed is another run, even where its order coincides. Equal answers are not required, since they are what a replay measures. The first difference is named, `a`'s value first: `seed 20261204 against 20261205`, `before 0 against 1`, `repeats 4 against 2`, `order of repeat 0: [1, 0] against [1, 2, 3, 0]`, or `call 0: arm 'B' against 'A'`.
 
 **Vectors** (D5; seed 20261204).
 - **The order:** `order(seed, 3, 3)` is `[[1, 2, 0], [2, 0, 1], [0, 1, 2]]`, and `order(seed, 2, 4)` is `[[1, 0], [0, 1], [1, 0], [0, 1]]`.

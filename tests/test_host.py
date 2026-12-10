@@ -175,8 +175,14 @@ class Protocol(unittest.TestCase):
     def test_a_replay_names_the_first_difference(self):
         a = self.served(["A", "B"], 0)
         self.assertEqual(replay(a, self.served(["A", "B"], 0)), ("yes", 8))
-        self.assertEqual(replay(a, self.served(["A", "B"], 1)), ("no", "call 0: position 0 against 1"))
-        self.assertEqual(replay(a, self.served(["A", "B"], 0, seed=SEED + 5)), ("no", "call 0: arm 'B' against 'A'"))
+        self.assertEqual(replay(a, self.served(["A", "B"], 1)), ("no", "before 0 against 1"))
+        # Seed + 1 draws the same order and is still another run.
+        self.assertEqual(self.served(["A", "B"], 0, seed=SEED + 1).order, a.order)
+        self.assertEqual(replay(a, self.served(["A", "B"], 0, seed=SEED + 1)), ("no", f"seed {SEED} against {SEED + 1}"))
+        self.assertEqual(replay(a, self.served(["A", "B"], 0, repeats=2)), ("no", "repeats 4 against 2"))
+        self.assertEqual(replay(a, self.served(["A", "B", "C", "D"], 0)),
+                         ("no", "order of repeat 0: [1, 0] against [1, 2, 3, 0]"))
+        self.assertEqual(replay(a, self.served(["B", "A"], 0)), ("no", "call 0: arm 'B' against 'A'"))
 
     def test_a_refused_run_calls_no_one(self):
         called = []

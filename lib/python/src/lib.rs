@@ -2564,7 +2564,9 @@ fn protocol_run(
     .map_err(refused)
 }
 
-/// Whether `b` replays `a`: `("yes", equal answers)` or `("no", the first difference)`.
+/// Whether `b` replays `a`: `("yes", equal answers)` or `("no", the first difference)`. It is the
+/// same run only with the same seed, `before` and order, then the same calls in the same order; a
+/// run on another seed is another run, even where its order coincides.
 #[pyfunction]
 fn protocol_replay<'py>(
     py: Python<'py>,
