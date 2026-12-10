@@ -3436,7 +3436,8 @@ impl PySession {
 #[pymethods]
 impl PySession {
     #[new]
-    #[pyo3(signature = (task, seed, budget, batch = None, mode = "exact", rule = None))]
+    #[pyo3(signature = (task, seed, budget, batch = None, mode = "exact", rule = None, view = None, before = None))]
+    #[allow(clippy::too_many_arguments)]
     fn new(
         task: &str,
         seed: Count<u64>,
@@ -3444,14 +3445,17 @@ impl PySession {
         batch: Option<&PyBatch>,
         mode: &str,
         rule: Option<&PySuccessRule>,
+        view: Option<String>,
+        before: Option<Count<u64>>,
     ) -> PyResult<Self> {
         let mode: net::Mode = mode.parse().map_err(refused)?;
         let (seed, batch) = (seed::Seed(seed.0), batch.map(|b| b.0));
-        let session = match rule {
-            None => ledger::Session::new(task, seed, budget.0, batch, mode),
-            Some(r) => ledger::Session::with_rule(task, seed, budget.0, batch, mode, &r.0),
+        let declared = ledger::Declared {
+            rule: rule.map(|r| r.0.clone()),
+            view,
+            before: before.map(|b| b.0),
         };
-        session
+        ledger::Session::declared(task, seed, budget.0, batch, mode, &declared)
             .map(|s| Self(std::sync::Mutex::new(Some(s))))
             .map_err(refused)
     }

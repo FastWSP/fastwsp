@@ -339,8 +339,20 @@ fn header(
     budget: Budget,
     batch: Option<Batch>,
     mode: Mode,
-    rule: Option<&SuccessRule>,
+    declared: &Declared,
 ) -> Result<(Record, Host), Error> {
+    if let Some(v) = &declared.view {
+        if v.len() != 64
+            || !v
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(Error::OutsideDomain {
+                operation: "a session",
+                reason: format!("the view digest {v:?} is not 64 lowercase hex digits"),
+            });
+        }
+    }
     let table = from_rule(task, Some(seed))?;
     let parts = split(&table, seed, MINIMUM)?;
     let host = Host::new(&table, parts, budget, batch, mode, Some(seed), None)?;
@@ -363,8 +375,14 @@ fn header(
         ("in.mode", mode_name(mode).into()),
         ("in.streams", streams.join(",")),
     ];
-    if let Some(rule) = rule {
+    if let Some(rule) = &declared.rule {
         fields.push(("in.rule", rule.text()));
+    }
+    if let Some(view) = &declared.view {
+        fields.push(("in.view", view.clone()));
+    }
+    if let Some(before) = declared.before {
+        fields.push(("in.before", before.to_string()));
     }
     let record = Record::new("header", "-", &fields);
     Ok((record, host))
@@ -429,6 +447,23 @@ fn report_step(host: &mut Host, answer: &str) -> (Record, Result<Rational, Error
     (record, result)
 }
 
+/// What a session's header may also fix before any answer, each optional and absent by default,
+/// so a header without them keeps its bytes:
+/// - `rule`, as `in.rule`: the success rule the run will be judged by, as its text;
+/// - `view`, as `in.view`: the digest of the view the programmer is given (`host::task`), 64
+///   lowercase hex digits;
+/// - `before`, as `in.before`: the calls the programmer's server answered before the session,
+///   which the host cannot see and the caller declares.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Declared {
+    /// The success rule.
+    pub rule: Option<SuccessRule>,
+    /// The view's digest.
+    pub view: Option<String>,
+    /// The calls answered before.
+    pub before: Option<u64>,
+}
+
 /// An oracle session that records itself: a header with the seed, the task and the settings;
 /// one record for each call, the answer verbatim, whatever the oracle answers, refusals
 /// included; and an end. The one seed fixes the table's draws, the split and the batches.
@@ -448,7 +483,7 @@ impl Session {
         batch: Option<Batch>,
         mode: Mode,
     ) -> Result<Self, Error> {
-        Self::begin(task, seed, budget, batch, mode, None)
+        Self::declared(task, seed, budget, batch, mode, &Declared::default())
     }
 
     /// A session as [`Session::new`] gives, whose header also fixes the success `rule` it will be
@@ -462,18 +497,25 @@ impl Session {
         mode: Mode,
         rule: &SuccessRule,
     ) -> Result<Self, Error> {
-        Self::begin(task, seed, budget, batch, mode, Some(rule))
+        let declared = Declared {
+            rule: Some(rule.clone()),
+            ..Declared::default()
+        };
+        Self::declared(task, seed, budget, batch, mode, &declared)
     }
 
-    fn begin(
+    /// A session as [`Session::new`] gives, whose header also fixes what `declared` holds, in the
+    /// order `in.rule`, `in.view`, `in.before`. A view digest that is not 64 lowercase hex digits
+    /// is refused.
+    pub fn declared(
         task: &str,
         seed: Seed,
         budget: Budget,
         batch: Option<Batch>,
         mode: Mode,
-        rule: Option<&SuccessRule>,
+        declared: &Declared,
     ) -> Result<Self, Error> {
-        let (record, host) = header(task, seed, budget, batch, mode, rule)?;
+        let (record, host) = header(task, seed, budget, batch, mode, declared)?;
         let mut ledger = Ledger::new();
         ledger.push(&record);
         Ok(Self { host, ledger })
@@ -580,7 +622,27 @@ pub fn replay(records: &[Vec<u8>]) -> Option<Divergence> {
             None => None,
             Some(text) => Some(SuccessRule::read(&text).ok_or_else(|| at(0, "in.rule"))?),
         };
-        header(&task, seed, budget, batch, mode, rule.as_ref()).map_err(|_| at(0, "in.task"))
+        let before = match get(&got, "in.before") {
+            None => None,
+            Some(n) => Some(
+                n.parse::<u64>()
+                    .ok()
+                    .filter(|v| v.to_string() == n)
+                    .ok_or_else(|| at(0, "in.before"))?,
+            ),
+        };
+        let declared = Declared {
+            rule,
+            view: get(&got, "in.view"),
+            before,
+        };
+        header(&task, seed, budget, batch, mode, &declared).map_err(|e| match e {
+            Error::OutsideDomain {
+                operation: "a session",
+                ..
+            } => at(0, "in.view"),
+            _ => at(0, "in.task"),
+        })
     })();
     let (record, mut host) = match settings {
         Ok(s) => s,
@@ -844,5 +906,53 @@ mod tests {
         // Without a rule the header is as before.
         let plain = fields(&session().0.records()[0]).unwrap();
         assert!(plain.iter().all(|(n, _)| n != "in.rule"));
+    }
+
+    #[test]
+    fn a_view_and_the_calls_before_are_fixed_in_the_header() {
+        let view = "514c7dc8870cb68caefdc339c1da5aabe4d28fb90a9652ed7be262cb1d4346a2";
+        let declared = Declared {
+            rule: Some(SuccessRule::new("P1", &[("size-limit", Rational::integer(57))]).unwrap()),
+            view: Some(view.to_string()),
+            before: Some(3),
+        };
+        let open = |d: &Declared| {
+            Session::declared("D5", Seed(20_261_204), Budget(0), None, Mode::Exact, d)
+        };
+        let ledger = open(&declared).unwrap().finish();
+        let records = ledger.records();
+        let header = fields(&records[0]).unwrap();
+        let names: Vec<&str> = header
+            .iter()
+            .rev()
+            .take(3)
+            .map(|(n, _)| n.as_str())
+            .collect();
+        assert_eq!(names, ["in.before", "in.view", "in.rule"]);
+        assert_eq!(header.last().unwrap().1, "3");
+        assert_eq!(replay(records), None);
+        for (field, value) in [
+            ("in.view", "not a digest"),
+            ("in.before", "-1"),
+            ("in.before", "03"),
+        ] {
+            let broken = rechain(&with(records, 0, field, value));
+            assert_eq!(replay(&broken), Some(at(0, field)), "{field} {value}");
+        }
+        let only = Declared {
+            before: Some(0),
+            ..Declared::default()
+        };
+        let one = open(&only).unwrap().finish();
+        assert_eq!(
+            fields(&one.records()[0]).unwrap().last().unwrap(),
+            &("in.before".to_string(), "0".to_string())
+        );
+        assert_eq!(replay(one.records()), None);
+        let upper = Declared {
+            view: Some(view.to_uppercase()),
+            ..Declared::default()
+        };
+        assert_eq!(open(&upper).unwrap_err().name(), "OutsideDomain");
     }
 }

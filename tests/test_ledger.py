@@ -79,6 +79,16 @@ class Ledgers(unittest.TestCase):
         self.assertTrue(ledger.records[0].endswith(b"in.rule %d\n%s\n" % (len(rule.text), rule.text.encode())))
         self.assertIsNone(replay(ledger.records))
 
+    def test_a_session_can_fix_its_view_and_the_calls_before(self):
+        view = "514c7dc8870cb68caefdc339c1da5aabe4d28fb90a9652ed7be262cb1d4346a2"
+        ledger = Session("D5", 20261204, Budget(0), view=view, before=3).finish()
+        self.assertTrue(ledger.records[0].endswith(b"in.view 64\n%s\nin.before 1\n3\n" % view.encode()))
+        self.assertIsNone(replay(ledger.records))
+        with self.assertRaises(corewsp.OutsideDomain):
+            Session("D5", 20261204, Budget(0), view="abc")
+        with self.assertRaises(corewsp.OutsideDomain):
+            Session("D5", 20261204, Budget(0), before=-1)
+
 
 if __name__ == "__main__":
     unittest.main()
