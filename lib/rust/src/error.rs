@@ -1,15 +1,15 @@
 //! One error type for every refusal.
 //!
-//! No public function of corewsp panics. Anything it refuses comes back as an [`Error`] that
+//! No public function of fastwsp panics. Anything it refuses comes back as an [`Error`] that
 //! names what was refused and why. In Python each variant is an exception of the same name,
-//! a subclass of `corewsp.Refused`.
+//! a subclass of `fastwsp.Refused`.
 //!
 //! The variants are the refusals the design names. Their fields are provisional until the
 //! functions that return them exist.
 
 use std::fmt;
 
-/// What corewsp refused, and why.
+/// What fastwsp refused, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {

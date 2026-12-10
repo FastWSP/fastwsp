@@ -3,8 +3,8 @@ requires = ["maturin>=1.16,<2"]
 build-backend = "maturin"
 
 [project]
-name = "corewsp"
-description = "corewsp"
+name = "fastwsp"
+description = "fastwsp"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -13,9 +13,9 @@ requires-python = ">=3.9"
 dynamic = ["version"]
 
 [project.urls]
-Repository = "https://github.com/corewsp/corewsp"
+Repository = "https://github.com/FastWSP/fastwsp"
 Author = "https://styk.tv"
 
 [tool.maturin]
-module-name = "corewsp._corewsp"
+module-name = "fastwsp._fastwsp"
 features = ["pyo3/extension-module"]

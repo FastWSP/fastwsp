@@ -96,12 +96,12 @@ impl<'a> From<&'a Edit> for Source<'a> {
 /// such line; an arithmetic overflow is [`Error::Overflow`].
 ///
 /// ```
-/// use corewsp::ground::{edit, text};
+/// use fastwsp::ground::{edit, text};
 /// let net = text::parse("arch 1-1 linear\nL1.W[0, 0] = 2")?;
 /// let doubled = edit::apply(&net, "L1.W[:, :] *= 2\nL1.b[0] = 1/2")?;
 /// assert_eq!(text::render(&doubled, text::Layout::Dense, text::Digits::Exact),
 ///            "arch 1-1 linear\nL1.W[:, :] = [4]\nL1.b[:] = [1/2]");
-/// # Ok::<(), corewsp::Error>(())
+/// # Ok::<(), fastwsp::Error>(())
 /// ```
 pub fn apply<'a>(
     net: &Network<Rational>,
@@ -145,13 +145,13 @@ pub fn diff(a: &Network<Rational>, b: &Network<Rational>) -> Result<Edit, Error>
 /// must not be zero; every column must exist. Repeated columns count once.
 ///
 /// ```
-/// use corewsp::ground::{edit, text};
-/// use corewsp::ground::num::Rational;
+/// use fastwsp::ground::{edit, text};
+/// use fastwsp::ground::num::Rational;
 /// let net = text::parse("arch 2-3 linear\nL1.W[:, :] = [3, 1, 0, 1, 0, 1]")?;
 /// let d: Vec<Rational> = [1, 2, 2].map(Rational::integer).to_vec();
 /// let e = edit::project_out(&net, "L1", &d, &[0])?;
 /// assert_eq!(e.to_string(), "L1.W[:, 0] = [8/3, -2/3, -2/3]");
-/// # Ok::<(), corewsp::Error>(())
+/// # Ok::<(), fastwsp::Error>(())
 /// ```
 pub fn project_out(
     net: &Network<Rational>,

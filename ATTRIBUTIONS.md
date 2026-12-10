@@ -1,13 +1,13 @@
 # Attributions
 
-corewsp builds on other people's work. This file credits all of it: every source that
-[NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) names, the methods its capabilities rest on, the code corewsp
+fastwsp builds on other people's work. This file credits all of it: every source that
+[NOTEBOOK.FASTWSP.v0.2.ipynb](NOTEBOOK.FASTWSP.v0.2.ipynb) names, the methods its capabilities rest on, the code fastwsp
 is built with, and the work that started it. Entries are grouped by kind and use one format in each group. Section
 numbers (§) refer to the notebook; codes such as `GROW-NET2WIDER` are capabilities of the
-[index](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+[index](FASTWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **How credit is given in this repository.**
-- Work is credited where it is used: in the notebook, the [design](SPEC.COREWSP-LLD-v0.0.46.md), the README and code comments.
+- Work is credited where it is used: in the notebook, the [design](SPEC.FASTWSP-LLD-v0.0.47.md), the README and code comments.
   Each credit names the author, the repository or the publication, and the link sits on descriptive text.
 - Exact wording, even a short distinctive phrase, is put in quotation marks.
 - When an article summarises a study, both are credited.
@@ -16,14 +16,14 @@ numbers (§) refer to the notebook; codes such as `GROW-NET2WIDER` are capabilit
   after them (`BUILD-MCCULLOCH-PITTS`); and plainly where no origin can be named. A test confirms that every name in a
   credit appears in this file.
 - Datasets and environments that the notebook names only because a cited study used them are listed below with their
-  origin, as far as it is known. corewsp loads none of them.
+  origin, as far as it is known. fastwsp loads none of them.
 
 If something of yours is used here and not credited, or credited wrongly, please open an issue.
 
 ## Code & Repositories
 
 - [weight-space-programming](https://github.com/Snowflake-Labs/weight-space-programming) by Snowflake Labs
-  (Apache-2.0). The code of Josh Reini's replication of the car-policy repair, listed under Articles below. corewsp's
+  (Apache-2.0). The code of Josh Reini's replication of the car-policy repair, listed under Articles below. fastwsp's
   text grammar for networks and edits (§10.2) is adapted from its edit language, with exact fractions added. No code
   is copied.
 - [PyO3](https://github.com/PyO3/pyo3) by the PyO3 project (Apache-2.0 or MIT). Rust bindings for the Python
@@ -31,7 +31,7 @@ If something of yours is used here and not credited, or credited wrongly, please
 - [maturin](https://github.com/PyO3/maturin) by the PyO3 project (Apache-2.0 or MIT). It builds `lib/python` into the
   wheels and the source distribution published to PyPI.
 - [The Python standard library](https://docs.python.org/3/library/fractions.html) by the Python Software Foundation
-  (PSF License). corewsp's Python package hands exact numbers over as `fractions.Fraction`, and the notebook states
+  (PSF License). fastwsp's Python package hands exact numbers over as `fractions.Fraction`, and the notebook states
   its exact expected values with it.
 
 ## Research Papers

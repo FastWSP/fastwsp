@@ -6,7 +6,7 @@ lib/rust and lib/python are separate crates with separate lockfiles. A release t
 versions, and release.yml builds with --locked, so all four files have to move together. This does that, then
 reads the versions back through cargo.
 
-The design document carries the same version in its name, SPEC.COREWSP-LLD-v<version>.md. This renames it with
+The design document carries the same version in its name, SPEC.FASTWSP-LLD-v<version>.md. This renames it with
 git mv, sets its version line, and rewrites every reference to its old name in the tracked files. It does not
 commit and it does not tag.
 """
@@ -17,9 +17,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CRATES = [("lib/rust", "corewsp"), ("lib/python", "corewsp-py")]  # the core first: the bindings depend on it
+CRATES = [("lib/rust", "fastwsp"), ("lib/python", "fastwsp-py")]  # the core first: the bindings depend on it
 PACKAGE_VERSION = re.compile(r'(?m)^(\[package\]$(?:\n(?!\[).*)*?\nversion = )"[^"]*"')
-SPEC_GLOB = "SPEC.COREWSP-LLD-*.md"
+SPEC_GLOB = "SPEC.FASTWSP-LLD-*.md"
 SPEC_VERSION_LINE = re.compile(r"(?m)^\*\*Version [^*]*\*\*")
 
 
@@ -29,7 +29,7 @@ def rename_spec(version):
     if len(specs) != 1:
         raise SystemExit(f"bump: expected one {SPEC_GLOB}, found {[p.name for p in specs]}")
     old = specs[0].stem
-    new = f"SPEC.COREWSP-LLD-v{version}"
+    new = f"SPEC.FASTWSP-LLD-v{version}"
     if old != new:
         subprocess.run(["git", "mv", f"{old}.md", f"{new}.md"], cwd=ROOT, check=True)
         tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, check=True, capture_output=True,

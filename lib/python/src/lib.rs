@@ -1,19 +1,19 @@
-//! The binary module `corewsp._corewsp`: it carries calls into the `corewsp` crate and does no
+//! The binary module `fastwsp._fastwsp`: it carries calls into the `fastwsp` crate and does no
 //! work of its own.
 //!
 //! The carrier contract:
-//! - a `#[pyfunction]` body is one call to one `corewsp::` path, plus conversions;
+//! - a `#[pyfunction]` body is one call to one `fastwsp::` path, plus conversions;
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
-//! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
+//! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
-use corewsp::ground::{edit, gate, net, num, seed, text};
-use corewsp::host::{protocol, socket, task};
-use corewsp::know::{bound, read, shrink};
-use corewsp::law::{count, sym, table};
-use corewsp::make::{build, data, fault, grow};
-use corewsp::measure::{ledger, oracle, stat};
-use corewsp::registry;
-use corewsp::search::{arm, choose, repair};
+use fastwsp::ground::{edit, gate, net, num, seed, text};
+use fastwsp::host::{protocol, socket, task};
+use fastwsp::know::{bound, read, shrink};
+use fastwsp::law::{count, sym, table};
+use fastwsp::make::{build, data, fault, grow};
+use fastwsp::measure::{ledger, oracle, stat};
+use fastwsp::registry;
+use fastwsp::search::{arm, choose, repair};
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
@@ -21,58 +21,58 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 
 create_exception!(
-    corewsp,
+    fastwsp,
     Refused,
     PyException,
-    "corewsp refused an input or a request. Each subclass names what was refused."
+    "fastwsp refused an input or a request. Each subclass names what was refused."
 );
 create_exception!(
-    corewsp,
+    fastwsp,
     GrammarError,
     Refused,
     "A text did not read under the one grammar."
 );
 create_exception!(
-    corewsp,
+    fastwsp,
     GateFailed,
     Refused,
     "A candidate failed one of the validity gates."
 );
 create_exception!(
-    corewsp,
+    fastwsp,
     BudgetSpent,
     Refused,
     "The oracle's budget is spent."
 );
 create_exception!(
-    corewsp,
+    fastwsp,
     ReportRead,
     Refused,
     "The report part was asked for a second time."
 );
 create_exception!(
-    corewsp,
+    fastwsp,
     InexactRefused,
     Refused,
     "Exact mode was asked for something it cannot compute exactly."
 );
 create_exception!(
-    corewsp,
+    fastwsp,
     Overflow,
     Refused,
     "An exact integer operation would overflow."
 );
 create_exception!(
-    corewsp,
+    fastwsp,
     OutsideDomain,
     Refused,
     "An input lies outside the domain of the operation."
 );
 
-/// A `corewsp::Error` as the Python exception of the same name, its fields as attributes:
+/// A `fastwsp::Error` as the Python exception of the same name, its fields as attributes:
 /// `GrammarError.errors` lists `(line, reason)` pairs; `OutsideDomain` has `operation` and
 /// `reason`; `Overflow` and `InexactRefused` have `operation`.
-fn refused(e: corewsp::Error) -> PyErr {
+fn refused(e: fastwsp::Error) -> PyErr {
     let message = e.to_string();
     let err = match e.name() {
         "GrammarError" => GrammarError::new_err(message),
@@ -87,12 +87,12 @@ fn refused(e: corewsp::Error) -> PyErr {
     Python::attach(|py| {
         let value = err.value(py);
         let set = match e {
-            corewsp::Error::GrammarError { errors } => value.setattr("errors", errors),
-            corewsp::Error::OutsideDomain { operation, reason } => value
+            fastwsp::Error::GrammarError { errors } => value.setattr("errors", errors),
+            fastwsp::Error::OutsideDomain { operation, reason } => value
                 .setattr("operation", operation)
                 .and_then(|()| value.setattr("reason", reason)),
-            corewsp::Error::Overflow { operation }
-            | corewsp::Error::InexactRefused { operation } => value.setattr("operation", operation),
+            fastwsp::Error::Overflow { operation }
+            | fastwsp::Error::InexactRefused { operation } => value.setattr("operation", operation),
             _ => Ok(()),
         };
         set.map(|()| err).unwrap_or_else(|e| e)
@@ -119,7 +119,7 @@ where
     T: for<'a> FromPyObject<'a, 'py>,
 {
     let outside = |reason: String| {
-        refused(corewsp::Error::OutsideDomain {
+        refused(fastwsp::Error::OutsideDomain {
             operation: what,
             reason,
         })
@@ -131,7 +131,7 @@ where
         return Err(outside(format!("{} is below {least}", ob.repr()?)));
     }
     ob.extract::<T>()
-        .map_err(|_| refused(corewsp::Error::Overflow { operation: what }))
+        .map_err(|_| refused(fastwsp::Error::Overflow { operation: what }))
 }
 
 /// A layer width: an `int` of at least 1.
@@ -167,13 +167,13 @@ impl<'py> FromPyObject<'_, 'py> for Signed {
 
     fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
         if ob.is_instance_of::<PyBool>() || !ob.is_instance_of::<PyInt>() {
-            return Err(refused(corewsp::Error::OutsideDomain {
+            return Err(refused(fastwsp::Error::OutsideDomain {
                 operation: "an integer",
                 reason: format!("{} is not a whole number", ob.repr()?),
             }));
         }
         ob.extract::<i128>().map(Signed).map_err(|_| {
-            refused(corewsp::Error::Overflow {
+            refused(fastwsp::Error::Overflow {
                 operation: "an integer",
             })
         })
@@ -231,23 +231,23 @@ impl<'py> FromPyObject<'_, 'py> for Exact {
             return Ok(Exact(r.get().0));
         }
         if ob.is_instance_of::<PyFloat>() {
-            return Err(refused(corewsp::Error::InexactRefused { operation: OP }));
+            return Err(refused(fastwsp::Error::InexactRefused { operation: OP }));
         }
         let (Ok(n), Ok(d)) = (ob.getattr("numerator"), ob.getattr("denominator")) else {
-            return Err(refused(corewsp::Error::OutsideDomain {
+            return Err(refused(fastwsp::Error::OutsideDomain {
                 operation: OP,
                 reason: "it has no integer numerator and denominator".into(),
             }));
         };
         let whole = |v: Bound<'py, PyAny>| -> PyResult<i128> {
             if !v.is_instance_of::<PyInt>() {
-                return Err(refused(corewsp::Error::OutsideDomain {
+                return Err(refused(fastwsp::Error::OutsideDomain {
                     operation: OP,
                     reason: "its numerator and denominator are not integers".into(),
                 }));
             }
             v.extract()
-                .map_err(|_| refused(corewsp::Error::Overflow { operation: OP }))
+                .map_err(|_| refused(fastwsp::Error::Overflow { operation: OP }))
         };
         num::Rational::new(whole(n)?, whole(d)?)
             .map(Exact)
@@ -257,7 +257,7 @@ impl<'py> FromPyObject<'_, 'py> for Exact {
 
 /// An exact rational: a numerator and a positive denominator, always reduced. Arithmetic is exact;
 /// overflow and division by zero are refused, never approximated.
-#[pyclass(frozen, module = "corewsp.ground.num", name = "Rational")]
+#[pyclass(frozen, module = "fastwsp.ground.num", name = "Rational")]
 struct PyRational(num::Rational);
 
 #[pymethods]
@@ -335,7 +335,7 @@ impl PyRational {
             return Ok(r.numerator().into_pyobject(py)?.into_any());
         };
         let digits = i32::try_from(n.0).map_err(|_| {
-            refused(corewsp::Error::Overflow {
+            refused(fastwsp::Error::Overflow {
                 operation: "rational rounding",
             })
         })?;
@@ -476,7 +476,7 @@ fn table_agreement<'py>(
         }
     }
     let outside = |reason: &str| {
-        refused(corewsp::Error::OutsideDomain {
+        refused(fastwsp::Error::OutsideDomain {
             operation: "agreement",
             reason: reason.into(),
         })
@@ -1189,7 +1189,7 @@ type Plain<'py> = (
 
 /// A feed-forward network with exact weights. Built by `text.parse`, changed by `edit.apply`;
 /// equal networks have equal hashes. `str(net)` is its dense, exact text.
-#[pyclass(frozen, eq, hash, module = "corewsp.ground.net", name = "Network")]
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.net", name = "Network")]
 #[derive(PartialEq, Eq, Hash)]
 struct PyNetwork(net::Network<num::Rational>);
 
@@ -1297,7 +1297,7 @@ impl PyNetwork {
 
 /// Where one weight lives: `Address("L1", row, col)` is `L1.W[row, col]`, and
 /// `Address("L1", row)` is `L1.b[row]`.
-#[pyclass(frozen, eq, hash, module = "corewsp.ground.net", name = "Address")]
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.net", name = "Address")]
 #[derive(PartialEq, Eq, Hash)]
 struct PyAddress(net::Address);
 
@@ -1342,7 +1342,7 @@ impl PyAddress {
 
 /// The one seed of a run. `Seed(s).draw(name, k)` is draw k of the stream `name`: a 64-bit
 /// integer fixed by the seed, the name and k alone.
-#[pyclass(frozen, eq, hash, module = "corewsp.ground.seed", name = "Seed")]
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.seed", name = "Seed")]
 #[derive(PartialEq, Eq, Hash)]
 struct PySeed(seed::Seed);
 
@@ -1369,7 +1369,7 @@ impl PySeed {
 
 /// An interval `[lo, hi]` of doubles holding a true value. Interval mode rounds every `+` and `×`
 /// outward by one unit in the last place, so the exact output stays inside.
-#[pyclass(frozen, eq, module = "corewsp.ground.num", name = "Interval")]
+#[pyclass(frozen, eq, module = "fastwsp.ground.num", name = "Interval")]
 #[derive(PartialEq)]
 struct PyInterval(num::Interval);
 
@@ -1496,7 +1496,7 @@ fn text_length(net: &PyNetwork, layout: &str, decimals: Option<u32>) -> PyResult
 
 /// An edit: statements of the one grammar, without an `arch` line. `len(edit)` is its number of
 /// statements; `str(edit)` its text.
-#[pyclass(frozen, eq, hash, module = "corewsp.ground.edit", name = "Edit")]
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.edit", name = "Edit")]
 #[derive(PartialEq, Eq, Hash)]
 struct PyEdit(edit::Edit);
 
@@ -1561,8 +1561,8 @@ fn edit_diff(a: &PyNetwork, b: &PyNetwork) -> PyResult<PyEdit> {
     edit::diff(&a.0, &b.0).map(PyEdit).map_err(refused)
 }
 
-/// One capability of corewsp, as the crate's registry holds it.
-#[pyclass(frozen, get_all, module = "corewsp.registry", name = "Capability")]
+/// One capability of fastwsp, as the crate's registry holds it.
+#[pyclass(frozen, get_all, module = "fastwsp.registry", name = "Capability")]
 struct PyCapability {
     code: &'static str,
     name: &'static str,
@@ -1615,8 +1615,8 @@ impl From<&'static registry::Capability> for PyCapability {
     }
 }
 
-/// One stratum of corewsp.
-#[pyclass(frozen, get_all, module = "corewsp.registry", name = "Stratum")]
+/// One stratum of fastwsp.
+#[pyclass(frozen, get_all, module = "fastwsp.registry", name = "Stratum")]
 struct PyStratum {
     name: &'static str,
     rank: u8,
@@ -1645,7 +1645,7 @@ impl From<registry::Stratum> for PyStratum {
 }
 
 /// One band of the Core Determinism Score.
-#[pyclass(frozen, get_all, module = "corewsp.registry", name = "Band")]
+#[pyclass(frozen, get_all, module = "fastwsp.registry", name = "Band")]
 struct PyBand {
     name: &'static str,
     low: u8,
@@ -1668,7 +1668,7 @@ impl From<registry::Band> for PyBand {
 }
 
 /// One group of the notebook's checks, to be ported as one conformance test file.
-#[pyclass(frozen, get_all, module = "corewsp.registry", name = "CheckGroup")]
+#[pyclass(frozen, get_all, module = "fastwsp.registry", name = "CheckGroup")]
 struct PyCheckGroup {
     chapter: u8,
     name: &'static str,
@@ -1769,7 +1769,7 @@ fn py_rule<'py>(py: Python<'py>, r: &build::Rule) -> PyResult<PlainRule<'py>> {
 /// A rule table and its reference network: `name`, `features`, `classes` (empty for a curve),
 /// `domain`, `rules` and `default` (`None` when the table is not a rule list), `points` and
 /// `reference`.
-#[pyclass(frozen, module = "corewsp.make.data", name = "Table")]
+#[pyclass(frozen, module = "fastwsp.make.data", name = "Table")]
 struct PyTable(data::Table);
 
 #[pymethods]
@@ -1838,7 +1838,7 @@ impl PyTable {
 
 /// The three roles of a table's points: `split` (false when the whole table plays every role),
 /// `aim`, `select` and `report`.
-#[pyclass(frozen, module = "corewsp.make.data", name = "Split")]
+#[pyclass(frozen, module = "fastwsp.make.data", name = "Split")]
 struct PySplit(data::Split);
 
 #[pymethods]
@@ -1876,7 +1876,7 @@ impl PySplit {
 
 /// What `check_every_draw` found: `count`, `smallest_share` (a `Fraction`) and
 /// `compiler_exact`.
-#[pyclass(frozen, module = "corewsp.make.data", name = "Draws")]
+#[pyclass(frozen, module = "fastwsp.make.data", name = "Draws")]
 struct PyDraws(data::Draws);
 
 #[pymethods]
@@ -1917,7 +1917,7 @@ fn data_from_rule(
     domain: Option<Vec<Vec<Exact>>>,
 ) -> PyResult<PyTable> {
     let outside = |reason: &str| {
-        refused(corewsp::Error::OutsideDomain {
+        refused(fastwsp::Error::OutsideDomain {
             operation: "a rule table",
             reason: reason.into(),
         })
@@ -2010,14 +2010,14 @@ fn fault_plant(
             columns: (i.0, j.0),
         },
         _ => {
-            return Err(refused(corewsp::Error::OutsideDomain {
+            return Err(refused(fastwsp::Error::OutsideDomain {
                 operation: "a planted fault",
                 reason: format!("{kind} needs {}", fault_keyword(kind)),
             }))
         }
     };
     if given.iter().filter(|g| **g).count() != 1 {
-        return Err(refused(corewsp::Error::OutsideDomain {
+        return Err(refused(fastwsp::Error::OutsideDomain {
             operation: "a planted fault",
             reason: format!("{kind} takes {} and nothing else", fault_keyword(kind)),
         }));
@@ -2043,7 +2043,7 @@ fn fault_is_invisible(faulty: &PyNetwork, healthy: &PyNetwork) -> bool {
 
 /// A reading: a first-match rule list over `inputs` inputs and `outputs` outputs, read from its
 /// text, `RuleList(text, inputs, outputs)`. Two readings are equal when their normal forms are.
-#[pyclass(frozen, eq, module = "corewsp.know.read", name = "RuleList")]
+#[pyclass(frozen, eq, module = "fastwsp.know.read", name = "RuleList")]
 #[derive(PartialEq)]
 struct PyRuleList(read::RuleList);
 
@@ -2201,7 +2201,7 @@ fn read_by_position(net: &PyNetwork) -> Option<PyRuleList> {
 
 /// A problem posed on a table (NB §5): what it gives the programmer, and how an answer is
 /// scored. Built by `write`, `repair`, `grow`, `read`, `healthy` or `choose`.
-#[pyclass(frozen, eq, module = "corewsp.host.task", name = "Task")]
+#[pyclass(frozen, eq, module = "fastwsp.host.task", name = "Task")]
 #[derive(PartialEq)]
 struct PyTask(task::Task);
 
@@ -2380,7 +2380,7 @@ fn task_score<'py>(py: Python<'py>, task: &PyTask, answer: Answer) -> PyResult<B
 /// judgement: `(successes, repeats, first reason)` for P1 and P3, `(successes, repeats, first
 /// reason, network right, copy right, twin right)` for P4, and `(tag, unmet, figures)` for P2,
 /// P5 and P6.
-#[pyclass(frozen, eq, module = "corewsp.host.protocol", name = "Record")]
+#[pyclass(frozen, eq, module = "fastwsp.host.protocol", name = "Record")]
 #[derive(PartialEq)]
 struct PyProtocolRecord(protocol::Record);
 
@@ -2516,9 +2516,9 @@ fn protocol_run(
     }
     let kind = task.0.kind();
     let current: std::cell::RefCell<Option<Py<PyHost>>> = std::cell::RefCell::new(None);
-    let mut bench = |h: oracle::Host| -> Result<Box<dyn socket::Oracle>, corewsp::Error> {
+    let mut bench = |h: oracle::Host| -> Result<Box<dyn socket::Oracle>, fastwsp::Error> {
         let host = Py::new(py, PyHost(std::sync::Mutex::new(h))).map_err(|e| {
-            corewsp::Error::OutsideDomain {
+            fastwsp::Error::OutsideDomain {
                 operation: "a protocol run",
                 reason: e.to_string(),
             }
@@ -2574,7 +2574,7 @@ fn protocol_replay<'py>(
 
 /// A network written by code, as data: one expression of named constructions, read and never
 /// run. `str(recipe)` is its canonical text, and `realize` builds it.
-#[pyclass(frozen, eq, hash, module = "corewsp.make.build", name = "Recipe")]
+#[pyclass(frozen, eq, hash, module = "fastwsp.make.build", name = "Recipe")]
 #[derive(PartialEq, Eq, Hash)]
 struct PyRecipe(build::Recipe);
 
@@ -2620,7 +2620,7 @@ impl socket::Oracle for HostOracle {
     fn evaluate(
         &mut self,
         candidate: &gate::Candidate,
-    ) -> Result<(Option<num::Rational>, Vec<gate::Gate>), corewsp::Error> {
+    ) -> Result<(Option<num::Rational>, Vec<gate::Gate>), fastwsp::Error> {
         self.0.get().host().aim().evaluate(candidate)
     }
 
@@ -2651,7 +2651,7 @@ fn two_arguments(f: &Bound<'_, PyAny>, operation: &'static str, who: &str) -> Py
     if fits {
         Ok(())
     } else {
-        Err(refused(corewsp::Error::OutsideDomain {
+        Err(refused(fastwsp::Error::OutsideDomain {
             operation,
             reason: format!("{who} cannot be called as programmer(view, aim)"),
         }))
@@ -2685,7 +2685,7 @@ fn socket_pose(
         &task::Task,
         &mut dyn socket::Programmer,
         &mut dyn socket::Oracle,
-    ) -> Result<socket::Outcome, corewsp::Error>,
+    ) -> Result<socket::Outcome, fastwsp::Error>,
 ) -> PyResult<PySocketOutcome> {
     two_arguments(programmer, "a socket", "the programmer")?;
     let kind = task.0.kind();
@@ -2705,7 +2705,7 @@ fn socket_pose(
 
 /// What a socket gives back: the answer as given, its verdict (a tuple in the kind's order, or
 /// `("refused", [reasons])`), the scored calls the programmer spent, and the view's digest.
-#[pyclass(frozen, eq, module = "corewsp.host.socket", name = "Outcome")]
+#[pyclass(frozen, eq, module = "fastwsp.host.socket", name = "Outcome")]
 #[derive(PartialEq)]
 struct PySocketOutcome(socket::Outcome);
 
@@ -2805,7 +2805,7 @@ fn socket_healthy(
 /// What the reader socket gives back: the four outcomes (`network`, `twin`, `copy`, `random`),
 /// whether the copy reads the same, whether the random network has a reading within the cap,
 /// whether the answer on it is right, and the order they were posed in.
-#[pyclass(frozen, eq, module = "corewsp.host.socket", name = "Readings")]
+#[pyclass(frozen, eq, module = "fastwsp.host.socket", name = "Readings")]
 #[derive(PartialEq)]
 struct PyReadings(socket::Readings);
 
@@ -2895,7 +2895,7 @@ fn socket_reader(
 }
 
 /// The budget: at most `calls` scored calls. `Budget(0)` is the zero-feedback setting.
-#[pyclass(frozen, eq, hash, module = "corewsp.measure.oracle", name = "Budget")]
+#[pyclass(frozen, eq, hash, module = "fastwsp.measure.oracle", name = "Budget")]
 #[derive(PartialEq, Eq, Hash)]
 struct PyBudget(oracle::Budget);
 
@@ -2917,7 +2917,7 @@ impl PyBudget {
 }
 
 /// Fresh batches of `size ≥ 1` points, drawn with replacement from the aim part.
-#[pyclass(frozen, eq, hash, module = "corewsp.measure.oracle", name = "Batch")]
+#[pyclass(frozen, eq, hash, module = "fastwsp.measure.oracle", name = "Batch")]
 #[derive(PartialEq, Eq, Hash)]
 struct PyBatch(oracle::Batch);
 
@@ -2944,7 +2944,7 @@ impl PyBatch {
 /// `mode` is `"exact"` or `"float"`; with a `batch`, a `seed` is required, and every call scores
 /// on a fresh batch drawn from its stream `oracle.batch`. `max_params` is the size gate's limit,
 /// by default the reference's parameter count.
-#[pyclass(frozen, module = "corewsp.measure.oracle", name = "Host")]
+#[pyclass(frozen, module = "fastwsp.measure.oracle", name = "Host")]
 struct PyHost(std::sync::Mutex<oracle::Host>);
 
 impl PyHost {
@@ -3023,7 +3023,7 @@ impl PyHost {
 
 /// The programmer's view of a host: `evaluate`, `calls` and `remaining`, and nothing else. It
 /// carries the generation it was made under, so it scores only until the host expires it.
-#[pyclass(frozen, module = "corewsp.measure.oracle", name = "Aim")]
+#[pyclass(frozen, module = "fastwsp.measure.oracle", name = "Aim")]
 struct PyAim(Py<PyHost>, u64);
 
 impl PyAim {
@@ -3182,7 +3182,7 @@ fn stat_depth<'py>(
 /// and the best score seen, or `None`), `aim` and `held_out` (the scores of `start` and `best` on
 /// the aim and the report part), `reported` (the final network on the report part) and `ceiling`
 /// (the reference on the report part). Scores are `Fraction`s.
-#[pyclass(frozen, module = "corewsp.measure.oracle", name = "Run")]
+#[pyclass(frozen, module = "fastwsp.measure.oracle", name = "Run")]
 struct PyRun(oracle::Run);
 
 type Scores<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>);
@@ -3249,7 +3249,7 @@ impl PyRun {
 /// The four gains and the recovery of a run, or their means over runs, as `Fraction`s: `seen`,
 /// `true`, `held_out`, `in_place` and `recovery` (`seen` and `recovery` may be `None`), with
 /// `full`, the number of full repairs, and `runs`.
-#[pyclass(frozen, module = "corewsp.measure.stat", name = "Gains")]
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "Gains")]
 struct PyGains(stat::Gains);
 
 #[pymethods]
@@ -3309,7 +3309,7 @@ impl PyGains {
 }
 
 fn outside(operation: &'static str, reason: impl Into<String>) -> PyErr {
-    refused(corewsp::Error::OutsideDomain {
+    refused(fastwsp::Error::OutsideDomain {
         operation,
         reason: reason.into(),
     })
@@ -3321,7 +3321,7 @@ fn outside(operation: &'static str, reason: impl Into<String>) -> PyErr {
     frozen,
     eq,
     hash,
-    module = "corewsp.measure.stat",
+    module = "fastwsp.measure.stat",
     name = "SuccessRule"
 )]
 #[derive(PartialEq, Eq, Hash)]
@@ -3402,7 +3402,7 @@ fn bits_in(items: Vec<Bound<'_, PyAny>>) -> PyResult<Vec<bool>> {
 
 /// What a run gives a success rule to judge, built for its problem: `write`, `repair`, `grow`,
 /// `read` or `healthy`.
-#[pyclass(frozen, module = "corewsp.measure.stat", name = "Evidence")]
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "Evidence")]
 struct PyEvidence(stat::Evidence);
 
 #[pymethods]
@@ -3702,7 +3702,7 @@ fn ledger_sha256(data: &[u8]) -> String {
 
 /// An append-only chain of records: `append(kind, fields, streams="-")`, `end()`, `records`
 /// (a list of `bytes`), `head` and `bytes()`.
-#[pyclass(frozen, module = "corewsp.measure.ledger", name = "Ledger")]
+#[pyclass(frozen, module = "fastwsp.measure.ledger", name = "Ledger")]
 struct PyLedger(std::sync::Mutex<ledger::Ledger>);
 
 impl PyLedger {
@@ -3774,7 +3774,7 @@ impl PyLedger {
 
 /// An oracle session that records itself in a ledger: `evaluate(answer)` and `report(answer)` as
 /// the oracle answers them, `ledger` so far, and `finish()`, which ends and returns the ledger.
-#[pyclass(frozen, module = "corewsp.measure.ledger", name = "Session")]
+#[pyclass(frozen, module = "fastwsp.measure.ledger", name = "Session")]
 struct PySession(std::sync::Mutex<Option<ledger::Session>>);
 
 impl PySession {
@@ -3785,7 +3785,7 @@ impl PySession {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match guard.as_mut() {
             Some(s) => Ok(f(s)),
-            None => Err(refused(corewsp::Error::OutsideDomain {
+            None => Err(refused(fastwsp::Error::OutsideDomain {
                 operation: "a session",
                 reason: "the session has finished".into(),
             })),
@@ -3854,7 +3854,7 @@ impl PySession {
             .take()
             .map(|s| PyLedger::of(s.finish()))
             .ok_or_else(|| {
-                refused(corewsp::Error::OutsideDomain {
+                refused(fastwsp::Error::OutsideDomain {
                     operation: "a session",
                     reason: "the session has finished".into(),
                 })
@@ -3879,16 +3879,16 @@ fn ledger_first_break(records: Vec<Vec<u8>>) -> Option<usize> {
     ledger::first_break(&records)
 }
 
-/// The name of every `corewsp::Error` variant: one Python exception each.
+/// The name of every `fastwsp::Error` variant: one Python exception each.
 #[pyfunction]
 fn error_names() -> Vec<&'static str> {
-    corewsp::Error::NAMES.to_vec()
+    fastwsp::Error::NAMES.to_vec()
 }
 
 #[pymodule]
-fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
-    m.add("__version__", corewsp::VERSION)?;
+    m.add("__version__", fastwsp::VERSION)?;
     m.add("Refused", py.get_type::<Refused>())?;
     m.add("GrammarError", py.get_type::<GrammarError>())?;
     m.add("GateFailed", py.get_type::<GateFailed>())?;

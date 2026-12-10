@@ -1,6 +1,6 @@
-//! corewsp: the core of weight-space programming.
+//! fastwsp: the core of weight-space programming.
 //!
-//! corewsp is meant to make small feed-forward networks programmable by construction: written,
+//! fastwsp is meant to make small feed-forward networks programmable by construction: written,
 //! read, grown, repaired and measured with exact arithmetic, every refusal typed and every run
 //! replayable. It is at an early stage. The crate holds its structure and its plan, the
 //! [`registry`], and its first capabilities; the registry's status field says which.
@@ -10,11 +10,11 @@
 //!
 //! [`ground`] → [`law`] → [`make`] → [`know`] → [`measure`] → [`search`] → [`host`]
 //!
-//! A Rust path such as `corewsp::make::build::compile_rules` has the Python twin
-//! `corewsp.make.build.compile_rules`. The Python package does no work of its own; it carries
+//! A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin
+//! `fastwsp.make.build.compile_rules`. The Python package does no work of its own; it carries
 //! calls into this crate.
 //!
-//! corewsp hosts a programmer and never is one: it contains no client for a language model.
+//! fastwsp hosts a programmer and never is one: it contains no client for a language model.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

@@ -15,7 +15,7 @@ cd "$root"
 py=${PYTHON:-$(pyenv which python 2>/dev/null || command -v python3)}
 venv=$("$py" -c 'import sys; print(sys.prefix if sys.prefix != sys.base_prefix else "")')
 if [ -z "$venv" ]; then
-  echo "gate: $py is not in a virtualenv; create one (pyenv virtualenv <python> corewsp && pyenv local corewsp)" >&2
+  echo "gate: $py is not in a virtualenv; create one (pyenv virtualenv <python> fastwsp && pyenv local fastwsp)" >&2
   exit 1
 fi
 if ! "$py" -m maturin --version >/dev/null 2>&1; then

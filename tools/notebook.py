@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Run corewsp's notebook and keep its stored output current, with the standard library only.
+"""Run fastwsp's notebook and keep its stored output current, with the standard library only.
 
 usage:
   python tools/notebook.py --run NOTEBOOK.ipynb     run the code cells in order, store what each prints, rewrite the file
   python tools/notebook.py --check NOTEBOOK.ipynb   confirm the stored output is what a fresh run prints
 
-The cells run in one namespace, in order, as a Jupyter kernel would run them from the top, against the corewsp that
+The cells run in one namespace, in order, as a Jupyter kernel would run them from the top, against the fastwsp that
 is installed. A cell that raises stops the run: the notebook's checks fail loudly. The file is written the way Jupyter
 writes it (nbformat 4.5, one space of indent), so that opening and saving it in Jupyter changes nothing but outputs.
 """

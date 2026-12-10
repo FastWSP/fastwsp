@@ -1,6 +1,6 @@
 //! The capability index is consistent, and it is the index the design publishes.
 
-use corewsp::registry::{
+use fastwsp::registry::{
     self, Band, Capability, Guarantee, Status, Stratum, CAPABILITIES, CONFORMANCE, NOTEBOOK_CHECKS,
 };
 use std::collections::BTreeSet;

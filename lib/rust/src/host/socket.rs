@@ -9,7 +9,7 @@
 //! - SOCKET-READER reader programmer with controls: [`reader`], [`Readings`], implemented
 //! - SOCKET-HEALTHY healthy-network control: [`healthy`], implemented
 //!
-//! The programmer is whoever answers: code, a person, or a model behind a server. corewsp is the
+//! The programmer is whoever answers: code, a person, or a model behind a server. fastwsp is the
 //! host. A socket fixes the setting, not the programmer: it shows the task's view, hands over
 //! an oracle with the setting's budget, takes one answer, and scores it on the host.
 

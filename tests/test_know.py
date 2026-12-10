@@ -8,15 +8,15 @@ on one box and unstable on a larger one.
 import unittest
 from fractions import Fraction as F
 
-import corewsp
-from corewsp.ground.edit import apply
-from corewsp.ground.text import parse, render
-from corewsp.know.bound import complete, decision_safe, interval, linear, query, unit_status, verify
-from corewsp.know.read import general, grade, smallest
-from corewsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, merge_duplicates
-from corewsp.make.data import from_rule
-from corewsp.make.fault import plant
-from corewsp.make.grow import add_identity_layer, add_silent_unit, split_unit
+import fastwsp
+from fastwsp.ground.edit import apply
+from fastwsp.ground.text import parse, render
+from fastwsp.know.bound import complete, decision_safe, interval, linear, query, unit_status, verify
+from fastwsp.know.read import general, grade, smallest
+from fastwsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, merge_duplicates
+from fastwsp.make.data import from_rule
+from fastwsp.make.fault import plant
+from fastwsp.make.grow import add_identity_layer, add_silent_unit, split_unit
 
 N0 = ("arch 3-4-4-2 relu relu linear\n"
       "L1.W[:, :] = [1, -1/2, 3/4, -3/2, 1, 1/4, 1/2, 2, -1, -1/4, -3/4, 3/2]\n"
@@ -50,7 +50,7 @@ class Bounds(unittest.TestCase):
         self.assertFalse(decision_safe(line, [F(1)], F(0)))
         self.assertTrue(decision_safe(line, [F(2)], F(1, 7)))
         self.assertFalse(decision_safe(line, [F(2)], F(1, 6)))
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             decision_safe(line, [F(2)], F(-1, 2))
 
     def test_branch_and_bound_proves_the_exact_maximum(self):
@@ -61,7 +61,7 @@ class Bounds(unittest.TestCase):
         self.assertEqual(verify(self.n0, cube(-2, 2), y0, cert), [])
         self.assertEqual(query(self.n0, cube(-2, 2), y0, F(9)), ("proven", F(9)))
         self.assertEqual(query(self.n0, cube(-2, 2), y0, F(8)), ("counterexample", [F(2), F(-2), F(2)]))
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             complete(self.n0, cube(-2, 2), y0, cap=2)
 
     def test_the_checker_gives_reasons_for_a_forgery(self):
@@ -79,11 +79,11 @@ class Bounds(unittest.TestCase):
         self.assertNotIn("unstable", sum(unit_status(self.n0, cube(0, 0))[:2], []))
 
     def test_a_bad_box_or_a_float_is_refused(self):
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             interval(self.n0, cube(-2, 2)[:2])
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             interval(self.n0, cube(2, -2))
-        with self.assertRaises(corewsp.InexactRefused):
+        with self.assertRaises(fastwsp.InexactRefused):
             interval(self.n0, [(-2.0, 2.0)] * 3)
 
 
@@ -122,7 +122,7 @@ class GeneralReader(unittest.TestCase):
     def test_a_network_no_compiler_wrote(self):
         net = parse("arch 1-1-2 relu linear\nL1.W[:, :] = [1]\nL1.b[:] = [-2]\nL2.W[:, :] = [0, 1]\nL2.b[:] = [1/2, 0]")
         self.assertEqual(str(general(net, [[0, 1, 2, 3, 4]])), "if x0 >= 3: 1\nelse: 0")
-        with self.assertRaises(corewsp.InexactRefused):
+        with self.assertRaises(fastwsp.InexactRefused):
             general(net, [[0.5, 1]])
 
     def test_the_smallest_reading_is_proved_within_its_class(self):
@@ -134,12 +134,12 @@ class GeneralReader(unittest.TestCase):
         lower, best, exact = smallest(table.reference, table.domain, cap=2)
         self.assertEqual((lower, str(best), exact), (3, self.D5, False))
         for weight in (0, 10, -1, True):
-            with self.assertRaises(corewsp.OutsideDomain):
+            with self.assertRaises(fastwsp.OutsideDomain):
                 smallest(table.reference, table.domain, weight=weight, cap=1)
         for cap in (-1, True, 1.0):
-            with self.assertRaises(corewsp.OutsideDomain):
+            with self.assertRaises(fastwsp.OutsideDomain):
                 smallest(table.reference, table.domain, cap=cap)
-            with self.assertRaises(corewsp.OutsideDomain):
+            with self.assertRaises(fastwsp.OutsideDomain):
                 general(table.reference, table.domain, cap=cap)
 
 

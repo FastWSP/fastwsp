@@ -14,7 +14,7 @@ READMES = [ROOT / "README.md", ROOT / "lib" / "rust" / "README.md", ROOT / "lib"
 
 
 def load_tool():
-    spec = importlib.util.spec_from_file_location("corewsp_tools_cds", ROOT / "tools" / "cds.py")
+    spec = importlib.util.spec_from_file_location("fastwsp_tools_cds", ROOT / "tools" / "cds.py")
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
     return tool

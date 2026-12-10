@@ -9,14 +9,14 @@ import re
 import unittest
 from pathlib import Path
 
-import corewsp.registry
+import fastwsp.registry
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCS = ["README.md", "SPEC.COREWSP-LLD-v0.0.46.md", "NOTEBOOK.COREWSP.v0.2.ipynb", "ATTRIBUTIONS.md"]
-REPO_URL = "https://github.com/corewsp/corewsp/blob/main/"
+DOCS = ["README.md", "SPEC.FASTWSP-LLD-v0.0.47.md", "NOTEBOOK.FASTWSP.v0.2.ipynb", "ATTRIBUTIONS.md"]
+REPO_URL = "https://github.com/FastWSP/fastwsp/blob/main/"
 
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
-_PREFIXES = "|".join(sorted({c.module.upper() for c in corewsp.registry.capabilities()}, key=len, reverse=True))
+_PREFIXES = "|".join(sorted({c.module.upper() for c in fastwsp.registry.capabilities()}, key=len, reverse=True))
 CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 # Signs of a reference to something outside the repository: private notes or a local path.
@@ -69,14 +69,14 @@ class Docs(unittest.TestCase):
                         self.assertTrue((ROOT / target[len(REPO_URL):]).is_file())
 
     def test_capability_codes_exist(self):
-        codes = {c.code for c in corewsp.registry.capabilities()}
+        codes = {c.code for c in fastwsp.registry.capabilities()}
         for name in present():
             with self.subTest(doc=name):
                 self.assertEqual(sorted(set(CODE.findall(read(name))) - codes), [], "codes the registry does not hold")
 
     def test_every_credited_name_is_in_the_attributions(self):
         attributions = read("ATTRIBUTIONS.md")
-        for c in corewsp.registry.capabilities():
+        for c in fastwsp.registry.capabilities():
             names = re.findall(r"[A-ZÀ-Ý][\w'’-]+", c.credit)
             years = re.findall(r"\b(?:19|20)\d\d\b", c.credit)
             with self.subTest(code=c.code, credit=c.credit):

@@ -1,6 +1,6 @@
 """The index as CSV is what the crate's registry renders.
 
-COREWSP-DETERMINISM-SCORE-INDEX-1.csv holds one row per capability: its code, stratum, module, name, entry, the four
+FASTWSP-DETERMINISM-SCORE-INDEX-1.csv holds one row per capability: its code, stratum, module, name, entry, the four
 CDS components and their sum, its band, its anchor in the notebook, its status and its credit. tools/cds.py renders
 it from the installed crate, so it cannot drift from the code.
 """
@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_tool():
-    spec = importlib.util.spec_from_file_location("corewsp_tools_cds", ROOT / "tools" / "cds.py")
+    spec = importlib.util.spec_from_file_location("fastwsp_tools_cds", ROOT / "tools" / "cds.py")
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
     return tool

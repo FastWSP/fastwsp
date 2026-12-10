@@ -1,11 +1,11 @@
-# Release corewsp to crates.io and PyPI.
+# Release fastwsp to crates.io and PyPI.
 #
 # Runs only when a tag v<version> is pushed and the tagged commit is on main. Merges and branch pushes never publish.
 # lib/rust/ and lib/python/ are standalone crates, each with its own Cargo.toml, Cargo.lock and target/; there is no
 # Cargo workspace anywhere. Both crates carry their own version, and both versions must equal the tag.
 #
 # Publishing uses Trusted Publishing (OIDC) on both registries, so no registry token is stored in this repository.
-# Each registry is configured with: GitHub, owner corewsp, repository corewsp, workflow release.yml, environment release.
+# Each registry is configured with: GitHub, owner FastWSP, repository fastwsp, workflow release.yml, environment release.
 #
 # To release: bump version in lib/rust/Cargo.toml and lib/python/Cargo.toml, refresh both lockfiles
 # (cargo check in lib/rust/ and in lib/python/), commit to main, then
@@ -51,7 +51,7 @@ jobs:
         id: version
         run: |
           want="${GITHUB_REF_NAME#v}"
-          for pair in lib/rust:corewsp lib/python:corewsp-py; do
+          for pair in lib/rust:fastwsp lib/python:fastwsp-py; do
             dir="${pair%%:*}" p="${pair#*:}"
             got=$(cargo metadata --manifest-path "$dir/Cargo.toml" --no-deps --format-version 1 \
               | jq -r --arg p "$p" '.packages[] | select(.name == $p) | .version')
@@ -123,18 +123,18 @@ jobs:
         env:
           WANT: ${{ needs.gate.outputs.version }}
         run: |
-          python -m pip install --no-index --find-links lib/python/dist corewsp
-          python -c "import os, corewsp; assert corewsp.__version__ == os.environ['WANT'], corewsp.__version__; print('corewsp', corewsp.__version__)"
+          python -m pip install --no-index --find-links lib/python/dist fastwsp
+          python -c "import os, fastwsp; assert fastwsp.__version__ == os.environ['WANT'], fastwsp.__version__; print('fastwsp', fastwsp.__version__)"
 
       # The repository's cross-library tests (tests/), run against the installed wheel rather than a source
       # build: the same shape in both languages, Python files that only carry calls, one version, the README
-      # and the spec generated from the crate. From the repository root, `import corewsp` finds the wheel,
+      # and the spec generated from the crate. From the repository root, `import fastwsp` finds the wheel,
       # because the package's source lives under lib/python/.
       - name: Cross-library tests against the installed wheel
         if: matrix.platform.smoke
         shell: bash
         run: |
-          python -c "import corewsp, pathlib; p = pathlib.Path(corewsp.__file__).resolve(); assert 'site-packages' in p.parts, p; print('testing', p)"
+          python -c "import fastwsp, pathlib; p = pathlib.Path(fastwsp.__file__).resolve(); assert 'site-packages' in p.parts, p; print('testing', p)"
           python -m unittest discover -s tests -v
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -185,10 +185,10 @@ jobs:
       - name: Already on crates.io?
         id: exists
         run: |
-          code=$(curl -sS -o /dev/null -w '%{http_code}' -A 'corewsp-release (https://github.com/corewsp/corewsp)' \
-            "https://crates.io/api/v1/crates/corewsp/$VERSION")
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -A 'fastwsp-release (https://github.com/FastWSP/fastwsp)' \
+            "https://crates.io/api/v1/crates/fastwsp/$VERSION")
           if [ "$code" = 200 ]; then
-            echo "corewsp $VERSION is already on crates.io, skipping"
+            echo "fastwsp $VERSION is already on crates.io, skipping"
             echo "skip=true" >> "$GITHUB_OUTPUT"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
@@ -209,17 +209,17 @@ jobs:
         if: steps.exists.outputs.skip == 'false'
         run: |
           for _ in 1 2 3 4 5 6; do
-            curl -sSfL -o "corewsp-$VERSION.crate" "https://static.crates.io/crates/corewsp/corewsp-$VERSION.crate" && exit 0
+            curl -sSfL -o "fastwsp-$VERSION.crate" "https://static.crates.io/crates/fastwsp/fastwsp-$VERSION.crate" && exit 0
             sleep 10
           done
-          echo "::error::corewsp-$VERSION.crate did not appear on static.crates.io"
+          echo "::error::fastwsp-$VERSION.crate did not appear on static.crates.io"
           exit 1
 
       # GitHub attests only for public repositories on its free plan; a private repository publishes without.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: steps.exists.outputs.skip == 'false' && !github.event.repository.private
         with:
-          subject-path: corewsp-${{ needs.gate.outputs.version }}.crate
+          subject-path: fastwsp-${{ needs.gate.outputs.version }}.crate
 
   pypi:
     name: publish to PyPI

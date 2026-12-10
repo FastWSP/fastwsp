@@ -1,6 +1,6 @@
 """The Python package carries calls into the crate and does no work of its own.
 
-Every file of lib/python/corewsp is a docstring, imports from corewsp._corewsp, and __all__: no def, no class,
+Every file of lib/python/fastwsp is a docstring, imports from fastwsp._fastwsp, and __all__: no def, no class,
 no branch, no loop. No public name is a Python keyword or builtin, and no stratum star-exports a module that
 shares its name with the standard library.
 """
@@ -12,10 +12,10 @@ import re
 import unittest
 from pathlib import Path
 
-from corewsp import registry
+from fastwsp import registry
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "lib" / "python" / "corewsp"
+PACKAGE = ROOT / "lib" / "python" / "fastwsp"
 FORBIDDEN = set(keyword.kwlist) | set(getattr(keyword, "softkwlist", [])) | set(dir(builtins))
 
 
@@ -38,7 +38,7 @@ class Carrier(unittest.TestCase):
                                 and isinstance(first.value.value, str), "it starts with a docstring")
                 imported, exported = [], None
                 for node in body[1:]:
-                    if isinstance(node, ast.ImportFrom) and node.module == "corewsp._corewsp" and node.level == 0:
+                    if isinstance(node, ast.ImportFrom) and node.module == "fastwsp._fastwsp" and node.level == 0:
                         imported += [alias.asname or alias.name for alias in node.names]
                     elif (isinstance(node, ast.Assign) and len(node.targets) == 1
                           and isinstance(node.targets[0], ast.Name) and node.targets[0].id == "__all__"
@@ -48,7 +48,7 @@ class Carrier(unittest.TestCase):
                         exported = [e.value for e in node.value.elts]
                     else:
                         self.fail(f"line {node.lineno}: a {type(node).__name__}; only imports from "
-                                  f"corewsp._corewsp and __all__ are allowed")
+                                  f"fastwsp._fastwsp and __all__ are allowed")
                 self.assertIsNotNone(exported, "it declares __all__")
                 self.assertEqual(sorted(exported), sorted(imported), "it exports exactly what it imports")
                 self.assertEqual(len(set(exported)), len(exported), "no name is exported twice")
@@ -73,7 +73,7 @@ class Carrier(unittest.TestCase):
     def test_no_stratum_star_exports_a_standard_library_name(self):
         stdlib = set(getattr(__import__("sys"), "stdlib_module_names", ()))
         for s in registry.strata():
-            exported = set(importlib.import_module(f"corewsp.{s.name}").__all__)
+            exported = set(importlib.import_module(f"fastwsp.{s.name}").__all__)
             self.assertEqual(sorted(exported & stdlib), [], s.name)
 
 

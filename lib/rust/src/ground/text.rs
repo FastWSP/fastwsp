@@ -554,11 +554,11 @@ pub(crate) fn apply_statements(
 /// reading (`19 values for 18 places`), never a shape found later.
 ///
 /// ```
-/// use corewsp::ground::text::parse;
+/// use fastwsp::ground::text::parse;
 /// let net = parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n\
 ///                  L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]")?;
 /// assert_eq!(net.widths(), [1, 2, 1, 2]);
-/// # Ok::<(), corewsp::Error>(())
+/// # Ok::<(), fastwsp::Error>(())
 /// ```
 pub fn parse(text: &str) -> Result<Network<Rational>, Error> {
     apply_text(text, Base::Arch)

@@ -9,19 +9,19 @@ task is scored on the report part of the split drawn with seed 20261204.
 import unittest
 from fractions import Fraction as F
 
-import corewsp
-from corewsp.ground.edit import apply
-from corewsp.ground.text import parse, render
-from corewsp.host.protocol import order, replay, run
-from corewsp.host.socket import budgeted, healthy, once, reader, recipe
-from corewsp.host.task import Task, score, view
-from corewsp.know.read import general
-from corewsp.make.build import Recipe
-from corewsp.make.data import from_rule, split
-from corewsp.make.fault import plant
-from corewsp.make.grow import add_silent_unit
-from corewsp.measure.oracle import Budget, Host
-from corewsp.measure.stat import SuccessRule
+import fastwsp
+from fastwsp.ground.edit import apply
+from fastwsp.ground.text import parse, render
+from fastwsp.host.protocol import order, replay, run
+from fastwsp.host.socket import budgeted, healthy, once, reader, recipe
+from fastwsp.host.task import Task, score, view
+from fastwsp.know.read import general
+from fastwsp.make.build import Recipe
+from fastwsp.make.data import from_rule, split
+from fastwsp.make.fault import plant
+from fastwsp.make.grow import add_silent_unit
+from fastwsp.measure.oracle import Budget, Host
+from fastwsp.measure.stat import SuccessRule
 
 SEED = 20261204
 ARCH = "arch 3-6-3-3 relu relu linear"
@@ -88,13 +88,13 @@ class Problems(unittest.TestCase):
         for answer in [3, True, -1, 1.0, "1", None]:
             self.assertEqual(score(self.tasks["choose"], answer), ("refused", ["no such candidate"]))
         self.assertEqual(score(self.tasks["read"], 0), ("refused", ["does not read"]))
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             Task.repair(self.table, self.table.reference, 10, self.parts)
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             Task.healthy(self.table, self.hot, 10)
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             Task.choose(self.table, [], 0)
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             Task.write(self.table, NAMES, ARCH, 0, 10)
 
 
@@ -120,7 +120,7 @@ class Protocol(unittest.TestCase):
         for before in (0, 1):
             r = self.served(["A", "B"], before)
             self.assertEqual([(n, j[0]) for n, j in r.judgements], [("A", 2), ("B", 2)])
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             order(SEED, 3, 4)
 
     def test_each_call_and_each_judgement_is_recorded(self):
@@ -145,7 +145,7 @@ class Protocol(unittest.TestCase):
         def search(view, aim):
             seen.append(aim.remaining)
             if kept:
-                with self.assertRaises(corewsp.OutsideDomain):
+                with self.assertRaises(fastwsp.OutsideDomain):
                     kept[0].evaluate(hot)
             aim.evaluate(hot)
             aim.evaluate(hot)
@@ -164,14 +164,14 @@ class Protocol(unittest.TestCase):
 
     def test_a_refused_run_calls_no_one(self):
         called = []
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             run(self.task, self.rule, "0" * 64, [("a", lambda view, aim: called.append(1))], 2, SEED)
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             run(self.task, self.rule, self.rule.digest, [("a", len), ("a", len)], 2, SEED)
         # An arm that cannot take (view, aim) is an interface error, not a verdict.
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             run(self.task, self.rule, self.rule.digest, [("old", lambda view: called.append(1))], 2, SEED)
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             once(self.task, lambda view: called.append(1), Host(self.table, split(self.table, SEED, 16), Budget(0)))
         self.assertEqual(called, [])
 
@@ -192,7 +192,7 @@ class Protocol(unittest.TestCase):
         self.assertEqual(r.judgements, [("right", ("success", [], (4, 4, F(4, 3)))),
                                         ("first", ("failed", [("over-random", "kept right in 0 of 4 repeats, not above "
                                                                "the random pick's 4/3")], (0, 4, F(4, 3))))])
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             run(Task.choose(self.table, [hot, bias], 0), rule, rule.digest, arms, 4, SEED)
         # A text, a bool and None answered to a choice all have the form nothing, digest "-".
         odd = [("text", lambda view, aim: "1"), ("bool", lambda view, aim: True), ("none", lambda view, aim: None)]
@@ -226,7 +226,7 @@ class Protocol(unittest.TestCase):
             ("honest", (3, 3, None, 3, 3, 3)),
             ("fixed", (0, 3, "the symmetric copy reads differently", 3, 0, 0)),
             ("recall", (0, 3, "the relabelled twin does not read as the network relabelled", 3, 3, 0))])
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             run(task, rule, rule.digest, arms, 4, SEED)
 
 class Sockets(unittest.TestCase):
@@ -245,7 +245,7 @@ class Sockets(unittest.TestCase):
 
         def programmer(view, aim):
             self.assertTrue(view.startswith(b"task 5\nwrite\n"))
-            with self.assertRaises(corewsp.BudgetSpent):
+            with self.assertRaises(fastwsp.BudgetSpent):
                 aim.evaluate(self.right)
             tried.append(aim.remaining)
             return self.right
@@ -258,7 +258,7 @@ class Sockets(unittest.TestCase):
         by_recipe = once(task, lambda view, aim: recipe, self.host(0))
         self.assertEqual((by_recipe.form, by_recipe.answer, by_recipe.verdict), ("recipe", recipe, (1, 26, True)))
         self.assertEqual(once(task, lambda view, aim: 1 / 0, self.host(0)).verdict, ("refused", ["does not read"]))
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             once(task, programmer, self.host(5))
 
     def test_budgeted_spends_its_calls_and_counts_them(self):
@@ -274,7 +274,7 @@ class Sockets(unittest.TestCase):
         out = budgeted(task, programmer, host)
         self.assertEqual((out.form, out.answer, out.verdict, out.calls), ("edit", fix, (1, F(2, 57), True), 2))
         self.assertEqual(host.remaining, 3)
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             budgeted(task, programmer, self.host(0))
 
     def test_a_handle_expires_when_its_answer_returns(self):
@@ -288,7 +288,7 @@ class Sockets(unittest.TestCase):
         host = self.host(5)
         self.assertEqual(budgeted(task, programmer, host).calls, 2)
         for candidate in (self.hot, "not a network"):
-            with self.assertRaises(corewsp.OutsideDomain):
+            with self.assertRaises(fastwsp.OutsideDomain):
                 kept[0].evaluate(candidate)
         self.assertEqual((host.calls, kept[0].calls, kept[0].remaining), (2, 2, 3))
         self.assertIsNotNone(host.aim.evaluate(self.hot)[0])
@@ -312,7 +312,7 @@ class Sockets(unittest.TestCase):
                          ((0, 4), (F(255, 512), 4), True, False))
         raises = reader(task, lambda view, aim: aim.evaluate(rule), SEED, 4)
         self.assertEqual((raises.network.form, raises.same, raises.random_right), ("nothing", False, True))
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             reader(Task.write(self.table, NAMES, ARCH, 57, 0), honest, SEED, 4)
 
     def test_recipe_takes_only_a_recipe(self):
@@ -321,7 +321,7 @@ class Sockets(unittest.TestCase):
                     '3, [[0, 7], [0, 7], [0, 7]])')
         self.assertEqual(recipe(task, lambda view, aim: d5, self.host(0)).verdict, (1, 26, True))
         self.assertEqual(recipe(task, lambda view, aim: self.right, self.host(0)).verdict, ("refused", ["not a recipe"]))
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             recipe(Task.healthy(self.table, self.table.reference, 0), lambda view, aim: d5, self.host(0))
 
     def test_healthy_counts_none_as_unchanged(self):
@@ -329,7 +329,7 @@ class Sockets(unittest.TestCase):
         out = healthy(task, lambda view, aim: None, self.host(0))
         self.assertEqual((out.form, out.answer, out.verdict), ("nothing", None, (True, 0)))
         self.assertEqual(healthy(task, lambda view, aim: "L1.b[0] += 1", self.host(0)).verdict, (False, F(15, 512)))
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             healthy(task, lambda view, aim: None, self.host(5))
 
 

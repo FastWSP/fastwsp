@@ -26,13 +26,13 @@ pub type Row = (Vec<Rational>, Vec<Rational>);
 /// slowest (NB §4.1).
 ///
 /// ```
-/// use corewsp::ground::{num::Rational, text::parse};
-/// use corewsp::law::table::tabulate;
+/// use fastwsp::ground::{num::Rational, text::parse};
+/// use fastwsp::law::table::tabulate;
 /// let and = parse("arch 2-1-1 relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-1]\nL2.W[:, :] = [1]")?;
 /// let bits = vec![vec![Rational::ZERO, Rational::ONE]; 2];
 /// let outs: Vec<Rational> = tabulate(&and, &bits)?.into_iter().map(|(_, y)| y[0]).collect();
 /// assert_eq!(outs, [0, 0, 0, 1].map(Rational::integer));
-/// # Ok::<(), corewsp::Error>(())
+/// # Ok::<(), fastwsp::Error>(())
 /// ```
 pub fn tabulate(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<Vec<Row>, Error> {
     let inputs = net.widths()[0];

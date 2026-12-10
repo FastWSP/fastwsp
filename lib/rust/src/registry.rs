@@ -1,7 +1,7 @@
-//! The capability index: corewsp's plan, held as data in the crate.
+//! The capability index: fastwsp's plan, held as data in the crate.
 //!
 //! Each [`Capability`] has a stable code `MODULE-NAME` (never reused), the [`Stratum`] it belongs
-//! to, the entry it is planned to have, an anchor in the notebook (`NOTEBOOK.COREWSP.v0.2.ipynb`),
+//! to, the entry it is planned to have, an anchor in the notebook (`NOTEBOOK.FASTWSP.v0.2.ipynb`),
 //! a credit to the work it rests on, and a [`Status`]. An anchor is a section of the notebook
 //! (`"9.4"`), one of its problem statements (`"P2"`), or `"ext 9.4"` for an extension derived from
 //! a section.
@@ -138,7 +138,7 @@ pub enum Guarantee {
     /// S, 12 points: a random procedure, reproducible from the seed. Its meaning is a
     /// distribution.
     Seeded,
-    /// O, 0 points: decided by a programmer outside the crate. corewsp hosts it, measures it and
+    /// O, 0 points: decided by a programmer outside the crate. fastwsp hosts it, measures it and
     /// records it.
     Open,
 }
@@ -369,7 +369,7 @@ impl Status {
     }
 }
 
-/// One capability of corewsp.
+/// One capability of fastwsp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Capability {
     /// Its stable code, `MODULE-NAME`: its module in capitals, a dash, and the name of the method in capital words

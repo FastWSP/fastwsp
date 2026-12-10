@@ -1,7 +1,7 @@
-"""The notebook proves its claims through corewsp, and holds exactly the registry's checks.
+"""The notebook proves its claims through fastwsp, and holds exactly the registry's checks.
 
-NOTEBOOK.COREWSP.v0.2.ipynb states the mathematics in its markdown cells. Each of its 125 checks is a function under
-`@check(group, *codes, claim=...)`, which runs once the installed corewsp implements every capability the check names,
+NOTEBOOK.FASTWSP.v0.2.ipynb states the mathematics in its markdown cells. Each of its 125 checks is a function under
+`@check(group, *codes, claim=...)`, which runs once the installed fastwsp implements every capability the check names,
 and reports the release it waits for until then. This test runs the notebook from the top, as tools/notebook.py does,
 and reads its check cells as source, so that it can hold the checks to the registry even while they are pending.
 """
@@ -11,14 +11,14 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-import corewsp.registry
+import fastwsp.registry
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTEBOOK = ROOT / "NOTEBOOK.COREWSP.v0.2.ipynb"
+NOTEBOOK = ROOT / "NOTEBOOK.FASTWSP.v0.2.ipynb"
 
 
 def load_tool():
-    spec = importlib.util.spec_from_file_location("corewsp_tools_notebook", ROOT / "tools" / "notebook.py")
+    spec = importlib.util.spec_from_file_location("fastwsp_tools_notebook", ROOT / "tools" / "notebook.py")
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
     return tool
@@ -68,9 +68,9 @@ class Notebook(unittest.TestCase):
         cls.nb = cls.tool.load(NOTEBOOK)
         cls.namespace, cls.printed = cls.tool.execute(cls.nb, NOTEBOOK.name)
         cls.checks = declared_checks(cls.nb, cls.tool)
-        cls.caps = {c.code: c for c in corewsp.registry.capabilities()}
-        cls.groups = {g.file: g for g in corewsp.registry.conformance()}
-        release = {s.name: s.release for s in corewsp.registry.strata()}
+        cls.caps = {c.code: c for c in fastwsp.registry.capabilities()}
+        cls.groups = {g.file: g for g in fastwsp.registry.conformance()}
+        release = {s.name: s.release for s in fastwsp.registry.strata()}
         cls.release = {c.code: release[c.stratum] for c in cls.caps.values()}
         cls.module_release = {c.module: release[c.stratum] for c in cls.caps.values()}
 
@@ -94,10 +94,10 @@ class Notebook(unittest.TestCase):
             allowed = {}
             for code in k["codes"]:
                 c = self.caps[code]
-                allowed.setdefault(f"corewsp.{c.stratum}.{c.module}", set()).update(entry_names(c))
+                allowed.setdefault(f"fastwsp.{c.stratum}.{c.module}", set()).update(entry_names(c))
             for node in k["imports"]:
                 with self.subTest(cell=k["cell"], group=k["group"], line=node.lineno):
-                    self.assertIsInstance(node, ast.ImportFrom, "a check imports from corewsp's modules only")
+                    self.assertIsInstance(node, ast.ImportFrom, "a check imports from fastwsp's modules only")
                     self.assertIn(node.module, allowed, "not the home of a capability the check names")
                     self.assertLessEqual({a.name for a in node.names}, allowed[node.module],
                                          "not an entry of a capability the check names")

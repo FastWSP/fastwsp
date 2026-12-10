@@ -20,7 +20,7 @@ use crate::Error;
 /// It needs at least two widths, and no width may be zero. A count past `u128` is refused.
 ///
 /// ```
-/// use corewsp::law::count::params;
+/// use fastwsp::law::count::params;
 /// assert_eq!(params(&[500, 32, 32, 5]).unwrap(), 17_253);
 /// ```
 pub fn params(widths: &[u64]) -> Result<u128, Error> {
@@ -73,8 +73,8 @@ pub fn edit_size<S: Clone + PartialEq>(a: &Network<S>, b: &Network<S>) -> Result
 /// `total` must be at least 1 and `changed` at most `total`.
 ///
 /// ```
-/// use corewsp::law::count::edit_share;
-/// use corewsp::ground::num::Rational;
+/// use fastwsp::law::count::edit_share;
+/// use fastwsp::ground::num::Rational;
 /// assert_eq!(edit_share(1, 57).unwrap(), Rational::new(1, 57).unwrap());
 /// ```
 pub fn edit_share(changed: u128, total: u128) -> Result<Rational, Error> {
@@ -168,8 +168,8 @@ pub fn signature(net: &Network<Rational>) -> Result<(Rational, usize), Error> {
 /// 128-bit range and is refused with `Overflow`.
 ///
 /// ```
-/// use corewsp::ground::num::Rational;
-/// use corewsp::law::count::rounding_shift;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::law::count::rounding_shift;
 /// let x: Vec<Rational> = [1, -2, 3].into_iter().map(Rational::integer).collect();
 /// assert_eq!(rounding_shift(&x, 3).unwrap(), Rational::new(7, 2000).unwrap());
 /// ```

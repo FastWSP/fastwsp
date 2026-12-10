@@ -7,13 +7,13 @@ architecture on labels of the aim part: it spends no call, and the same seed giv
 import unittest
 from fractions import Fraction as F
 
-import corewsp
-from corewsp.ground.text import render
-from corewsp.make.data import from_rule, split
-from corewsp.make.fault import plant
-from corewsp.measure.oracle import Budget, Host
-from corewsp.search.arm import trained
-from corewsp.search.choose import pick
+import fastwsp
+from fastwsp.ground.text import render
+from fastwsp.make.data import from_rule, split
+from fastwsp.make.fault import plant
+from fastwsp.measure.oracle import Budget, Host
+from fastwsp.search.arm import trained
+from fastwsp.search.choose import pick
 
 
 class Search(unittest.TestCase):
@@ -32,14 +32,14 @@ class Search(unittest.TestCase):
         self.assertEqual(self.host.calls, 0)
 
     def test_no_candidates_is_refused(self):
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             pick(self.host, [])
 
 
     def test_the_trained_arm_pays_in_labels_not_calls(self):
         run = trained(self.host, self.table.reference, 64, 300, F(1, 10), 0)
         self.assertEqual((run.reported, run.calls), (F(107, 130), 0))
-        with self.assertRaises(corewsp.OutsideDomain):
+        with self.assertRaises(fastwsp.OutsideDomain):
             trained(self.host, self.table.reference, 0, 300, F(1, 10), 0)
 
 

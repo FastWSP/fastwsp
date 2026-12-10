@@ -1,22 +1,22 @@
-# The Python bindings: built by maturin into the PyPI package `corewsp`, never published to crates.io.
+# The Python bindings: built by maturin into the PyPI package `fastwsp`, never published to crates.io.
 # A standalone crate: its own lockfile and target/. Its version must equal ../rust/Cargo.toml's and the release tag.
 [package]
-name = "corewsp-py"
-version = "0.0.46"
+name = "fastwsp-py"
+version = "0.0.47"
 edition = "2021"
 authors = ["Peter Styk <peter@styk.tv>"]
 license = "Apache-2.0"
-repository = "https://github.com/corewsp/corewsp"
+repository = "https://github.com/FastWSP/fastwsp"
 publish = false
-description = "Python bindings for corewsp"
+description = "Python bindings for fastwsp"
 exclude = ["/dist"]
 
 [lib]
-name = "_corewsp"
+name = "_fastwsp"
 crate-type = ["cdylib"]
 
 [dependencies]
-corewsp = { path = "../rust", features = ["trained"] }
+fastwsp = { path = "../rust", features = ["trained"] }
 pyo3 = { version = "0.30", features = ["abi3-py39"] }
 
 # Its own workspace root, so no Cargo.toml above this folder can ever adopt it.

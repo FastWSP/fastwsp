@@ -2,7 +2,7 @@
 //! no dependencies. Checks that span the Rust crate and the Python package live outside both,
 //! in the repository's tests/.
 
-use corewsp::registry::{Stratum, CAPABILITIES};
+use fastwsp::registry::{Stratum, CAPABILITIES};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -1,10 +1,10 @@
-# corewsp
+# fastwsp
 
-[![crates.io](https://img.shields.io/crates/v/corewsp.svg?logo=rust)](https://crates.io/crates/corewsp)
-[![PyPI](https://img.shields.io/pypi/v/corewsp.svg?logo=python&logoColor=white)](https://pypi.org/project/corewsp/)
-[![docs.rs](https://img.shields.io/docsrs/corewsp?logo=docsdotrs)](https://docs.rs/corewsp)
-[![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/corewsp/corewsp/blob/main/LICENSE)
-[![status: early design](https://img.shields.io/badge/status-early%20design-lightgrey.svg)](https://github.com/corewsp/corewsp#release-plan)
+[![crates.io](https://img.shields.io/crates/v/fastwsp.svg?logo=rust)](https://crates.io/crates/fastwsp)
+[![PyPI](https://img.shields.io/pypi/v/fastwsp.svg?logo=python&logoColor=white)](https://pypi.org/project/fastwsp/)
+[![docs.rs](https://img.shields.io/docsrs/fastwsp?logo=docsdotrs)](https://docs.rs/fastwsp)
+[![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/FastWSP/fastwsp/blob/main/LICENSE)
+[![status: early design](https://img.shields.io/badge/status-early%20design-lightgrey.svg)](https://github.com/FastWSP/fastwsp#release-plan)
 
 **The core of weight-space programming**, as a Rust library with Python bindings: small feed-forward networks
 written, read, grown, repaired and measured directly in their weights, in exact arithmetic, with no training loop.
@@ -23,16 +23,16 @@ named it in [*Sparks of Weight-Space Programming*](https://rikiyat.github.io/blo
 CSAIL, 2026), write that it "is not a method", but "the name of an emerging concept". The evidence so far is a set of
 demonstrations.
 
-corewsp does not set out to show that the idea works. It sets out to make it testable. [The notebook](https://github.com/corewsp/corewsp/blob/main/NOTEBOOK.COREWSP.v0.2.ipynb)
+fastwsp does not set out to show that the idea works. It sets out to make it testable. [The notebook](https://github.com/FastWSP/fastwsp/blob/main/NOTEBOOK.FASTWSP.v0.2.ipynb)
 states the mathematics of the subject: laws and symmetries (chapters 1–2), how a rule becomes weights (3), datasets
 defined by rule (4), six problem statements (5), growth, edits and gates (6–7), measurement and cost (8–9), and a
-harness for programmers (10–14). corewsp turns each part into a library in which a law is a function with a test
+harness for programmers (10–14). fastwsp turns each part into a library in which a law is a function with a test
 that it holds, a construction is a compiler that refuses inputs outside its domain, and a problem is a typed value
 whose scoring the programmer never sees.
 
-corewsp is meant to be **a host, never a programmer**. It poses problems, enforces budgets, scores answers and
+fastwsp is meant to be **a host, never a programmer**. It poses problems, enforces budgets, scores answers and
 records every run in a ledger that a second party can replay. Whoever programs, a person, a script or a language
-model, is plugged in from outside; corewsp contains no client for a language model. It aims to be exact first (exact
+model, is plugged in from outside; fastwsp contains no client for a language model. It aims to be exact first (exact
 rationals, with floating point only as a declared mode), deterministic (one seed fixes every random choice), and
 honest about failure (every refusal is a typed error in Rust and an exception of the same name in Python).
 
@@ -41,29 +41,29 @@ Its scores are a design tool, and have not yet been reviewed independently.
 
 ## How it is built
 
-corewsp is organised the way the notebook is. Its capabilities sit in 25 modules, and the modules in seven strata,
+fastwsp is organised the way the notebook is. Its capabilities sit in 25 modules, and the modules in seven strata,
 each answering one question and using only the strata before it. Every capability carries:
 
 - **a code**, `MODULE-NAME`: the module it lives in, then the name of its method. `GROW-NET2WIDER` is the widening
-  of Net2Net, in `corewsp.make.grow`; `BOUND-BRANCH-AND-BOUND` is branch and bound, in `corewsp.know.bound`;
-- **a credit** to the people whose work it rests on, given in full in [ATTRIBUTIONS.md](https://github.com/corewsp/corewsp/blob/main/ATTRIBUTIONS.md);
+  of Net2Net, in `fastwsp.make.grow`; `BOUND-BRANCH-AND-BOUND` is branch and bound, in `fastwsp.know.bound`;
+- **a credit** to the people whose work it rests on, given in full in [ATTRIBUTIONS.md](https://github.com/FastWSP/fastwsp/blob/main/ATTRIBUTIONS.md);
 - **an anchor**: the notebook section that states its mathematics;
 - **a Core Determinism Score (CDS)**, which says how much of its result is fixed inside the crate, and so how it
   must be tested.
 
-The notebook's 125 checks are cells that call corewsp. Each runs as soon as the capabilities it names are implemented,
+The notebook's 125 checks are cells that call fastwsp. Each runs as soon as the capabilities it names are implemented,
 and until then reports the release it waits for, so coverage can be read off the notebook as it grows.
 
 This section is generated from the crate's own registry by `tools/cds.py`, and a test fails whenever it drifts from
 the code.
 
-<!-- corewsp:index:begin (generated by tools/cds.py --readme; do not edit by hand) -->
+<!-- fastwsp:index:begin (generated by tools/cds.py --readme; do not edit by hand) -->
 
 **Coverage:** 91 of 91 capabilities implemented · 125 of 125 notebook checks green.
 
 ### Seven strata
 
-Each stratum answers one question and may use only the strata before it: `ground` → `law` → `make` → `know` → `measure` → `search` → `host`. The Notebook column names the chapters of [the notebook](https://github.com/corewsp/corewsp/blob/main/NOTEBOOK.COREWSP.v0.2.ipynb) that each stratum implements.
+Each stratum answers one question and may use only the strata before it: `ground` → `law` → `make` → `know` → `measure` → `search` → `host`. The Notebook column names the chapters of [the notebook](https://github.com/FastWSP/fastwsp/blob/main/NOTEBOOK.FASTWSP.v0.2.ipynb) that each stratum implements.
 
 | Stratum | The question it answers | Modules | Capabilities | Mean CDS | Notebook | Ships in |
 |---|---|---|--:|--:|---|---|
@@ -77,9 +77,9 @@ Each stratum answers one question and may use only the strata before it: `ground
 
 ### The Core Determinism Score
 
-CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's result is fixed by mathematics inside the crate (its guarantee, how a second party can check it, its cost law and its scope), and how much is decided outside it. The mean is **87.7**. [The design](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.46.md#4-the-core-determinism-score-cds) defines each component. The band says which kind of test a capability needs:
+CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's result is fixed by mathematics inside the crate (its guarantee, how a second party can check it, its cost law and its scope), and how much is decided outside it. The mean is **87.7**. [The design](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#4-the-core-determinism-score-cds) defines each component. The band says which kind of test a capability needs:
 
-| Band | CDS | What it means for corewsp | Count |
+| Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
 | **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 49 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 26 |
@@ -98,21 +98,21 @@ Each release ships whole strata. A group of the notebook's checks turns green in
 | **0.3.0** | know | 60 | nb13_reading (12) | **101 / 125** |
 | **0.4.0** | measure | 73 | nb08_measurement (7), nb11_oracle (7) | **115 / 125** |
 | **0.5.0** | search | 83 | nb12_arms (10) | **125 / 125** |
-| **0.6.0** | host | 91 | (none; the protocol and socket tests are corewsp's own) | **125 / 125** |
+| **0.6.0** | host | 91 | (none; the protocol and socket tests are fastwsp's own) | **125 / 125** |
 | **1.0.0** | the API frozen | 91 | all 125 green on every wheel platform and under 100 seeds | **125 / 125** |
 
-The full index lists every capability with its code, scores, notebook anchor and credit (44 of 91 rest on work that can be named): [§5 of the design](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.46.md#5-capability-index), or [as CSV](https://github.com/corewsp/corewsp/blob/main/COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+The full index lists every capability with its code, scores, notebook anchor and credit (44 of 91 rest on work that can be named): [§5 of the design](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#5-capability-index), or [as CSV](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
-<!-- corewsp:index:end -->
+<!-- fastwsp:index:end -->
 
 ## The documents
 
 | Document | What it holds |
 |---|---|
-| [NOTEBOOK.COREWSP.v0.2.ipynb](https://github.com/corewsp/corewsp/blob/main/NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, chapters 1–15 and problems P1–P6, with the 125 checks that run through corewsp |
-| [SPEC.COREWSP-LLD-v0.0.46.md](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.46.md) | The design: [naming](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.46.md#3-naming), [the score](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.46.md#4-the-core-determinism-score-cds), [the full index](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.46.md#5-capability-index), [the hard parts](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.46.md#6-low-level-design-of-the-hard-parts), [the construction order](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.46.md#8-construction-order) and [the tests](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.46.md#9-conformance-and-ci) |
-| [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](https://github.com/corewsp/corewsp/blob/main/COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor and credit |
-| [ATTRIBUTIONS.md](https://github.com/corewsp/corewsp/blob/main/ATTRIBUTIONS.md) | Everyone whose work corewsp and the notebook rest on |
+| [NOTEBOOK.FASTWSP.v0.2.ipynb](https://github.com/FastWSP/fastwsp/blob/main/NOTEBOOK.FASTWSP.v0.2.ipynb) | The mathematics, chapters 1–15 and problems P1–P6, with the 125 checks that run through fastwsp |
+| [SPEC.FASTWSP-LLD-v0.0.47.md](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md) | The design: [naming](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#3-naming), [the score](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#4-the-core-determinism-score-cds), [the full index](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#5-capability-index), [the hard parts](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#6-low-level-design-of-the-hard-parts), [the construction order](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#8-construction-order) and [the tests](https://github.com/FastWSP/fastwsp/blob/main/SPEC.FASTWSP-LLD-v0.0.47.md#9-conformance-and-ci) |
+| [FASTWSP-DETERMINISM-SCORE-INDEX-1.csv](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor and credit |
+| [ATTRIBUTIONS.md](https://github.com/FastWSP/fastwsp/blob/main/ATTRIBUTIONS.md) | Everyone whose work fastwsp and the notebook rest on |
 
 ## Trying it
 
@@ -122,11 +122,11 @@ answers and is scored by the host. The whole index can be read from either langu
 both; the earlier ones predate them.
 
 ```python
-from corewsp import registry
-from corewsp.ground.edit import apply, diff
-from corewsp.ground.net import decide
-from corewsp.ground.text import length, parse
-from corewsp.law.count import params
+from fastwsp import registry
+from fastwsp.ground.edit import apply, diff
+from fastwsp.ground.net import decide
+from fastwsp.ground.text import length, parse
+from fastwsp.law.count import params
 
 net = parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n"
             "L2.W[:, :] = [1, -1]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]")
@@ -140,11 +140,11 @@ print(len(registry.capabilities()))
 ```
 
 ```python
-from corewsp.host.socket import budgeted
-from corewsp.host.task import Task
-from corewsp.make.data import from_rule, split
-from corewsp.make.fault import plant
-from corewsp.measure.oracle import Budget, Host
+from fastwsp.host.socket import budgeted
+from fastwsp.host.task import Task
+from fastwsp.make.data import from_rule, split
+from fastwsp.make.fault import plant
+from fastwsp.measure.oracle import Budget, Host
 
 table = from_rule("D5", 20261204)
 parts = split(table, 20261204, 16)
@@ -161,10 +161,10 @@ print(*out.verdict, out.calls, out.form)
 ```
 
 ```rust
-use corewsp::ground::net::decide;
-use corewsp::ground::num::Rational;
-use corewsp::ground::text::parse;
-use corewsp::law::count::params;
+use fastwsp::ground::net::decide;
+use fastwsp::ground::num::Rational;
+use fastwsp::ground::text::parse;
+use fastwsp::law::count::params;
 
 let net = parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n\
                  L2.W[:, :] = [1, -1]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]").unwrap();
@@ -180,14 +180,14 @@ CPython 3.9 and later. Each wheel carries the compiled Rust core, so installing 
 
 ## Development
 
-`lib/rust` is the crate `corewsp` (crates.io): standard library only, unsafe code forbidden. `lib/python` is the crate
-`corewsp-py`, which maturin builds into the PyPI package `corewsp`; it carries calls into the crate and does no work of
-its own. A Rust path `corewsp::<stratum>::<module>::<name>` has the Python twin `corewsp.<stratum>.<module>.<name>`.
+`lib/rust` is the crate `fastwsp` (crates.io): standard library only, unsafe code forbidden. `lib/python` is the crate
+`fastwsp-py`, which maturin builds into the PyPI package `fastwsp`; it carries calls into the crate and does no work of
+its own. A Rust path `fastwsp::<stratum>::<module>::<name>` has the Python twin `fastwsp.<stratum>.<module>.<name>`.
 `tests/` holds the tests across both, and `tools/` the index renderer, the notebook runner, the gate and the version
 bump.
 
 ```sh
-pyenv virtualenv 3.13.15 corewsp && pyenv local corewsp   # any CPython 3.9 or later
+pyenv virtualenv 3.13.15 fastwsp && pyenv local fastwsp   # any CPython 3.9 or later
 python -m pip install 'maturin>=1.16,<2'
 tools/gate.sh                                              # both crates, the build, tests/, the README index
 ```
@@ -200,10 +200,10 @@ build provenance attestations while the repository is public. `tools/bump.py <ve
 
 ## Acknowledgments
 
-corewsp exists because of the people who opened the subject: Rikiya Takehi, Jayden Teoh, Alex Zhang and Omar Khattab,
+fastwsp exists because of the people who opened the subject: Rikiya Takehi, Jayden Teoh, Alex Zhang and Omar Khattab,
 who named weight-space programming; and Josh Reini, Nazmus Sakib Ahmed, Dennis Gross, the Charité team of Lindholz et
 al. and the EPFL team of Varam, Aminosharieh Najafi and Atienza, whose studies the notebook checks and builds on.
-[ATTRIBUTIONS.md](https://github.com/corewsp/corewsp/blob/main/ATTRIBUTIONS.md) credits every source, dataset and tool by name.
+[ATTRIBUTIONS.md](https://github.com/FastWSP/fastwsp/blob/main/ATTRIBUTIONS.md) credits every source, dataset and tool by name.
 
 Beneath their work lies older work, and the capability codes are named to credit it: `BUILD-MCCULLOCH-PITTS`, after
 McCulloch and Pitts; `GROW-NET2WIDER` and `GROW-NET2DEEPER`, after Net2Net by Chen, Goodfellow and Shlens;
@@ -213,5 +213,5 @@ of 1931 to the network verifiers of 2019, and the notebook cites each one where 
 
 ## License
 
-corewsp is by [Peter Styk](https://styk.tv), under the Apache License 2.0. See
-[LICENSE](https://github.com/corewsp/corewsp/blob/main/LICENSE) and [NOTICE](https://github.com/corewsp/corewsp/blob/main/NOTICE).
+fastwsp is by [Peter Styk](https://styk.tv), under the Apache License 2.0. See
+[LICENSE](https://github.com/FastWSP/fastwsp/blob/main/LICENSE) and [NOTICE](https://github.com/FastWSP/fastwsp/blob/main/NOTICE).
