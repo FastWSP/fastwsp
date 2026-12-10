@@ -16,7 +16,7 @@ COUNT-PARAMS,law,count,parameter-count law,count::params,E,40,25,20,15,100,Law,1
 COUNT-EDIT,law,count,edit size and share,"count::edit_size, count::edit_share",E,40,25,20,15,100,Law,1.4,implemented,
 COUNT-COMPILED,law,count,compiled-size law,count::compiled_size,E,40,25,20,15,100,Law,3.5,implemented,
 COUNT-SIGNATURE,law,count,written-network signature,count::signature,E,40,25,20,15,100,Law,9.3,implemented,Lindholz et al. 2026
-COUNT-ROUNDING,law,count,rounding law,count::rounding_shift,C,32,25,20,15,92,Proof,9.4,planned,
+COUNT-ROUNDING,law,count,rounding law,count::rounding_shift,C,32,25,20,15,92,Proof,9.4,implemented,
 SYM-PERMUTE,law,sym,unit permutation,sym::permute,E,40,25,20,15,100,Law,2.1,implemented,"Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993"
 SYM-RESCALE,law,sym,positive rescaling (ReLU),sym::rescale,E,40,25,20,10,95,Law,2.2,implemented,"Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017"
 SYM-SIGN-FLIP,law,sym,sign flip (tanh),sym::flip,E,40,25,20,10,95,Law,2.3,implemented,"Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993"
@@ -25,11 +25,11 @@ SYM-COPY,law,sym,symmetric copy,sym::symmetric_copy,E,40,25,20,15,100,Law,"2.4, 
 TABLE-EXHAUSTIVE,law,table,exhaustive table,table::tabulate,E,40,25,8,10,83,Proof,4.1,implemented,
 TABLE-SAME-FUNCTION,law,table,functional equality on a domain,table::same_function,E,40,25,8,10,83,Proof,"P3, 14.3",implemented,
 TABLE-AGREEMENT,law,table,"agreement, score, majority floor","table::agreement, table::majority_floor",E,40,25,8,10,83,Proof,"P1, 14.1",implemented,
-BUILD-STEP,make,build,step on an integer form,build::step,E,40,25,20,15,100,Law,3.1,planned,Gross 2026
-BUILD-MCCULLOCH-PITTS,make,build,"AND, OR, NOT, XOR","build::conj, disj, neg, xor",E,40,25,20,15,100,Law,3.2,planned,McCulloch & Pitts 1943; Minsky & Papert 1969
-BUILD-PARITY,make,build,parity with n units,build::parity,E,40,25,20,15,100,Law,3.3,planned,"Rumelhart, Hinton & Williams 1986"
-BUILD-PRIORITY,make,build,priority weights and priority layer,"build::priority, build::priority_layer",E,40,25,20,15,100,Law,3.4,planned,
-BUILD-DECISION-LIST,make,build,rule-list compiler,build::compile_rules,E,40,25,20,15,100,Law,3.5,planned,Rivest 1987
+BUILD-STEP,make,build,step on an integer form,build::step,E,40,25,20,15,100,Law,3.1,implemented,Gross 2026
+BUILD-MCCULLOCH-PITTS,make,build,"AND, OR, NOT, XOR","build::conj, disj, neg, xor",E,40,25,20,15,100,Law,3.2,implemented,McCulloch & Pitts 1943; Minsky & Papert 1969
+BUILD-PARITY,make,build,parity with n units,build::parity,E,40,25,20,15,100,Law,3.3,implemented,"Rumelhart, Hinton & Williams 1986"
+BUILD-PRIORITY,make,build,priority weights and priority layer,"build::priority, build::priority_layer",E,40,25,20,15,100,Law,3.4,implemented,
+BUILD-DECISION-LIST,make,build,rule-list compiler,build::compile_rules,E,40,25,20,15,100,Law,3.5,implemented,Rivest 1987
 BUILD-PIECEWISE,make,build,piecewise-linear curves,build::curve,E,40,25,20,15,100,Law,3.6,planned,"Wang & Sun 2005; Arora, Basu, Mianjy & Mukherjee 2018"
 BUILD-SOFT-STEP,make,build,saturating soft steps,build::soft_step,B,24,18,20,10,72,Bound,3.7,planned,
 BUILD-SYMMETRIC,make,build,symmetric-function compiler,build::compile_symmetric,E,40,25,20,10,95,Law,"ext 3.3, 3.6",planned,

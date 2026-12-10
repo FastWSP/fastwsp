@@ -420,9 +420,10 @@ impl Network<Rational> {
     ///
     /// - Each weight and bias is `n/d`, with `n` drawn uniformly from `numerators` and then `d`
     ///   from `denominators`, unit by unit: a unit's row of `W`, then its bias.
-    /// - **The units of a layer are pairwise distinct**: a unit whose row and bias equal an earlier
-    ///   unit's in the same layer is drawn again, so a reordering of a layer always changes the
-    ///   weights. A draw that cannot meet this is refused.
+    /// - **The units of a layer are pairwise distinct by value**: a unit whose row and bias equal
+    ///   an earlier unit's in the same layer, as numbers, is drawn again, so a reordering of a
+    ///   layer always changes the weights. `2/2` and `1/1` are one value. A layer that needs more
+    ///   distinct units than the values allow, `k^(inputs+1)` for `k` distinct values, is refused.
     /// - `acts` defaults to relu for every hidden layer and linear for the output.
     pub fn random(
         widths: &[usize],
@@ -850,5 +851,27 @@ mod tests {
         )
         .unwrap();
         assert!(sevenths.weights().iter().all(|v| v.denominator() == 7));
+    }
+
+    #[test]
+    fn random_units_are_distinct_by_value_not_by_draw() {
+        use crate::ground::seed::Seed;
+        use crate::ground::text::{render, Digits, Layout};
+        // 2/2 and 1/1 are one value: rows compare by value, so no two units below are equal.
+        let pair = [1i128, 2];
+        let net = Network::random(&[1, 6], Seed(0), Some(&pair), Some(&pair), None).unwrap();
+        assert_eq!(
+            render(&net, Layout::Dense, Digits::Exact),
+            "arch 1-6 linear\nL1.W[:, :] = [1/2, 1, 2, 1, 2, 1/2]\nL1.b[:] = [1, 1, 1, 2, 2, 1/2]"
+        );
+        // {1, 2}/{1, 2} has 3 values, so at most 3^2 = 9 distinct units of one input.
+        let nine = Network::random(&[1, 9], Seed(0), Some(&pair), Some(&pair), None).unwrap();
+        assert_eq!(nine.widths(), vec![1, 9]);
+        match Network::random(&[1, 10], Seed(0), Some(&pair), Some(&pair), None) {
+            Err(Error::OutsideDomain { reason, .. }) => {
+                assert!(reason.contains("3 distinct values cannot give 10 distinct units"))
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

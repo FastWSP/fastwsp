@@ -174,6 +174,36 @@ impl Rational {
         }
     }
 
+    /// Rounded to `digits` decimal places, a tie going to the even neighbour, as Python's
+    /// `round` does: `5/2` gives 2, `7/2` gives 4, and `1/4` to one place gives `1/5`. Negative
+    /// `digits` round to tens, hundreds and so on.
+    pub fn round(&self, digits: i32) -> Result<Self, Error> {
+        let op = "rational rounding";
+        let scale = Self::integer(
+            10i128
+                .checked_pow(digits.unsigned_abs())
+                .ok_or(overflow(op))?,
+        );
+        let scaled = if digits >= 0 {
+            self.checked_mul(&scale)?
+        } else {
+            self.checked_div(&scale)?
+        };
+        let (n, d) = (scaled.num, scaled.den);
+        let (floor, rem) = (n.div_euclid(d), n.rem_euclid(d));
+        let up = match rem.cmp(&(d - rem)) {
+            Ordering::Less => false,
+            Ordering::Greater => true,
+            Ordering::Equal => floor % 2 != 0,
+        };
+        let k = Self::integer(if up { floor + 1 } else { floor });
+        if digits >= 0 {
+            k.checked_div(&scale)
+        } else {
+            k.checked_mul(&scale)
+        }
+    }
+
     /// The nearest `f64`, within two units in the last place: the numerator and the
     /// denominator are each rounded once, and their quotient once more.
     pub fn to_f64(&self) -> f64 {
@@ -746,6 +776,23 @@ pub fn float_error(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rounding_takes_a_tie_to_the_even_neighbour() {
+        let q = |n, d| Rational::new(n, d).unwrap();
+        assert_eq!(q(5, 2).round(0).unwrap(), q(2, 1));
+        assert_eq!(q(7, 2).round(0).unwrap(), q(4, 1));
+        assert_eq!(q(-5, 2).round(0).unwrap(), q(-2, 1));
+        assert_eq!(q(-7, 2).round(0).unwrap(), q(-4, 1));
+        assert_eq!(q(1, 4).round(1).unwrap(), q(1, 5));
+        assert_eq!(q(256, 15625).round(3).unwrap(), q(2, 125));
+        assert_eq!(q(1, 3).round(2).unwrap(), q(33, 100));
+        assert_eq!(q(-2, 3).round(0).unwrap(), q(-1, 1));
+        assert_eq!(q(1250, 1).round(-2).unwrap(), q(1200, 1));
+        assert_eq!(q(1350, 1).round(-2).unwrap(), q(1400, 1));
+        assert_eq!(q(7, 1).round(5).unwrap(), q(7, 1));
+        assert!(matches!(q(1, 1).round(39), Err(Error::Overflow { .. })));
+    }
 
     fn q(n: i128, d: i128) -> Rational {
         Rational::new(n, d).unwrap()

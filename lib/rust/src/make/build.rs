@@ -1,16 +1,912 @@
 //! `build`: step on an integer form; AND, OR, NOT, XOR; parity with n units; priority weights and priority layer; rule-list compiler; piecewise-linear curves; saturating soft steps; symmetric-function compiler; truth-table compiler; recipes: networks written by code.
 //!
-//! Planned capabilities, indexed in [`crate::registry::CAPABILITIES`]:
+//! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - BUILD-STEP step on an integer form: `build::step`
-//! - BUILD-MCCULLOCH-PITTS AND, OR, NOT, XOR: `build::conj, disj, neg, xor`
-//! - BUILD-PARITY parity with n units: `build::parity`
-//! - BUILD-PRIORITY priority weights and priority layer: `build::priority, build::priority_layer`
-//! - BUILD-DECISION-LIST rule-list compiler: `build::compile_rules`
-//! - BUILD-PIECEWISE piecewise-linear curves: `build::curve`
-//! - BUILD-SOFT-STEP saturating soft steps: `build::soft_step`
-//! - BUILD-SYMMETRIC symmetric-function compiler: `build::compile_symmetric`
-//! - BUILD-TRUTH-TABLE truth-table compiler: `build::compile_truth_table`
-//! - BUILD-RECIPE recipes: networks written by code: `build::Recipe, build::realize`
+//! - BUILD-STEP step on an integer form: [`step`], implemented
+//! - BUILD-MCCULLOCH-PITTS AND, OR, NOT, XOR: [`conj`], [`disj`], [`neg`], [`xor`], implemented
+//! - BUILD-PARITY parity with n units: [`parity`], implemented
+//! - BUILD-PRIORITY priority weights and priority layer: [`priority`], [`priority_layer`], implemented
+//! - BUILD-DECISION-LIST rule-list compiler: [`compile_rules`], implemented
+//! - BUILD-PIECEWISE piecewise-linear curves: `build::curve`, planned
+//! - BUILD-SOFT-STEP saturating soft steps: `build::soft_step`, planned
+//! - BUILD-SYMMETRIC symmetric-function compiler: `build::compile_symmetric`, planned
+//! - BUILD-TRUTH-TABLE truth-table compiler: `build::compile_truth_table`, planned
+//! - BUILD-RECIPE recipes: networks written by code: `build::Recipe, build::realize`, planned
 //!
-//! Nothing here is implemented yet.
+//! Every network built here is exact: its weights are whole numbers, and on whole-number inputs it
+//! equals its rule at every point, in exact rationals (NB §3).
+
+use std::fmt;
+use std::str::FromStr;
+
+use crate::ground::net::{Act, Layer, Network};
+use crate::ground::num::Rational;
+use crate::law::count::Layout;
+use crate::Error;
+
+fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
+    Error::OutsideDomain {
+        operation,
+        reason: reason.into(),
+    }
+}
+
+const fn int(n: i128) -> Rational {
+    Rational::integer(n)
+}
+
+fn count(n: usize, operation: &'static str) -> Result<i128, Error> {
+    i128::try_from(n).map_err(|_| Error::Overflow { operation })
+}
+
+fn whole(v: &Rational, operation: &'static str, what: &str) -> Result<(), Error> {
+    if v.is_integer() {
+        Ok(())
+    } else {
+        Err(refuse(
+            operation,
+            format!("{what} {v} is not a whole number; the step is exact only on integer forms"),
+        ))
+    }
+}
+
+/// A network of two layers, `relu` then `linear`, from its weights row by row.
+fn two_layers(
+    inputs: usize,
+    hidden: (Vec<Rational>, Vec<Rational>),
+    output: (Vec<Rational>, Vec<Rational>),
+) -> Result<Network<Rational>, Error> {
+    let units = hidden.1.len();
+    Network::new(vec![
+        Layer::new("L1", units, inputs, hidden.0, hidden.1, Act::Relu)?,
+        Layer::new("L2", output.1.len(), units, output.0, output.1, Act::Linear)?,
+    ])
+}
+
+/// The step `[a · x ≥ c]` on whole-number inputs (NB §3.1): two units,
+/// `relu(a · x − c + 1) − relu(a · x − c)`.
+///
+/// It is exact when `a · x` is a whole number, so the coefficients and the threshold must be
+/// whole; anything else is refused. Halfway between two whole numbers it gives 1/2.
+pub fn step(coefficients: &[Rational], threshold: &Rational) -> Result<Network<Rational>, Error> {
+    const OP: &str = "a step";
+    if coefficients.is_empty() {
+        return Err(refuse(OP, "a step needs at least one coefficient"));
+    }
+    for a in coefficients {
+        whole(a, OP, "the coefficient")?;
+    }
+    whole(threshold, OP, "the threshold")?;
+    let rows = [coefficients, coefficients].concat();
+    let b = vec![int(1).checked_sub(threshold)?, threshold.checked_neg()?];
+    two_layers(
+        coefficients.len(),
+        (rows, b),
+        (vec![int(1), int(-1)], vec![int(0)]),
+    )
+}
+
+/// AND of `m` bits (NB §3.2): `relu(Σ z − (m − 1))`, then the identity. Widths `[m, 1, 1]`.
+pub fn conj(m: usize) -> Result<Network<Rational>, Error> {
+    if m == 0 {
+        return Err(refuse("an AND", "an AND needs at least one input"));
+    }
+    let bias = int(1).checked_sub(&int(count(m, "an AND")?))?;
+    two_layers(
+        m,
+        (vec![int(1); m], vec![bias]),
+        (vec![int(1)], vec![int(0)]),
+    )
+}
+
+/// OR of `m` bits (NB §3.2): `1 − relu(1 − Σ z)`. Widths `[m, 1, 1]`.
+pub fn disj(m: usize) -> Result<Network<Rational>, Error> {
+    if m == 0 {
+        return Err(refuse("an OR", "an OR needs at least one input"));
+    }
+    two_layers(
+        m,
+        (vec![int(-1); m], vec![int(1)]),
+        (vec![int(-1)], vec![int(1)]),
+    )
+}
+
+/// NOT of one bit: `relu(1 − z)`, then the identity. Widths `[1, 1, 1]`, the shape of [`conj`]
+/// and [`disj`]. NOT has no one-unit form of its own; this is the one chosen.
+pub fn neg() -> Result<Network<Rational>, Error> {
+    two_layers(
+        1,
+        (vec![int(-1)], vec![int(1)]),
+        (vec![int(1)], vec![int(0)]),
+    )
+}
+
+/// XOR of two bits (NB §3.2): `relu(a + b) − 2 relu(a + b − 1)`. Widths `[2, 2, 1]`.
+pub fn xor() -> Result<Network<Rational>, Error> {
+    two_layers(
+        2,
+        (vec![int(1); 4], vec![int(0), int(-1)]),
+        (vec![int(1), int(-2)], vec![int(0)]),
+    )
+}
+
+/// Parity of `n` bits with `n` hidden units (NB §3.3). Unit `k` is `relu(s − k)` with
+/// `s = Σ z`, and the output weights are `1, −2, 2, −2, …`. Widths `[n, n, 1]`.
+pub fn parity(n: usize) -> Result<Network<Rational>, Error> {
+    const OP: &str = "parity";
+    if n == 0 {
+        return Err(refuse(OP, "parity needs at least one input"));
+    }
+    let b = (0..n)
+        .map(|k| Ok(int(-count(k, OP)?)))
+        .collect::<Result<Vec<_>, Error>>()?;
+    let out = (0..n)
+        .map(|k| match k {
+            0 => int(1),
+            k if k % 2 == 1 => int(-2),
+            _ => int(2),
+        })
+        .collect();
+    two_layers(n, (vec![int(1); n * n], b), (out, vec![int(0)]))
+}
+
+/// The priority weights of `r` rules (NB §3.4): rule `i`, counted from 1, weighs `2^(r−i+1)`.
+///
+/// Each weight exceeds all later weights together plus the default's 1, by exactly 1, so the
+/// first rule that holds wins. `priority(0)` is empty; past `r = 127` the first weight leaves
+/// 128 bits and is refused with `Overflow`.
+pub fn priority(r: usize) -> Result<Vec<u128>, Error> {
+    if r > 127 {
+        return Err(Error::Overflow {
+            operation: "the priority weights",
+        });
+    }
+    Ok((1..=r).map(|i| 1u128 << (r - i + 1)).collect())
+}
+
+/// The priority layer of `r` units (NB §3.4), a network of one `relu` layer: unit `i` is
+/// `relu(z_i − Σ_{j<i} z_j)`. On `{0, 1}^r` its output is the one-hot of the first 1, or all
+/// zeros when there is none.
+pub fn priority_layer(r: usize) -> Result<Network<Rational>, Error> {
+    if r == 0 {
+        return Err(refuse(
+            "the priority layer",
+            "a priority layer needs at least one unit",
+        ));
+    }
+    Network::new(vec![priority_rows("L1", r)?])
+}
+
+fn priority_rows(name: &str, r: usize) -> Result<Layer<Rational>, Error> {
+    let w = (0..r)
+        .flat_map(|i| {
+            (0..r).map(move |j| match j {
+                j if j == i => int(1),
+                j if j < i => int(-1),
+                _ => int(0),
+            })
+        })
+        .collect();
+    Layer::new(name, r, r, w, vec![int(0); r], Act::Relu)
+}
+
+/// A comparison operator of a rule (NB §13.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Relation {
+    /// `>=`
+    Ge,
+    /// `<`
+    Lt,
+    /// `<=`
+    Le,
+    /// `>`
+    Gt,
+    /// `==`
+    Eq,
+}
+
+impl FromStr for Relation {
+    type Err = Error;
+
+    /// `>=`, `<`, `<=`, `>` or `==`.
+    fn from_str(s: &str) -> Result<Self, Error> {
+        match s {
+            ">=" => Ok(Self::Ge),
+            "<" => Ok(Self::Lt),
+            "<=" => Ok(Self::Le),
+            ">" => Ok(Self::Gt),
+            "==" => Ok(Self::Eq),
+            _ => Err(refuse(
+                "a comparison",
+                format!("there is no comparison {s:?}; the comparisons are >=, <, <=, > and =="),
+            )),
+        }
+    }
+}
+
+impl fmt::Display for Relation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Ge => ">=",
+            Self::Lt => "<",
+            Self::Le => "<=",
+            Self::Gt => ">",
+            Self::Eq => "==",
+        })
+    }
+}
+
+/// `a · x relation rhs`, with whole-number coefficients `a`, one for each input, and a
+/// whole-number right-hand side.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Comparison {
+    /// The coefficients `a`, one for each input.
+    pub coefficients: Vec<Rational>,
+    /// The operator.
+    pub relation: Relation,
+    /// The right-hand side.
+    pub rhs: Rational,
+}
+
+/// One rule: when every comparison holds, the answer is `action`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Rule {
+    /// The comparisons, all of which must hold. There is at least one.
+    pub comparisons: Vec<Comparison>,
+    /// The action, an index into the outputs.
+    pub action: usize,
+}
+
+/// Normalized literals: `(a, c, negated)` for `a · x ≥ c` or its negation.
+type Literal = (Vec<Rational>, Rational, bool);
+
+fn literals(c: &Comparison) -> Result<Vec<Literal>, Error> {
+    let a = &c.coefficients;
+    let next = c.rhs.checked_add(&Rational::ONE)?;
+    Ok(match c.relation {
+        Relation::Ge => vec![(a.clone(), c.rhs, false)],
+        Relation::Lt => vec![(a.clone(), c.rhs, true)],
+        Relation::Gt => vec![(a.clone(), next, false)],
+        Relation::Le => vec![(a.clone(), next, true)],
+        Relation::Eq => vec![(a.clone(), c.rhs, false), (a.clone(), next, true)],
+    })
+}
+
+/// Compiles a rule list into a network (NB §3.5): the first rule whose comparisons all hold
+/// gives the answer, and `default` answers when none does. The network decides as the list does
+/// at every point of `domain`, one list of whole numbers for each input.
+///
+/// 1. **Normalize** each comparison to `a · x ≥ c`, negated or not: `>=` is `(a, c)`; `<` is
+///    not `(a, c)`; `>` is `(a, c + 1)`; `<=` is not `(a, c + 1)`; `==` is `(a, c)` and not
+///    `(a, c + 1)`. Comparisons are the same only when their exact `(a, c)` are; nothing is
+///    divided out.
+/// 2. **Layer 1.** The distinct comparisons in the order first seen, rule by rule and left to
+///    right. Comparison `k` gives units `2k` and `2k + 1`, the two halves of its step, with rows
+///    `a` and `a` and biases `1 − c` and `−c`.
+/// 3. **Layer 2.** One AND unit for each rule, over its distinct literals; a literal written
+///    twice counts once. A literal adds `+1` at unit `2k` and `−1` at `2k + 1`, the signs
+///    swapped when it is negated. The bias is the number negated minus `(m − 1)`, for `m`
+///    literals.
+/// 4. **Output.** [`Layout::Weighted`]: row `j` weighs rule `i`, counted from 1, by
+///    `2^(r−i+1)` when its action is `j`, and the default's bias is 1. Activations
+///    relu, relu, linear. [`Layout::Layered`]: the [`priority_layer`] of the rules, then row `j`
+///    weighs rule `i` by `[action_i = j] − [j = default]`, and the default's bias is 1.
+///    Activations relu, relu, relu, linear.
+///
+/// A tie between outputs goes to the lower index (NB §3.4).
+///
+/// Refused with `OutsideDomain`: no rules; a rule with no comparison (the rule with none is the
+/// default); an action or a default that is not one of `0..actions`; a coefficient count that is
+/// not the number of inputs; a coefficient or right-hand side that is not whole; a domain with no
+/// inputs, an input with no values, or a value that is not whole. `Weighted` with more than 126
+/// rules is refused with `Overflow`: its first weight `2^r` leaves the 128-bit range.
+///
+/// The compiler does not apply the gate's bound. A weighted list of 20 rules or more is built and
+/// is right, and its first weight `2^20` is past the bound `10^6`, so the gate refuses it
+/// (NB §7.2). [`Layout::Layered`] keeps every weight after the first layer in {−1, 0, 1}.
+pub fn compile_rules(
+    rules: &[Rule],
+    default: usize,
+    actions: usize,
+    domain: &[Vec<Rational>],
+    layout: Layout,
+) -> Result<Network<Rational>, Error> {
+    const OP: &str = "the rule compiler";
+    if rules.is_empty() {
+        return Err(refuse(
+            OP,
+            "there are no rules; a list has at least one rule before its default",
+        ));
+    }
+    if domain.is_empty() {
+        return Err(refuse(OP, "the domain has no inputs"));
+    }
+    for (j, values) in domain.iter().enumerate() {
+        if values.is_empty() {
+            return Err(refuse(OP, format!("input {j} has no values")));
+        }
+        if let Some(v) = values.iter().find(|v| !v.is_integer()) {
+            return Err(refuse(
+                OP,
+                format!("input {j} has the value {v}; the steps are exact only on whole numbers"),
+            ));
+        }
+    }
+    if default >= actions {
+        return Err(refuse(
+            OP,
+            format!("the default {default} is not one of the {actions} actions"),
+        ));
+    }
+    let d = domain.len();
+    let r = rules.len();
+    let mut steps: Vec<(Vec<Rational>, Rational)> = Vec::new();
+    let mut ands: Vec<Vec<(usize, bool)>> = Vec::with_capacity(r);
+    for (i, rule) in rules.iter().enumerate() {
+        let n = i + 1;
+        if rule.comparisons.is_empty() {
+            return Err(refuse(
+                OP,
+                format!("rule {n} has no comparison; the rule with none is the default"),
+            ));
+        }
+        if rule.action >= actions {
+            return Err(refuse(
+                OP,
+                format!(
+                    "rule {n} answers {}, which is not one of the {actions} actions",
+                    rule.action
+                ),
+            ));
+        }
+        let mut lits: Vec<(usize, bool)> = Vec::new();
+        for c in &rule.comparisons {
+            if c.coefficients.len() != d {
+                return Err(refuse(
+                    OP,
+                    format!(
+                        "rule {n} has {} coefficients for {d} inputs",
+                        c.coefficients.len()
+                    ),
+                ));
+            }
+            for a in &c.coefficients {
+                whole(a, OP, &format!("rule {n} has the coefficient"))?;
+            }
+            whole(&c.rhs, OP, &format!("rule {n} has the right-hand side"))?;
+            for (a, c, negated) in literals(c)? {
+                let k = match steps.iter().position(|(sa, sc)| *sa == a && *sc == c) {
+                    Some(k) => k,
+                    None => {
+                        steps.push((a, c));
+                        steps.len() - 1
+                    }
+                };
+                if !lits.contains(&(k, negated)) {
+                    lits.push((k, negated));
+                }
+            }
+        }
+        ands.push(lits);
+    }
+    let units = 2 * steps.len();
+    let mut w1 = Vec::with_capacity(units * d);
+    let mut b1 = Vec::with_capacity(units);
+    for (a, c) in &steps {
+        w1.extend_from_slice(a);
+        w1.extend_from_slice(a);
+        b1.push(int(1).checked_sub(c)?);
+        b1.push(c.checked_neg()?);
+    }
+    let mut w2 = vec![int(0); r * units];
+    let mut b2 = Vec::with_capacity(r);
+    for (i, lits) in ands.iter().enumerate() {
+        let row = &mut w2[i * units..(i + 1) * units];
+        let mut negated = 0;
+        for &(k, neg) in lits {
+            let s = if neg {
+                negated += 1;
+                -1
+            } else {
+                1
+            };
+            row[2 * k] = row[2 * k].checked_add(&int(s))?;
+            row[2 * k + 1] = row[2 * k + 1].checked_sub(&int(s))?;
+        }
+        let m = count(lits.len(), OP)?;
+        b2.push(int(negated - (m - 1)));
+    }
+    let defaults: Vec<Rational> = (0..actions)
+        .map(|j| if j == default { int(1) } else { int(0) })
+        .collect();
+    let mut layers = vec![
+        Layer::new("L1", units, d, w1, b1, Act::Relu)?,
+        Layer::new("L2", r, units, w2, b2, Act::Relu)?,
+    ];
+    let output: Vec<Rational> =
+        match layout {
+            Layout::Weighted => {
+                let weights = priority(r)?
+                    .into_iter()
+                    .map(|w| i128::try_from(w).map_err(|_| Error::Overflow { operation: OP }))
+                    .collect::<Result<Vec<_>, _>>()?;
+                (0..actions)
+                    .flat_map(|j| {
+                        rules.iter().zip(&weights).map(move |(rule, &w)| {
+                            if rule.action == j {
+                                int(w)
+                            } else {
+                                int(0)
+                            }
+                        })
+                    })
+                    .collect()
+            }
+            Layout::Layered => {
+                layers.push(priority_rows("L3", r)?);
+                (0..actions)
+                    .flat_map(|j| {
+                        rules.iter().map(move |rule| {
+                            int(i128::from(rule.action == j) - i128::from(j == default))
+                        })
+                    })
+                    .collect()
+            }
+        };
+    let name = format!("L{}", layers.len() + 1);
+    layers.push(Layer::new(name, actions, r, output, defaults, Act::Linear)?);
+    Network::new(layers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ground::net::{decide, forward, grid};
+    use crate::ground::text::{parse, render, Digits, Layout as TextLayout};
+    use crate::law::count::{compiled_size, params};
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn ints(v: &[i128]) -> Vec<Rational> {
+        v.iter().map(|&n| int(n)).collect()
+    }
+
+    fn range(lo: i128, hi: i128) -> Vec<Rational> {
+        (lo..=hi).map(int).collect()
+    }
+
+    /// The network's text, one line each, every line ended.
+    fn text(net: &Network<Rational>) -> String {
+        render(net, TextLayout::Dense, Digits::Exact) + "\n"
+    }
+
+    fn net(t: &str) -> Network<Rational> {
+        parse(t).unwrap()
+    }
+
+    fn refused<T: fmt::Debug>(r: Result<T, Error>) -> String {
+        match r {
+            Err(Error::OutsideDomain { reason, .. }) => reason,
+            other => panic!("expected OutsideDomain, got {other:?}"),
+        }
+    }
+
+    fn cmp(a: &[i128], rel: &str, c: i128) -> Comparison {
+        Comparison {
+            coefficients: ints(a),
+            relation: rel.parse().unwrap(),
+            rhs: int(c),
+        }
+    }
+
+    fn rule(comparisons: Vec<Comparison>, action: usize) -> Rule {
+        Rule {
+            comparisons,
+            action,
+        }
+    }
+
+    /// The list decides `x` as written: the first rule that holds, else the default.
+    fn reference(rules: &[Rule], default: usize, x: &[Rational]) -> usize {
+        let holds = |c: &Comparison| {
+            let ax = c.coefficients.iter().zip(x).fold(int(0), |s, (a, v)| {
+                s.checked_add(&a.checked_mul(v).unwrap()).unwrap()
+            });
+            match c.relation {
+                Relation::Ge => ax >= c.rhs,
+                Relation::Lt => ax < c.rhs,
+                Relation::Le => ax <= c.rhs,
+                Relation::Gt => ax > c.rhs,
+                Relation::Eq => ax == c.rhs,
+            }
+        };
+        rules
+            .iter()
+            .find(|r| r.comparisons.iter().all(holds))
+            .map_or(default, |r| r.action)
+    }
+
+    /// Both layouts decide as the list on the whole domain, have the size law's size, and keep
+    /// their layout's promises.
+    fn compiles(rules: &[Rule], default: usize, actions: usize, domain: &[Vec<Rational>]) {
+        let d = domain.len() as u64;
+        for layout in [Layout::Weighted, Layout::Layered] {
+            let net = compile_rules(rules, default, actions, domain, layout).unwrap();
+            let w = net.widths();
+            let lambda = (w[1] / 2) as u64;
+            let size = compiled_size(d, lambda, rules.len() as u64, actions as u64, layout);
+            let widths: Vec<u64> = w.iter().map(|&n| n as u64).collect();
+            assert_eq!(params(&widths).unwrap(), size.unwrap());
+            for x in grid(domain, domain.len()).unwrap() {
+                assert_eq!(decide(&net, &x).unwrap(), reference(rules, default, &x));
+                let out = forward(&net, &x).unwrap();
+                if layout == Layout::Layered {
+                    let ones = out.iter().filter(|v| **v == int(1)).count();
+                    let zeros = out.iter().filter(|v| **v == int(0)).count();
+                    assert_eq!((ones, zeros), (1, out.len() - 1));
+                } else {
+                    let mut sorted = out.clone();
+                    sorted.sort();
+                    if sorted.len() > 1 {
+                        let margin = sorted[sorted.len() - 1]
+                            .checked_sub(&sorted[sorted.len() - 2])
+                            .unwrap();
+                        assert!(margin >= int(1), "margin {margin} at {x:?}");
+                    }
+                }
+            }
+            if layout == Layout::Layered {
+                let k = net.layers().len();
+                for l in &net.layers()[k - 2..] {
+                    assert!(l.w_all().iter().all(|v| v.checked_abs().unwrap() <= int(1)));
+                }
+            } else {
+                let bound = int(1_000_000);
+                assert!(net
+                    .weights()
+                    .iter()
+                    .all(|v| v.checked_abs().unwrap() <= bound));
+            }
+        }
+    }
+
+    #[test]
+    fn the_step_is_the_comparison_on_whole_numbers() {
+        assert_eq!(
+            text(&step(&ints(&[1, -1]), &int(2)).unwrap()),
+            "arch 2-2-1 relu linear\nL1.W[:, :] = [1, -1, 1, -1]\nL1.b[:] = [-1, -2]\n\
+             L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\n"
+        );
+        for c in -4..=4 {
+            let s = step(&ints(&[1]), &int(c)).unwrap();
+            for x in -9..=9 {
+                assert_eq!(
+                    forward(&s, &[int(x)]).unwrap(),
+                    vec![int(i128::from(x >= c))]
+                );
+            }
+        }
+        let half = step(&ints(&[1]), &int(0)).unwrap();
+        assert_eq!(forward(&half, &[q(-1, 2)]).unwrap(), vec![q(1, 2)]);
+        let s = step(&ints(&[2, -3]), &int(1)).unwrap();
+        for x in grid(&[range(-4, 4), range(-4, 4)], 2).unwrap() {
+            let holds = int(2).checked_mul(&x[0]).unwrap()
+                >= int(3)
+                    .checked_mul(&x[1])
+                    .unwrap()
+                    .checked_add(&int(1))
+                    .unwrap();
+            assert_eq!(forward(&s, &x).unwrap(), vec![int(i128::from(holds))]);
+        }
+        assert!(refused(step(&[], &int(0))).contains("at least one coefficient"));
+        assert!(refused(step(&[q(1, 2)], &int(0))).contains("1/2 is not a whole number"));
+        assert!(refused(step(&ints(&[1]), &q(1, 2))).contains("threshold 1/2"));
+    }
+
+    #[test]
+    fn the_gates_are_their_truth_tables() {
+        assert_eq!(
+            text(&conj(3).unwrap()),
+            "arch 3-1-1 relu linear\nL1.W[:, :] = [1, 1, 1]\nL1.b[:] = [-2]\nL2.W[:, :] = [1]\nL2.b[:] = [0]\n"
+        );
+        assert_eq!(
+            text(&disj(3).unwrap()),
+            "arch 3-1-1 relu linear\nL1.W[:, :] = [-1, -1, -1]\nL1.b[:] = [1]\nL2.W[:, :] = [-1]\nL2.b[:] = [1]\n"
+        );
+        assert_eq!(
+            text(&neg().unwrap()),
+            "arch 1-1-1 relu linear\nL1.W[:, :] = [-1]\nL1.b[:] = [1]\nL2.W[:, :] = [1]\nL2.b[:] = [0]\n"
+        );
+        assert_eq!(
+            text(&xor().unwrap()),
+            "arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\nL2.W[:, :] = [1, -2]\nL2.b[:] = [0]\n"
+        );
+        let bit = range(0, 1);
+        for m in 1..=6 {
+            let (and, or) = (conj(m).unwrap(), disj(m).unwrap());
+            for x in grid(&vec![bit.clone(); m], m).unwrap() {
+                let ones = x.iter().filter(|v| **v == int(1)).count();
+                assert_eq!(forward(&and, &x).unwrap(), vec![int(i128::from(ones == m))]);
+                assert_eq!(forward(&or, &x).unwrap(), vec![int(i128::from(ones > 0))]);
+            }
+        }
+        for z in 0..=1 {
+            assert_eq!(
+                forward(&neg().unwrap(), &[int(z)]).unwrap(),
+                vec![int(1 - z)]
+            );
+        }
+        for x in grid(&[bit.clone(), bit], 2).unwrap() {
+            let ones = x.iter().filter(|v| **v == int(1)).count() as i128;
+            assert_eq!(forward(&xor().unwrap(), &x).unwrap(), vec![int(ones % 2)]);
+        }
+        assert!(refused(conj(0)).contains("at least one input"));
+        assert!(refused(disj(0)).contains("at least one input"));
+    }
+
+    #[test]
+    fn parity_has_n_units_and_alternating_weights() {
+        assert_eq!(
+            text(&parity(4).unwrap()),
+            "arch 4-4-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]\n\
+             L1.b[:] = [0, -1, -2, -3]\nL2.W[:, :] = [1, -2, 2, -2]\nL2.b[:] = [0]\n"
+        );
+        assert_eq!(
+            parity(8).unwrap().weights_of(Some("L2")).unwrap(),
+            ints(&[1, -2, 2, -2, 2, -2, 2, -2, 0])
+        );
+        for n in 1..=10 {
+            let p = parity(n).unwrap();
+            assert_eq!(p.widths(), vec![n, n, 1]);
+            for x in grid(&vec![range(0, 1); n], n).unwrap() {
+                let ones = x.iter().filter(|v| **v == int(1)).count() as i128;
+                assert_eq!(forward(&p, &x).unwrap(), vec![int(ones % 2)]);
+            }
+        }
+        assert!(refused(parity(0)).contains("at least one input"));
+    }
+
+    #[test]
+    fn priority_weights_win_by_exactly_one() {
+        let expected: [&[u128]; 6] = [
+            &[],
+            &[2],
+            &[4, 2],
+            &[8, 4, 2],
+            &[16, 8, 4, 2],
+            &[32, 16, 8, 4, 2],
+        ];
+        for (r, w) in expected.iter().enumerate() {
+            assert_eq!(priority(r).unwrap(), w.to_vec());
+        }
+        for r in 1..=24 {
+            let w = priority(r).unwrap();
+            for i in 0..r {
+                let later: u128 = w[i + 1..].iter().sum();
+                assert_eq!(w[i] - later - 1, 1);
+            }
+        }
+        assert_eq!(priority(19).unwrap()[0], 524_288);
+        assert!(priority(20).unwrap()[0] > 1_000_000);
+        assert_eq!(priority(127).unwrap()[0], 1 << 127);
+        assert!(matches!(priority(128), Err(Error::Overflow { .. })));
+    }
+
+    #[test]
+    fn the_priority_layer_keeps_the_first_one() {
+        assert_eq!(
+            text(&priority_layer(3).unwrap()),
+            "arch 3-3 relu\nL1.W[:, :] = [1, 0, 0, -1, 1, 0, -1, -1, 1]\nL1.b[:] = [0, 0, 0]\n"
+        );
+        for r in 1..=10 {
+            let p = priority_layer(r).unwrap();
+            for x in grid(&vec![range(0, 1); r], r).unwrap() {
+                let first = x.iter().position(|v| *v == int(1));
+                let want: Vec<Rational> =
+                    (0..r).map(|i| int(i128::from(first == Some(i)))).collect();
+                assert_eq!(forward(&p, &x).unwrap(), want);
+            }
+        }
+        assert!(refused(priority_layer(0)).contains("at least one unit"));
+    }
+
+    #[test]
+    fn the_notebook_example_compiles_in_both_layouts() {
+        let rules = [rule(vec![cmp(&[1, 0], ">=", 3), cmp(&[0, 1], ">=", 2)], 1)];
+        let domain = [range(0, 7), range(0, 7)];
+        let weighted = compile_rules(&rules, 0, 2, &domain, Layout::Weighted).unwrap();
+        let l12 = "L1.W[:, :] = [1, 0, 1, 0, 0, 1, 0, 1]\nL1.b[:] = [-2, -3, -1, -2]\n\
+                   L2.W[:, :] = [1, -1, 1, -1]\nL2.b[:] = [-1]\n";
+        assert_eq!(
+            text(&weighted),
+            format!("arch 2-4-1-2 relu relu linear\n{l12}L3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]\n")
+        );
+        let layered = compile_rules(&rules, 0, 2, &domain, Layout::Layered).unwrap();
+        assert_eq!(
+            text(&layered),
+            format!(
+                "arch 2-4-1-1-2 relu relu relu linear\n{l12}L3.W[:, :] = [1]\nL3.b[:] = [0]\n\
+                 L4.W[:, :] = [-1, 1]\nL4.b[:] = [1, 0]\n"
+            )
+        );
+        compiles(&rules, 0, 2, &domain);
+        // One step lower, the rule only ties with the default, and the tie goes to the lower index.
+        let mut lower = weighted.clone();
+        let place = crate::ground::net::Address {
+            layer: "L3".into(),
+            place: crate::ground::net::Place::W { row: 1, col: 0 },
+        };
+        lower.set(&place, int(1)).unwrap();
+        for x in grid(&domain, 2).unwrap() {
+            assert_eq!(decide(&lower, &x).unwrap(), 0);
+        }
+    }
+
+    #[test]
+    fn the_design_list_compiles_to_the_vectors() {
+        let rules = [
+            rule(vec![cmp(&[1, 0, 0], "<", 2)], 1),
+            rule(vec![cmp(&[0, 1, 0], ">=", 1), cmp(&[1, 0, -1], ">=", 1)], 2),
+            rule(vec![cmp(&[0, 1, 0], ">=", 1)], 1),
+        ];
+        let domain = [range(0, 7), range(0, 3), range(0, 7)];
+        let l12 = "L1.W[:, :] = [1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, -1, 1, 0, -1]\n\
+                   L1.b[:] = [-1, -2, 0, -1, 0, -1]\n\
+                   L2.W[:, :] = [-1, 1, 0, 0, 0, 0, 0, 0, 1, -1, 1, -1, 0, 0, 1, -1, 0, 0]\n\
+                   L2.b[:] = [1, -1, 0]\n";
+        assert_eq!(
+            text(&compile_rules(&rules, 0, 3, &domain, Layout::Weighted).unwrap()),
+            format!(
+                "arch 3-6-3-3 relu relu linear\n{l12}L3.W[:, :] = [0, 0, 0, 8, 0, 2, 0, 4, 0]\nL3.b[:] = [1, 0, 0]\n"
+            )
+        );
+        assert_eq!(
+            text(&compile_rules(&rules, 0, 3, &domain, Layout::Layered).unwrap()),
+            format!(
+                "arch 3-6-3-3-3 relu relu relu linear\n{l12}L3.W[:, :] = [1, 0, 0, -1, 1, 0, -1, -1, 1]\n\
+                 L3.b[:] = [0, 0, 0]\nL4.W[:, :] = [-1, -1, -1, 1, 0, 1, 0, 1, 0]\nL4.b[:] = [1, 0, 0]\n"
+            )
+        );
+        assert_eq!(
+            params(&[3, 6, 3, 3]).unwrap(),
+            compiled_size(3, 3, 3, 3, Layout::Weighted).unwrap()
+        );
+        compiles(&rules, 0, 3, &domain);
+    }
+
+    #[test]
+    fn equal_at_most_and_greater_normalize_as_stated() {
+        let rules = [
+            rule(vec![cmp(&[1, 1], "==", 3)], 1),
+            rule(vec![cmp(&[1, 0], "<=", 1), cmp(&[0, 1], ">", 4)], 2),
+        ];
+        let domain = [range(0, 5), range(0, 6)];
+        let l12 = "L1.W[:, :] = [1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 0, 1, 0, 1]\n\
+                   L1.b[:] = [-2, -3, -3, -4, -1, -2, -4, -5]\n\
+                   L2.W[:, :] = [1, -1, -1, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, 1, 1, -1]\n\
+                   L2.b[:] = [0, 0]\n";
+        assert_eq!(
+            text(&compile_rules(&rules, 0, 3, &domain, Layout::Weighted).unwrap()),
+            format!("arch 2-8-2-3 relu relu linear\n{l12}L3.W[:, :] = [0, 0, 4, 0, 0, 2]\nL3.b[:] = [1, 0, 0]\n")
+        );
+        assert_eq!(
+            text(&compile_rules(&rules, 0, 3, &domain, Layout::Layered).unwrap()),
+            format!(
+                "arch 2-8-2-2-3 relu relu relu linear\n{l12}L3.W[:, :] = [1, 0, -1, 1]\nL3.b[:] = [0, 0]\n\
+                 L4.W[:, :] = [-1, -1, 1, 0, 0, 1]\nL4.b[:] = [1, 0, 0]\n"
+            )
+        );
+        compiles(&rules, 0, 3, &domain);
+        // Two literals of one comparison: the rule never fires.
+        let never = [rule(vec![cmp(&[1, 0], ">=", 3), cmp(&[1, 0], "<", 3)], 1)];
+        let net =
+            compile_rules(&never, 0, 2, &[range(0, 7), range(0, 7)], Layout::Weighted).unwrap();
+        assert_eq!(net.widths(), vec![2, 2, 1, 2]);
+        compiles(&never, 0, 2, &[range(0, 7), range(0, 7)]);
+    }
+
+    #[test]
+    fn the_margin_can_be_exactly_one() {
+        let mut rules = vec![rule(vec![cmp(&[1], ">=", 1)], 1)];
+        rules.extend((2..=5).map(|k| rule(vec![cmp(&[1], ">=", k)], 0)));
+        let domain = [range(0, 7)];
+        let net = compile_rules(&rules, 0, 2, &domain, Layout::Weighted).unwrap();
+        let out = forward(&net, &[int(7)]).unwrap();
+        assert_eq!(out[1].checked_sub(&out[0]).unwrap(), int(1));
+        compiles(&rules, 0, 2, &domain);
+    }
+
+    #[test]
+    fn twenty_rules_are_built_in_both_layouts() {
+        let list = |r: i128| -> Vec<Rule> {
+            (1..=r)
+                .map(|k| rule(vec![cmp(&[1], ">=", k)], (k % 2) as usize))
+                .collect()
+        };
+        let domain = [range(-1, 20)];
+        let largest = |net: &Network<Rational>| {
+            net.weights()
+                .into_iter()
+                .map(|v| v.checked_abs().unwrap())
+                .max()
+        };
+        let w19 = compile_rules(&list(19), 0, 2, &domain, Layout::Weighted).unwrap();
+        assert_eq!(largest(&w19), Some(int(524_288)));
+        compiles(&list(19), 0, 2, &domain);
+        // Twenty rules are right, and their first weight is past the gate's bound.
+        let w20 = compile_rules(&list(20), 0, 2, &domain, Layout::Weighted).unwrap();
+        assert_eq!(largest(&w20), Some(int(1_048_576)));
+        let layered = compile_rules(&list(20), 0, 2, &domain, Layout::Layered).unwrap();
+        assert_eq!(layered.widths(), vec![1, 40, 20, 20, 2]);
+        for net in [&w20, &layered] {
+            for x in grid(&domain, 1).unwrap() {
+                assert_eq!(decide(net, &x).unwrap(), reference(&list(20), 0, &x));
+            }
+        }
+        assert!(compile_rules(&list(126), 0, 2, &domain, Layout::Weighted).is_ok());
+        assert!(matches!(
+            compile_rules(&list(127), 0, 2, &domain, Layout::Weighted),
+            Err(Error::Overflow { .. })
+        ));
+        assert!(compile_rules(&list(127), 0, 2, &domain, Layout::Layered).is_ok());
+    }
+
+    #[test]
+    fn what_the_compiler_refuses() {
+        let ok = || rule(vec![cmp(&[1, 0], ">=", 3)], 1);
+        let domain = [range(0, 7), range(0, 7)];
+        let w = Layout::Weighted;
+        assert!("!=".parse::<Relation>().is_err());
+        let three = [rule(vec![cmp(&[1, 0, 0], ">=", 3)], 1)];
+        assert!(refused(compile_rules(&three, 0, 2, &domain, w))
+            .contains("3 coefficients for 2 inputs"));
+        let half = [rule(
+            vec![Comparison {
+                coefficients: vec![q(1, 2), int(0)],
+                relation: Relation::Ge,
+                rhs: int(1),
+            }],
+            1,
+        )];
+        assert!(refused(compile_rules(&half, 0, 2, &domain, w)).contains("1/2"));
+        let rhs = [rule(
+            vec![Comparison {
+                coefficients: ints(&[1, 0]),
+                relation: Relation::Ge,
+                rhs: q(5, 2),
+            }],
+            1,
+        )];
+        assert!(refused(compile_rules(&rhs, 0, 2, &domain, w)).contains("5/2"));
+        let action = [rule(vec![cmp(&[1, 0], ">=", 3)], 2)];
+        assert!(refused(compile_rules(&action, 0, 2, &domain, w)).contains("answers 2"));
+        assert!(refused(compile_rules(&[ok()], 2, 2, &domain, w)).contains("default 2"));
+        let bare = [rule(vec![], 1)];
+        assert!(refused(compile_rules(&bare, 0, 2, &domain, w)).contains("no comparison"));
+        assert!(refused(compile_rules(&[], 0, 2, &domain, w)).contains("no rules"));
+        assert!("flat".parse::<Layout>().is_err());
+        assert!(
+            refused(compile_rules(&[ok()], 0, 2, &[range(0, 7), vec![]], w))
+                .contains("input 1 has no values")
+        );
+        assert!(refused(compile_rules(&[ok()], 0, 2, &[], w)).contains("no inputs"));
+        assert!(refused(compile_rules(
+            &[ok()],
+            0,
+            2,
+            &[range(0, 7), vec![q(1, 2)]],
+            w
+        ))
+        .contains("whole numbers"));
+    }
+
+    #[test]
+    fn a_rounded_network_is_its_text() {
+        // The compiled weights are whole numbers, so the text at 0 decimals reads back unchanged.
+        let rules = [rule(vec![cmp(&[1, 0], ">=", 3), cmp(&[0, 1], ">=", 2)], 1)];
+        let n = compile_rules(&rules, 0, 2, &[range(0, 7), range(0, 7)], Layout::Weighted).unwrap();
+        assert_eq!(net(&render(&n, TextLayout::Dense, Digits::Fixed(0))), n);
+    }
+}

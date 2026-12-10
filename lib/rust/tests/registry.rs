@@ -207,13 +207,19 @@ fn exactly_these_capabilities_are_implemented() {
             "COUNT-EDIT",
             "COUNT-COMPILED",
             "COUNT-SIGNATURE",
+            "COUNT-ROUNDING",
             "SYM-PERMUTE",
             "SYM-RESCALE",
             "SYM-SIGN-FLIP",
             "SYM-CANONICAL",
             "TABLE-EXHAUSTIVE",
             "TABLE-SAME-FUNCTION",
-            "TABLE-AGREEMENT"
+            "TABLE-AGREEMENT",
+            "BUILD-STEP",
+            "BUILD-MCCULLOCH-PITTS",
+            "BUILD-PARITY",
+            "BUILD-PRIORITY",
+            "BUILD-DECISION-LIST",
         ]
     );
 }

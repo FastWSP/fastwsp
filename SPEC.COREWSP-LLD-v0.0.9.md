@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.8: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.9: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.8.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.9.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.8.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.9.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.8.md              this document
+├── SPEC.COREWSP-LLD-v0.0.9.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -476,6 +476,7 @@ pub trait Scalar: Clone + PartialOrd {
 - Arithmetic is checked: an overflow is refused, never wrapped. That is L3 applied to integer width.
 - Multiplication cross-reduces before it multiplies, so it refuses with `Overflow` only when the reduced result leaves the 128-bit range: $(2^{126}/3)\cdot(3/2^{126}) = 1$. Division is multiplication by the reciprocal. Addition divides out the common factor of the denominators first. It can still refuse when an intermediate leaves the range although the reduced sum would fit.
 - Its text is `-?\d+(/\d+|\.\d+)?`, read exactly: `-1/2`, `2.50` (= 5/2), `007` (= 7). `+3`, `.5`, `3.`, `1/-2`, `1e9`, `nan` and `inf` are `GrammarError`. A zero denominator is `OutsideDomain`, and a number past the range is `Overflow`.
+- `round(digits)` rounds to `digits` decimal places with a tie to the even neighbour, as Python's `round` does: `round(5/2) = 2`, `round(7/2) = 4`, `round(-5/2) = -2`, `round(1/4, 1) = 1/5`, `round(256/15625, 3) = 2/125`. Negative `digits` round to tens, hundreds and so on. In Python, `round(r)` gives an `int` and `round(r, n)` a `Rational`. The text's decimals (§6.2) round a half away from zero instead; the rounding law (COUNT-ROUNDING) holds under either rule.
 - Networks of the notebook's size stay far inside `i128`. An in-crate big integer is an open question (§10).
 
 **`Float`.**
@@ -486,6 +487,7 @@ pub trait Scalar: Clone + PartialOrd {
 - A pair `[lo, hi]` of finite `f64` with `lo ≤ hi`. `Interval::new` refuses anything else with `OutsideDomain`.
 - After every `+` and `×` the ends move outward by one unit in the last place (`next_down(lo)`, `next_up(hi)`), so the true value stays inside. An end that leaves the finite doubles is `Overflow`.
 - `Interval::of(r)` is the tightest pair of doubles around an exact `r`: one point when `r` is a double, otherwise its two neighbours. `Interval::around(r, ρ)` encloses `[r − ρ, r + ρ]`.
+- A unit's sum **starts at `[0, 0]`**: the first product is added to it, and that addition widens once more, like every other. A second implementation matches the bits only with this start.
 - `relu` maps ends to ends exactly and **never widens**: it is a maximum with 0, and that rounds nothing. `[1, 1] + [2, 2]` widens to `[3 − 2^{-51}, 3 + 2^{-51}]`; `relu([−1, 2])` stays `[0, 2]`.
 - `tanh` is **refused** with `OutsideDomain`: the in-crate tanh has no proven error bound yet, and an interval must not claim to hold a value it may miss.
 - Two intervals are ordered only when they do not overlap, or are one and the same point.
@@ -568,6 +570,12 @@ with ‖d‖ = 1 (NB §7.1).
 - `edit_size(a, b)` counts the weights that differ between two networks of one architecture, and refuses two architectures with `OutsideDomain`.
 - `edit_share(changed, total)` is the exact `changed / total`. It needs `total ≥ 1` and `changed ≤ total`. In Python, `params` takes a list of widths or a network, whose widths it reads.
 
+**The rounding law (COUNT-ROUNDING).** NB §9.4: rounded to `decimals` places, each weight and the bias of a unit moves by at most $\delta = \tfrac12 10^{-\text{decimals}}$, so "a unit with inputs x then moves by at most δ(‖x‖₁ + 1)".
+- `rounding_shift(x, decimals)` is that bound, exact: `([1, −2, 3], 3)` gives 7/2000, `([], 3)` gives 1/2000, `([7], 0)` gives 4.
+- The bound is reached. Weights `[1/2000, 1/2000]` and bias `1/2000`, rounded to 3 places, move the unit at `x = [3, 4]` by exactly 1/250.
+- Below it: weights `[1/3, −2/7, 5/11]` and bias `1/6` round to `[333/1000, −143/500, 91/200]` and `167/1000`, and over $(-3..3)^3$ the largest shift is 28/33 of the bound.
+- A negative `decimals` is refused, and past 38 decimals δ leaves the 128-bit range and is `Overflow`.
+
 **Agreement (TABLE-AGREEMENT).** A point is `(x, label)`, with the label a class index.
 - `agreement(net, points, mode)` is the exact share of points where `decide(net, x)` equals the label. In `Mode::Float` the decisions are taken in `f64`.
 - `majority_floor(points)` is the share of the commonest label.
@@ -639,20 +647,39 @@ elif x1 >= 1: 1
 else: 0
 ```
 
-**`compile_rules(rules, domain, layout)`** builds the network of NB §3.5.
+**`compile_rules(rules, default, actions, domain, layout = Weighted)`** builds the network of NB §3.5. A rule is a `Rule { comparisons, action }` and a comparison a `Comparison { coefficients, relation, rhs }`; `RuleList` will carry the same rules with their default. `actions` is explicit: an action that no rule names still needs its output row. In Python a rule is `(comparisons, action)` and a comparison `(coefficients, op, rhs)`, as the notebook writes them, and `layout` is `"weighted"` or `"layered"`.
 
-1. **Normalize** every comparison to $a \cdot x \ge c$:
-   - `<` is the negation of `>=`;
-   - `<=` and `>` move c by one;
-   - `==` becomes two comparisons.
-2. **Layer 1:** the two units of a step for each distinct comparison (NB §3.1).
-3. **Layer 2:** one AND unit for each rule. A negated comparison enters as one minus its step (NB §3.2).
+1. **Normalize** every comparison to $a \cdot x \ge c$, negated or not:
+
+   | written | becomes |
+   |---|---|
+   | `a·x >= c` | $(a, c)$ |
+   | `a·x < c` | not $(a, c)$ |
+   | `a·x > c` | $(a, c+1)$ |
+   | `a·x <= c` | not $(a, c+1)$ |
+   | `a·x == c` | $(a, c)$ and not $(a, c+1)$ |
+
+   Two comparisons are the same only when their exact $(a, c)$ are; nothing is divided out.
+2. **Layer 1:** the two units of a step for each distinct comparison (NB §3.1), in the order first seen: rule by rule, left to right, `==` giving its two in the order above. Comparison k gives units 2k and 2k+1, with rows a and a and biases 1 − c and −c.
+3. **Layer 2:** one AND unit for each rule, over its distinct literals; a literal written twice counts once. A literal adds +1 at unit 2k and −1 at unit 2k+1, the signs swapped when it is negated, so a negated comparison enters as one minus its step (NB §3.2). The bias is the number negated minus (m − 1), for m literals. `x0 >= 3 and x0 < 3` is two literals of one comparison, and that rule never fires.
 4. **Output.** The output depends on the layout:
 
-   | Layout | Output | Source |
-   |---|---|---|
-   | `Weighted` | priority weights $2^{r-i+1}$, with a bias of 1 on the default | NB §3.4 |
-   | `Layered` | a priority layer, then outputs with weights in {−1, 0, 1} | NB §3.4 |
+   | Layout | Output | Activations | Source |
+   |---|---|---|---|
+   | `Weighted` | row j weighs rule i, counted from 1, by $2^{r-i+1}$ when its action is j; bias 1 on the default | relu, relu, linear | NB §3.4 |
+   | `Layered` | the priority layer of r units, then row j weighs rule i by $[a_i = j] - [j = \text{default}]$; bias 1 on the default | relu, relu, relu, linear | NB §3.4 |
+
+   With `Layered`, exactly one output is 1 at every point and the others are 0.
+
+**Ties.** A decision's tie goes to the lower index (NB §3.4). With the exponent one lower, $2^{r-i}$, the last rule only ties with the default, and the tie goes to whichever of the two has the lower index. In the notebook's example that is the default.
+
+**The priority weights and layer (BUILD-PRIORITY).** `priority(r)` is $[2^{r}, \ldots, 4, 2]$, empty for r = 0. Each weight exceeds all later weights together plus the default's 1 by exactly 1, so a weighted network decides with a margin of at least 1, and the margin is exactly 1 for some lists. `priority_layer(r)` is a network of one relu layer, $W_{ij} = 1$ for $j = i$, $-1$ for $j < i$ and 0 otherwise, with bias 0. On $\{0, 1\}^r$ it gives the one-hot of the first 1, or zeros.
+
+**The smaller builders.**
+- `step(a, c)` is $\operatorname{relu}(a \cdot x - c + 1) - \operatorname{relu}(a \cdot x - c)$, widths `[d, 2, 1]`. It equals $[a \cdot x \ge c]$ when $a \cdot x$ is a whole number, so a coefficient or a threshold that is not whole is refused. Halfway between two whole numbers it gives 1/2.
+- `conj(m)` is $\operatorname{relu}(\sum z - (m-1))$ and `disj(m)` is $1 - \operatorname{relu}(1 - \sum z)$, widths `[m, 1, 1]`. `neg()` is $\operatorname{relu}(1 - z)$ followed by the identity, in the same shape; NOT has no one-unit form of its own, so this is a choice. `xor()` is $\operatorname{relu}(a+b) - 2\operatorname{relu}(a+b-1)$.
+- `parity(n)`: hidden unit k is $\operatorname{relu}(s - k)$ for $k = 0..n-1$, and the output weights are $1, -2, 2, -2, \ldots$ with bias 0.
+- Zero inputs, zero units and a missing coefficient are refused.
 
 **Size law (COUNT-COMPILED).** The size is computed *before* compiling and asserted after:
 
@@ -660,7 +687,9 @@ $$P = (d+1)\,2\lambda + (2\lambda+1)\,r + (r+1)\,a$$
 
 `Layered` adds $(r+1)\,r$.
 
-**Refusal.** `Weighted` with r ≥ 20 is refused before it is built: under the bound $10^6$ the gate would refuse the network anyway (NB §7.2; "What changed", C2). The refusal names `Layered` as the cure.
+**Refusals.** No rules; a rule with no comparison (the rule with none is the default); an action or a default outside `0..actions`; a coefficient count that is not the number of inputs; a coefficient or right-hand side that is not whole; an operator other than the five; an unknown layout; a domain with no inputs, an input with no values or a value that is not whole. All are `OutsideDomain`. `Weighted` with more than 126 rules is `Overflow`: $2^r$ leaves the 128-bit range.
+
+**The compiler does not apply the gate's bound.** A weighted list of 20 rules is built and is right, and its first weight $2^{20}$ = 1,048,576 is past the bound $10^6$, so the gate refuses it (NB §7.2). Building it is what lets the notebook show a network that is right and still refused. `Layered` keeps every weight after the first layer in {−1, 0, 1}, and 20 rules give widths `[1, 40, 20, 20, 2]`.
 
 **Laws tested.**
 - `decide(compile(R), x) = R(x)` for every x of the declared integer domain.
@@ -776,8 +805,8 @@ impl<'d, S: Scalar> Host<'d, S> {
 - The arithmetic is integer only, so every wheel platform draws the same bits. A second implementation reproduces the test vectors: for seed 20261204 the stream `data.D1.threshold` has key `0x5297749bed14b61d` and first draw `0xefce3f2eccc6cf7a`.
 - **The random network.** `Network::random(widths, seed, numerators, denominators, acts)` draws from the stream `net.random`. Unit by unit, it draws each weight of the unit's row and then its bias as `n/d`, with `n` drawn uniformly from the numerators and then `d` from the denominators.
   - The defaults are ±1…±4 and 1, 2, 4, so a default draw is dyadic and has no zero.
-  - A unit whose row and bias equal an earlier unit's in the same layer is drawn again, so the units of a layer are pairwise distinct and a reordering always changes the weights.
-  - A draw that cannot meet this is refused.
+  - A unit whose row and bias equal an earlier unit's in the same layer is drawn again, so the units of a layer are **pairwise distinct by value** and a reordering always changes the weights. Values, not drawn pairs, are compared: `2/2` and `1/1` are one value. With numerators and denominators both `[1, 2]`, seed 0 and widths `[1, 6]`, the draw is `W = [1/2, 1, 2, 1, 2, 1/2]`, `b = [1, 1, 1, 2, 2, 1/2]`; comparing pairs would have kept the equal units `(1, 1)`.
+  - A layer that needs more distinct units than its values allow, $k^{\,\text{inputs}+1}$ for $k$ distinct values, is refused: those values give 3, so `[1, 9]` is built and `[1, 10]` is refused ("3 distinct values cannot give 10 distinct units").
   - `acts` defaults to relu for the hidden layers and linear for the output.
 - Stream names are part of the API and are written into the ledger header: `data.D1.threshold`, `data.split`, `oracle.batch`, `arm.placebo`, and so on.
 
@@ -860,7 +889,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
 - the ten value classes;
-- the functions of the implemented capabilities, among them `count_params`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical` and `table_agreement`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
+- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement` and `build_compile_rules`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
@@ -1041,7 +1070,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.8.md](SPEC.COREWSP-LLD-v0.0.8.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.9.md](SPEC.COREWSP-LLD-v0.0.9.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

@@ -8,6 +8,7 @@
 
 use corewsp::ground::{edit, net, num, seed, text};
 use corewsp::law::{count, sym, table};
+use corewsp::make::build;
 use corewsp::registry;
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
@@ -297,6 +298,27 @@ impl PyRational {
         self.0.checked_neg().map(Self).map_err(refused)
     }
 
+    /// `round(r)` is the nearest `int`, a tie going to the even one. `round(r, n)` is a
+    /// `Rational` with `n` decimal places; a negative `n` rounds to tens, hundreds and so on.
+    #[pyo3(signature = (ndigits = None))]
+    fn __round__<'py>(
+        &self,
+        py: Python<'py>,
+        ndigits: Option<Signed>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let Some(n) = ndigits else {
+            let r = self.0.round(0).map_err(refused)?;
+            return Ok(r.numerator().into_pyobject(py)?.into_any());
+        };
+        let digits = i32::try_from(n.0).map_err(|_| {
+            refused(corewsp::Error::Overflow {
+                operation: "rational rounding",
+            })
+        })?;
+        let r = self.0.round(digits).map_err(refused)?;
+        Ok(Bound::new(py, Self(r))?.into_any())
+    }
+
     fn __abs__(&self) -> PyResult<Self> {
         self.0.checked_abs().map(Self).map_err(refused)
     }
@@ -478,6 +500,109 @@ fn count_compiled_size(
 fn count_signature<'py>(py: Python<'py>, net: &PyNetwork) -> PyResult<(Bound<'py, PyAny>, usize)> {
     let (zeros, distinct) = count::signature(&net.0).map_err(refused)?;
     Ok((fraction(py, &zeros)?, distinct))
+}
+
+/// How far rounding a unit's weights to `decimals` places can move it, at input `x`:
+/// δ(‖x‖₁ + 1) with δ = 1/(2·10^decimals), as an exact `Fraction`.
+#[pyfunction]
+fn count_rounding_shift<'py>(
+    py: Python<'py>,
+    x: Vec<Exact>,
+    decimals: Count<u32>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
+    fraction(py, &count::rounding_shift(&x, decimals.0).map_err(refused)?)
+}
+
+/// The step `[a · x >= threshold]` on whole-number inputs: `relu(a·x − c + 1) − relu(a·x − c)`.
+#[pyfunction]
+fn build_step(coefficients: Vec<Exact>, threshold: Exact) -> PyResult<PyNetwork> {
+    let a: Vec<num::Rational> = coefficients.into_iter().map(|v| v.0).collect();
+    build::step(&a, &threshold.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// AND of `m` bits: `relu(sum − (m − 1))`, widths `[m, 1, 1]`.
+#[pyfunction]
+fn build_conj(m: Count<usize>) -> PyResult<PyNetwork> {
+    build::conj(m.0).map(PyNetwork).map_err(refused)
+}
+
+/// OR of `m` bits: `1 − relu(1 − sum)`, widths `[m, 1, 1]`.
+#[pyfunction]
+fn build_disj(m: Count<usize>) -> PyResult<PyNetwork> {
+    build::disj(m.0).map(PyNetwork).map_err(refused)
+}
+
+/// NOT of one bit: `relu(1 − z)`, widths `[1, 1, 1]`.
+#[pyfunction]
+fn build_neg() -> PyResult<PyNetwork> {
+    build::neg().map(PyNetwork).map_err(refused)
+}
+
+/// XOR of two bits: `relu(a + b) − 2 relu(a + b − 1)`, widths `[2, 2, 1]`.
+#[pyfunction]
+fn build_xor() -> PyResult<PyNetwork> {
+    build::xor().map(PyNetwork).map_err(refused)
+}
+
+/// Parity of `n` bits with `n` hidden units, widths `[n, n, 1]`.
+#[pyfunction]
+fn build_parity(n: Count<usize>) -> PyResult<PyNetwork> {
+    build::parity(n.0).map(PyNetwork).map_err(refused)
+}
+
+/// The priority weights of `r` rules, `[2^r, …, 4, 2]`, as `int`s.
+#[pyfunction]
+fn build_priority(r: Count<usize>) -> PyResult<Vec<u128>> {
+    build::priority(r.0).map_err(refused)
+}
+
+/// The priority layer of `r` units: the one-hot of the first 1 among its inputs.
+#[pyfunction]
+fn build_priority_layer(r: Count<usize>) -> PyResult<PyNetwork> {
+    build::priority_layer(r.0).map(PyNetwork).map_err(refused)
+}
+
+/// A rule: its comparisons `(coefficients, op, rhs)` and its action.
+type PyRule = (Vec<(Vec<Exact>, String, Exact)>, Count<usize>);
+
+fn rule(r: PyRule) -> PyResult<build::Rule> {
+    let comparisons =
+        r.0.into_iter()
+            .map(|(a, op, rhs)| {
+                Ok(build::Comparison {
+                    coefficients: a.into_iter().map(|v| v.0).collect(),
+                    relation: op.parse().map_err(refused)?,
+                    rhs: rhs.0,
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+    Ok(build::Rule {
+        comparisons,
+        action: r.1 .0,
+    })
+}
+
+/// Compiles a rule list: `rules` is a list of `(comparisons, action)`, a comparison is
+/// `(coefficients, op, rhs)` with `op` one of `">="`, `"<"`, `"<="`, `">"`, `"=="`. The first rule
+/// that holds answers; `default` answers when none does. `domain` has one range of whole numbers
+/// for each input. `layout` is `"weighted"` or `"layered"`.
+#[pyfunction]
+#[pyo3(signature = (rules, default, actions, domain, layout = "weighted"))]
+fn build_compile_rules(
+    rules: Vec<PyRule>,
+    default: Count<usize>,
+    actions: Count<usize>,
+    domain: Vec<Vec<Exact>>,
+    layout: &str,
+) -> PyResult<PyNetwork> {
+    let rules = rules.into_iter().map(rule).collect::<PyResult<Vec<_>>>()?;
+    let layout = layout.parse().map_err(refused)?;
+    build::compile_rules(&rules, default.0, actions.0, &self::domain(domain), layout)
+        .map(PyNetwork)
+        .map_err(refused)
 }
 
 /// True when the two networks give exactly the same outputs at every point of the domain.
@@ -1048,6 +1173,16 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sym_canonical, m)?)?;
     m.add_function(wrap_pyfunction!(count_compiled_size, m)?)?;
     m.add_function(wrap_pyfunction!(count_signature, m)?)?;
+    m.add_function(wrap_pyfunction!(count_rounding_shift, m)?)?;
+    m.add_function(wrap_pyfunction!(build_step, m)?)?;
+    m.add_function(wrap_pyfunction!(build_conj, m)?)?;
+    m.add_function(wrap_pyfunction!(build_disj, m)?)?;
+    m.add_function(wrap_pyfunction!(build_neg, m)?)?;
+    m.add_function(wrap_pyfunction!(build_xor, m)?)?;
+    m.add_function(wrap_pyfunction!(build_parity, m)?)?;
+    m.add_function(wrap_pyfunction!(build_priority, m)?)?;
+    m.add_function(wrap_pyfunction!(build_priority_layer, m)?)?;
+    m.add_function(wrap_pyfunction!(build_compile_rules, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;

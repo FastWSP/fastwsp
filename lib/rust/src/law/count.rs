@@ -6,7 +6,7 @@
 //! - COUNT-EDIT edit size and share: [`edit_size`], [`edit_share`], implemented
 //! - COUNT-COMPILED compiled-size law: [`compiled_size`], implemented
 //! - COUNT-SIGNATURE written-network signature: [`signature`], implemented
-//! - COUNT-ROUNDING rounding law: `count::rounding_shift`, planned
+//! - COUNT-ROUNDING rounding law: [`rounding_shift`], implemented
 
 use crate::ground::net::Network;
 use crate::ground::num::Rational;
@@ -114,7 +114,7 @@ impl std::str::FromStr for Layout {
             "weighted" => Ok(Self::Weighted),
             "layered" => Ok(Self::Layered),
             _ => Err(Error::OutsideDomain {
-                operation: "the compiled size",
+                operation: "a layout",
                 reason: format!(
                     "there is no layout {name:?}; the layouts are \"weighted\" and \"layered\""
                 ),
@@ -157,10 +157,92 @@ pub fn signature(net: &Network<Rational>) -> Result<(Rational, usize), Error> {
     ))
 }
 
+/// How far rounding a unit's weights can move it (NB §9.4). Rounded to `decimals` places, each
+/// weight and the bias moves by at most `δ = 1/(2·10^decimals)`, so "a unit with inputs x then
+/// moves by at most δ(‖x‖₁ + 1)":
+///
+/// $$\text{shift}(x) = \delta\,(\lVert x\rVert_1 + 1), \qquad \delta = \tfrac{1}{2}\,10^{-\text{decimals}}$$
+///
+/// The bound holds under either tie rule, and it is reached: weights and bias all `δ` from their
+/// rounded values, in the direction of the input's signs. Exact; past 38 decimals `δ` leaves the
+/// 128-bit range and is refused with `Overflow`.
+///
+/// ```
+/// use corewsp::ground::num::Rational;
+/// use corewsp::law::count::rounding_shift;
+/// let x: Vec<Rational> = [1, -2, 3].into_iter().map(Rational::integer).collect();
+/// assert_eq!(rounding_shift(&x, 3).unwrap(), Rational::new(7, 2000).unwrap());
+/// ```
+pub fn rounding_shift(x: &[Rational], decimals: u32) -> Result<Rational, Error> {
+    let op = "the rounding law";
+    let half_step = 10i128
+        .checked_pow(decimals)
+        .and_then(|p| p.checked_mul(2))
+        .ok_or(Error::Overflow { operation: op })?;
+    let norm = x
+        .iter()
+        .try_fold(Rational::ONE, |s, v| s.checked_add(&v.checked_abs()?))?;
+    norm.checked_div(&Rational::integer(half_step))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ground::net::forward;
     use crate::ground::text::parse;
+    use crate::ground::text::{render, Digits, Layout as TextLayout};
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    #[test]
+    fn the_rounding_shift_is_delta_times_the_norm_plus_one() {
+        let ints = |v: &[i128]| v.iter().map(|&n| Rational::integer(n)).collect::<Vec<_>>();
+        assert_eq!(rounding_shift(&ints(&[1, -2, 3]), 3).unwrap(), q(7, 2000));
+        assert_eq!(rounding_shift(&[], 3).unwrap(), q(1, 2000));
+        assert_eq!(rounding_shift(&[q(1, 2), q(-1, 4)], 2).unwrap(), q(7, 800));
+        assert_eq!(rounding_shift(&ints(&[7]), 0).unwrap(), q(4, 1));
+        assert_eq!(rounding_shift(&[q(1, 3); 3], 1).unwrap(), q(1, 10));
+        assert!(matches!(
+            rounding_shift(&[], 39),
+            Err(Error::Overflow { .. })
+        ));
+    }
+
+    #[test]
+    fn the_rounding_shift_is_reached_and_holds() {
+        // Every weight exactly δ from its rounded value, at x = [3, 4]: the unit moves by the bound.
+        let tight =
+            parse("arch 2-1 linear\nL1.W[:, :] = [1/2000, 1/2000]\nL1.b[:] = [1/2000]").unwrap();
+        let rounded = parse(&render(&tight, TextLayout::Dense, Digits::Fixed(3))).unwrap();
+        let x = [Rational::integer(3), Rational::integer(4)];
+        let moved = forward(&rounded, &x).unwrap()[0]
+            .checked_sub(&forward(&tight, &x).unwrap()[0])
+            .unwrap();
+        assert_eq!(moved, q(1, 250));
+        assert_eq!(moved, rounding_shift(&x, 3).unwrap());
+        // Below the bound: at worst 28/33 of it over (-3..3)^3.
+        let unit =
+            parse("arch 3-1 linear\nL1.W[:, :] = [1/3, -2/7, 5/11]\nL1.b[:] = [1/6]").unwrap();
+        let rounded = parse(&render(&unit, TextLayout::Dense, Digits::Fixed(3))).unwrap();
+        assert_eq!(
+            rounded.weights(),
+            vec![q(333, 1000), q(-143, 500), q(91, 200), q(167, 1000)]
+        );
+        let range: Vec<Rational> = (-3..=3).map(Rational::integer).collect();
+        let mut worst = Rational::ZERO;
+        for x in crate::ground::net::grid(&vec![range; 3], 3).unwrap() {
+            let shift = forward(&rounded, &x).unwrap()[0]
+                .checked_sub(&forward(&unit, &x).unwrap()[0])
+                .unwrap()
+                .checked_abs()
+                .unwrap();
+            let ratio = shift.checked_div(&rounding_shift(&x, 3).unwrap()).unwrap();
+            worst = worst.max(ratio);
+        }
+        assert_eq!(worst, q(28, 33));
+    }
 
     #[test]
     fn edit_size_counts_the_weights_that_differ() {
