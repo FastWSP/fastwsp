@@ -1,9 +1,9 @@
-//! fastwsp: the core of weight-space programming.
+//! fastwsp: weight-space programming without a training loop.
 //!
 //! fastwsp is meant to make small feed-forward networks programmable by construction: written,
 //! read, grown, repaired and measured with exact arithmetic, every refusal typed and every run
-//! replayable. It is at an early stage. The crate holds its structure and its plan, the
-//! [`registry`], and its first capabilities; the registry's status field says which.
+//! replayable. It is at an early stage: every capability in the [`registry`] is implemented, and the
+//! API will change without notice until 1.0.0.
 //!
 //! The crate is organised in seven strata. Each answers one question and may use only the
 //! strata before it:

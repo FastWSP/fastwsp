@@ -6,11 +6,11 @@
 [![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/FastWSP/fastwsp/blob/main/LICENSE)
 [![status: early design](https://img.shields.io/badge/status-early%20design-lightgrey.svg)](https://github.com/FastWSP/fastwsp#release-plan)
 
-**The core of weight-space programming**, as a Rust library with Python bindings: small feed-forward networks
-written, read, grown, repaired and measured directly in their weights, in exact arithmetic, with no training loop.
+**Weight-space programming without a training loop**, as a Rust library with Python bindings: small feed-forward
+networks written, read, grown, repaired and measured directly in their weights, in exact arithmetic.
 
-> **Early design.** The structure, the plan and the mathematics are in place, and **only the first capabilities are
-> implemented**. The API will change without notice until 1.0.0. Please do not depend on it yet.
+> **Early design.** Every capability in the index is implemented and every notebook check passes, but **the API will
+> change without notice until 1.0.0**. Please do not depend on it yet.
 
 [The idea](#the-idea) · [How it is built](#how-it-is-built) · [The documents](#the-documents) ·
 [Trying it](#trying-it) · [Development](#development) · [Acknowledgments](#acknowledgments)
