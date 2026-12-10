@@ -190,6 +190,22 @@ impl fmt::Display for Address {
     }
 }
 
+/// True when `name` is a layer name: `L`, a whole number from 1 without leading zeros, then
+/// lowercase letters, such as `L1`, `L12` or `L2a`. A new network names its layers `L1 … Lk`; a
+/// layer inserted by growth takes a lowercase suffix after the layer it follows.
+pub fn is_layer_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix('L') else {
+        return false;
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0 && !rest.starts_with('0') && rest[digits..].bytes().all(|c| c.is_ascii_lowercase())
+}
+
+/// The names `L1 … Lk` of a new network of `k` layers.
+pub fn default_names(k: usize) -> Vec<String> {
+    (1..=k).map(|i| format!("L{i}")).collect()
+}
+
 /// A feed-forward network: layers whose shapes chain, each reading the one before.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Network<S> {
@@ -207,6 +223,13 @@ impl<S: Clone> Network<S> {
         if layers.is_empty() {
             return Err(refuse("it has no layers".into()));
         }
+        if let Some(l) = layers.iter().find(|l| !is_layer_name(&l.name)) {
+            return Err(refuse(format!(
+                "{:?} is not a layer name: a name is L, a whole number from 1, then lowercase \
+                 letters",
+                l.name
+            )));
+        }
         for (i, pair) in layers.windows(2).enumerate() {
             if pair[1].cols != pair[0].rows {
                 return Err(refuse(format!(
@@ -219,6 +242,26 @@ impl<S: Clone> Network<S> {
             }
         }
         Ok(Self { layers })
+    }
+
+    /// The layers' names, in order.
+    pub fn names(&self) -> Vec<String> {
+        self.layers.iter().map(|l| l.name.clone()).collect()
+    }
+
+    /// The same network with its layers named `names`, in order: one distinct layer name for each.
+    pub fn renamed(&self, names: &[String]) -> Result<Self, Error> {
+        if names.len() != self.layers.len() {
+            return Err(Error::OutsideDomain {
+                operation: "a network",
+                reason: format!("{} names for {} layers", names.len(), self.layers.len()),
+            });
+        }
+        let mut layers = self.layers.clone();
+        for (l, n) in layers.iter_mut().zip(names) {
+            l.name.clone_from(n);
+        }
+        Self::new(layers)
     }
 
     /// The widths, input first: `[n_0, n_1, …, n_L]`.

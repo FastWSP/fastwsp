@@ -8,11 +8,16 @@
 //! The grammar is the notebook's (NB §10.2):
 //!
 //! ```text
-//! arch <n0>-<n1>-…-<nL> <act1> … <actL>
-//! L<k>.W[<rows>, <columns>] <op> <value>
-//! L<k>.b[<rows>] <op> <value>
+//! arch <n0>-<n1>-…-<nL> <act1> … <actL> [layers <name1> … <nameL>]
+//! <name>.W[<rows>, <columns>] <op> <value>
+//! <name>.b[<rows>] <op> <value>
 //! ```
 //!
+//! - a layer's name is `L`, a whole number from 1, then lowercase letters: `L1`, `L2a`. Without
+//!   a `layers` clause the layers are `L1 … Lk`. A grown network keeps its names, and a layer
+//!   that growth inserts takes a suffix after the layer it follows, so its `arch` line names its
+//!   layers, in order: `arch 3-4-4-4-2 relu relu tanh linear layers L1 L2 L2a L3`. The clause is
+//!   written only when the names are not `L1 … Lk`;
 //! - an index is one number, or a half-open range `a:b` with either end optional;
 //! - `<op>` is one of `=`, `+=`, `-=`, `*=`;
 //! - `<value>` is one number for every place, or a list `[v, …]` with one number for each place,
@@ -24,27 +29,44 @@
 //! and every unreadable line is reported with its number and its reason (NB §10.3). The text is
 //! read as data, never run as code.
 
-use crate::ground::net::{Act, Address, Network, Place};
+use crate::ground::net::{default_names, is_layer_name, Act, Address, Network, Place};
 use crate::ground::num::Rational;
 use crate::Error;
 use std::fmt;
 
-/// The `arch` line: the widths, input first, and one activation for each layer.
+/// The `arch` line: the widths, input first, one activation for each layer, and the layers'
+/// names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Arch {
     /// `[n_0, n_1, …, n_L]`.
     pub widths: Vec<usize>,
     /// One activation for each of the L layers.
     pub acts: Vec<Act>,
+    /// One name for each of the L layers: `L1 … Lk` unless the line names them.
+    pub names: Vec<String>,
+}
+
+impl Arch {
+    /// The `arch` line of a network.
+    pub fn of<S: Clone>(net: &Network<S>) -> Self {
+        Self {
+            widths: net.widths(),
+            acts: net.acts(),
+            names: net.names(),
+        }
+    }
 }
 
 impl fmt::Display for Arch {
-    /// `arch 1-2-1-2 relu relu linear`.
+    /// `arch 1-2-1-2 relu relu linear`, then `layers …` when the names are not `L1 … Lk`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let widths: Vec<String> = self.widths.iter().map(usize::to_string).collect();
         write!(f, "arch {}", widths.join("-"))?;
         for a in &self.acts {
             write!(f, " {}", a.name())?;
+        }
+        if self.names != default_names(self.acts.len()) {
+            write!(f, " layers {}", self.names.join(" "))?;
         }
         Ok(())
     }
@@ -296,12 +318,34 @@ fn read_arch(rest: &str) -> Result<Arch, String> {
         return Err("arch needs at least two widths".into());
     }
     let acts = words
+        .by_ref()
+        .take_while(|w| *w != "layers")
         .map(|a| Act::from_name(a).ok_or_else(|| format!("there is no activation {a}")))
         .collect::<Result<Vec<Act>, String>>()?;
     let layers = widths.len() - 1;
     if acts.len() != layers {
         return Err(format!("{} activations for {layers} layers", acts.len()));
     }
+    let named: Vec<String> = words.map(str::to_string).collect();
+    let names = if named.is_empty() {
+        default_names(layers)
+    } else {
+        if named.len() != layers {
+            return Err(format!("{} names for {layers} layers", named.len()));
+        }
+        if let Some(n) = named.iter().find(|n| !is_layer_name(n)) {
+            return Err(format!(
+                "{n} is not a layer name: a name is L, a whole number from 1, then lowercase \
+                 letters"
+            ));
+        }
+        for (i, n) in named.iter().enumerate() {
+            if named[..i].contains(n) {
+                return Err(format!("two layers are named {n}"));
+            }
+        }
+        named
+    };
     widths
         .windows(2)
         .try_fold(0usize, |n, w| {
@@ -310,18 +354,19 @@ fn read_arch(rest: &str) -> Result<Arch, String> {
                 .and_then(|p| n.checked_add(p))
         })
         .ok_or("the architecture has more weights than this machine can count")?;
-    Ok(Arch { widths, acts })
+    Ok(Arch {
+        widths,
+        acts,
+        names,
+    })
 }
 
 fn read_statement(line: &str) -> Result<Statement, String> {
-    let rest = line.strip_prefix('L').ok_or(NOT_A_STATEMENT)?;
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    let (k, rest) = rest.split_at(digits);
-    if digits == 0 || k.starts_with('0') {
+    let (layer, rest) = line.split_once('.').ok_or(NOT_A_STATEMENT)?;
+    if !is_layer_name(layer) {
         return Err(NOT_A_STATEMENT.into());
     }
-    let layer = format!("L{k}");
-    let rest = rest.strip_prefix('.').ok_or(NOT_A_STATEMENT)?;
+    let layer = layer.to_string();
     let (is_w, rest) = match rest.as_bytes().first() {
         Some(b'W') => (true, &rest[1..]),
         Some(b'b') => (false, &rest[1..]),
@@ -406,7 +451,9 @@ fn read(text: &str, base: Base<'_>) -> Result<Read, Error> {
         match read_line(raw) {
             Ok(Line::Blank) => continue,
             Ok(Line::Arch(arch)) => match (&base, first) {
-                (Base::Arch, true) => match Network::zeros(&arch.widths, &arch.acts) {
+                (Base::Arch, true) => match Network::zeros(&arch.widths, &arch.acts)
+                    .and_then(|z| z.renamed(&arch.names))
+                {
                     Ok(net) => start = Some(net),
                     Err(e) => errors.push((n, e.to_string())),
                 },
@@ -626,11 +673,7 @@ fn number(r: &Rational, digits: Digits) -> String {
 /// - `Dense` writes two statements a layer, including a list of zeros; `Sparse` writes one
 ///   statement for each non-zero weight. Lines are joined by `\n`, with none after the last.
 pub fn render(net: &Network<Rational>, layout: Layout, digits: Digits) -> String {
-    let arch = Arch {
-        widths: net.widths(),
-        acts: net.acts(),
-    };
-    let mut lines = vec![arch.to_string()];
+    let mut lines = vec![Arch::of(net).to_string()];
     match layout {
         Layout::Dense => {
             for l in net.layers() {
@@ -659,6 +702,54 @@ pub fn length(net: &Network<Rational>, layout: Layout, digits: Digits) -> usize 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_arch_line_may_name_the_layers() {
+        let named = "arch 1-1-2-1 linear relu linear layers L1 L1a L1b\n\
+                     L1.W[:, :] = [1]\nL1a.W[:, :] = [1, -1]\nL1b.W[:, :] = [1, -1]";
+        let net = parse(named).unwrap();
+        assert_eq!(net.names(), ["L1", "L1a", "L1b"]);
+        assert!(render(&net, Layout::Dense, Digits::Exact)
+            .starts_with("arch 1-1-2-1 linear relu linear layers L1 L1a L1b\n"));
+        assert_eq!(
+            parse(&render(&net, Layout::Sparse, Digits::Exact)).unwrap(),
+            net
+        );
+        // A clause equal to L1 … Lk is read, and never written.
+        let plain = parse("arch 1-1-1 relu linear layers L1 L2\nL1.W[:, :] = [1]").unwrap();
+        assert_eq!(
+            plain,
+            parse("arch 1-1-1 relu linear\nL1.W[:, :] = [1]").unwrap()
+        );
+        assert!(
+            render(&plain, Layout::Dense, Digits::Exact).starts_with("arch 1-1-1 relu linear\n")
+        );
+        // An address names the layer, so L2 after an inserted layer is still L2.
+        let gap = parse("arch 1-1-1 relu linear layers L1 L3\nL3.W[0, 0] = 2").unwrap();
+        assert_eq!(gap.weights_of(Some("L3")).unwrap()[0], Rational::integer(2));
+        let reasons = |t: &str| match parse(t) {
+            Err(Error::GrammarError { errors }) => errors,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            reasons("arch 1-1-1 relu linear layers L1"),
+            [(1, "1 names for 2 layers".to_string())]
+        );
+        assert_eq!(
+            reasons("arch 1-1-1 relu linear layers L1 L1"),
+            [(1, "two layers are named L1".to_string())]
+        );
+        assert!(reasons("arch 1-1-1 relu linear layers L1 L2A")[0]
+            .1
+            .contains("L2A is not a layer name"));
+        assert!(reasons("arch 1-1-1 relu linear layers L1 L02")[0]
+            .1
+            .contains("L02 is not a layer name"));
+        assert!(reasons("arch 1-1-1 relu linear layers L1 X")[0]
+            .1
+            .contains("X is not a layer name"));
+        assert_eq!(reasons("arch 1-1 linear\nL1a.W[0, 0] = 1")[0].0, 2);
+    }
 
     const D1: &str = "arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n\
                       L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]";

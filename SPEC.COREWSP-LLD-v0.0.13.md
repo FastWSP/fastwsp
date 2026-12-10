@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.12: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.13: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.12.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.13.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.12.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.13.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -105,7 +105,7 @@ These are fourteen rules. Each one is checked, most of them by the test suite (�
 | L4 | **Determinism.** One seed fixes every random choice. Each consumer draws from its own named substream, so adding a consumer never moves another's draws. Maps are ordered. There is no clock and no environment read, and the result never depends on thread scheduling. | NB §15.2 | the 100-seed sweep (0.2.0); cross-platform ledger identity (0.4.0) |
 | L5 | **Total gates, no panics.** Every gate gives a verdict on anything it is handed. More generally, no public function panics, and every refusal is a typed error with a reason. | NB §7.2 | tests on malformed inputs; a check that refusal tests cover every error variant (from 0.1.0) |
 | L6 | **One strict grammar** for networks and edits: <ul><li>one unreadable line refuses the whole program;</li><li>a number is an integer, a decimal or a fraction;</li><li>`nan`, `inf` and exponent notation are not numbers;</li><li>a wrong shape is a wrong count, refused while reading.</li></ul> | NB §10.2–§10.3 | nb10 tests (0.2.0) |
-| L7 | **Addresses by name.** A weight is addressed by (layer name, row, column), never by its position in a flat list. Growth never renumbers. | NB §2.4 | growth tests (0.2.0) |
+| L7 | **Addresses by name.** A weight is addressed by (layer name, row, column), never by its position in a flat list. Growth never renumbers. | NB §2.4 | growth and text tests (**in place**) |
 | L8 | **A capability is a law, a gate and a check.** Nothing ships without the equation or rule it implements, refusals for inputs outside its domain, and at least one conformance test. | NB, "How to read this notebook" | the capability registry (§9.4): every capability carries its status (**in place**); its tests ship with it |
 | L9 | **Host, never programmer.** corewsp poses problems, enforces budgets, scores and records. Any arm that "reasons" is plugged in from outside. | NB §14.1: those arms are "not run" | review; no client crate can be added (L2) |
 | L10 | **Data, not code.** Recipes, readings, edits and rule lists are values in closed forms, which the crate interprets. Text is never executed. | NB §13.2, §14.5 | grammar tests refuse everything outside the form (0.2.0) |
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.12.md              this document
+├── SPEC.COREWSP-LLD-v0.0.13.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -543,15 +543,18 @@ L3.b[:] = [1, 0]
   - `an edit has no arch line`;
   - `b takes a row`;
   - `range a:b is outside 0..n−1`;
-  - for the `arch` line: `a width of 0 has no units`, `arch needs at least two widths`, `k activations for m layers` and `there is no activation x`.
+  - for the `arch` line: `a width of 0 has no units`, `arch needs at least two widths`, `k activations for m layers`, `there is no activation x`, `k names for m layers`, `x is not a layer name: …` and `two layers are named x`.
 - **Edits.** `edit::Edit::parse(text)` reads an edit alone, and its places are checked when it is applied. `edit::apply(net, edit)` takes a text or an `Edit` (`edit::Source`). The statements apply in order, each to the result of the one before, and the edit applies whole or not at all. An arithmetic overflow while applying is `Overflow`.
 - **Difference.** `edit::diff(a, b)` needs one architecture: the same widths, activations and layer names. Otherwise it refuses with `OutsideDomain`. It writes one `=` statement for each weight that differs, in the one order, so `apply(a, diff(a, b)) == b` and its length is $\lVert \Delta \rVert_0$.
 - **Modes.** `net::evaluate(net, x, mode)` evaluates an exact network in one of three modes. `Mode::Exact` is exact. `Mode::Float` uses `f64` on the nearest doubles of the weights and the input. `Mode::Interval(ρ)` widens every weight and bias to `Interval::around(w, ρ)` and carries intervals through. `Mode::named(name, radius)` reads `"exact"`, `"float"` or `"interval"`. Only interval mode takes a radius, 0 when none is given; a negative radius is refused. Agreement and decisions refuse interval mode, since an interval does not pick one output.
 
 **Layer names.**
+- A layer's name is `L`, a whole number from 1 without leading zeros, then lowercase letters: `L[1-9][0-9]*[a-z]*`. `Network::new` refuses any other name, so every network prints and reads back.
 - A new network names its layers `L1 … Lk`, so the notebook's texts read unchanged.
-- A layer inserted by growth receives a fresh name, and no other layer is renumbered (L7).
-- How a grown network should *print* is open (§10, question 2).
+- **Growth renames nothing (L7).** The k layers a move inserts after layer N take, in order, the first k free names N + suffix, the suffixes in shortlex order `a … z, aa, ab, …`. After `L2` the first is `L2a`. A second insertion after `L2` gives `L2b`, placed directly after `L2`, so the layers read `L1 L2 L2b L2a L3`: the network's order is the only order, never the names' order. A block of two after `L1` is `L1a L1b`, and the next block after `L1` is `L1c L1d`.
+- **The text names them.** The `arch` line ends with an optional clause naming the layers, in order: `arch 3-4-4-4-2 relu relu tanh linear layers L1 L2 L2a L3`. Without the clause the names are `L1 … Lk`. The clause is written only when the names are not `L1 … Lk`; a clause equal to them reads. A clause with the wrong count, a repeated name or a name outside the grammar is a `GrammarError`. So `parse(render(θ))` gives back θ, names included, for every grown network, and an address written against a grown network's text means the same layer in memory.
+- A shrink that removes a grown layer removes its name with it, so `shrink(grow(θ)) = θ`, names included. A shrink that removes an original layer leaves a gap, `L1 L2 L4`, which is not renumbered.
+- The evidence for this rule is measured: programmers address a layer by its name, never by its position, so a renumbered text would be the one place where `L3` meant two layers.
 
 **The projection edit (EDIT-PROJECT).** `project_out(layer, d, J)` applies
 
@@ -743,7 +746,8 @@ It runs in time linear in the certificate.
 **Growth that keeps the function (GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-DEEPER-TANH).** NB §6. A widened layer's new unit is appended **last**, so every existing unit keeps its row and every address survives (L7, NB §2.4). Only a hidden layer is widened: a unit in the output layer would be a new output, and is refused.
 - `add_silent_unit(net, layer, incoming, bias)`: the new unit has the given incoming weights and bias, and every unit of the next layer gives it weight 0. The outputs cannot see it, for every activation. A layer reading n inputs, followed by k units, gains n + 1 + k weights: N0's L1 gives 46 → 54, and the compiled list of §6.4 widened at L2 gives 57 → 67. An `incoming` that is not one weight for each input is refused.
 - `split_unit(net, layer, unit)`: the unit is copied, the copy last, and the next layer's column for it is halved and repeated for the copy (Chen, Goodfellow & Shlens 2015). The copy computes the same value, so $W h$ is unchanged for every activation, and with relu and linear the outputs are equal exactly. A unit the layer does not have is refused.
-- The deeper moves, `add_identity_layer` and `add_near_identity_layer`, insert a layer, and wait on how an inserted layer is named in text (§10, question 2).
+- `add_identity_layer(net, after, paired = false)` (NB §6.3). **Plain**: a relu layer with $W = I$, $b = 0$. It is exact only where its inputs are never negative, so `after` must be a relu layer; after a linear or tanh layer it would clip negative values and is refused. A relu output layer accepts it. **Paired**: a relu layer $[I; -I]$, $b = 0$, of twice the width, using $x = \operatorname{relu}(x) - \operatorname{relu}(-x)$, exact after any layer. When a layer follows, its $W$ becomes $[W, -W]$ with the same bias, and one layer is added; after the last layer a linear $[I, -I]$ with bias 0 is added too, so the outputs keep their width. On the compiled list of §6.4 the plain identity gives 57 → 99 after L1 and 57 → 69 after L2; on the line `arch 1-1 linear` the paired one gives `arch 1-1-2-1 linear relu linear layers L1 L1a L1b`.
+- `add_near_identity_layer(net, after, ε)` (NB §6.4): a tanh layer $\varepsilon I$, $b = 0$, with $1/\varepsilon$ folded exactly into the next layer's $W$, or, after the last layer, a linear $(1/\varepsilon) I$ added. tanh has no exact identity: $|\tanh(\varepsilon h)/\varepsilon - h| \le \varepsilon^2 |h|^3 / 3$, and the next layer carries that error through its weights, $\sum_j |W_{ij}|\, \varepsilon^2 |h_j|^3 / 3$ for output i. After N0's L2 with ε = 1/100 the worst error over the 125 points is 0.024894. ε must be positive.
 
 ### 6.6 Shrink: the growth laws run backwards (SHRINK-DEAD, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY)
 
@@ -1062,7 +1066,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 ## 10. Open questions for version 2
 
 1. **Big integers.** An overflow of `i128` is refused today. A big integer built in the crate (standard library only) would lift that limit. When would a realistic network reach it?
-2. **Printing after growth.** Should a grown network print the notebook's positional `L<k>`, renumbered, or its stable layer names? Reading must accept both; the open question is only what gets written out.
+2. **Printing after growth.** Settled in 0.0.13: a grown network prints its stable names, in an optional `layers` clause of the `arch` line (§6.2, "Layer names"). Whether a model writes edits as well against that clause as against renumbered names is not yet measured.
 3. **The in-crate exact linear program** behind BOUND-BRANCH-AND-BOUND. How large can a problem get before the certificate costs more than enumerating the table?
 4. **A wider core class.** Convolution, and NB §1.2's count. Adding it would re-score S for every capability, so it belongs in a major version.
 5. **An array backend** for networks beyond a few hundred weights (NB §14.5). It would be a feature with its own crate, never a dependency of the core.
@@ -1089,7 +1093,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.12.md](SPEC.COREWSP-LLD-v0.0.12.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.13.md](SPEC.COREWSP-LLD-v0.0.13.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

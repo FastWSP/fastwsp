@@ -4,16 +4,79 @@
 //!
 //! - GROW-SILENT-UNIT wider: a unit nobody listens to: [`add_silent_unit`], implemented
 //! - GROW-NET2WIDER wider: a unit split in two: [`split_unit`], implemented
-//! - GROW-NET2DEEPER deeper with ReLU: `grow::add_identity_layer`, planned
-//! - GROW-DEEPER-TANH deeper with tanh: `grow::add_near_identity_layer`, planned
+//! - GROW-NET2DEEPER deeper with ReLU: [`add_identity_layer`], implemented
+//! - GROW-DEEPER-TANH deeper with tanh: [`add_near_identity_layer`], implemented
 //!
 //! A move that widens a layer appends its new unit **last**, so every unit keeps its row and
 //! every address survives the growth (NB §2.4). Only a hidden layer is widened: a new unit in the
 //! output layer would be a new output.
+//!
+//! A move that deepens a network **renames nothing**. The layers it inserts after a layer `N`
+//! take, in order, the first free names `N` + suffix, the suffixes in shortlex order
+//! `a, b, …, z, aa, ab, …`: after `L2` the first is `L2a`, and a second insertion after `L2`
+//! gives `L2b`, placed directly after `L2`, so the layers read `L1 L2 L2b L2a L3`. The order of
+//! the layers is the network's, never the order of their names.
 
-use crate::ground::net::{Layer, Network};
+use crate::ground::net::{Act, Layer, Network};
 use crate::ground::num::Rational;
 use crate::Error;
+
+/// The `n`th suffix in shortlex order, counted from 0: `a … z`, then `aa, ab, …`.
+fn suffix(mut n: usize) -> String {
+    let mut s = Vec::new();
+    loop {
+        s.push(b'a' + (n % 26) as u8);
+        if n < 26 {
+            break;
+        }
+        n = n / 26 - 1;
+    }
+    s.reverse();
+    String::from_utf8(s).unwrap_or_default()
+}
+
+/// The first `k` free names after the layer `after`.
+fn fresh(net: &Network<Rational>, after: &str, k: usize) -> Vec<String> {
+    let taken = net.names();
+    (0..)
+        .map(|n| format!("{after}{}", suffix(n)))
+        .filter(|name| !taken.contains(name))
+        .take(k)
+        .collect()
+}
+
+/// The index of a layer, refusing an unknown name.
+fn find(net: &Network<Rational>, layer: &str, operation: &'static str) -> Result<usize, Error> {
+    net.layer_index(layer).ok_or_else(|| Error::OutsideDomain {
+        operation,
+        reason: format!("there is no layer {layer}"),
+    })
+}
+
+/// `n × n` identity weights, scaled by `c`.
+fn eye(n: usize, c: Rational) -> Vec<Rational> {
+    (0..n * n)
+        .map(|k| if k / n == k % n { c } else { Rational::ZERO })
+        .collect()
+}
+
+/// The network with `inserted` placed directly after layer `i`, and layer `i + 1` replaced by
+/// `next` when one is given.
+fn insert(
+    net: &Network<Rational>,
+    i: usize,
+    inserted: Vec<Layer<Rational>>,
+    next: Option<Layer<Rational>>,
+) -> Result<Network<Rational>, Error> {
+    let mut layers = net.layers().to_vec();
+    if let Some(n) = next {
+        layers[i + 1] = n;
+    }
+    let tail = layers.split_off(i + 1);
+    layers.extend(inserted);
+    layers.extend(tail);
+    Network::new(layers)
+}
 
 /// The index of a hidden layer, refusing an unknown name and the output layer.
 fn hidden(net: &Network<Rational>, layer: &str, operation: &'static str) -> Result<usize, Error> {
@@ -130,6 +193,158 @@ pub fn split_unit(
     })
 }
 
+/// An identity layer after `after` (NB §6.3; Chen, Goodfellow & Shlens 2015).
+///
+/// - **Plain**: a relu layer with `W = I` and `b = 0`. It is exact only where its inputs are never
+///   negative, so `after` must be a relu layer; after a linear or tanh layer it would clip negative
+///   values, and is refused. A relu output layer accepts it.
+/// - **Paired** (`paired`): a relu layer `[I; −I]`, `b = 0`, of twice the width, using
+///   `x = relu(x) − relu(−x)`, so it is exact after any layer. When a layer follows, its `W`
+///   becomes `[W, −W]` with the same bias, and one layer is added. After the last layer a linear
+///   layer `[I, −I]` with bias 0 is added too, so the outputs keep their width.
+///
+/// The inserted layers take fresh names after `after`; no layer is renamed.
+pub fn add_identity_layer(
+    net: &Network<Rational>,
+    after: &str,
+    paired: bool,
+) -> Result<Network<Rational>, Error> {
+    const OP: &str = "an identity layer";
+    let i = find(net, after, OP)?;
+    let l = &net.layers()[i];
+    let w = l.rows();
+    let last = i + 1 == net.layers().len();
+    if !paired {
+        if l.act() != Act::Relu {
+            return Err(Error::OutsideDomain {
+                operation: OP,
+                reason: format!(
+                    "{after} is {}: its values can be negative, and a plain identity relu would \
+                     clip them; the paired identity keeps them",
+                    l.act().name()
+                ),
+            });
+        }
+        let name = fresh(net, after, 1).remove(0);
+        let id = Layer::new(
+            name,
+            w,
+            w,
+            eye(w, Rational::ONE),
+            vec![Rational::ZERO; w],
+            Act::Relu,
+        )?;
+        return insert(net, i, vec![id], None);
+    }
+    let names = fresh(net, after, if last { 2 } else { 1 });
+    let one = eye(w, Rational::ONE);
+    let minus = eye(w, Rational::integer(-1));
+    let split = Layer::new(
+        names[0].clone(),
+        2 * w,
+        w,
+        [one.clone(), minus.clone()].concat(),
+        vec![Rational::ZERO; 2 * w],
+        Act::Relu,
+    )?;
+    if last {
+        let join = (0..w)
+            .flat_map(|r| {
+                one[r * w..(r + 1) * w]
+                    .iter()
+                    .chain(&minus[r * w..(r + 1) * w])
+                    .copied()
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let join = Layer::new(
+            names[1].clone(),
+            w,
+            2 * w,
+            join,
+            vec![Rational::ZERO; w],
+            Act::Linear,
+        )?;
+        return insert(net, i, vec![split, join], None);
+    }
+    let next = &net.layers()[i + 1];
+    let mut nw = Vec::with_capacity(next.rows() * 2 * w);
+    for r in 0..next.rows() {
+        let row = &next.w_all()[r * w..(r + 1) * w];
+        nw.extend_from_slice(row);
+        for v in row {
+            nw.push(v.checked_neg()?);
+        }
+    }
+    let next = Layer::new(
+        next.name(),
+        next.rows(),
+        2 * w,
+        nw,
+        next.b_all().to_vec(),
+        next.act(),
+    )?;
+    insert(net, i, vec![split], Some(next))
+}
+
+/// A near-identity tanh layer after `after` (NB §6.4): `tanh(ε h)`, `W = ε I`, `b = 0`, and the
+/// factor `1/ε` folded into the layer that follows, whose `W` becomes `W/ε`, exactly. After the
+/// last layer a linear layer `(1/ε) I` is added instead. tanh has no exact identity, so the result
+/// is near: `|tanh(ε h)/ε − h| ≤ ε² |h|³ / 3`, and the next layer carries that error through its
+/// weights. `ε` must be positive. The inserted layers take fresh names after `after`.
+pub fn add_near_identity_layer(
+    net: &Network<Rational>,
+    after: &str,
+    eps: &Rational,
+) -> Result<Network<Rational>, Error> {
+    const OP: &str = "a near-identity layer";
+    let i = find(net, after, OP)?;
+    if *eps <= Rational::ZERO {
+        return Err(Error::OutsideDomain {
+            operation: OP,
+            reason: format!("an eps of {eps}; eps is positive"),
+        });
+    }
+    let w = net.layers()[i].rows();
+    let last = i + 1 == net.layers().len();
+    let names = fresh(net, after, if last { 2 } else { 1 });
+    let squash = Layer::new(
+        names[0].clone(),
+        w,
+        w,
+        eye(w, *eps),
+        vec![Rational::ZERO; w],
+        Act::Tanh,
+    )?;
+    let inverse = Rational::ONE.checked_div(eps)?;
+    if last {
+        let unsquash = Layer::new(
+            names[1].clone(),
+            w,
+            w,
+            eye(w, inverse),
+            vec![Rational::ZERO; w],
+            Act::Linear,
+        )?;
+        return insert(net, i, vec![squash, unsquash], None);
+    }
+    let next = &net.layers()[i + 1];
+    let nw = next
+        .w_all()
+        .iter()
+        .map(|v| v.checked_mul(&inverse))
+        .collect::<Result<Vec<_>, _>>()?;
+    let next = Layer::new(
+        next.name(),
+        next.rows(),
+        w,
+        nw,
+        next.b_all().to_vec(),
+        next.act(),
+    )?;
+    insert(net, i, vec![squash], Some(next))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +449,157 @@ mod tests {
             };
             assert!(a.iter().zip(&b).all(|(u, v)| (u - v).abs() <= 1e-12));
         }
+    }
+
+    fn halves() -> Vec<Vec<Rational>> {
+        vec![(-6..=6).map(|v| Rational::new(v, 2).unwrap()).collect()]
+    }
+
+    fn reads_back(net: &Network<Rational>) {
+        let t = render(net, Layout::Dense, Digits::Exact);
+        assert_eq!(&parse(&t).unwrap(), net, "{t}");
+    }
+
+    #[test]
+    fn suffixes_run_in_shortlex_order() {
+        let s: Vec<String> = [0, 1, 25, 26, 27, 51, 52, 701, 702].map(suffix).to_vec();
+        assert_eq!(s, ["a", "b", "z", "aa", "ab", "az", "ba", "zz", "aaa"]);
+    }
+
+    #[test]
+    fn an_identity_layer_keeps_the_function_and_every_name() {
+        let n0 = parse(N0).unwrap();
+        let cube = vec![range(-2, 2); 3];
+        let list = parse(LIST).unwrap();
+        let domain = [range(0, 7), range(0, 3), range(0, 7)];
+        for (after, size_after) in [("L1", 99), ("L2", 69)] {
+            let deeper = add_identity_layer(&list, after, false).unwrap();
+            assert_eq!(size(&deeper), size_after);
+            assert!(same_function(&deeper, &list, &domain).unwrap());
+            reads_back(&deeper);
+        }
+        let d1 = add_identity_layer(&n0, "L1", false).unwrap();
+        assert_eq!(d1.names(), ["L1", "L1a", "L2", "L3"]);
+        assert!(same_function(&d1, &n0, &cube).unwrap());
+        let pair = add_identity_layer(&n0, "L1", true).unwrap();
+        assert_eq!(pair.widths(), vec![3, 4, 8, 4, 2]);
+        assert_eq!(pair.names(), ["L1", "L1a", "L2", "L3"]);
+        assert_eq!(size(&pair), 46 + 56);
+        assert!(same_function(&pair, &n0, &cube).unwrap());
+        reads_back(&pair);
+        let line = parse("arch 1-1 linear\nL1.W[:, :] = [1]").unwrap();
+        let plain = parse("arch 1-1-1 relu linear\nL1.W[:, :] = [1]\nL2.W[:, :] = [1]").unwrap();
+        assert!(!same_function(&plain, &line, &halves()).unwrap());
+        let lp = add_identity_layer(&line, "L1", true).unwrap();
+        assert_eq!(
+            render(&lp, Layout::Dense, Digits::Exact),
+            "arch 1-1-2-1 linear relu linear layers L1 L1a L1b\n\
+             L1.W[:, :] = [1]\nL1.b[:] = [0]\n\
+             L1a.W[:, :] = [1, -1]\nL1a.b[:] = [0, 0]\n\
+             L1b.W[:, :] = [1, -1]\nL1b.b[:] = [0]"
+        );
+        assert!(same_function(&lp, &line, &halves()).unwrap());
+        reads_back(&lp);
+        // Two insertions after one layer: the second goes directly after it.
+        let twice = add_identity_layer(&d1, "L1", false).unwrap();
+        assert_eq!(twice.names(), ["L1", "L1b", "L1a", "L2", "L3"]);
+        assert!(same_function(&twice, &n0, &cube).unwrap());
+        reads_back(&twice);
+        // A block of two after L1, then another: L1a L1b, then L1c L1d.
+        let b1 = add_identity_layer(&line, "L1", true).unwrap();
+        let b2 = add_identity_layer(&b1, "L1", true).unwrap();
+        assert_eq!(b2.names(), ["L1", "L1c", "L1a", "L1b"]);
+        assert!(same_function(&b2, &line, &halves()).unwrap());
+    }
+
+    #[test]
+    fn a_near_identity_misses_by_the_cube_law() {
+        let line = parse("arch 1-1 linear\nL1.W[:, :] = [1]").unwrap();
+        let tenth = Rational::new(1, 10).unwrap();
+        let near = add_near_identity_layer(&line, "L1", &tenth).unwrap();
+        assert_eq!(
+            render(&near, Layout::Dense, Digits::Exact),
+            "arch 1-1-1-1 linear tanh linear layers L1 L1a L1b\n\
+             L1.W[:, :] = [1]\nL1.b[:] = [0]\n\
+             L1a.W[:, :] = [1/10]\nL1a.b[:] = [0]\n\
+             L1b.W[:, :] = [10]\nL1b.b[:] = [0]"
+        );
+        reads_back(&near);
+        let float = |net: &Network<Rational>, x: &[Rational]| match evaluate(net, x, Mode::Float) {
+            Ok(Outputs::Float(v)) => v,
+            other => panic!("{other:?}"),
+        };
+        for eps in [
+            Rational::new(1, 10).unwrap(),
+            Rational::new(1, 100).unwrap(),
+        ] {
+            let near = add_near_identity_layer(&line, "L1", &eps).unwrap();
+            let e = eps.to_f64();
+            for k in -30..=30 {
+                let x = f64::from(k) / 10.0;
+                let out = float(&near, &[Rational::new(k.into(), 10).unwrap()])[0];
+                assert!(
+                    (out - x).abs() <= e * e * x.abs().powi(3) / 3.0 + 1e-12,
+                    "eps {e} x {x}"
+                );
+            }
+            assert_eq!(float(&near, &[Rational::ZERO])[0], 0.0);
+        }
+        // After N0's L2, the factor folds into L3: exactly 100 times N0's L3.
+        let n0 = parse(N0).unwrap();
+        let hundredth = Rational::new(1, 100).unwrap();
+        let deep = add_near_identity_layer(&n0, "L2", &hundredth).unwrap();
+        assert_eq!(deep.widths(), vec![3, 4, 4, 4, 2]);
+        assert_eq!(deep.names(), ["L1", "L2", "L2a", "L3"]);
+        let hundred = Rational::integer(100);
+        let scaled: Vec<Rational> = n0.layers()[2]
+            .w_all()
+            .iter()
+            .map(|v| v.checked_mul(&hundred).unwrap())
+            .collect();
+        assert_eq!(deep.layers()[3].w_all(), &scaled[..]);
+        reads_back(&deep);
+        // Every output errs by at most sum_j |W3_ij| eps^2 |h_j|^3 / 3, h the exact L2 output.
+        let front = Network::new(n0.layers()[..2].to_vec()).unwrap();
+        let w3 = &n0.layers()[2];
+        let mut worst: f64 = 0.0;
+        for x in grid(&vec![range(-2, 2); 3], 3).unwrap() {
+            let h: Vec<f64> = crate::ground::net::forward(&front, &x)
+                .unwrap()
+                .iter()
+                .map(Rational::to_f64)
+                .collect();
+            let exact = crate::ground::net::forward(&n0, &x).unwrap();
+            let got = float(&deep, &x);
+            for (i, (g, want)) in got.iter().zip(&exact).enumerate() {
+                let bound: f64 = (0..4)
+                    .map(|j| w3.w(i, j).to_f64().abs() * 1e-4 * h[j].abs().powi(3) / 3.0)
+                    .sum();
+                let err = (g - want.to_f64()).abs();
+                assert!(err <= bound + 1e-9, "x {x:?} output {i}: {err} > {bound}");
+                worst = worst.max(err);
+            }
+        }
+        assert!((worst - 0.024894).abs() < 1e-6, "worst {worst}");
+    }
+
+    #[test]
+    fn what_deepening_refuses() {
+        let line = parse("arch 1-1 linear\nL1.W[:, :] = [1]").unwrap();
+        let t0 = parse(&N0.replace("relu relu", "tanh tanh")).unwrap();
+        assert!(refused(add_identity_layer(&line, "L1", false)).contains("L1 is linear"));
+        assert!(refused(add_identity_layer(&t0, "L1", false)).contains("L1 is tanh"));
+        assert!(refused(add_identity_layer(&line, "L2", false)).contains("no layer L2"));
+        assert!(
+            refused(add_near_identity_layer(&line, "L1", &Rational::ZERO))
+                .contains("eps is positive")
+        );
+        let minus = Rational::new(-1, 10).unwrap();
+        assert!(refused(add_near_identity_layer(&line, "L1", &minus)).contains("eps is positive"));
+        // A relu output layer accepts the plain identity.
+        let relu_out = parse("arch 1-1 relu\nL1.W[:, :] = [2]\nL1.b[:] = [-1]").unwrap();
+        let deeper = add_identity_layer(&relu_out, "L1", false).unwrap();
+        assert!(same_function(&deeper, &relu_out, &halves()).unwrap());
     }
 
     #[test]

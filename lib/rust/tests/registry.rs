@@ -228,6 +228,8 @@ fn exactly_these_capabilities_are_implemented() {
             "BUILD-TRUTH-TABLE",
             "GROW-SILENT-UNIT",
             "GROW-NET2WIDER",
+            "GROW-NET2DEEPER",
+            "GROW-DEEPER-TANH",
         ]
     );
 }

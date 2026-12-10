@@ -759,6 +759,26 @@ fn gate_spot_check(net: &PyNetwork, cases: Vec<(Vec<Exact>, Stated)>) -> PyResul
     gate::spot_check(&net.0, &cases).map_err(refused)
 }
 
+/// An identity layer after `after`: plain, a relu `W = I` refused unless `after` is relu; or
+/// `paired`, `relu(x) − relu(−x)` at twice the width, exact after any layer. Inserted layers take
+/// fresh names after `after`, and no layer is renamed.
+#[pyfunction]
+#[pyo3(signature = (net, after, paired = false))]
+fn grow_add_identity_layer(net: &PyNetwork, after: &str, paired: bool) -> PyResult<PyNetwork> {
+    grow::add_identity_layer(&net.0, after, paired)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// A near-identity tanh layer `tanh(eps · h)` after `after`, with `1/eps` folded into the next
+/// layer. Its miss is at most `eps² |h|³ / 3`; evaluate it in float mode.
+#[pyfunction]
+fn grow_add_near_identity_layer(net: &PyNetwork, after: &str, eps: Exact) -> PyResult<PyNetwork> {
+    grow::add_near_identity_layer(&net.0, after, &eps.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
 /// A rule: its comparisons `(coefficients, op, rhs)` and its action.
 type PyRule = (Vec<(Vec<Exact>, String, Exact)>, Count<usize>);
 
@@ -866,6 +886,12 @@ impl PyNetwork {
         self.0.widths()
     }
 
+    /// The layers' names, in order: `L1 … Lk`, unless growth inserted a layer.
+    #[getter]
+    fn names(&self) -> Vec<String> {
+        self.0.names()
+    }
+
     /// The activations, layer by layer: `relu`, `tanh` or `linear`.
     #[getter]
     fn acts(&self) -> Vec<&'static str> {
@@ -910,11 +936,7 @@ impl PyNetwork {
     }
 
     fn __repr__(&self) -> String {
-        let arch = text::Arch {
-            widths: self.0.widths(),
-            acts: self.0.acts(),
-        };
-        format!("Network({arch})")
+        format!("Network({})", text::Arch::of(&self.0))
     }
 }
 
@@ -1407,6 +1429,8 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(build_compile_truth_table, m)?)?;
     m.add_function(wrap_pyfunction!(grow_add_silent_unit, m)?)?;
     m.add_function(wrap_pyfunction!(grow_split_unit, m)?)?;
+    m.add_function(wrap_pyfunction!(grow_add_identity_layer, m)?)?;
+    m.add_function(wrap_pyfunction!(grow_add_near_identity_layer, m)?)?;
     m.add_function(wrap_pyfunction!(gate_check, m)?)?;
     m.add_function(wrap_pyfunction!(gate_spot_check, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
