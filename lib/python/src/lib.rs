@@ -10,7 +10,7 @@ use corewsp::ground::{edit, gate, net, num, seed, text};
 use corewsp::know::read;
 use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
-use corewsp::measure::oracle;
+use corewsp::measure::{oracle, stat};
 use corewsp::registry;
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
@@ -217,19 +217,39 @@ fn point<'py>(py: Python<'py>, x: &[num::Rational]) -> PyResult<Vec<Bound<'py, P
 }
 
 /// A Python number read as an exact rational: a `Rational`, an `int`, or any object with integer
-/// `numerator` and `denominator`, such as `fractions.Fraction`.
+/// `numerator` and `denominator`, such as `fractions.Fraction`. A `float` is `InexactRefused`.
 struct Exact(num::Rational);
 
 impl<'py> FromPyObject<'_, 'py> for Exact {
     type Error = PyErr;
 
     fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        const OP: &str = "an exact number";
         if let Ok(r) = ob.cast::<PyRational>() {
             return Ok(Exact(r.get().0));
         }
-        let n: i128 = ob.getattr("numerator")?.extract()?;
-        let d: i128 = ob.getattr("denominator")?.extract()?;
-        num::Rational::new(n, d).map(Exact).map_err(refused)
+        if ob.is_instance_of::<PyFloat>() {
+            return Err(refused(corewsp::Error::InexactRefused { operation: OP }));
+        }
+        let (Ok(n), Ok(d)) = (ob.getattr("numerator"), ob.getattr("denominator")) else {
+            return Err(refused(corewsp::Error::OutsideDomain {
+                operation: OP,
+                reason: "it has no integer numerator and denominator".into(),
+            }));
+        };
+        let whole = |v: Bound<'py, PyAny>| -> PyResult<i128> {
+            if !v.is_instance_of::<PyInt>() {
+                return Err(refused(corewsp::Error::OutsideDomain {
+                    operation: OP,
+                    reason: "its numerator and denominator are not integers".into(),
+                }));
+            }
+            v.extract()
+                .map_err(|_| refused(corewsp::Error::Overflow { operation: OP }))
+        };
+        num::Rational::new(whole(n)?, whole(d)?)
+            .map(Exact)
+            .map_err(refused)
     }
 }
 
@@ -2053,6 +2073,98 @@ fn oracle_rescore_exact<'py>(
     )
 }
 
+/// The standard error of an accuracy `p` on `m` items, `√(p(1 − p)/m)`, as a `float`.
+#[pyfunction]
+fn stat_se(p: Exact, m: Count<u64>) -> PyResult<f64> {
+    stat::se(&p.0, m.0).map_err(refused)
+}
+
+/// The square of the standard error, `p(1 − p)/m`, as an exact `Fraction`.
+#[pyfunction]
+fn stat_se_variance<'py>(py: Python<'py>, p: Exact, m: Count<u64>) -> PyResult<Bound<'py, PyAny>> {
+    fraction(py, &stat::se_variance(&p.0, m.0).map_err(refused)?)
+}
+
+/// The standard error of a difference on one shared batch of `m` items, `w` won and `l` lost,
+/// `(1/m)·√(w + l − (w − l)²/m)`, as a `float`.
+#[pyfunction]
+fn stat_se_paired(w: Count<u64>, l: Count<u64>, m: Count<u64>) -> PyResult<f64> {
+    stat::se_paired(w.0, l.0, m.0).map_err(refused)
+}
+
+/// The square of the paired standard error, `(w + l − (w − l)²/m)/m²`, as an exact `Fraction`.
+#[pyfunction]
+fn stat_se_paired_variance<'py>(
+    py: Python<'py>,
+    w: Count<u64>,
+    l: Count<u64>,
+    m: Count<u64>,
+) -> PyResult<Bound<'py, PyAny>> {
+    fraction(
+        py,
+        &stat::se_paired_variance(w.0, l.0, m.0).map_err(refused)?,
+    )
+}
+
+/// The false gain from choosing the best of `k` candidates of true accuracy `p`, scored on `m`
+/// items, over `trials` trials drawn from the stream `stat.selection` of `seed`: `(gain, bound)`,
+/// the gain an exact `Fraction`, the bound `√(2 ln k)·SE(p, m)` a `float`.
+#[pyfunction]
+#[pyo3(signature = (k, p, m, trials, seed))]
+fn stat_selection_gain<'py>(
+    py: Python<'py>,
+    k: Count<u64>,
+    p: Exact,
+    m: Count<u64>,
+    trials: Count<u64>,
+    seed: Count<u64>,
+) -> PyResult<(Bound<'py, PyAny>, f64)> {
+    let (gain, bound) =
+        stat::selection_gain(k.0, &p.0, m.0, trials.0, seed::Seed(seed.0)).map_err(refused)?;
+    Ok((fraction(py, &gain)?, bound))
+}
+
+/// The offer: the chance a right one is among `k` candidates, each right with chance `q`,
+/// `1 − (1 − q)^k`, as an exact `Fraction`.
+#[pyfunction]
+fn stat_offer<'py>(py: Python<'py>, q: Exact, k: Count<u64>) -> PyResult<Bound<'py, PyAny>> {
+    fraction(py, &stat::offer(&q.0, k.0).map_err(refused)?)
+}
+
+/// The chance a pick at random among `k` candidates is right: `q`, whatever `k` is.
+#[pyfunction]
+fn stat_random_pick<'py>(py: Python<'py>, q: Exact, k: Count<u64>) -> PyResult<Bound<'py, PyAny>> {
+    fraction(py, &stat::random_pick(&q.0, k.0).map_err(refused)?)
+}
+
+/// The expected score of a pick at random over cases `[(right, offered), ...]`: the mean of
+/// `right/offered`, as an exact `Fraction`.
+#[pyfunction]
+fn stat_random_pick_cases<'py>(
+    py: Python<'py>,
+    cases: Vec<(Count<u64>, Count<u64>)>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let cases: Vec<(u64, u64)> = cases.into_iter().map(|(r, k)| (r.0, k.0)).collect();
+    fraction(py, &stat::random_pick_cases(&cases).map_err(refused)?)
+}
+
+/// Width: `k` fresh candidates under a perfect chooser, `1 − (1 − q)^k`, as a `Fraction`.
+#[pyfunction]
+fn stat_width<'py>(py: Python<'py>, q: Exact, k: Count<u64>) -> PyResult<Bound<'py, PyAny>> {
+    fraction(py, &stat::width(&q.0, k.0).map_err(refused)?)
+}
+
+/// Depth: one candidate revised `k − 1` times, `1 − (1 − q)(1 − rho)^(k−1)`, as a `Fraction`.
+#[pyfunction]
+fn stat_depth<'py>(
+    py: Python<'py>,
+    q: Exact,
+    rho: Exact,
+    k: Count<u64>,
+) -> PyResult<Bound<'py, PyAny>> {
+    fraction(py, &stat::depth(&q.0, &rho.0, k.0).map_err(refused)?)
+}
+
 /// The name of every `corewsp::Error` variant: one Python exception each.
 #[pyfunction]
 fn error_names() -> Vec<&'static str> {
@@ -2128,6 +2240,16 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("oracle_Host", py.get_type::<PyHost>())?;
     m.add("oracle_Aim", py.get_type::<PyAim>())?;
     m.add_function(wrap_pyfunction!(oracle_rescore_exact, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_se, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_se_variance, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_se_paired, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_se_paired_variance, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_selection_gain, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_offer, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_random_pick, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_random_pick_cases, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_width, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_depth, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;

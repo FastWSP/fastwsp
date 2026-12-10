@@ -246,6 +246,10 @@ fn exactly_these_capabilities_are_implemented() {
             "ORACLE-HOST",
             "ORACLE-BATCH",
             "ORACLE-RESCORE",
+            "STAT-STANDARD-ERROR",
+            "STAT-OPTIMIZERS-CURSE",
+            "STAT-OFFER",
+            "STAT-WIDTH-DEPTH",
         ]
     );
 }

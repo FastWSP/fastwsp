@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.17: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.18: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.17.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.18.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.17.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.18.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.17.md              this document
+├── SPEC.COREWSP-LLD-v0.0.18.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -387,15 +387,16 @@ The same index, with every column, is [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](CO
 | ORACLE-HOST | evaluate, keeps, report | `oracle::Aim::evaluate, Host::keeps, Host::report` | E | 40·25·20·15 | **100** | §11.2 |  |
 | ORACLE-BATCH | fresh batches with replacement | `oracle::Batch` | E | 40·25·20·15 | **100** | §11.1, §11.2 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | ORACLE-RESCORE | two modes, exact re-score | `oracle::rescore_exact` | B | 24·25·20·15 | **84** | §11.3 |  |
-| STAT-STANDARD-ERROR | standard error and paired SE | `stat::se, stat::se_paired` | E | 40·10·20·15 | **85** | §8.1 |  |
+| STAT-STANDARD-ERROR | standard error and paired SE | `stat::se, stat::se_paired, stat::se_variance, stat::se_paired_variance` | E | 40·10·20·15 | **85** | §8.1 |  |
 | STAT-OPTIMIZERS-CURSE | false gain from choosing | `stat::selection_gain` | E | 40·10·20·15 | **85** | §8.2 | Smith & Winkler 2006 |
-| STAT-OFFER | offer and choice | `stat::offer, stat::random_pick` | E | 40·10·20·15 | **85** | §8.3 |  |
+| STAT-OFFER | offer and choice | `stat::offer, stat::random_pick, stat::random_pick_cases` | E | 40·10·20·15 | **85** | §8.3 |  |
 | STAT-WIDTH-DEPTH | width against depth | `stat::width, stat::depth` | E | 40·10·20·15 | **85** | §8.4 |  |
 | STAT-GAINS | four gains | `stat::gains` | E | 40·25·20·15 | **100** | §12.2 |  |
 | STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule, stat::judge` | E | 40·25·20·15 | **100** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
 | LEDGER-REPLAY | replay to identical bytes | `ledger::replay` | E | 40·25·20·15 | **100** | §15.2 |  |
 
+=== §5.6 search
 ### 5.6 search: 10 capabilities, mean CDS 73.2
 
 | Code | Capability | Rust entry (`corewsp::search::`…) | Class | G·K·C·S | CDS | NB | Credit |
@@ -940,13 +941,13 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the fourteen value classes, among them `data_Table`, `data_Split`, `data_Draws` and `read_RuleList`;
-- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade` and `read_by_structure`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
+- the eighteen value classes, among them `data_Table`, `data_Split`, `data_Draws`, `read_RuleList`, `oracle_Host` and `oracle_Aim`;
+- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se` and `stat_selection_gain`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
 
-**Refusals in Python.** An exception carries its variant's fields as attributes: `GrammarError.errors` is the list of `(line, reason)`; `OutsideDomain` has `operation` and `reason`; `Overflow` and `InexactRefused` have `operation`. A conversion that fails on the way in is refused the same way, never as a builtin error. A layer width must be an `int` of at least 1, and a count or an index an `int` of at least 0. A `bool`, a `float` or a smaller number is `OutsideDomain`, and a number too large for its Rust type is `Overflow`.
+**Refusals in Python.** An exception carries its variant's fields as attributes: `GrammarError.errors` is the list of `(line, reason)`; `OutsideDomain` has `operation` and `reason`; `Overflow` and `InexactRefused` have `operation`. A conversion that fails on the way in is refused the same way, never as a builtin error. A layer width must be an `int` of at least 1, and a count or an index an `int` of at least 0. A `bool`, a `float` or a smaller number is `OutsideDomain`, and a number too large for its Rust type is `Overflow`. An exact number is a `Rational`, an `int` or a `Fraction`; a `float` given for one is `InexactRefused`.
 
 **The handle a Python programmer holds.** §6.9 keeps the oracle's separations with Rust types: the programmer only ever holds an `Aim`, which borrows the host. A Python object cannot hold a borrow, so the binding has handles of its own:
 - `Host` is a frozen `#[pyclass]` that owns the Rust host behind a lock. It has `keeps`, `report`, `calls`, `remaining` and the property `aim`.
@@ -1063,6 +1064,41 @@ Refused with one `GrammarError` that lists every bad line:
 - Twenty random 3-6-3-3 networks have no reading.
 
 ---
+
+### 6.13 The laws of measurement (STAT-STANDARD-ERROR, STAT-OPTIMIZERS-CURSE, STAT-OFFER, STAT-WIDTH-DEPTH)
+
+**Exact where the law is rational.**
+- `offer`, `random_pick`, `random_pick_cases`, `width` and `depth` take and return exact numbers.
+- `se` and `se_paired` are square roots, so they return floats. Their squares are exact:
+  - `se_variance(p, m)` $= p(1-p)/m$;
+  - `se_paired_variance(w, l, m)` $= \big(w + l - (w - l)^2/m\big)/m^2$.
+- `se` takes an exact `p` like every other law here: an accuracy is right/m, exact by construction. In Python, a `float` given where an exact number is expected is refused with `InexactRefused`, in this module and in every other.
+
+**Refusals.** Each of these is `OutsideDomain`:
+- a probability outside $[0, 1]$;
+- `m`, `k` or the number of trials below 1;
+- `w + l > m`;
+- `random_pick_cases` with no cases, a case offering none, or a case with more right than offered.
+
+**The random pick over cases (NB §8.3).** Case $i$ offers $k_i$ candidates of which $r_i$ are right. The random pick's expected score is $\frac{1}{n}\sum_i r_i/k_i$. Counting only whether a right one is offered undercounts a case with two right ones: the cases (1 of 4), (2 of 4), (0 of 3) give 1/4, not 1/6. When no case offers two right ones the two agree: (1 of 4), (0 of 2), (1 of 1) give 5/12 both ways.
+
+**The false gain from choosing (NB §8.2).** `selection_gain(k, p, m, trials, seed)` returns `(gain, bound)`.
+- **The draws.** One stream, `stat.selection`, with one counter, carried through trial, then candidate, then item. With $p = a/q$ in lowest terms, an item is right when `below(q)` $< a$. The rule uses integers only, so every platform draws the same bits.
+- **The gain.** A candidate scores right/m, and a trial keeps the largest of its $k$ scores. The gain is the mean over the trials of the kept score minus $p$, and is exact.
+- **The bound** is $\sqrt{2\ln k}\cdot\mathrm{SE}(p, m)$, a float, and 0 at $k = 1$.
+- **Vectors.**
+  - `(4, 3/4, 8, 6, 20261204)` gives the gain 5/48.
+  - `(3, 2/3, 9, 5, 20261204)` gives 8/45, a case where `below(3)` can reject.
+  - `(3, 2/3, 6, 4, 7)` gives 1/8.
+  - The notebook's run, 400 trials of 128 items at 3/4 with seed 20261204, gives gains of −0.277, 1.975, 3.799, 5.357, 6.549 and 7.525 points for $k$ = 1, 2, 4, 8, 16 and 32. Each is under its bound of 0.0, 4.5, 6.4, 7.8, 9.0 and 10.1.
+
+**Checked two ways.** Every law is checked against its definition, not only its closed form:
+- `se_paired_variance` against the variance of the item differences, for every $(w, l)$ at $m = 12$;
+- `offer` and `random_pick` against the enumeration of the $2^k$ outcomes;
+- `depth` against the exact two-state chain;
+- `depth(q, q, k) = width(q, k) = offer(q, k)`, and `depth(q, rho, 1) = q`.
+
+The exact example of NB §8.1 is 102 and 107 items right of 128: the gain of 5 items is 3.9 points, with 4.8 points of standard error across two batches and 2.3 on one batch with 7 won and 2 lost, of which `se_paired_variance` is exactly 1127/2097152.
 
 ## 7. Coverage
 
@@ -1230,7 +1266,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.17.md](SPEC.COREWSP-LLD-v0.0.17.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.18.md](SPEC.COREWSP-LLD-v0.0.18.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

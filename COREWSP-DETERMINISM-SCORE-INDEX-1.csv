@@ -64,10 +64,10 @@ ORACLE-FREE-GATES,measure,oracle,free gates,oracle::Aim::evaluate (refusals),E,4
 ORACLE-HOST,measure,oracle,"evaluate, keeps, report","oracle::Aim::evaluate, Host::keeps, Host::report",E,40,25,20,15,100,Law,11.2,implemented,
 ORACLE-BATCH,measure,oracle,fresh batches with replacement,oracle::Batch,E,40,25,20,15,100,Law,"11.1, 11.2",implemented,"Varam, Aminosharieh Najafi & Atienza 2026"
 ORACLE-RESCORE,measure,oracle,"two modes, exact re-score",oracle::rescore_exact,B,24,25,20,15,84,Proof,11.3,implemented,
-STAT-STANDARD-ERROR,measure,stat,standard error and paired SE,"stat::se, stat::se_paired",E,40,10,20,15,85,Proof,8.1,planned,
-STAT-OPTIMIZERS-CURSE,measure,stat,false gain from choosing,stat::selection_gain,E,40,10,20,15,85,Proof,8.2,planned,Smith & Winkler 2006
-STAT-OFFER,measure,stat,offer and choice,"stat::offer, stat::random_pick",E,40,10,20,15,85,Proof,8.3,planned,
-STAT-WIDTH-DEPTH,measure,stat,width against depth,"stat::width, stat::depth",E,40,10,20,15,85,Proof,8.4,planned,
+STAT-STANDARD-ERROR,measure,stat,standard error and paired SE,"stat::se, stat::se_paired, stat::se_variance, stat::se_paired_variance",E,40,10,20,15,85,Proof,8.1,implemented,
+STAT-OPTIMIZERS-CURSE,measure,stat,false gain from choosing,stat::selection_gain,E,40,10,20,15,85,Proof,8.2,implemented,Smith & Winkler 2006
+STAT-OFFER,measure,stat,offer and choice,"stat::offer, stat::random_pick, stat::random_pick_cases",E,40,10,20,15,85,Proof,8.3,implemented,
+STAT-WIDTH-DEPTH,measure,stat,width against depth,"stat::width, stat::depth",E,40,10,20,15,85,Proof,8.4,implemented,
 STAT-GAINS,measure,stat,four gains,stat::gains,E,40,25,20,15,100,Law,12.2,planned,
 STAT-PREREGISTERED,measure,stat,success rules fixed before a run,"stat::SuccessRule, stat::judge",E,40,25,20,15,100,Law,14.3,planned,"Varam, Aminosharieh Najafi & Atienza 2026"
 LEDGER-HASH-CHAIN,measure,ledger,append-only chained record,ledger::Ledger::append,E,40,25,20,15,100,Law,15.2,planned,Haber & Stornetta 1991
