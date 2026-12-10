@@ -158,7 +158,7 @@ tools/gate.sh                                              # both crates, the bu
 
 A release is a tag `v<version>` on a commit of `main`. The release workflow checks that both crate versions equal the
 tag, runs the gate, builds the wheels and an sdist, and publishes to crates.io and PyPI by Trusted Publishing, with
-build provenance attestations. `tools/bump.py <version>` moves both crates and their lockfiles together.
+build provenance attestations while the repository is public. `tools/bump.py <version>` moves both crates and their lockfiles together.
 
 ## Acknowledgments
 

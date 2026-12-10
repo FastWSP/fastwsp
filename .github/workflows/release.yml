@@ -213,8 +213,9 @@ jobs:
           echo "::error::corewsp-$VERSION.crate did not appear on static.crates.io"
           exit 1
 
+      # GitHub attests only for public repositories on its free plan; a private repository publishes without.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: steps.exists.outputs.skip == 'false'
+        if: steps.exists.outputs.skip == 'false' && !github.event.repository.private
         with:
           subject-path: corewsp-${{ needs.gate.outputs.version }}.crate
 
@@ -235,6 +236,7 @@ jobs:
           path: dist
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ !github.event.repository.private }}
         with:
           subject-path: dist/*
 
@@ -242,3 +244,4 @@ jobs:
         with:
           packages-dir: dist/
           skip-existing: true
+          attestations: ${{ !github.event.repository.private }}

@@ -39,7 +39,7 @@
   - Releases turn them green in this order: **0.1.0 → 17 · 0.2.0 → 89 · 0.3.0 → 101 · 0.4.0 → 115 · 0.5.0 → 125**.
   - 0.6.0 ships the host stratum, and 1.0.0 freezes the API.
 - **Where it stands (0.0.x).** The structure exists and is tested: the seven strata and 25 modules in both languages, the registry, the error type, the Python carrier, the cross-library tests and the tools (§3.3, §9). No capability is implemented.
-- **Build pipeline.** A tag `v<version>` on `main` releases both packages. The gate runs inside each crate, seven wheel platforms are built, three of them run the cross-library tests against the installed wheel, and both registries are published by trusted publishing with attestations (§9.3).
+- **Build pipeline.** A tag `v<version>` on `main` releases both packages. The gate runs inside each crate, seven wheel platforms are built, three of them run the cross-library tests against the installed wheel, and both registries are published by trusted publishing, with attestations while the repository is public (§9.3).
 
 ---
 
@@ -72,7 +72,7 @@ The repository has this shape (§3.3):
   - Both crate versions must equal the tag.
   - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied, `cargo test` and a publish dry run; for `lib/python`, fmt and clippy.
   - It builds wheels for seven platforms and an sdist. Three of the wheels are installed and run the cross-library tests.
-  - It publishes to crates.io and PyPI by trusted publishing, with provenance attestations.
+  - It publishes to crates.io and PyPI by trusted publishing, with provenance attestations while the repository is public.
 
 The structure is in place. What remains to be built is the content: the 91 capabilities.
 
@@ -888,7 +888,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 **Each release is a normal release of the pipeline:**
 1. `python tools/bump.py <version>` moves both crates and both lockfiles.
 2. Commit, and tag the commit on `main`.
-3. CI gates the release, builds and tests the wheels, and publishes with attestations (§9.3).
+3. CI gates the release, builds and tests the wheels, and publishes (§9.3).
 
 ---
 
@@ -926,7 +926,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 
 1. **Gate**, inside each crate. Both versions equal the tag. `lib/rust`: fmt, clippy with warnings denied, `cargo test`, publish dry run. `lib/python`: fmt, clippy with warnings denied.
 2. **Wheels** for seven platforms, and an **sdist**. On Linux x86_64, Windows x64 and macOS arm64 the wheel is installed, the job asserts that `import corewsp` resolves to the installed wheel, and **the cross-library tests run against it** (§9.2).
-3. **Publish** to crates.io and PyPI by trusted publishing, with build provenance attestations.
+3. **Publish** to crates.io and PyPI by trusted publishing. While the repository is public, both are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them.
 
 **Planned: cross-platform identity (0.4.0).** Each of the three smoke-tested wheels will run one fixed protocol in exact mode and upload the ledger's digest, and one more job will require the three digests to be equal. No digest is typed into the repository: the platforms are checked against each other. This holds to the notebook's rule that no result is typed in (NB §15.2).
 
