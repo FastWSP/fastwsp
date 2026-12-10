@@ -2,9 +2,9 @@
 //!
 //! Planned capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - GROW-001 wider: a unit nobody listens to: `grow::add_silent_unit`
-//! - GROW-002 wider: a unit split in two: `grow::split_unit`
-//! - GROW-003 deeper with ReLU: `grow::add_identity_layer`
-//! - GROW-004 deeper with tanh: `grow::add_near_identity_layer`
+//! - GROW-SILENT-UNIT wider: a unit nobody listens to: `grow::add_silent_unit`
+//! - GROW-NET2WIDER wider: a unit split in two: `grow::split_unit`
+//! - GROW-NET2DEEPER deeper with ReLU: `grow::add_identity_layer`
+//! - GROW-DEEPER-TANH deeper with tanh: `grow::add_near_identity_layer`
 //!
 //! Nothing here is implemented yet.

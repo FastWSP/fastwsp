@@ -1,6 +1,6 @@
 """corewsp.law.table: exhaustive table; functional equality on a domain; agreement, score, majority floor.
 
-Planned: TABLE-001, TABLE-002, TABLE-003. Nothing is exported yet.
+Planned: TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT. Nothing is exported yet.
 """
 
 __all__ = []

@@ -1,0 +1,92 @@
+code,stratum,module,name,entry,class,G,K,C,S,CDS,band,anchor,status,credit
+NUM-RATIONAL,ground,num,exact rationals,num::Rational,E,40,25,15,15,95,Law,"11.3, 15.2",planned,
+NUM-INTERVAL,ground,num,outward-rounded intervals,num::Interval,C,32,25,20,15,92,Proof,ext 9.4,planned,Young 1931; Sunaga 1958; Moore 1966
+NUM-FLOAT,ground,num,float mode with an error bound,num::float_error,B,24,25,20,15,84,Proof,"9.4, 11.3",planned,
+SEED-STREAMS,ground,seed,"one seed, named substreams",seed::Seed::stream,E,40,25,20,15,100,Law,15.2,planned,
+NET-VALUE,ground,net,"network value, architecture, addresses","net::Network, net::Address",E,40,25,20,15,100,Law,"1.1, 2.4",planned,
+NET-FORWARD,ground,net,forward pass and decision,"net::forward, net::decide",E,40,25,20,10,95,Law,1.1,planned,
+TEXT-GRAMMAR,ground,text,one strict grammar: parse and render,"text::parse, text::render",E,40,25,20,15,100,Law,"10.2, 10.3",planned,Reini 2026
+TEXT-LENGTH,ground,text,text-length law,text::length,E,40,25,20,15,100,Law,"9.1, 10",planned,Reini 2026; Farnschläder 2026
+EDIT-PROGRAM,ground,edit,edits as short programs,"edit::Edit, edit::apply",E,40,25,20,15,100,Law,"7.1, 10.2",planned,Reini 2026
+EDIT-DIFF,ground,edit,difference of two networks,edit::diff,E,40,25,20,15,100,Law,"10.4, 1.4",planned,
+EDIT-PROJECT,ground,edit,projection edit,edit::project_out,E,40,25,15,15,95,Law,7.1,planned,"Takehi, Teoh, Zhang & Khattab 2026"
+GATE-VALIDITY,ground,gate,"four validity gates, total",gate::check,E,40,25,20,15,100,Law,7.2,planned,Gross 2026; Reini 2026
+GATE-SPOT-CHECK,ground,gate,stated-output spot check,gate::spot_check,E,40,25,20,15,100,Law,7.2,planned,Gross 2026
+COUNT-PARAMS,law,count,parameter-count law,count::params,E,40,25,20,15,100,Law,1.2,planned,
+COUNT-EDIT,law,count,edit size and share,"count::edit_size, count::edit_share",E,40,25,20,15,100,Law,1.4,planned,
+COUNT-COMPILED,law,count,compiled-size law,count::compiled_size,E,40,25,20,15,100,Law,3.5,planned,
+COUNT-SIGNATURE,law,count,written-network signature,count::signature,E,40,25,20,15,100,Law,9.3,planned,Lindholz et al. 2026
+COUNT-ROUNDING,law,count,rounding law,count::rounding_shift,C,32,25,20,15,92,Proof,9.4,planned,
+SYM-PERMUTE,law,sym,unit permutation,sym::permute,E,40,25,20,15,100,Law,2.1,planned,"Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993"
+SYM-RESCALE,law,sym,positive rescaling (ReLU),sym::rescale,E,40,25,20,10,95,Law,2.2,planned,"Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017"
+SYM-SIGN-FLIP,law,sym,sign flip (tanh),sym::flip,E,40,25,20,10,95,Law,2.3,planned,"Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993"
+SYM-CANONICAL,law,sym,canonical form under the symmetries,sym::canonical,E,40,25,15,10,90,Proof,"2, 13.4",planned,"Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997"
+SYM-COPY,law,sym,symmetric copy,sym::symmetric_copy,E,40,25,20,15,100,Law,"2.4, 14.2",planned,
+TABLE-EXHAUSTIVE,law,table,exhaustive table,table::tabulate,E,40,25,8,10,83,Proof,4.1,planned,
+TABLE-SAME-FUNCTION,law,table,functional equality on a domain,table::same_function,E,40,25,8,10,83,Proof,"P3, 14.3",planned,
+TABLE-AGREEMENT,law,table,"agreement, score, majority floor","table::agreement, table::majority_floor",E,40,25,8,10,83,Proof,"P1, 14.1",planned,
+BUILD-STEP,make,build,step on an integer form,build::step,E,40,25,20,15,100,Law,3.1,planned,Gross 2026
+BUILD-MCCULLOCH-PITTS,make,build,"AND, OR, NOT, XOR","build::conj, disj, neg, xor",E,40,25,20,15,100,Law,3.2,planned,McCulloch & Pitts 1943; Minsky & Papert 1969
+BUILD-PARITY,make,build,parity with n units,build::parity,E,40,25,20,15,100,Law,3.3,planned,"Rumelhart, Hinton & Williams 1986"
+BUILD-PRIORITY,make,build,priority weights and priority layer,"build::priority, build::priority_layer",E,40,25,20,15,100,Law,3.4,planned,
+BUILD-DECISION-LIST,make,build,rule-list compiler,build::compile_rules,E,40,25,20,15,100,Law,3.5,planned,Rivest 1987
+BUILD-PIECEWISE,make,build,piecewise-linear curves,build::curve,E,40,25,20,15,100,Law,3.6,planned,"Wang & Sun 2005; Arora, Basu, Mianjy & Mukherjee 2018"
+BUILD-SOFT-STEP,make,build,saturating soft steps,build::soft_step,B,24,18,20,10,72,Bound,3.7,planned,
+BUILD-SYMMETRIC,make,build,symmetric-function compiler,build::compile_symmetric,E,40,25,20,10,95,Law,"ext 3.3, 3.6",planned,
+BUILD-TRUTH-TABLE,make,build,truth-table compiler,build::compile_truth_table,E,40,18,8,15,81,Proof,"ext 3.2, 13.3",planned,
+BUILD-RECIPE,make,build,recipes: networks written by code,"build::Recipe, build::realize",E,40,25,20,15,100,Law,9.2,planned,"Takehi, Teoh, Zhang & Khattab 2026"
+GROW-SILENT-UNIT,make,grow,wider: a unit nobody listens to,grow::add_silent_unit,E,40,25,20,15,100,Law,6.1,planned,
+GROW-NET2WIDER,make,grow,wider: a unit split in two,grow::split_unit,E,40,25,20,15,100,Law,6.2,planned,"Chen, Goodfellow & Shlens 2015"
+GROW-NET2DEEPER,make,grow,deeper with ReLU,grow::add_identity_layer,E,40,25,20,10,95,Law,6.3,planned,"Chen, Goodfellow & Shlens 2015"
+GROW-DEEPER-TANH,make,grow,deeper with tanh,grow::add_near_identity_layer,B,24,18,20,10,72,Bound,6.4,planned,
+DATA-RULE-TABLE,make,data,rule tables with reference networks,data::from_rule,E,40,25,15,10,90,Proof,4.1,planned,
+DATA-EVERY-DRAW,make,data,every allowed parameter checked,data::check_every_draw,E,40,25,8,10,83,Proof,4.1,planned,
+DATA-TWINS,make,data,relabelled and feature twins,"data::relabel_twin, data::feature_twin",E,40,25,20,15,100,Law,4.2,planned,Ahmed 2026
+DATA-SPLIT,make,data,"aim, select, report split",data::split,E,40,25,20,15,100,Law,4.3,planned,
+FAULT-VARAM,make,fault,the four planted faults,fault::plant,E,40,25,20,15,100,Law,P2,planned,"Varam, Aminosharieh Najafi & Atienza 2026"
+FAULT-INVISIBLE,make,fault,invisibility check,fault::is_invisible,E,40,25,15,15,95,Law,15.1,planned,
+BOUND-INTERVAL,know,bound,interval propagation,bound::interval,C,32,25,20,15,92,Proof,ext 9.4,planned,Moore 1966; Gowal et al. 2018
+BOUND-LINEAR-RELAXATION,know,bound,"linear relaxation, back-substituted",bound::linear,C,32,25,15,10,82,Proof,ext 9.4,planned,Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019
+BOUND-BRANCH-AND-BOUND,know,bound,complete bound by branch and bound,bound::complete,E,40,25,8,10,83,Proof,ext 4.1,planned,Land & Doig 1960; Bunel et al. 2018
+BOUND-SAFE-DECISION,know,bound,decision safety under rounding,bound::decision_safe,C,32,25,20,15,92,Proof,9.4,planned,Ahmed 2026
+BOUND-UNIT-STATUS,know,bound,"unit status: dead, active, unstable",bound::unit_status,C,32,25,20,10,87,Proof,ext 6.1,planned,"Katz et al. 2017; Tjeng, Xiao & Tedrake 2019"
+READ-DECISION-LIST,know,read,the form of a reading,read::RuleList,E,40,25,20,15,100,Law,13.2,planned,Rivest 1987
+READ-GRADE,know,read,grader: agreement and size,read::grade,E,40,25,8,10,83,Proof,13.3,planned,
+READ-STRUCTURE,know,read,structure reader,read::by_structure,E,40,25,15,5,85,Proof,13.4,planned,
+READ-POSITION,know,read,position reader (the control),read::by_position,E,40,25,20,0,85,Proof,13.4,planned,
+READ-GENERAL,know,read,general reader,read::general,B,24,25,8,10,67,Bound,ext P4,planned,
+SHRINK-DEAD,know,shrink,remove dead units,shrink::drop_dead,C,32,25,15,10,82,Proof,ext 6.1,planned,
+SHRINK-MERGE,know,shrink,merge proportional duplicates,shrink::merge_duplicates,E,40,25,15,10,90,Proof,"ext 6.2, 2.2",planned,"Chen, Goodfellow & Shlens 2015, run backwards"
+SHRINK-SILENT,know,shrink,remove units nobody listens to,shrink::drop_unheard,E,40,25,20,15,100,Law,ext 6.1,planned,
+SHRINK-IDENTITY,know,shrink,remove identity layers,shrink::drop_identity_layers,E,40,25,20,10,95,Law,ext 6.3,planned,"Chen, Goodfellow & Shlens 2015, run backwards"
+ORACLE-BUDGET,measure,oracle,budget,oracle::Budget,E,40,25,20,15,100,Law,11.1,planned,
+ORACLE-FREE-GATES,measure,oracle,free gates,oracle::Aim::evaluate (refusals),E,40,25,20,15,100,Law,"11.1, 7.3",planned,Gross 2026
+ORACLE-HOST,measure,oracle,"evaluate, keeps, report","oracle::Aim::evaluate, Host::keeps, Host::report",E,40,25,20,15,100,Law,11.2,planned,
+ORACLE-BATCH,measure,oracle,fresh batches with replacement,oracle::Batch,E,40,25,20,15,100,Law,"11.1, 11.2",planned,"Varam, Aminosharieh Najafi & Atienza 2026"
+ORACLE-RESCORE,measure,oracle,"two modes, exact re-score",oracle::rescore_exact,B,24,25,20,15,84,Proof,11.3,planned,
+STAT-STANDARD-ERROR,measure,stat,standard error and paired SE,"stat::se, stat::se_paired",E,40,10,20,15,85,Proof,8.1,planned,
+STAT-OPTIMIZERS-CURSE,measure,stat,false gain from choosing,stat::selection_gain,E,40,10,20,15,85,Proof,8.2,planned,Smith & Winkler 2006
+STAT-OFFER,measure,stat,offer and choice,"stat::offer, stat::random_pick",E,40,10,20,15,85,Proof,8.3,planned,
+STAT-WIDTH-DEPTH,measure,stat,width against depth,"stat::width, stat::depth",E,40,10,20,15,85,Proof,8.4,planned,
+STAT-GAINS,measure,stat,four gains,stat::gains,E,40,25,20,15,100,Law,12.2,planned,
+STAT-PREREGISTERED,measure,stat,success rules fixed before a run,"stat::SuccessRule, stat::judge",E,40,25,20,15,100,Law,14.3,planned,"Varam, Aminosharieh Najafi & Atienza 2026"
+LEDGER-HASH-CHAIN,measure,ledger,append-only chained record,ledger::Ledger::append,E,40,25,20,15,100,Law,15.2,planned,Haber & Stornetta 1991
+LEDGER-REPLAY,measure,ledger,replay to identical bytes,ledger::replay,E,40,25,20,15,100,Law,15.2,planned,
+ARM-NO-EDIT,search,arm,no edit,arm::no_edit,E,40,25,20,15,100,Law,12.1,planned,
+ARM-REFERENCE,search,arm,reference repair,arm::reference,E,40,25,20,15,100,Law,12.1,planned,
+ARM-PLACEBO,search,arm,placebo,arm::placebo,S,12,10,20,15,57,Trial,"12.1, 8.5",planned,"Varam, Aminosharieh Najafi & Atienza 2026"
+ARM-RANDOM-SEARCH,search,arm,random search under a budget,arm::random_search,S,12,10,20,15,57,Trial,"12.1, 8.5",planned,Anderson 1953; Brooks 1958
+ARM-MAJORITY,search,arm,majority floor,arm::majority,E,40,25,20,15,100,Law,14.1,planned,
+ARM-TRAINED,search,arm,trained arm (optional),arm::trained (feature),S,12,10,15,10,47,Trial,"14.1, 14.5",planned,
+REPAIR-VISIBLE,search,repair,visible faults by structure,repair::visible,B,24,18,15,5,62,Bound,ext P2,planned,
+REPAIR-INVISIBLE,search,repair,invisible faults by class enumeration,repair::invisible,E,40,18,15,5,78,Bound,"ext P2, 12",planned,
+REPAIR-BY-READING,search,repair,repair guided by a reading,repair::from_reading,B,24,18,15,5,62,Bound,ext 15.1,planned,
+CHOOSE-BEST-OF-K,search,choose,choose among k candidates,choose::pick,B,24,10,20,15,69,Bound,"P6, 8.3",planned,
+TASK-PROBLEMS,host,task,problems P1-P6 as typed values,task::Task,E,40,25,20,15,100,Law,5,planned,
+PROTOCOL-RUN,host,protocol,arms x controls x repeats,protocol::run,E,40,10,20,15,85,Proof,"14.1, 14.2",planned,Gross 2026
+SOCKET-PROGRAMMER,host,socket,the programmer interface,socket::Programmer,O,0,10,0,15,25,Frontier,1.3,planned,"Takehi, Teoh, Zhang & Khattab 2026"
+SOCKET-ZERO-FEEDBACK,host,socket,zero-feedback programmer (B = 0),socket::once,O,0,18,20,15,53,Trial,"1.5, 14.1",planned,"Takehi, Teoh, Zhang & Khattab 2026"
+SOCKET-BUDGETED,host,socket,budgeted programmer (B > 0),socket::budgeted,O,0,10,0,15,25,Frontier,14.1,planned,
+SOCKET-RECIPE,host,socket,recipe programmer,socket::recipe,O,0,18,20,15,53,Trial,"9.2, 14.5",planned,"Takehi, Teoh, Zhang & Khattab 2026"
+SOCKET-READER,host,socket,reader programmer with controls,socket::reader,O,0,18,8,15,41,Trial,"P4, 13",planned,Ahmed 2026
+SOCKET-HEALTHY,host,socket,healthy-network control,socket::healthy,O,0,18,20,15,53,Trial,"P5, 12.3",planned,"Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026"

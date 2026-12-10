@@ -63,6 +63,7 @@ struct PyCapability {
     module: &'static str,
     entry: &'static str,
     anchor: &'static str,
+    credit: &'static str,
     guarantee: &'static str,
     g: u8,
     k: u8,
@@ -93,6 +94,7 @@ impl From<&'static registry::Capability> for PyCapability {
             module: c.module(),
             entry: c.entry,
             anchor: c.anchor,
+            credit: c.credit,
             guarantee: c.guarantee.letter(),
             g: c.guarantee.points(),
             k: c.check.points(),
@@ -158,7 +160,7 @@ impl From<registry::Band> for PyBand {
     }
 }
 
-/// One group of the write-up's checks, to be ported as one conformance test file.
+/// One group of the notebook's checks, to be ported as one conformance test file.
 #[pyclass(frozen, get_all, module = "corewsp.registry", name = "CheckGroup")]
 struct PyCheckGroup {
     chapter: u8,
@@ -215,7 +217,7 @@ fn registry_bands() -> Vec<PyBand> {
     registry::Band::ALL.into_iter().map(PyBand::from).collect()
 }
 
-/// The write-up's checks, one group per chapter.
+/// The notebook's checks, one group per chapter.
 #[pyfunction]
 fn registry_conformance() -> Vec<PyCheckGroup> {
     registry::CONFORMANCE

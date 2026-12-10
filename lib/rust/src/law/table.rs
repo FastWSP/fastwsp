@@ -2,8 +2,8 @@
 //!
 //! Planned capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - TABLE-001 exhaustive table: `table::tabulate`
-//! - TABLE-002 functional equality on a domain: `table::same_function`
-//! - TABLE-003 agreement, score, majority floor: `table::agreement, table::majority_floor`
+//! - TABLE-EXHAUSTIVE exhaustive table: `table::tabulate`
+//! - TABLE-SAME-FUNCTION functional equality on a domain: `table::same_function`
+//! - TABLE-AGREEMENT agreement, score, majority floor: `table::agreement, table::majority_floor`
 //!
 //! Nothing here is implemented yet.

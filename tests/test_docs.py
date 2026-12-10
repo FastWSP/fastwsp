@@ -16,7 +16,8 @@ DOCS = ["README.md", "SPEC.COREWSP-LLD-1.md", "NOTEBOOK.COREWSP.v0.2.ipynb", "AT
 REPO_URL = "https://github.com/corewsp/corewsp/blob/main/"
 
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
-CODE = re.compile(r"\b([A-Z]+)-(\d{3})\b")
+_PREFIXES = "|".join(sorted({c.module.upper() for c in corewsp.registry.capabilities()}, key=len, reverse=True))
+CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 # Signs of a reference to something outside the repository: private notes or a local path.
 OUTSIDE = re.compile(r"_WIP|/Users/|/home/|/private/|file://")
@@ -69,11 +70,17 @@ class Docs(unittest.TestCase):
 
     def test_capability_codes_exist(self):
         codes = {c.code for c in corewsp.registry.capabilities()}
-        prefixes = {code.split("-")[0] for code in codes}
         for name in present():
-            named = {f"{p}-{n}" for p, n in CODE.findall(read(name)) if p in prefixes}
             with self.subTest(doc=name):
-                self.assertEqual(sorted(named - codes), [], "codes the registry does not hold")
+                self.assertEqual(sorted(set(CODE.findall(read(name))) - codes), [], "codes the registry does not hold")
+
+    def test_every_credited_name_is_in_the_attributions(self):
+        attributions = read("ATTRIBUTIONS.md")
+        for c in corewsp.registry.capabilities():
+            names = re.findall(r"[A-ZÀ-Ý][\w'’-]+", c.credit)
+            years = re.findall(r"\b(?:19|20)\d\d\b", c.credit)
+            with self.subTest(code=c.code, credit=c.credit):
+                self.assertEqual([n for n in names + years if n not in attributions], [])
 
     def test_nothing_points_outside_the_repository(self):
         for name in present():

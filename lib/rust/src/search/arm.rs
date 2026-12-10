@@ -2,11 +2,11 @@
 //!
 //! Planned capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - ARM-001 no edit: `arm::no_edit`
-//! - ARM-002 reference repair: `arm::reference`
-//! - ARM-003 placebo: `arm::placebo`
-//! - ARM-004 random search under a budget: `arm::random_search`
-//! - ARM-005 majority floor: `arm::majority`
-//! - ARM-006 trained arm (optional): `arm::trained (feature)`
+//! - ARM-NO-EDIT no edit: `arm::no_edit`
+//! - ARM-REFERENCE reference repair: `arm::reference`
+//! - ARM-PLACEBO placebo: `arm::placebo`
+//! - ARM-RANDOM-SEARCH random search under a budget: `arm::random_search`
+//! - ARM-MAJORITY majority floor: `arm::majority`
+//! - ARM-TRAINED trained arm (optional): `arm::trained (feature)`
 //!
 //! Nothing here is implemented yet.

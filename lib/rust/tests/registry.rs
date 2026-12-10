@@ -18,20 +18,48 @@ fn mean_cds<'a>(caps: impl Iterator<Item = &'a Capability>) -> String {
 }
 
 #[test]
-fn codes_are_unique_and_read_module_dash_three_digits() {
+fn codes_are_unique_and_read_module_dash_name() {
     let mut seen = BTreeSet::new();
     for c in CAPABILITIES {
         assert!(seen.insert(c.code), "{} appears twice", c.code);
-        let (prefix, number) = c.code.split_once('-').expect("a code has a dash");
+        assert!(
+            c.code.len() <= 24,
+            "{}: a code has at most 24 characters",
+            c.code
+        );
+        let (prefix, name) = c.code.split_once('-').expect("a code has a dash");
         assert!(
             !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_uppercase()),
             "{}: the prefix is an uppercase module name",
             c.code
         );
         assert!(
-            number.len() == 3 && number.bytes().all(|b| b.is_ascii_digit()),
-            "{}: the number has three digits",
+            name.split('-').all(|word| {
+                !word.is_empty()
+                    && word
+                        .bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                    && word.bytes().any(|b| b.is_ascii_uppercase())
+            }),
+            "{}: the name is capital words joined by dashes",
             c.code
+        );
+    }
+}
+
+#[test]
+fn a_credit_is_empty_or_names_authors_and_a_year() {
+    for c in CAPABILITIES.iter().filter(|c| !c.credit.is_empty()) {
+        let has_year = c
+            .credit
+            .split(|ch: char| !ch.is_ascii_digit())
+            .any(|run| run.len() == 4 && (run.starts_with("19") || run.starts_with("20")));
+        assert!(has_year, "{}: a credit names a year: {}", c.code, c.credit);
+        assert!(
+            c.credit.starts_with(|ch: char| ch.is_uppercase()),
+            "{}: a credit starts with an author's name: {}",
+            c.code,
+            c.credit
         );
     }
 }
@@ -94,7 +122,7 @@ fn every_capability_is_found_by_its_code() {
     for c in CAPABILITIES {
         assert_eq!(registry::find(c.code), Some(c));
     }
-    assert_eq!(registry::find("NOPE-001"), None);
+    assert_eq!(registry::find("NOPE-NOTHING"), None);
 }
 
 #[test]

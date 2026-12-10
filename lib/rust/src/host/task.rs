@@ -2,6 +2,6 @@
 //!
 //! Planned capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - TASK-001 problems P1-P6 as typed values: `task::Task`
+//! - TASK-PROBLEMS problems P1-P6 as typed values: `task::Task`
 //!
 //! Nothing here is implemented yet.

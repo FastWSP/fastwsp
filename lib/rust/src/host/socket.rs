@@ -2,11 +2,11 @@
 //!
 //! Planned capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - SOCKET-001 the programmer interface: `socket::Programmer`
-//! - SOCKET-002 zero-feedback programmer (B = 0): `socket::once`
-//! - SOCKET-003 budgeted programmer (B > 0): `socket::budgeted`
-//! - SOCKET-004 recipe programmer: `socket::recipe`
-//! - SOCKET-005 reader programmer with controls: `socket::reader`
-//! - SOCKET-006 healthy-network control: `socket::healthy`
+//! - SOCKET-PROGRAMMER the programmer interface: `socket::Programmer`
+//! - SOCKET-ZERO-FEEDBACK zero-feedback programmer (B = 0): `socket::once`
+//! - SOCKET-BUDGETED budgeted programmer (B > 0): `socket::budgeted`
+//! - SOCKET-RECIPE recipe programmer: `socket::recipe`
+//! - SOCKET-READER reader programmer with controls: `socket::reader`
+//! - SOCKET-HEALTHY healthy-network control: `socket::healthy`
 //!
 //! Nothing here is implemented yet.

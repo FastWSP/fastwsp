@@ -15,7 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 RUST = ROOT / "lib" / "rust"
 PYTHON = ROOT / "lib" / "python"
 PACKAGE = PYTHON / "corewsp"
-CODE = re.compile(r"\b[A-Z]+-\d{3}\b")
+# A capability code: a module prefix, then capital words joined by dashes (GROW-NET2WIDER).
+_PREFIXES = "|".join(sorted({c.module.upper() for c in registry.capabilities()}, key=len, reverse=True))
+CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 
 
 def crate_version(manifest):

@@ -1,9 +1,10 @@
 //! The capability index: corewsp's plan, held as data in the crate.
 //!
-//! Each [`Capability`] has a stable code `MODULE-NNN` (never renumbered, never reused), the
-//! [`Stratum`] it belongs to, the entry it is planned to have, an anchor in the write-up the
-//! design follows, and a [`Status`]. An anchor is a section of that write-up (`"9.4"`), one of
-//! its problem statements (`"P2"`), or `"ext 9.4"` for an extension derived from a section.
+//! Each [`Capability`] has a stable code `MODULE-NAME` (never reused), the [`Stratum`] it belongs
+//! to, the entry it is planned to have, an anchor in the notebook (`NOTEBOOK.COREWSP.v0.2.ipynb`),
+//! a credit to the work it rests on, and a [`Status`]. An anchor is a section of the notebook
+//! (`"9.4"`), one of its problem statements (`"P2"`), or `"ext 9.4"` for an extension derived from
+//! a section.
 //!
 //! Today every capability is [`Status::Planned`]: the index is a plan, not a claim.
 //!
@@ -371,7 +372,8 @@ impl Status {
 /// One capability of corewsp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Capability {
-    /// Its stable code, `MODULE-NNN`.
+    /// Its stable code, `MODULE-NAME`: its module in capitals, a dash, and the name of the method in capital words
+    /// joined by dashes, for example `GROW-NET2WIDER`.
     pub code: &'static str,
     /// What it is, in a few words.
     pub name: &'static str,
@@ -385,10 +387,14 @@ pub struct Capability {
     pub cost: Cost,
     /// S: what it covers.
     pub scope: Scope,
-    /// Where it comes from in the write-up the design follows.
+    /// Where it is stated in the notebook: a section (`3.7`), a problem statement (`P2`), or `ext ` and the
+    /// section an extension is derived from.
     pub anchor: &'static str,
     /// Its planned entry, relative to its stratum: `module::name`.
     pub entry: &'static str,
+    /// Whose work it rests on, as authors and year, for example `Chen, Goodfellow & Shlens 2015`; empty when the
+    /// method has no attributable origin. Each name is credited in full in `ATTRIBUTIONS.md`.
+    pub credit: &'static str,
     /// Whether it exists yet.
     pub status: Status,
 }
@@ -412,7 +418,7 @@ impl Capability {
         Band::of(self.cds())
     }
 
-    /// Whether it is an extension derived from the write-up rather than taken from it.
+    /// Whether it is an extension derived from the notebook rather than stated in it.
     pub fn is_extension(&self) -> bool {
         self.anchor.starts_with("ext ")
     }
@@ -434,6 +440,7 @@ const fn planned(
     scope: Scope,
     anchor: &'static str,
     entry: &'static str,
+    credit: &'static str,
 ) -> Capability {
     Capability {
         code,
@@ -445,6 +452,7 @@ const fn planned(
         scope,
         anchor,
         entry,
+        credit,
         status: Status::Planned,
     }
 }
@@ -456,107 +464,107 @@ pub static CAPABILITIES: &[Capability] = {
     use {Check as K, Cost as C, Guarantee as G, Scope as S};
     &[
         // ground
-        planned("NUM-001", Ground, "exact rationals", G::Exact, K::Independent, C::Polynomial, S::Core, "11.3, 15.2", "num::Rational"),
-        planned("NUM-002", Ground, "outward-rounded intervals", G::Certified, K::Independent, C::Linear, S::Core, "ext 9.4", "num::Interval"),
-        planned("NUM-003", Ground, "float mode with an error bound", G::Bounded, K::Independent, C::Linear, S::Core, "9.4, 11.3", "num::float_error"),
-        planned("SEED-001", Ground, "one seed, named substreams", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "seed::Seed::stream"),
-        planned("NET-001", Ground, "network value, architecture, addresses", G::Exact, K::Independent, C::Linear, S::Core, "1.1, 2.4", "net::Network, net::Address"),
-        planned("NET-002", Ground, "forward pass and decision", G::Exact, K::Independent, C::Linear, S::Subclass, "1.1", "net::forward, net::decide"),
-        planned("TEXT-001", Ground, "one strict grammar: parse and render", G::Exact, K::Independent, C::Linear, S::Core, "10.2, 10.3", "text::parse, text::render"),
-        planned("TEXT-002", Ground, "text-length law", G::Exact, K::Independent, C::Linear, S::Core, "9.1, 10", "text::length"),
-        planned("EDIT-001", Ground, "edits as short programs", G::Exact, K::Independent, C::Linear, S::Core, "7.1, 10.2", "edit::Edit, edit::apply"),
-        planned("EDIT-002", Ground, "difference of two networks", G::Exact, K::Independent, C::Linear, S::Core, "10.4, 1.4", "edit::diff"),
-        planned("EDIT-003", Ground, "projection edit", G::Exact, K::Independent, C::Polynomial, S::Core, "7.1", "edit::project_out"),
-        planned("GATE-001", Ground, "four validity gates, total", G::Exact, K::Independent, C::Linear, S::Core, "7.2", "gate::check"),
-        planned("GATE-002", Ground, "stated-output spot check", G::Exact, K::Independent, C::Linear, S::Core, "7.2", "gate::spot_check"),
+        planned("NUM-RATIONAL", Ground, "exact rationals", G::Exact, K::Independent, C::Polynomial, S::Core, "11.3, 15.2", "num::Rational", ""),
+        planned("NUM-INTERVAL", Ground, "outward-rounded intervals", G::Certified, K::Independent, C::Linear, S::Core, "ext 9.4", "num::Interval", "Young 1931; Sunaga 1958; Moore 1966"),
+        planned("NUM-FLOAT", Ground, "float mode with an error bound", G::Bounded, K::Independent, C::Linear, S::Core, "9.4, 11.3", "num::float_error", ""),
+        planned("SEED-STREAMS", Ground, "one seed, named substreams", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "seed::Seed::stream", ""),
+        planned("NET-VALUE", Ground, "network value, architecture, addresses", G::Exact, K::Independent, C::Linear, S::Core, "1.1, 2.4", "net::Network, net::Address", ""),
+        planned("NET-FORWARD", Ground, "forward pass and decision", G::Exact, K::Independent, C::Linear, S::Subclass, "1.1", "net::forward, net::decide", ""),
+        planned("TEXT-GRAMMAR", Ground, "one strict grammar: parse and render", G::Exact, K::Independent, C::Linear, S::Core, "10.2, 10.3", "text::parse, text::render", "Reini 2026"),
+        planned("TEXT-LENGTH", Ground, "text-length law", G::Exact, K::Independent, C::Linear, S::Core, "9.1, 10", "text::length", "Reini 2026; Farnschläder 2026"),
+        planned("EDIT-PROGRAM", Ground, "edits as short programs", G::Exact, K::Independent, C::Linear, S::Core, "7.1, 10.2", "edit::Edit, edit::apply", "Reini 2026"),
+        planned("EDIT-DIFF", Ground, "difference of two networks", G::Exact, K::Independent, C::Linear, S::Core, "10.4, 1.4", "edit::diff", ""),
+        planned("EDIT-PROJECT", Ground, "projection edit", G::Exact, K::Independent, C::Polynomial, S::Core, "7.1", "edit::project_out", "Takehi, Teoh, Zhang & Khattab 2026"),
+        planned("GATE-VALIDITY", Ground, "four validity gates, total", G::Exact, K::Independent, C::Linear, S::Core, "7.2", "gate::check", "Gross 2026; Reini 2026"),
+        planned("GATE-SPOT-CHECK", Ground, "stated-output spot check", G::Exact, K::Independent, C::Linear, S::Core, "7.2", "gate::spot_check", "Gross 2026"),
         // law
-        planned("COUNT-001", Law, "parameter-count law", G::Exact, K::Independent, C::Linear, S::Core, "1.2", "count::params"),
-        planned("COUNT-002", Law, "edit size and share", G::Exact, K::Independent, C::Linear, S::Core, "1.4", "count::edit_size, count::edit_share"),
-        planned("COUNT-003", Law, "compiled-size law", G::Exact, K::Independent, C::Linear, S::Core, "3.5", "count::compiled_size"),
-        planned("COUNT-004", Law, "written-network signature", G::Exact, K::Independent, C::Linear, S::Core, "9.3", "count::signature"),
-        planned("COUNT-005", Law, "rounding law", G::Certified, K::Independent, C::Linear, S::Core, "9.4", "count::rounding_shift"),
-        planned("SYM-001", Law, "unit permutation", G::Exact, K::Independent, C::Linear, S::Core, "2.1", "sym::permute"),
-        planned("SYM-002", Law, "positive rescaling (ReLU)", G::Exact, K::Independent, C::Linear, S::Subclass, "2.2", "sym::rescale"),
-        planned("SYM-003", Law, "sign flip (tanh)", G::Exact, K::Independent, C::Linear, S::Subclass, "2.3", "sym::flip"),
-        planned("SYM-004", Law, "canonical form under the symmetries", G::Exact, K::Independent, C::Polynomial, S::Subclass, "2, 13.4", "sym::canonical"),
-        planned("SYM-005", Law, "symmetric copy", G::Exact, K::Independent, C::Linear, S::Core, "2.4, 14.2", "sym::symmetric_copy"),
-        planned("TABLE-001", Law, "exhaustive table", G::Exact, K::Independent, C::Exponential, S::Subclass, "4.1", "table::tabulate"),
-        planned("TABLE-002", Law, "functional equality on a domain", G::Exact, K::Independent, C::Exponential, S::Subclass, "P3, 14.3", "table::same_function"),
-        planned("TABLE-003", Law, "agreement, score, majority floor", G::Exact, K::Independent, C::Exponential, S::Subclass, "P1, 14.1", "table::agreement, table::majority_floor"),
+        planned("COUNT-PARAMS", Law, "parameter-count law", G::Exact, K::Independent, C::Linear, S::Core, "1.2", "count::params", ""),
+        planned("COUNT-EDIT", Law, "edit size and share", G::Exact, K::Independent, C::Linear, S::Core, "1.4", "count::edit_size, count::edit_share", ""),
+        planned("COUNT-COMPILED", Law, "compiled-size law", G::Exact, K::Independent, C::Linear, S::Core, "3.5", "count::compiled_size", ""),
+        planned("COUNT-SIGNATURE", Law, "written-network signature", G::Exact, K::Independent, C::Linear, S::Core, "9.3", "count::signature", "Lindholz et al. 2026"),
+        planned("COUNT-ROUNDING", Law, "rounding law", G::Certified, K::Independent, C::Linear, S::Core, "9.4", "count::rounding_shift", ""),
+        planned("SYM-PERMUTE", Law, "unit permutation", G::Exact, K::Independent, C::Linear, S::Core, "2.1", "sym::permute", "Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993"),
+        planned("SYM-RESCALE", Law, "positive rescaling (ReLU)", G::Exact, K::Independent, C::Linear, S::Subclass, "2.2", "sym::rescale", "Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017"),
+        planned("SYM-SIGN-FLIP", Law, "sign flip (tanh)", G::Exact, K::Independent, C::Linear, S::Subclass, "2.3", "sym::flip", "Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993"),
+        planned("SYM-CANONICAL", Law, "canonical form under the symmetries", G::Exact, K::Independent, C::Polynomial, S::Subclass, "2, 13.4", "sym::canonical", "Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997"),
+        planned("SYM-COPY", Law, "symmetric copy", G::Exact, K::Independent, C::Linear, S::Core, "2.4, 14.2", "sym::symmetric_copy", ""),
+        planned("TABLE-EXHAUSTIVE", Law, "exhaustive table", G::Exact, K::Independent, C::Exponential, S::Subclass, "4.1", "table::tabulate", ""),
+        planned("TABLE-SAME-FUNCTION", Law, "functional equality on a domain", G::Exact, K::Independent, C::Exponential, S::Subclass, "P3, 14.3", "table::same_function", ""),
+        planned("TABLE-AGREEMENT", Law, "agreement, score, majority floor", G::Exact, K::Independent, C::Exponential, S::Subclass, "P1, 14.1", "table::agreement, table::majority_floor", ""),
         // make
-        planned("BUILD-001", Make, "step on an integer form", G::Exact, K::Independent, C::Linear, S::Core, "3.1", "build::step"),
-        planned("BUILD-002", Make, "AND, OR, NOT, XOR", G::Exact, K::Independent, C::Linear, S::Core, "3.2", "build::conj, disj, neg, xor"),
-        planned("BUILD-003", Make, "parity with n units", G::Exact, K::Independent, C::Linear, S::Core, "3.3", "build::parity"),
-        planned("BUILD-004", Make, "priority weights and priority layer", G::Exact, K::Independent, C::Linear, S::Core, "3.4", "build::priority, build::priority_layer"),
-        planned("BUILD-005", Make, "rule-list compiler", G::Exact, K::Independent, C::Linear, S::Core, "3.5", "build::compile_rules"),
-        planned("BUILD-006", Make, "piecewise-linear curves", G::Exact, K::Independent, C::Linear, S::Core, "3.6", "build::curve"),
-        planned("BUILD-007", Make, "saturating soft steps", G::Bounded, K::Exhaustive, C::Linear, S::Subclass, "3.7", "build::soft_step"),
-        planned("BUILD-008", Make, "symmetric-function compiler", G::Exact, K::Independent, C::Linear, S::Subclass, "ext 3.3, 3.6", "build::compile_symmetric"),
-        planned("BUILD-009", Make, "truth-table compiler", G::Exact, K::Exhaustive, C::Exponential, S::Core, "ext 3.2, 13.3", "build::compile_truth_table"),
-        planned("BUILD-010", Make, "recipes: networks written by code", G::Exact, K::Independent, C::Linear, S::Core, "9.2", "build::Recipe, build::realize"),
-        planned("GROW-001", Make, "wider: a unit nobody listens to", G::Exact, K::Independent, C::Linear, S::Core, "6.1", "grow::add_silent_unit"),
-        planned("GROW-002", Make, "wider: a unit split in two", G::Exact, K::Independent, C::Linear, S::Core, "6.2", "grow::split_unit"),
-        planned("GROW-003", Make, "deeper with ReLU", G::Exact, K::Independent, C::Linear, S::Subclass, "6.3", "grow::add_identity_layer"),
-        planned("GROW-004", Make, "deeper with tanh", G::Bounded, K::Exhaustive, C::Linear, S::Subclass, "6.4", "grow::add_near_identity_layer"),
-        planned("DATA-001", Make, "rule tables with reference networks", G::Exact, K::Independent, C::Polynomial, S::Subclass, "4.1", "data::from_rule"),
-        planned("DATA-002", Make, "every allowed parameter checked", G::Exact, K::Independent, C::Exponential, S::Subclass, "4.1", "data::check_every_draw"),
-        planned("DATA-003", Make, "relabelled and feature twins", G::Exact, K::Independent, C::Linear, S::Core, "4.2", "data::relabel_twin, data::feature_twin"),
-        planned("DATA-004", Make, "aim, select, report split", G::Exact, K::Independent, C::Linear, S::Core, "4.3", "data::split"),
-        planned("FAULT-001", Make, "the four planted faults", G::Exact, K::Independent, C::Linear, S::Core, "P2", "fault::plant"),
-        planned("FAULT-002", Make, "invisibility check", G::Exact, K::Independent, C::Polynomial, S::Core, "15.1", "fault::is_invisible"),
+        planned("BUILD-STEP", Make, "step on an integer form", G::Exact, K::Independent, C::Linear, S::Core, "3.1", "build::step", "Gross 2026"),
+        planned("BUILD-MCCULLOCH-PITTS", Make, "AND, OR, NOT, XOR", G::Exact, K::Independent, C::Linear, S::Core, "3.2", "build::conj, disj, neg, xor", "McCulloch & Pitts 1943; Minsky & Papert 1969"),
+        planned("BUILD-PARITY", Make, "parity with n units", G::Exact, K::Independent, C::Linear, S::Core, "3.3", "build::parity", "Rumelhart, Hinton & Williams 1986"),
+        planned("BUILD-PRIORITY", Make, "priority weights and priority layer", G::Exact, K::Independent, C::Linear, S::Core, "3.4", "build::priority, build::priority_layer", ""),
+        planned("BUILD-DECISION-LIST", Make, "rule-list compiler", G::Exact, K::Independent, C::Linear, S::Core, "3.5", "build::compile_rules", "Rivest 1987"),
+        planned("BUILD-PIECEWISE", Make, "piecewise-linear curves", G::Exact, K::Independent, C::Linear, S::Core, "3.6", "build::curve", "Wang & Sun 2005; Arora, Basu, Mianjy & Mukherjee 2018"),
+        planned("BUILD-SOFT-STEP", Make, "saturating soft steps", G::Bounded, K::Exhaustive, C::Linear, S::Subclass, "3.7", "build::soft_step", ""),
+        planned("BUILD-SYMMETRIC", Make, "symmetric-function compiler", G::Exact, K::Independent, C::Linear, S::Subclass, "ext 3.3, 3.6", "build::compile_symmetric", ""),
+        planned("BUILD-TRUTH-TABLE", Make, "truth-table compiler", G::Exact, K::Exhaustive, C::Exponential, S::Core, "ext 3.2, 13.3", "build::compile_truth_table", ""),
+        planned("BUILD-RECIPE", Make, "recipes: networks written by code", G::Exact, K::Independent, C::Linear, S::Core, "9.2", "build::Recipe, build::realize", "Takehi, Teoh, Zhang & Khattab 2026"),
+        planned("GROW-SILENT-UNIT", Make, "wider: a unit nobody listens to", G::Exact, K::Independent, C::Linear, S::Core, "6.1", "grow::add_silent_unit", ""),
+        planned("GROW-NET2WIDER", Make, "wider: a unit split in two", G::Exact, K::Independent, C::Linear, S::Core, "6.2", "grow::split_unit", "Chen, Goodfellow & Shlens 2015"),
+        planned("GROW-NET2DEEPER", Make, "deeper with ReLU", G::Exact, K::Independent, C::Linear, S::Subclass, "6.3", "grow::add_identity_layer", "Chen, Goodfellow & Shlens 2015"),
+        planned("GROW-DEEPER-TANH", Make, "deeper with tanh", G::Bounded, K::Exhaustive, C::Linear, S::Subclass, "6.4", "grow::add_near_identity_layer", ""),
+        planned("DATA-RULE-TABLE", Make, "rule tables with reference networks", G::Exact, K::Independent, C::Polynomial, S::Subclass, "4.1", "data::from_rule", ""),
+        planned("DATA-EVERY-DRAW", Make, "every allowed parameter checked", G::Exact, K::Independent, C::Exponential, S::Subclass, "4.1", "data::check_every_draw", ""),
+        planned("DATA-TWINS", Make, "relabelled and feature twins", G::Exact, K::Independent, C::Linear, S::Core, "4.2", "data::relabel_twin, data::feature_twin", "Ahmed 2026"),
+        planned("DATA-SPLIT", Make, "aim, select, report split", G::Exact, K::Independent, C::Linear, S::Core, "4.3", "data::split", ""),
+        planned("FAULT-VARAM", Make, "the four planted faults", G::Exact, K::Independent, C::Linear, S::Core, "P2", "fault::plant", "Varam, Aminosharieh Najafi & Atienza 2026"),
+        planned("FAULT-INVISIBLE", Make, "invisibility check", G::Exact, K::Independent, C::Polynomial, S::Core, "15.1", "fault::is_invisible", ""),
         // know
-        planned("BOUND-001", Know, "interval propagation", G::Certified, K::Independent, C::Linear, S::Core, "ext 9.4", "bound::interval"),
-        planned("BOUND-002", Know, "linear relaxation, back-substituted", G::Certified, K::Independent, C::Polynomial, S::Subclass, "ext 9.4", "bound::linear"),
-        planned("BOUND-003", Know, "complete bound by branch and bound", G::Exact, K::Independent, C::Exponential, S::Subclass, "ext 4.1", "bound::complete"),
-        planned("BOUND-004", Know, "decision safety under rounding", G::Certified, K::Independent, C::Linear, S::Core, "9.4", "bound::decision_safe"),
-        planned("BOUND-005", Know, "unit status: dead, active, unstable", G::Certified, K::Independent, C::Linear, S::Subclass, "ext 6.1", "bound::unit_status"),
-        planned("READ-001", Know, "the form of a reading", G::Exact, K::Independent, C::Linear, S::Core, "13.2", "read::RuleList"),
-        planned("READ-002", Know, "grader: agreement and size", G::Exact, K::Independent, C::Exponential, S::Subclass, "13.3", "read::grade"),
-        planned("READ-003", Know, "structure reader", G::Exact, K::Independent, C::Polynomial, S::Family, "13.4", "read::by_structure"),
-        planned("READ-004", Know, "position reader (the control)", G::Exact, K::Independent, C::Linear, S::Convention, "13.4", "read::by_position"),
-        planned("READ-005", Know, "general reader", G::Bounded, K::Independent, C::Exponential, S::Subclass, "ext P4", "read::general"),
-        planned("SHRINK-001", Know, "remove dead units", G::Certified, K::Independent, C::Polynomial, S::Subclass, "ext 6.1", "shrink::drop_dead"),
-        planned("SHRINK-002", Know, "merge proportional duplicates", G::Exact, K::Independent, C::Polynomial, S::Subclass, "ext 6.2, 2.2", "shrink::merge_duplicates"),
-        planned("SHRINK-003", Know, "remove units nobody listens to", G::Exact, K::Independent, C::Linear, S::Core, "ext 6.1", "shrink::drop_unheard"),
-        planned("SHRINK-004", Know, "remove identity layers", G::Exact, K::Independent, C::Linear, S::Subclass, "ext 6.3", "shrink::drop_identity_layers"),
+        planned("BOUND-INTERVAL", Know, "interval propagation", G::Certified, K::Independent, C::Linear, S::Core, "ext 9.4", "bound::interval", "Moore 1966; Gowal et al. 2018"),
+        planned("BOUND-LINEAR-RELAXATION", Know, "linear relaxation, back-substituted", G::Certified, K::Independent, C::Polynomial, S::Subclass, "ext 9.4", "bound::linear", "Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019"),
+        planned("BOUND-BRANCH-AND-BOUND", Know, "complete bound by branch and bound", G::Exact, K::Independent, C::Exponential, S::Subclass, "ext 4.1", "bound::complete", "Land & Doig 1960; Bunel et al. 2018"),
+        planned("BOUND-SAFE-DECISION", Know, "decision safety under rounding", G::Certified, K::Independent, C::Linear, S::Core, "9.4", "bound::decision_safe", "Ahmed 2026"),
+        planned("BOUND-UNIT-STATUS", Know, "unit status: dead, active, unstable", G::Certified, K::Independent, C::Linear, S::Subclass, "ext 6.1", "bound::unit_status", "Katz et al. 2017; Tjeng, Xiao & Tedrake 2019"),
+        planned("READ-DECISION-LIST", Know, "the form of a reading", G::Exact, K::Independent, C::Linear, S::Core, "13.2", "read::RuleList", "Rivest 1987"),
+        planned("READ-GRADE", Know, "grader: agreement and size", G::Exact, K::Independent, C::Exponential, S::Subclass, "13.3", "read::grade", ""),
+        planned("READ-STRUCTURE", Know, "structure reader", G::Exact, K::Independent, C::Polynomial, S::Family, "13.4", "read::by_structure", ""),
+        planned("READ-POSITION", Know, "position reader (the control)", G::Exact, K::Independent, C::Linear, S::Convention, "13.4", "read::by_position", ""),
+        planned("READ-GENERAL", Know, "general reader", G::Bounded, K::Independent, C::Exponential, S::Subclass, "ext P4", "read::general", ""),
+        planned("SHRINK-DEAD", Know, "remove dead units", G::Certified, K::Independent, C::Polynomial, S::Subclass, "ext 6.1", "shrink::drop_dead", ""),
+        planned("SHRINK-MERGE", Know, "merge proportional duplicates", G::Exact, K::Independent, C::Polynomial, S::Subclass, "ext 6.2, 2.2", "shrink::merge_duplicates", "Chen, Goodfellow & Shlens 2015, run backwards"),
+        planned("SHRINK-SILENT", Know, "remove units nobody listens to", G::Exact, K::Independent, C::Linear, S::Core, "ext 6.1", "shrink::drop_unheard", ""),
+        planned("SHRINK-IDENTITY", Know, "remove identity layers", G::Exact, K::Independent, C::Linear, S::Subclass, "ext 6.3", "shrink::drop_identity_layers", "Chen, Goodfellow & Shlens 2015, run backwards"),
         // measure
-        planned("ORACLE-001", Measure, "budget", G::Exact, K::Independent, C::Linear, S::Core, "11.1", "oracle::Budget"),
-        planned("ORACLE-002", Measure, "free gates", G::Exact, K::Independent, C::Linear, S::Core, "11.1, 7.3", "oracle::Aim::evaluate (refusals)"),
-        planned("ORACLE-003", Measure, "evaluate, keeps, report", G::Exact, K::Independent, C::Linear, S::Core, "11.2", "oracle::Aim::evaluate, Host::keeps, Host::report"),
-        planned("ORACLE-004", Measure, "fresh batches with replacement", G::Exact, K::Independent, C::Linear, S::Core, "11.1, 11.2", "oracle::Batch"),
-        planned("ORACLE-005", Measure, "two modes, exact re-score", G::Bounded, K::Independent, C::Linear, S::Core, "11.3", "oracle::rescore_exact"),
-        planned("STAT-001", Measure, "standard error and paired SE", G::Exact, K::Statistical, C::Linear, S::Core, "8.1", "stat::se, stat::se_paired"),
-        planned("STAT-002", Measure, "false gain from choosing", G::Exact, K::Statistical, C::Linear, S::Core, "8.2", "stat::selection_gain"),
-        planned("STAT-003", Measure, "offer and choice", G::Exact, K::Statistical, C::Linear, S::Core, "8.3", "stat::offer, stat::random_pick"),
-        planned("STAT-004", Measure, "width against depth", G::Exact, K::Statistical, C::Linear, S::Core, "8.4", "stat::width, stat::depth"),
-        planned("STAT-005", Measure, "four gains", G::Exact, K::Independent, C::Linear, S::Core, "12.2", "stat::gains"),
-        planned("STAT-006", Measure, "success rules fixed before a run", G::Exact, K::Independent, C::Linear, S::Core, "14.3", "stat::SuccessRule, stat::judge"),
-        planned("LEDGER-001", Measure, "append-only chained record", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::Ledger::append"),
-        planned("LEDGER-002", Measure, "replay to identical bytes", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::replay"),
+        planned("ORACLE-BUDGET", Measure, "budget", G::Exact, K::Independent, C::Linear, S::Core, "11.1", "oracle::Budget", ""),
+        planned("ORACLE-FREE-GATES", Measure, "free gates", G::Exact, K::Independent, C::Linear, S::Core, "11.1, 7.3", "oracle::Aim::evaluate (refusals)", "Gross 2026"),
+        planned("ORACLE-HOST", Measure, "evaluate, keeps, report", G::Exact, K::Independent, C::Linear, S::Core, "11.2", "oracle::Aim::evaluate, Host::keeps, Host::report", ""),
+        planned("ORACLE-BATCH", Measure, "fresh batches with replacement", G::Exact, K::Independent, C::Linear, S::Core, "11.1, 11.2", "oracle::Batch", "Varam, Aminosharieh Najafi & Atienza 2026"),
+        planned("ORACLE-RESCORE", Measure, "two modes, exact re-score", G::Bounded, K::Independent, C::Linear, S::Core, "11.3", "oracle::rescore_exact", ""),
+        planned("STAT-STANDARD-ERROR", Measure, "standard error and paired SE", G::Exact, K::Statistical, C::Linear, S::Core, "8.1", "stat::se, stat::se_paired", ""),
+        planned("STAT-OPTIMIZERS-CURSE", Measure, "false gain from choosing", G::Exact, K::Statistical, C::Linear, S::Core, "8.2", "stat::selection_gain", "Smith & Winkler 2006"),
+        planned("STAT-OFFER", Measure, "offer and choice", G::Exact, K::Statistical, C::Linear, S::Core, "8.3", "stat::offer, stat::random_pick", ""),
+        planned("STAT-WIDTH-DEPTH", Measure, "width against depth", G::Exact, K::Statistical, C::Linear, S::Core, "8.4", "stat::width, stat::depth", ""),
+        planned("STAT-GAINS", Measure, "four gains", G::Exact, K::Independent, C::Linear, S::Core, "12.2", "stat::gains", ""),
+        planned("STAT-PREREGISTERED", Measure, "success rules fixed before a run", G::Exact, K::Independent, C::Linear, S::Core, "14.3", "stat::SuccessRule, stat::judge", "Varam, Aminosharieh Najafi & Atienza 2026"),
+        planned("LEDGER-HASH-CHAIN", Measure, "append-only chained record", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::Ledger::append", "Haber & Stornetta 1991"),
+        planned("LEDGER-REPLAY", Measure, "replay to identical bytes", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::replay", ""),
         // search
-        planned("ARM-001", Search, "no edit", G::Exact, K::Independent, C::Linear, S::Core, "12.1", "arm::no_edit"),
-        planned("ARM-002", Search, "reference repair", G::Exact, K::Independent, C::Linear, S::Core, "12.1", "arm::reference"),
-        planned("ARM-003", Search, "placebo", G::Seeded, K::Statistical, C::Linear, S::Core, "12.1, 8.5", "arm::placebo"),
-        planned("ARM-004", Search, "random search under a budget", G::Seeded, K::Statistical, C::Linear, S::Core, "12.1, 8.5", "arm::random_search"),
-        planned("ARM-005", Search, "majority floor", G::Exact, K::Independent, C::Linear, S::Core, "14.1", "arm::majority"),
-        planned("ARM-006", Search, "trained arm (optional)", G::Seeded, K::Statistical, C::Polynomial, S::Subclass, "14.1, 14.5", "arm::trained (feature)"),
-        planned("REPAIR-001", Search, "visible faults by structure", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext P2", "repair::visible"),
-        planned("REPAIR-002", Search, "invisible faults by class enumeration", G::Exact, K::Exhaustive, C::Polynomial, S::Family, "ext P2, 12", "repair::invisible"),
-        planned("REPAIR-003", Search, "repair guided by a reading", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext 15.1", "repair::from_reading"),
-        planned("CHOOSE-001", Search, "choose among k candidates", G::Bounded, K::Statistical, C::Linear, S::Core, "P6, 8.3", "choose::pick"),
+        planned("ARM-NO-EDIT", Search, "no edit", G::Exact, K::Independent, C::Linear, S::Core, "12.1", "arm::no_edit", ""),
+        planned("ARM-REFERENCE", Search, "reference repair", G::Exact, K::Independent, C::Linear, S::Core, "12.1", "arm::reference", ""),
+        planned("ARM-PLACEBO", Search, "placebo", G::Seeded, K::Statistical, C::Linear, S::Core, "12.1, 8.5", "arm::placebo", "Varam, Aminosharieh Najafi & Atienza 2026"),
+        planned("ARM-RANDOM-SEARCH", Search, "random search under a budget", G::Seeded, K::Statistical, C::Linear, S::Core, "12.1, 8.5", "arm::random_search", "Anderson 1953; Brooks 1958"),
+        planned("ARM-MAJORITY", Search, "majority floor", G::Exact, K::Independent, C::Linear, S::Core, "14.1", "arm::majority", ""),
+        planned("ARM-TRAINED", Search, "trained arm (optional)", G::Seeded, K::Statistical, C::Polynomial, S::Subclass, "14.1, 14.5", "arm::trained (feature)", ""),
+        planned("REPAIR-VISIBLE", Search, "visible faults by structure", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext P2", "repair::visible", ""),
+        planned("REPAIR-INVISIBLE", Search, "invisible faults by class enumeration", G::Exact, K::Exhaustive, C::Polynomial, S::Family, "ext P2, 12", "repair::invisible", ""),
+        planned("REPAIR-BY-READING", Search, "repair guided by a reading", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext 15.1", "repair::from_reading", ""),
+        planned("CHOOSE-BEST-OF-K", Search, "choose among k candidates", G::Bounded, K::Statistical, C::Linear, S::Core, "P6, 8.3", "choose::pick", ""),
         // host
-        planned("TASK-001", Host, "problems P1-P6 as typed values", G::Exact, K::Independent, C::Linear, S::Core, "5", "task::Task"),
-        planned("PROTOCOL-001", Host, "arms x controls x repeats", G::Exact, K::Statistical, C::Linear, S::Core, "14.1, 14.2", "protocol::run"),
-        planned("SOCKET-001", Host, "the programmer interface", G::Open, K::Statistical, C::Open, S::Core, "1.3", "socket::Programmer"),
-        planned("SOCKET-002", Host, "zero-feedback programmer (B = 0)", G::Open, K::Exhaustive, C::Linear, S::Core, "1.5, 14.1", "socket::once"),
-        planned("SOCKET-003", Host, "budgeted programmer (B > 0)", G::Open, K::Statistical, C::Open, S::Core, "14.1", "socket::budgeted"),
-        planned("SOCKET-004", Host, "recipe programmer", G::Open, K::Exhaustive, C::Linear, S::Core, "9.2, 14.5", "socket::recipe"),
-        planned("SOCKET-005", Host, "reader programmer with controls", G::Open, K::Exhaustive, C::Exponential, S::Core, "P4, 13", "socket::reader"),
-        planned("SOCKET-006", Host, "healthy-network control", G::Open, K::Exhaustive, C::Linear, S::Core, "P5, 12.3", "socket::healthy"),
+        planned("TASK-PROBLEMS", Host, "problems P1-P6 as typed values", G::Exact, K::Independent, C::Linear, S::Core, "5", "task::Task", ""),
+        planned("PROTOCOL-RUN", Host, "arms x controls x repeats", G::Exact, K::Statistical, C::Linear, S::Core, "14.1, 14.2", "protocol::run", "Gross 2026"),
+        planned("SOCKET-PROGRAMMER", Host, "the programmer interface", G::Open, K::Statistical, C::Open, S::Core, "1.3", "socket::Programmer", "Takehi, Teoh, Zhang & Khattab 2026"),
+        planned("SOCKET-ZERO-FEEDBACK", Host, "zero-feedback programmer (B = 0)", G::Open, K::Exhaustive, C::Linear, S::Core, "1.5, 14.1", "socket::once", "Takehi, Teoh, Zhang & Khattab 2026"),
+        planned("SOCKET-BUDGETED", Host, "budgeted programmer (B > 0)", G::Open, K::Statistical, C::Open, S::Core, "14.1", "socket::budgeted", ""),
+        planned("SOCKET-RECIPE", Host, "recipe programmer", G::Open, K::Exhaustive, C::Linear, S::Core, "9.2, 14.5", "socket::recipe", "Takehi, Teoh, Zhang & Khattab 2026"),
+        planned("SOCKET-READER", Host, "reader programmer with controls", G::Open, K::Exhaustive, C::Exponential, S::Core, "P4, 13", "socket::reader", "Ahmed 2026"),
+        planned("SOCKET-HEALTHY", Host, "healthy-network control", G::Open, K::Exhaustive, C::Linear, S::Core, "P5, 12.3", "socket::healthy", "Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026"),
     ]
 };
 
-/// One group of the write-up's checks. Each group is to be ported as one conformance test file,
+/// One group of the notebook's checks. Each group is to be ported as one conformance test file,
 /// `tests/nb<chapter>_<name>.rs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CheckGroup {
@@ -606,7 +614,7 @@ const fn group(
     }
 }
 
-/// The write-up's checks, one group per chapter, to be ported one for one as Rust tests.
+/// The notebook's checks, one group per chapter, to be ported one for one as Rust tests.
 #[rustfmt::skip]
 pub static CONFORMANCE: &[CheckGroup] = &[
     group(1, "count", &[10], &["count"]),
@@ -624,5 +632,5 @@ pub static CONFORMANCE: &[CheckGroup] = &[
     group(13, "reading", &[12], &["read", "sym", "data", "fault"]),
 ];
 
-/// The number of checks the write-up's last cell reports.
+/// The number of checks in the notebook, as its last cell reports them.
 pub const NOTEBOOK_CHECKS: u16 = 125;

@@ -2,8 +2,8 @@
 //!
 //! Planned capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - EDIT-001 edits as short programs: `edit::Edit, edit::apply`
-//! - EDIT-002 difference of two networks: `edit::diff`
-//! - EDIT-003 projection edit: `edit::project_out`
+//! - EDIT-PROGRAM edits as short programs: `edit::Edit, edit::apply`
+//! - EDIT-DIFF difference of two networks: `edit::diff`
+//! - EDIT-PROJECT projection edit: `edit::project_out`
 //!
 //! Nothing here is implemented yet.

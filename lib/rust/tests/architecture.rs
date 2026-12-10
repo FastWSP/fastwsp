@@ -105,6 +105,15 @@ fn a_stratum_uses_only_the_strata_before_it() {
     }
 }
 
+/// The words of a text that can be capability codes: maximal runs of capitals, digits and dashes,
+/// so that a code is never found inside a longer one.
+fn words(text: &str) -> BTreeSet<&str> {
+    text.split(|ch: char| !(ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '-'))
+        .map(|w| w.trim_matches('-'))
+        .filter(|w| w.contains('-'))
+        .collect()
+}
+
 #[test]
 fn each_module_names_exactly_its_capabilities() {
     for s in Stratum::ALL {
@@ -112,7 +121,7 @@ fn each_module_names_exactly_its_capabilities() {
             let source = read(&root().join("src").join(s.name()).join(format!("{m}.rs")));
             let named: BTreeSet<&str> = CAPABILITIES
                 .iter()
-                .filter(|c| source.contains(c.code))
+                .filter(|c| words(&source).contains(c.code))
                 .map(|c| c.code)
                 .collect();
             let own: BTreeSet<&str> = CAPABILITIES

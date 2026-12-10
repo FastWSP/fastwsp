@@ -1,14 +1,20 @@
 # Attributions
 
 corewsp builds on other people's work. This file credits all of it: every source that
-[NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) names, the code corewsp is built with, and the work that started it.
-Entries are grouped by kind and use one format in each group. Section numbers (§) refer to the notebook.
+[NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) names, the methods its capabilities rest on, the code corewsp
+is built with, and the work that started it. Entries are grouped by kind and use one format in each group. Section
+numbers (§) refer to the notebook; codes such as `GROW-NET2WIDER` are capabilities of the
+[index](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **How credit is given in this repository.**
 - Work is credited where it is used: in the notebook, the [design](SPEC.COREWSP-LLD-1.md), the README and code comments.
   Each credit names the author, the repository or the publication, and the link sits on descriptive text.
 - Exact wording, even a short distinctive phrase, is put in quotation marks.
 - When an article summarises a study, both are credited.
+- Every capability of the index carries a credit: the authors and year of the work it rests on, each of whom is listed
+  here. A capability's code is named after its method; after its authors only where the field itself names the method
+  after them (`BUILD-MCCULLOCH-PITTS`); and plainly where no origin can be named. A test confirms that every name in a
+  credit appears in this file.
 - Datasets and environments that the notebook names only because a cited study used them are listed below with their
   origin, as far as it is known. corewsp loads none of them.
 
@@ -34,23 +40,113 @@ If something of yours is used here and not credited, or credited wrongly, please
   memorization on steroids? Exploring "Weight-Space Programming"](https://arxiv.org/abs/2611.08070). arXiv:2611.08070.
   BRAC University. The critical study of reading weights. The notebook takes from it how a familiar dataset misleads
   a reader of weights (§4.1), relabelled outputs as a test (§2.4, §4.2), a published noise margin (§8.5) and the
-  effect of rounding the weights a model is shown (§9.4).
+  effect of rounding the weights a model is shown (§9.4). Credited in `DATA-TWINS`, `BOUND-SAFE-DECISION` and
+  `SOCKET-READER`.
 - Gross, D. (2026). [Weight-Space Programming of Policies and Their Verification via Model
   Checking](https://arxiv.org/abs/2611.11604). arXiv:2611.11604. The notebook takes from it its matrix convention,
   one row per unit and `W h + b`; the building blocks of written networks (§3, §3.1); the checks a candidate must pass
   and the most common error, a wrong shape (§7.2, §7.3); and the practice of three seeds per experiment (§14.2).
+  Credited in `GATE-VALIDITY`, `GATE-SPOT-CHECK`, `BUILD-STEP`, `ORACLE-FREE-GATES` and `PROTOCOL-RUN`.
 - Lindholz, M., Ruppel, R., Milnik, A., Halskov, S., Eminovic, S., Hamm, C. A., Schmidt, R., Knupfer, A., Hutter, J.,
   Müller, J. P., Dominguez Aleixo, C., Nawabi, J., Vogel-Claussen, J., & Penzkofer, T. (2026).
   [Weight-Space Programming for Medical Imaging: Do We Still Need Training Data?](https://arxiv.org/abs/2611.12066)
   arXiv:2611.12066. The notebook checks its convolutional network's parameter count (§1.2, §1.5) and takes from it
-  what written networks look like, sparse and with few distinct values, and the size of one reply (§9.3, §9.4).
+  what written networks look like, sparse and with few distinct values (§9.3), and the size of one reply (§9.1).
+  Credited in `COUNT-SIGNATURE`.
 - Varam, D., Aminosharieh Najafi, T., & Atienza, D. (2026). [Mixed Signals: Weight-Space Programming for EEG and
   ECG](https://arxiv.org/abs/2611.13758). arXiv:2611.13758. EPFL. The repair problem of the notebook follows it: the
   four planted faults, the placebo edit and the success thresholds fixed in advance (§5, §14.3). The notebook also
   checks its noise margin (§8.5) and cites its finding that a healthy network was not improved (§3.7, §14.4).
+  Credited in `FAULT-VARAM`, which is named after it, and in `ARM-PLACEBO`, `ORACLE-BATCH`, `STAT-PREREGISTERED` and
+  `SOCKET-HEALTHY`.
 - Chen, T., Goodfellow, I., & Shlens, J. (2015). [Net2Net: Accelerating Learning via Knowledge
   Transfer](https://arxiv.org/abs/1511.05641). arXiv:1511.05641, recorded on arXiv as an ICLR 2016 submission. The
-  idea behind growing a network without changing its function (§6).
+  idea behind growing a network without changing its function (§6). Net2WiderNet replicates a unit and divides its
+  outgoing weights among the copies; Net2DeeperNet inserts an identity layer, which the paper states is possible when
+  φ(Iφ(v)) = φ(v), as for ReLU. Credited in `GROW-NET2WIDER` and `GROW-NET2DEEPER`, named after its two methods, and
+  in `SHRINK-MERGE` and `SHRINK-IDENTITY`, which run them backwards. The silent unit (`GROW-SILENT-UNIT`) and growth
+  in depth with tanh (`GROW-DEEPER-TANH`) are not from the paper.
+
+### The methods the capabilities rest on
+
+In order of publication. The notebook cites each one in the section that uses it, and lists them under Sources.
+
+- Young, R. C. (1931). [The algebra of many-valued quantities](https://doi.org/10.1007/BF01457934). Mathematische
+  Annalen, 104, 260–290. An early arithmetic of intervals. Credited in `NUM-INTERVAL`.
+- McCulloch, W. S., & Pitts, W. (1943). [A logical calculus of the ideas immanent in nervous
+  activity](https://doi.org/10.1007/BF02478259). Bulletin of Mathematical Biophysics, 5(4), 115–133. Threshold units
+  for conjunction, disjunction and conjoined negation. `BUILD-MCCULLOCH-PITTS` is named after them; its stand-alone
+  NOT, with a negative weight and a bias, is the later relative form of their absolute inhibition.
+- Anderson, R. L. (1953). [Recent advances in finding best operating
+  conditions](https://doi.org/10.1080/01621459.1953.10501200). Journal of the American Statistical Association,
+  48(264), 789–798. Credited in `ARM-RANDOM-SEARCH`.
+- Brooks, S. H. (1958). [A discussion of random methods for seeking maxima](https://doi.org/10.1287/opre.6.2.244).
+  Operations Research, 6(2), 244–251. Random search with a stated number of trials. Credited in `ARM-RANDOM-SEARCH`.
+- Sunaga, T. (1958). Theory of an interval algebra and its application to numerical analysis. RAAG Memoirs, 2,
+  29–46; [reprinted in the Japan Journal of Industrial and Applied Mathematics, 26 (2009)](https://doi.org/10.1007/BF03186528).
+  Credited in `NUM-INTERVAL`.
+- Land, A. H., & Doig, A. G. (1960). [An automatic method of solving discrete programming
+  problems](https://www.jstor.org/stable/1910129). Econometrica, 28(3), 497–520. Credited in `BOUND-BRANCH-AND-BOUND`.
+  [Cook (2012)](https://emis.univie.ac.at/journals/DMJDMV/vol-ismp/38_cook-bill.html), "Markowitz and Manne +
+  Eastman + Land and Doig = Branch and Bound", Documenta Mathematica, Extra Volume: Optimization Stories, 227–238,
+  shares the credit for branch and bound among Markowitz and Manne, Eastman, and Land and Doig.
+- Moore, R. E. (1966). Interval Analysis. Prentice-Hall. Interval arithmetic, with outward rounding, for computing on
+  a machine. Credited in `NUM-INTERVAL` and `BOUND-INTERVAL`.
+- Minsky, M., & Papert, S. (1969). Perceptrons: An Introduction to Computational Geometry. MIT Press. XOR, which no
+  single threshold unit computes. Credited in `BUILD-MCCULLOCH-PITTS`.
+- Rumelhart, D. E., Hinton, G. E., & Williams, R. J. (1986). Learning internal representations by error propagation.
+  In D. E. Rumelhart & J. L. McClelland (Eds.), Parallel Distributed Processing, Vol. 1 (pp. 318–362). MIT Press.
+  Reports the staircase solution for parity (pp. 334–335), as one found by learning. Credited in `BUILD-PARITY`.
+- Rivest, R. L. (1987). [Learning decision lists](https://doi.org/10.1007/BF00058680). Machine Learning, 2(3),
+  229–246. The decision list, the form of a rule list and of a reading. Credited in `BUILD-DECISION-LIST` and
+  `READ-DECISION-LIST`, named after the method.
+- Hecht-Nielsen, R. (1990). On the algebraic structure of feedforward network weight spaces. In Advanced Neural
+  Computers (pp. 129–135). Elsevier. Credited in `SYM-PERMUTE`.
+- Haber, S., & Stornetta, W. S. (1991). [How to time-stamp a digital document](https://doi.org/10.1007/BF00196791).
+  Journal of Cryptology, 3(2), 99–111. Records linked by hashes. Credited in `LEDGER-HASH-CHAIN`.
+- Sussmann, H. J. (1992). [Uniqueness of the weights for minimal feedforward nets with a given input-output
+  map](https://doi.org/10.1016/S0893-6080(05)80037-1). Neural Networks, 5(4), 589–593. Credited in `SYM-SIGN-FLIP`.
+- Chen, A. M., Lu, H., & Hecht-Nielsen, R. (1993). [On the geometry of feedforward neural network error
+  surfaces](https://doi.org/10.1162/neco.1993.5.6.910). Neural Computation, 5(6), 910–927. Permutations and sign flips
+  as a group, and minimal search sets. Credited in `SYM-PERMUTE`, `SYM-SIGN-FLIP` and `SYM-CANONICAL`.
+- Rüger, S. M., & Ossen, A. (1997). [The metric structure of weight space](https://doi.org/10.1023/A:1009657318698).
+  Neural Processing Letters, 5(2). Representatives in a fundamental domain. Credited in `SYM-CANONICAL`.
+- Wang, S., & Sun, X. (2005). [Generalization of hinging hyperplanes](https://doi.org/10.1109/TIT.2005.859246). IEEE
+  Transactions on Information Theory, 51(12), 4425–4431. Every continuous piecewise-linear function as nested maxima.
+  Credited in `BUILD-PIECEWISE`.
+- Smith, J. E., & Winkler, R. L. (2006). [The optimizer's curse: Skepticism and postdecision surprise in decision
+  analysis](https://doi.org/10.1287/mnsc.1050.0451). Management Science, 52(3), 311–322. The best-looking of several
+  equally good options looks better than it is. Credited in `STAT-OPTIMIZERS-CURSE`, named after the effect.
+- Neyshabur, B., Salakhutdinov, R., & Srebro, N. (2015). [Path-SGD: Path-Normalized Optimization in Deep Neural
+  Networks](https://arxiv.org/abs/1506.02617). NeurIPS 28. Credited in `SYM-RESCALE`.
+- Dinh, L., Pascanu, R., Bengio, S., & Bengio, Y. (2017). [Sharp Minima Can Generalize For Deep
+  Nets](https://proceedings.mlr.press/v70/dinh17b.html). ICML, PMLR 70, 1019–1028. Credited in `SYM-RESCALE`.
+- Katz, G., Barrett, C., Dill, D. L., Julian, K., & Kochenderfer, M. J. (2017). [Reluplex: An efficient SMT solver for
+  verifying deep neural networks](https://doi.org/10.1007/978-3-319-63387-9_5). CAV 2017, LNCS 10426, 97–117.
+  Credited in `BOUND-UNIT-STATUS`.
+- Arora, R., Basu, A., Mianjy, P., & Mukherjee, A. (2018). [Understanding Deep Neural Networks with Rectified Linear
+  Units](https://arxiv.org/abs/1611.01491). ICLR 2018. Credited in `BUILD-PIECEWISE`.
+- Bunel, R., Turkaslan, I., Torr, P. H. S., Kohli, P., & Kumar, M. P. (2018). [A Unified View of Piecewise Linear
+  Neural Network Verification](https://arxiv.org/abs/1711.00455). NeurIPS 31. Verification as branch and bound.
+  Credited in `BOUND-BRANCH-AND-BOUND`.
+- Gowal, S., Dvijotham, K., Stanforth, R., Bunel, R., Qin, C., Uesato, J., Arandjelovic, R., Mann, T., & Kohli, P.
+  (2018). [On the Effectiveness of Interval Bound Propagation for Training Verifiably Robust
+  Models](https://arxiv.org/abs/1810.12715). arXiv:1810.12715. Credited in `BOUND-INTERVAL`.
+- Weng, T.-W., Zhang, H., Chen, H., Song, Z., Hsieh, C.-J., Boning, D., Dhillon, I. S., & Daniel, L. (2018).
+  [Towards Fast Computation of Certified Robustness for ReLU Networks](https://proceedings.mlr.press/v80/weng18a.html).
+  ICML, PMLR 80, 5276–5285. Fast-Lin. Credited in `BOUND-LINEAR-RELAXATION`.
+- Wong, E., & Kolter, J. Z. (2018). [Provable Defenses against Adversarial Examples via the Convex Outer Adversarial
+  Polytope](https://proceedings.mlr.press/v80/wong18a.html). ICML, PMLR 80, 5286–5295. Credited in
+  `BOUND-LINEAR-RELAXATION`.
+- Zhang, H., Weng, T.-W., Chen, P.-Y., Hsieh, C.-J., & Daniel, L. (2018). [Efficient Neural Network Robustness
+  Certification with General Activation Functions](https://arxiv.org/abs/1811.00866). NeurIPS 31. CROWN. Credited in
+  `BOUND-LINEAR-RELAXATION`.
+- Singh, G., Gehr, T., Püschel, M., & Vechev, M. (2019). [An Abstract Domain for Certifying Neural
+  Networks](https://doi.org/10.1145/3290354). Proceedings of the ACM on Programming Languages, 3(POPL), Article 41.
+  DeepPoly, and the term back-substitution. Credited in `BOUND-LINEAR-RELAXATION`.
+- Tjeng, V., Xiao, K., & Tedrake, R. (2019). [Evaluating Robustness of Neural Networks with Mixed Integer
+  Programming](https://arxiv.org/abs/1711.07356). ICLR 2019. The terms stably active, stably inactive and unstable.
+  Credited in `BOUND-UNIT-STATUS`.
 
 ## Articles & Inspiration
 
@@ -58,14 +154,17 @@ If something of yours is used here and not credited, or credited wrongly, please
   natively read & write neural network weights](https://rikiyat.github.io/blog/weight-space-programming/). Blog post,
   MIT CSAIL. The work that named weight-space programming. In their words it "is not a method", but "the name of an
   emerging concept". The notebook takes from it the three verbs read, fix and write (§1.3) and written networks as
-  programs turned into layers (§3), and checks the sizes of the networks it published (§1.5).
+  programs turned into layers (§3), and checks the sizes of the networks it published (§1.5). Credited in
+  `EDIT-PROJECT`, `BUILD-RECIPE`, `SOCKET-PROGRAMMER`, `SOCKET-ZERO-FEEDBACK`, `SOCKET-RECIPE` and `SOCKET-HEALTHY`.
 - Reini, J. (2026, updated November 12). [Flakes of Weight-Space Programming: fixing a neural network by having an
   LLM edit its weights on Snowflake](https://www.snowflake.com/en/developers/blog/editing-neural-network-weights-with-an-llm/).
   Snowflake for Developers. A replication of Takehi et al.'s car-policy repair, with its code (above). The notebook
-  checks its per-layer counts and edit shares (§1.5) and adapts its edit language (§10.2).
+  checks its per-layer counts and edit shares (§1.5) and adapts its edit language (§10.2). Credited in
+  `TEXT-GRAMMAR`, `TEXT-LENGTH`, `EDIT-PROGRAM` and `GATE-VALIDITY`.
 - Farnschläder, T. (2026, November 3). [Weight-Space Programming: How LLMs Read and Edit Neural Network
   Weights](https://www.datacamp.com/blog/weight-space-programming). DataCamp. An overview of the research of Takehi
-  et al. The notebook takes one figure from it, the input tokens of a game policy's prompt (§9.4), and credits both.
+  et al. The notebook takes one figure from it, the input tokens of a game policy's prompt (§9.1), and credits both.
+  Credited in `TEXT-LENGTH`.
 - Sallami, Y. (2026). SynaLinks. [The hackathon's technical subject](https://synalinks.com/agent/en/hackathon/subject)
   and [issue #390 in SynaLinks/synalinks](https://github.com/SynaLinks/synalinks/issues/390). Yoan Sallami created the
   hackathon on weight-space programming.
