@@ -8,7 +8,7 @@
 
 use corewsp::ground::{edit, gate, net, num, seed, text};
 use corewsp::law::{count, sym, table};
-use corewsp::make::{build, grow};
+use corewsp::make::{build, data, fault, grow};
 use corewsp::registry;
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
@@ -412,16 +412,59 @@ fn table_tabulate<'py>(
         .collect()
 }
 
-/// The share of the points `(x, label)` the network decides right, as an exact `Fraction`.
+/// The label of a point: an `int` is a class; any other exact number is a value, as on the table
+/// of a curve.
+enum Label {
+    Class(usize),
+    Value(num::Rational),
+}
+
+impl<'py> FromPyObject<'_, 'py> for Label {
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if ob.is_instance_of::<PyInt>() || ob.is_instance_of::<PyBool>() {
+            return whole(ob, 0, "a label").map(Label::Class);
+        }
+        ob.extract::<Exact>().map(|e| Label::Value(e.0))
+    }
+}
+
+/// The share of the points `(x, label)` the network gets right, as an exact `Fraction`. With
+/// `int` labels it is the share decided right; with values, as on the table of a curve, the
+/// share where the one output equals the value exactly, in exact mode only.
 #[pyfunction]
 #[pyo3(signature = (net, points, mode = "exact"))]
 fn table_agreement<'py>(
     py: Python<'py>,
     net: &PyNetwork,
-    points: Vec<(Vec<Exact>, Count<usize>)>,
+    points: Vec<(Vec<Exact>, Label)>,
     mode: &str,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let a = table::agreement(&net.0, &labelled(points), mode.parse().map_err(refused)?);
+    let mode: net::Mode = mode.parse().map_err(refused)?;
+    let mut classes = Vec::new();
+    let mut values = Vec::new();
+    for (x, y) in points {
+        let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
+        match y {
+            Label::Class(c) => classes.push((x, c)),
+            Label::Value(v) => values.push((x, vec![v])),
+        }
+    }
+    let outside = |reason: &str| {
+        refused(corewsp::Error::OutsideDomain {
+            operation: "agreement",
+            reason: reason.into(),
+        })
+    };
+    let a = match (classes.is_empty(), values.is_empty()) {
+        (false, false) => return Err(outside("the points mix classes and values")),
+        (true, false) if !matches!(mode, net::Mode::Exact) => {
+            return Err(outside("values are scored in exact mode only"))
+        }
+        (true, false) => table::score(&net.0, &values),
+        _ => table::agreement(&net.0, &classes, mode),
+    };
     fraction(py, &a.map_err(refused)?)
 }
 
@@ -1378,6 +1421,314 @@ fn registry_conformance() -> Vec<PyCheckGroup> {
         .collect()
 }
 
+/// Points as Python: `(point, class)` with an `int` class, or `(point, value)` with a `Fraction`.
+fn py_points<'py>(py: Python<'py>, p: &data::Points) -> PyResult<Vec<Bound<'py, PyTuple>>> {
+    match p {
+        data::Points::Classes(p) => p
+            .iter()
+            .map(|(x, y)| (point(py, x)?, *y).into_pyobject(py))
+            .collect(),
+        data::Points::Values(p) => p
+            .iter()
+            .map(|(x, y)| (point(py, x)?, fraction(py, y)?).into_pyobject(py))
+            .collect(),
+    }
+}
+
+/// A rule as Python: `(comparisons, action)`, a comparison `(coefficients, op, rhs)`, as
+/// `compile_rules` reads it.
+type PlainRule<'py> = (
+    Vec<(Vec<Bound<'py, PyAny>>, String, Bound<'py, PyAny>)>,
+    usize,
+);
+
+fn py_rule<'py>(py: Python<'py>, r: &build::Rule) -> PyResult<PlainRule<'py>> {
+    let comparisons = r
+        .comparisons
+        .iter()
+        .map(|c| {
+            let rhs = point(py, std::slice::from_ref(&c.rhs))?.remove(0);
+            Ok((point(py, &c.coefficients)?, c.relation.to_string(), rhs))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok((comparisons, r.action))
+}
+
+/// A rule table and its reference network: `name`, `features`, `classes` (empty for a curve),
+/// `domain`, `rules` and `default` (`None` when the table is not a rule list), `points` and
+/// `reference`.
+#[pyclass(frozen, module = "corewsp.make.data", name = "Table")]
+struct PyTable(data::Table);
+
+#[pymethods]
+impl PyTable {
+    #[getter]
+    fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    #[getter]
+    fn features(&self) -> Vec<String> {
+        self.0.features.clone()
+    }
+
+    #[getter]
+    fn classes(&self) -> Vec<String> {
+        self.0.classes.clone()
+    }
+
+    #[getter]
+    fn domain<'py>(&self, py: Python<'py>) -> PyResult<Vec<Vec<Bound<'py, PyAny>>>> {
+        self.0.domain.iter().map(|v| point(py, v)).collect()
+    }
+
+    #[getter]
+    fn rules<'py>(&self, py: Python<'py>) -> PyResult<Option<Vec<PlainRule<'py>>>> {
+        if self.0.default.is_none() {
+            return Ok(None);
+        }
+        self.0
+            .rules
+            .iter()
+            .map(|r| py_rule(py, r))
+            .collect::<PyResult<_>>()
+            .map(Some)
+    }
+
+    #[getter]
+    fn default(&self) -> Option<usize> {
+        self.0.default
+    }
+
+    #[getter]
+    fn points<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyTuple>>> {
+        py_points(py, &self.0.points)
+    }
+
+    #[getter]
+    fn reference(&self) -> PyNetwork {
+        PyNetwork(self.0.reference.clone())
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.points.len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Table({:?}, {} points, reference {})",
+            self.0.name,
+            self.0.points.len(),
+            text::Arch::of(&self.0.reference)
+        )
+    }
+}
+
+/// The three roles of a table's points: `split` (false when the whole table plays every role),
+/// `aim`, `select` and `report`.
+#[pyclass(frozen, module = "corewsp.make.data", name = "Split")]
+struct PySplit(data::Split);
+
+#[pymethods]
+impl PySplit {
+    #[getter]
+    fn split(&self) -> bool {
+        self.0.split
+    }
+
+    #[getter]
+    fn aim<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyTuple>>> {
+        py_points(py, &self.0.aim)
+    }
+
+    #[getter]
+    fn select<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyTuple>>> {
+        py_points(py, &self.0.select)
+    }
+
+    #[getter]
+    fn report<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyTuple>>> {
+        py_points(py, &self.0.report)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Split(split={}, aim={}, select={}, report={})",
+            self.0.split,
+            self.0.aim.len(),
+            self.0.select.len(),
+            self.0.report.len()
+        )
+    }
+}
+
+/// What `check_every_draw` found: `count`, `smallest_share` (a `Fraction`) and
+/// `compiler_exact`.
+#[pyclass(frozen, module = "corewsp.make.data", name = "Draws")]
+struct PyDraws(data::Draws);
+
+#[pymethods]
+impl PyDraws {
+    #[getter]
+    fn count(&self) -> usize {
+        self.0.count
+    }
+
+    #[getter]
+    fn smallest_share<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.smallest_share)
+    }
+
+    #[getter]
+    fn compiler_exact(&self) -> bool {
+        self.0.compiler_exact
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Draws(count={}, smallest_share={}, compiler_exact={})",
+            self.0.count, self.0.smallest_share, self.0.compiler_exact
+        )
+    }
+}
+
+/// A table by name, `"D1"` to `"D8"`, its parameters drawn from `seed` where it has any; or
+/// the table of a rule list of one's own, given as `compile_rules` takes it, with `default`,
+/// `actions` and `domain`.
+#[pyfunction]
+#[pyo3(signature = (rules, seed = None, default = None, actions = None, domain = None))]
+fn data_from_rule(
+    rules: &Bound<'_, PyAny>,
+    seed: Option<Count<u64>>,
+    default: Option<Count<usize>>,
+    actions: Option<Count<usize>>,
+    domain: Option<Vec<Vec<Exact>>>,
+) -> PyResult<PyTable> {
+    let outside = |reason: &str| {
+        refused(corewsp::Error::OutsideDomain {
+            operation: "a rule table",
+            reason: reason.into(),
+        })
+    };
+    if let Ok(name) = rules.cast::<PyString>() {
+        if default.is_some() || actions.is_some() || domain.is_some() {
+            return Err(outside(
+                "a named table brings its own default, actions and domain",
+            ));
+        }
+        let name: String = name.extract()?;
+        return data::from_rule(&name, seed.map(|s| seed::Seed(s.0)))
+            .map(PyTable)
+            .map_err(refused);
+    }
+    let (Some(default), Some(actions), Some(domain)) = (default, actions, domain) else {
+        return Err(outside("a rule list needs its default, actions and domain"));
+    };
+    let rules: Vec<PyRule> = rules.extract()?;
+    let rules = rules.into_iter().map(rule).collect::<PyResult<Vec<_>>>()?;
+    data::from_rules(&rules, default.0, actions.0, &self::domain(domain))
+        .map(PyTable)
+        .map_err(refused)
+}
+
+/// Every table the ranges of `"D1"`, `"D2"` or `"D6"` allow, built and checked.
+#[pyfunction]
+fn data_check_every_draw(name: &str) -> PyResult<PyDraws> {
+    data::check_every_draw(name).map(PyDraws).map_err(refused)
+}
+
+/// The relabelled twin: label `y` becomes `permutation[y]`, by default `(y + 1) mod a`, and the
+/// reference's output rows move the same way.
+#[pyfunction]
+#[pyo3(signature = (table, permutation = None))]
+fn data_relabel_twin(table: &PyTable, permutation: Option<Vec<Count<usize>>>) -> PyResult<PyTable> {
+    let p: Option<Vec<usize>> = permutation.map(|p| p.into_iter().map(|v| v.0).collect());
+    data::relabel_twin(&table.0, p.as_deref())
+        .map(PyTable)
+        .map_err(refused)
+}
+
+/// The feature twin: inputs `i` and `j` exchanged, in the points, the rules and the reference's
+/// first layer.
+#[pyfunction]
+fn data_feature_twin(table: &PyTable, i: Count<usize>, j: Count<usize>) -> PyResult<PyTable> {
+    data::feature_twin(&table.0, i.0, j.0)
+        .map(PyTable)
+        .map_err(refused)
+}
+
+/// Aim, select and report, class by class, from the stream `data.split` of `seed`. A table of
+/// fewer than `4 · minimum` points is not split; a part under `minimum` is refused.
+#[pyfunction]
+#[pyo3(signature = (table, seed, minimum = Count(data::MINIMUM)))]
+fn data_split(table: &PyTable, seed: Count<u64>, minimum: Count<usize>) -> PyResult<PySplit> {
+    data::split(&table.0, seed::Seed(seed.0), minimum.0)
+        .map(PySplit)
+        .map_err(refused)
+}
+
+type Pair = (Count<usize>, Count<usize>);
+
+/// Plants one fault: `"hot_unit"` with `unit=`, `"output_bias"` with `row=`,
+/// `"swapped_outputs"` with `rows=(i, j)`, or `"mirrored_inputs"` with `columns=(i, j)`.
+#[pyfunction]
+#[pyo3(signature = (net, kind, *, unit = None, row = None, rows = None, columns = None))]
+fn fault_plant(
+    net: &PyNetwork,
+    kind: &str,
+    unit: Option<Count<usize>>,
+    row: Option<Count<usize>>,
+    rows: Option<Pair>,
+    columns: Option<Pair>,
+) -> PyResult<PyNetwork> {
+    let kind: fault::Kind = kind.parse().map_err(refused)?;
+    let given = [
+        unit.is_some(),
+        row.is_some(),
+        rows.is_some(),
+        columns.is_some(),
+    ];
+    let f = match (kind, unit, row, rows, columns) {
+        (fault::Kind::HotUnit, Some(u), ..) => fault::Fault::HotUnit { unit: u.0 },
+        (fault::Kind::OutputBias, _, Some(r), ..) => fault::Fault::OutputBias { row: r.0 },
+        (fault::Kind::SwappedOutputs, _, _, Some((i, j)), _) => {
+            fault::Fault::SwappedOutputs { rows: (i.0, j.0) }
+        }
+        (fault::Kind::MirroredInputs, _, _, _, Some((i, j))) => fault::Fault::MirroredInputs {
+            columns: (i.0, j.0),
+        },
+        _ => {
+            return Err(refused(corewsp::Error::OutsideDomain {
+                operation: "a planted fault",
+                reason: format!("{kind} needs {}", fault_keyword(kind)),
+            }))
+        }
+    };
+    if given.iter().filter(|g| **g).count() != 1 {
+        return Err(refused(corewsp::Error::OutsideDomain {
+            operation: "a planted fault",
+            reason: format!("{kind} takes {} and nothing else", fault_keyword(kind)),
+        }));
+    }
+    fault::plant(&net.0, f).map(PyNetwork).map_err(refused)
+}
+
+const fn fault_keyword(kind: fault::Kind) -> &'static str {
+    match kind {
+        fault::Kind::HotUnit => "unit=",
+        fault::Kind::OutputBias => "row=",
+        fault::Kind::SwappedOutputs => "rows=(i, j)",
+        fault::Kind::MirroredInputs => "columns=(i, j)",
+    }
+}
+
+/// True when `faulty` holds the same numbers as `healthy` in other places: the same shape, and
+/// in each layer the same multiset of weights and of biases.
+#[pyfunction]
+fn fault_is_invisible(faulty: &PyNetwork, healthy: &PyNetwork) -> bool {
+    fault::is_invisible(&faulty.0, &healthy.0)
+}
+
 /// The name of every `corewsp::Error` variant: one Python exception each.
 #[pyfunction]
 fn error_names() -> Vec<&'static str> {
@@ -1433,6 +1784,16 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(grow_add_near_identity_layer, m)?)?;
     m.add_function(wrap_pyfunction!(gate_check, m)?)?;
     m.add_function(wrap_pyfunction!(gate_spot_check, m)?)?;
+    m.add_function(wrap_pyfunction!(data_from_rule, m)?)?;
+    m.add_function(wrap_pyfunction!(data_check_every_draw, m)?)?;
+    m.add_function(wrap_pyfunction!(data_relabel_twin, m)?)?;
+    m.add_function(wrap_pyfunction!(data_feature_twin, m)?)?;
+    m.add_function(wrap_pyfunction!(data_split, m)?)?;
+    m.add_function(wrap_pyfunction!(fault_plant, m)?)?;
+    m.add_function(wrap_pyfunction!(fault_is_invisible, m)?)?;
+    m.add("data_Table", py.get_type::<PyTable>())?;
+    m.add("data_Split", py.get_type::<PySplit>())?;
+    m.add("data_Draws", py.get_type::<PyDraws>())?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;

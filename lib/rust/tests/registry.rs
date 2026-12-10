@@ -230,6 +230,12 @@ fn exactly_these_capabilities_are_implemented() {
             "GROW-NET2WIDER",
             "GROW-NET2DEEPER",
             "GROW-DEEPER-TANH",
+            "DATA-RULE-TABLE",
+            "DATA-EVERY-DRAW",
+            "DATA-TWINS",
+            "DATA-SPLIT",
+            "FAULT-VARAM",
+            "FAULT-INVISIBLE",
         ]
     );
 }

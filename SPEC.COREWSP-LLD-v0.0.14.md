@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.13: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.14: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.13.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.14.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.13.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.14.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -38,7 +38,7 @@
 - **Conformance.** The notebook's **125 checks** are cells that run through corewsp, each once the capabilities it names are implemented. They are also to be ported one for one as Rust tests.
   - Releases turn them green in this order: **0.1.0 → 17 · 0.2.0 → 89 · 0.3.0 → 101 · 0.4.0 → 115 · 0.5.0 → 125**.
   - 0.6.0 ships the host stratum, and 1.0.0 freezes the API.
-- **Where it stands (0.0.x).** The structure exists and is tested: the seven strata and 25 modules in both languages, the registry, the error type, the Python carrier, the cross-library tests and the tools (§3.3, §9). No capability is implemented.
+- **Where it stands (0.0.x).** The structure exists and is tested: the seven strata and 25 modules in both languages, the registry, the error type, the Python carrier, the cross-library tests and the tools (§3.3, §9). The registry's status field says which capabilities are implemented, the README's index counts them, and the notebook reports which of its checks are green.
 - **Build pipeline.** A tag `v<version>` on `main` releases both packages. The gate runs inside each crate, seven wheel platforms are built, three of them run the cross-library tests against the installed wheel, and both registries are published by trusted publishing, with attestations while the repository is public (§9.3).
 
 ---
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.13.md              this document
+├── SPEC.COREWSP-LLD-v0.0.14.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -328,7 +328,9 @@ The same index, with every column, is [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](CO
 | SYM-COPY | symmetric copy | `sym::symmetric_copy` | E | 40·25·20·15 | **100** | §2.4, §14.2 |  |
 | TABLE-EXHAUSTIVE | exhaustive table | `table::tabulate` | E | 40·25·8·10 | **83** | §4.1 |  |
 | TABLE-SAME-FUNCTION | functional equality on a domain | `table::same_function` | E | 40·25·8·10 | **83** | P3, §14.3 |  |
-| TABLE-AGREEMENT | agreement, score, majority floor | `table::agreement, table::majority_floor` | E | 40·25·8·10 | **83** | P1, §14.1 |  |
+| TABLE-AGREEMENT | agreement, score, majority floor | `table::agreement, table::score, table::majority_floor` | E | 40·25·8·10 | **83** | P1, §14.1 |  |
+
+=== §5.3 make
 
 ### 5.3 make: 20 capabilities, mean CDS 94.2
 
@@ -348,12 +350,14 @@ The same index, with every column, is [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](CO
 | GROW-NET2WIDER | wider: a unit split in two | `grow::split_unit` | E | 40·25·20·15 | **100** | §6.2 | Chen, Goodfellow & Shlens 2015 |
 | GROW-NET2DEEPER | deeper with ReLU | `grow::add_identity_layer` | E | 40·25·20·10 | **95** | §6.3 | Chen, Goodfellow & Shlens 2015 |
 | GROW-DEEPER-TANH | deeper with tanh | `grow::add_near_identity_layer` | B | 24·18·20·10 | **72** | §6.4 |  |
-| DATA-RULE-TABLE | rule tables with reference networks | `data::from_rule` | E | 40·25·15·10 | **90** | §4.1 |  |
+| DATA-RULE-TABLE | rule tables with reference networks | `data::from_rule, data::from_rules` | E | 40·25·15·10 | **90** | §4.1 |  |
 | DATA-EVERY-DRAW | every allowed parameter checked | `data::check_every_draw` | E | 40·25·8·10 | **83** | §4.1 |  |
 | DATA-TWINS | relabelled and feature twins | `data::relabel_twin, data::feature_twin` | E | 40·25·20·15 | **100** | §4.2 | Ahmed 2026 |
 | DATA-SPLIT | aim, select, report split | `data::split` | E | 40·25·20·15 | **100** | §4.3 |  |
 | FAULT-VARAM | the four planted faults | `fault::plant` | E | 40·25·20·15 | **100** | P2 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | FAULT-INVISIBLE | invisibility check | `fault::is_invisible` | E | 40·25·15·15 | **95** | §15.1 |  |
+
+=== §5.4 know
 
 ### 5.4 know: 14 capabilities, mean CDS 87.4
 
@@ -596,7 +600,7 @@ with ‖d‖ = 1 (NB §7.1).
 **The gates (GATE-VALIDITY, GATE-SPOT-CHECK).** NB §7.2: a candidate is scored only if $G_{\text{shape}} \cdot G_{\text{finite}} \cdot G_{\text{bound}} \cdot G_{\text{size}} = 1$.
 - `gate::check(candidate, inputs, outputs, max_params)` returns the gates the candidate fails, in the order shape, finite, bound, size, and is empty when it passes them all. A verdict is a value, never an error.
 - **The gates are total.** A candidate is a `Network`, or layers written as plain lists `[(W, b, activation), …]` with `W` a list of rows (`gate::Candidate::Layers`). Anything that does not read as such layers is `Candidate::Unreadable`. Reading a candidate in Python never raises.
-- **shape** holds when there is at least one layer, every `W` has at least one row, its rows have one length of at least 1, `b` has one value per row, the activation is `relu`, `tanh` or `linear`, the first layer reads `inputs` values, each next layer reads as many as the one before has units, the last gives `outputs`, and every value is a number. A `bool`, a `str` or `None` in place of a number is a shape failure. When the shape fails, the other gates cannot be read, and `["shape"]` is the whole answer.
+- **shape** holds when there is at least one layer, every `W` has at least one row, its rows have one length of at least 1 (a row of no weights fails the shape even when `inputs` is 0), `b` has one value per row, the activation is `relu`, `tanh` or `linear`, the first layer reads `inputs` values, each next layer reads as many as the one before has units, the last gives `outputs`, and every value is a number. A `bool`, a `str` or `None` in place of a number is a shape failure. When the shape fails, the other gates cannot be read, and `["shape"]` is the whole answer.
 - **finite** fails on a double that is infinite or not a number. An exact network cannot fail it; only a plain-list or float candidate can.
 - **bound** fails on a finite value with $|v| > 10^6$; $10^6$ itself passes. A whole number past 128 bits is read as the largest double of its sign, so it fails the bound, not the shape.
 - **size** fails when $P = \sum_\ell n_\ell (n_{\ell-1} + 1) > P_{\max}$.
@@ -784,7 +788,7 @@ The notebook's two readers "read only networks that the compiler wrote" (NB §15
 
 ### 6.8 Repair with nobody reasoning (FAULT-INVISIBLE, REPAIR-VISIBLE, REPAIR-INVISIBLE, REPAIR-BY-READING)
 
-**Invisibility (FAULT-INVISIBLE).** A fault is invisible when the **multiset of weights is unchanged**: NB §5 lists swapped outputs and mirrored inputs. No statistic of the weights that ignores position can see such a fault (NB §15.1, item 3). The check is exact.
+**Invisibility (FAULT-INVISIBLE).** A fault is invisible when the **multiset of weights is unchanged**: NB §5 lists swapped outputs and mirrored inputs. `is_invisible(faulty, healthy)` holds when the two have the same widths and activations and, **in every layer, the same multiset of weights and the same multiset of biases**. Then no statistic of a layer's weights that ignores their positions can see the fault (NB §15.1, item 3). Several things fail it: a weight exchanged with a bias, a number moved to another layer, and another activation. Two equal networks pass it, since the empty fault moves nothing. The check is exact.
 
 **The three repair arms.**
 
@@ -910,8 +914,8 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the ten value classes;
-- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules` and `gate_check`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
+- the thirteen value classes, among them `data_Table`, `data_Split` and `data_Draws`;
+- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split` and `fault_plant`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
@@ -924,6 +928,64 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 - `PyAim` exposes `evaluate` and `remaining`, and nothing that reaches the select or report parts.
 
 The proposal is settled before 0.6.0 (§10, question 9).
+
+### 6.11 Tables, twins, the split and the planted faults (DATA-RULE-TABLE, DATA-EVERY-DRAW, DATA-TWINS, DATA-SPLIT, FAULT-VARAM)
+
+**A table is the rule's, not a network's.** `from_rule(name, seed)` builds the whole table of a rule (NB §4.1). Its points are every point of the domain, first input slowest, and each one's answer is **computed from the rule**. A reference network stands beside the table, so agreement 1 is a test of the compiler. A `Table` carries:
+- `name` and `features`;
+- `classes`, empty for the curve D8;
+- `domain`;
+- `rules` and `default`, which are `None` in Python when the table is not a rule list (D4, D8);
+- `points`: `(x, class)`, or `(x, value)` for the curve;
+- `reference`.
+
+`from_rule(rules, default=, actions=, domain=)` makes the table of a rule list of one's own. Its features are `x0, x1, …`, its classes `0, 1, …`, and it is refused as the compiler refuses. On the table of a curve, `agreement` counts the points where the one output equals the value exactly (`table::score`), in exact mode only.
+
+| | rule | drawn, each from its own stream, in the order named | reference |
+| --- | --- | --- | --- |
+| D1 | `x ≥ c` | `c = 4 + below(9)` on `data.D1` | compiled list, 1-2-1-2 |
+| D2 | `x ≥ lo` and `x ≤ hi` | `lo = 4 + below(9)`, then `hi = lo + 3 + below(8)`, on `data.D2` | compiled list, 1-4-1-2 |
+| D3 | `a + b == 1` | nothing | compiled list, 2-4-1-2 |
+| D4 | the sum of six bits is odd | nothing | the parity network's hidden layer; outputs `1 − parity` (its output row negated, bias 1) and `parity`; 6-6-2 |
+| D5 | `fuel < 2`: refuel; `load ≥ 1` and `fuel − dist ≥ 1`: deliver; `load ≥ 1`: refuel; else wait | nothing | compiled list, 3-6-3-3 |
+| D6 | `x1 ≥ p` and `x2 ≥ q` and `x1 + 2 x2 < t` | `p = 1 + below(5)`, `q = 1 + below(5)`, `t = 24 + below(13)` on `data.D6` | compiled list, 2-6-1-2 |
+| D7 | `ball − paddle ≥ 1`: right; `ball − paddle < 0`: left; else stay | nothing | compiled list, 2-4-2-3 |
+| D8 | the piecewise-linear curve through `(i/4, y_i)` | `y_i = (below(9) − 4)/2`, `i = 0 … 4`, on `data.D8` | the curve, 1-4-1 |
+
+A drawn table without a seed is refused. A seed given to a table that draws nothing changes nothing. At seed 20261204 the draws are: D1 `c = 10`; D2 `(4, 7)`; D6 `(5, 2, 35)`; D8 `y = [−3/2, −1/2, −2, 3/2, −3/2]`. D5's 512 states split 48 wait, 275 refuel and 189 deliver.
+
+**Every draw (DATA-EVERY-DRAW).** `check_every_draw(name)` builds every table the ranges of D1, D2 or D6 allow: 9, 72 and 325. It reports:
+- `count`;
+- `smallest_share`, the smallest share of a class in any of them: 1/4, 1/8 and 25/256;
+- `compiler_exact`: whether the compiled list, **weighted and layered**, is right on every point of every table.
+
+Any other name is refused. D8 draws too, but it is a curve, with no classes to check.
+
+**Twins (DATA-TWINS).**
+- `relabel_twin(table, permutation=None)` maps every label `y` to `π(y)`, renames the classes to match, maps the rules' actions and default, and moves the reference's output rows (weights and bias): new row `π(y)` is old row `y`. No number changes. The default `π` is `y → (y + 1) mod a`, so no label keeps its index, and the unchanged reference scores exactly 0 on the twin. Refused: a curve, and a `π` that is not a permutation of `0..a`.
+- `feature_twin(table, i, j)` exchanges inputs `i` and `j`: in the domain, the features, every comparison's coefficients and the reference's first-layer columns. Its points are the twin domain's, first input slowest, each with the original answer at the point exchanged back. Refused: an index that is not an input, and `i = j`.
+
+**The split (DATA-SPLIT).** `split(table, seed, minimum=16)` returns `split`, `aim`, `select` and `report`.
+- A table of fewer than `4 · minimum` points is not split, and the whole table plays every role.
+- Otherwise each class in turn, in class order (a curve is one class), shuffles its points, taken in table order, by Fisher–Yates from the top. For `top = n − 1` down to `1`, it exchanges place `top` with place `below(top + 1)`. Every class draws from the one stream `data.split`, its counter running on.
+- The first `⌊n/2⌋` go to aim, the next `⌊n/4⌋` to select and the rest to report. Each part keeps table order.
+- A class of at least 4 points appears in every part, and no point is in two parts or left out.
+- Refused: a `minimum` of 0, and a part under `minimum`. So D3 at `minimum=1` is refused, because its select part would be empty.
+- The parts of D4, D5, D7 and D8 hold 32/16/16, 255/127/130, 49/24/27 and 32/16/17 points. D6 at seed 20261204 holds 128/63/65. D5's aim part starts with `(0,0,0), (0,0,1), (0,0,3), (0,0,4), (0,0,5)`, all refuel.
+
+**The planted faults (FAULT-VARAM).** `plant(net, kind, …)` plants one fault (NB P2). Planting is exact and renames nothing, and exchanging the same two rows or columns again restores the network.
+
+| kind | keyword | operation |
+| --- | --- | --- |
+| `hot_unit` | `unit=` | the first-layer unit's weights and bias × `HOT` = 20 |
+| `output_bias` | `row=` | `SHIFT` = 3 added to the output's bias |
+| `swapped_outputs` | `rows=(i, j)` | two rows of the last layer exchanged, weights and bias |
+| `mirrored_inputs` | `columns=(i, j)` | two columns of the first layer exchanged |
+
+- Each kind takes its own keyword and no other.
+- Refused: an unknown kind, a unit, row or column outside the network, and two equal indices.
+- On D5 the four faults give agreements 7/16, 11/32, 3/32 and 55/256, and edit sizes 2, 1, 6 and 8.
+- The hot unit, unit by unit, gives 1, 297/512, 253/512, 7/16, 477/512 and 365/512, so unit 3 does the most damage.
 
 ---
 
@@ -1024,7 +1086,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | Where | What it holds | State |
 |---|---|---|
 | `lib/rust/src/error.rs` | `Error::NAMES` lists every variant once, in order; every error has a message. | in place |
-| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (91 capabilities; 67, 7, 8, 3 and 6 by guarantee; 15 extensions; mean 87.7; bands 49, 26, 7, 7 and 2; each stratum's count and mean; the ladder of 17, 89, 101, 115, 125 and 125 checks); nothing claims to be implemented. | in place |
+| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (91 capabilities; 67, 7, 8, 3 and 6 by guarantee; 15 extensions; mean 87.7; bands 49, 26, 7, 7 and 2; each stratum's count and mean; the ladder of 17, 89, 101, 115, 125 and 125 checks); exactly the capabilities the test lists claim to be implemented. | in place |
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). | in place |
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. | in place |
 | `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | from 0.1.0, group by group (§8) |
@@ -1093,7 +1155,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.13.md](SPEC.COREWSP-LLD-v0.0.13.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.14.md](SPEC.COREWSP-LLD-v0.0.14.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

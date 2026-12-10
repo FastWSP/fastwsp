@@ -4,7 +4,7 @@
 //!
 //! - TABLE-EXHAUSTIVE exhaustive table: [`tabulate`], implemented
 //! - TABLE-SAME-FUNCTION functional equality on a domain: [`same_function`], implemented
-//! - TABLE-AGREEMENT agreement, score, majority floor: [`agreement`], [`majority_floor`], implemented
+//! - TABLE-AGREEMENT agreement, score, majority floor: [`agreement`], [`score`], [`majority_floor`], implemented
 //!
 //! A domain gives each input a finite list of values. Its points are every combination, in
 //! lexicographic order: the first input changes slowest, as in Python's `itertools.product`. Every
@@ -104,6 +104,18 @@ pub fn agreement(net: &Network<Rational>, points: &[Point], mode: Mode) -> Resul
         }
     };
     share(right, points.len(), "agreement")
+}
+
+/// The score of a network on a table of values: the share of the rows `(x, y)` where its outputs
+/// equal `y` exactly (NB §4.1). On the table of a curve a score of 1 is an error of exactly 0.
+pub fn score(net: &Network<Rational>, rows: &[Row]) -> Result<Rational, Error> {
+    if rows.is_empty() {
+        return Err(no_points("a score"));
+    }
+    let right = rows.iter().try_fold(0usize, |n, (x, y)| {
+        Ok::<_, Error>(n + usize::from(forward(net, x)? == *y))
+    })?;
+    share(right, rows.len(), "a score")
 }
 
 /// The majority floor: the share of the commonest label among the points, the score of always
@@ -208,5 +220,17 @@ mod tests {
         assert!(same_function(&abs_a, &ident, &[ints(&[0, 1, 2])]).unwrap());
         let two_out = parse("arch 1-2 linear").unwrap();
         assert!(!same_function(&abs_a, &two_out, &d).unwrap());
+    }
+
+    #[test]
+    fn a_score_counts_the_rows_matched_exactly() {
+        let abs =
+            parse("arch 1-2-1 relu linear\nL1.W[:, :] = [1, -1]\nL2.W[:, :] = [1, 1]").unwrap();
+        let rows: Vec<Row> = [(-2, 2), (-1, 1), (0, 0), (1, 1), (2, 3)]
+            .iter()
+            .map(|&(x, y)| (ints(&[x]), ints(&[y])))
+            .collect();
+        assert_eq!(score(&abs, &rows).unwrap(), Rational::new(4, 5).unwrap());
+        assert_eq!(score(&abs, &[]).unwrap_err().name(), "OutsideDomain");
     }
 }

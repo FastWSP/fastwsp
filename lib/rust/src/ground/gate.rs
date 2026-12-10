@@ -115,7 +115,8 @@ fn well_shaped(layers: &[Written], inputs: usize, outputs: usize) -> bool {
             None => return false,
         };
         let numbers = |v: &[Value]| v.iter().all(|x| *x != Value::Other);
-        if cols != reads
+        if cols == 0
+            || cols != reads
             || l.w.iter().any(|row| row.len() != cols || !numbers(row))
             || l.b.len() != l.w.len()
             || !numbers(&l.b)
@@ -338,6 +339,34 @@ mod tests {
             [Gate::Shape, Gate::Finite, Gate::Bound, Gate::Size].map(Gate::name),
             ["shape", "finite", "bound", "size"]
         );
+    }
+
+    #[test]
+    fn a_row_of_no_weights_fails_the_shape_whatever_the_inputs() {
+        // A network reads at least one input (the grammar refuses a width of 0), so a row of
+        // length 0 is a shape failure even when `inputs` is 0.
+        let layer = |w: Vec<Vec<Value>>, b: &[i128], act: &str| Written {
+            w,
+            b: exact(b),
+            act: act.into(),
+        };
+        let cases = [
+            (vec![layer(vec![vec![]], &[0], "linear")], 1),
+            (vec![layer(vec![vec![], vec![]], &[0, 1], "linear")], 2),
+            (
+                vec![
+                    layer(vec![vec![]], &[0], "relu"),
+                    layer(vec![exact(&[2])], &[1], "linear"),
+                ],
+                1,
+            ),
+        ];
+        for (l, outputs) in cases {
+            assert_eq!(
+                check(&Candidate::Layers(l), 0, outputs, 46),
+                vec![Gate::Shape]
+            );
+        }
     }
 
     #[test]

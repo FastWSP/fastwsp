@@ -1,6 +1,9 @@
 """corewsp.make.fault: the four planted faults; invisibility check.
 
-Planned: FAULT-VARAM, FAULT-INVISIBLE. Nothing is exported yet.
+Implemented: FAULT-VARAM, as plant; FAULT-INVISIBLE, as is_invisible.
 """
 
-__all__ = []
+from corewsp._corewsp import fault_is_invisible as is_invisible
+from corewsp._corewsp import fault_plant as plant
+
+__all__ = ["is_invisible", "plant"]
