@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "corewsp"
-version = "0.0.41"
+version = "0.0.42"
 
 [[package]]
 name = "corewsp-py"
-version = "0.0.41"
+version = "0.0.42"
 dependencies = [
  "corewsp",
  "pyo3",

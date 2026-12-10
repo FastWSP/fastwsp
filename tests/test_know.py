@@ -1,5 +1,5 @@
 """Bounds, shrinking and the general reader from Python: exact intervals, unit status, each shrink undoing its growth,
-and readings of networks no compiler wrote.
+readings of networks no compiler wrote, and the smallest reading proved within a class of comparisons.
 
 The network N0 is a fixed 3-4-4-2 relu network with small rational weights. Each shrink is checked against the growth
 move it undoes, which must come back weight for weight and name for name, and `drop_dead` against a unit that is dead
@@ -12,7 +12,7 @@ import corewsp
 from corewsp.ground.edit import apply
 from corewsp.ground.text import parse, render
 from corewsp.know.bound import complete, decision_safe, interval, linear, query, unit_status, verify
-from corewsp.know.read import general, grade
+from corewsp.know.read import general, grade, smallest
 from corewsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, merge_duplicates
 from corewsp.make.data import from_rule
 from corewsp.make.fault import plant
@@ -124,6 +124,18 @@ class GeneralReader(unittest.TestCase):
         self.assertEqual(str(general(net, [[0, 1, 2, 3, 4]])), "if x0 >= 3: 1\nelse: 0")
         with self.assertRaises(corewsp.InexactRefused):
             general(net, [[0.5, 1]])
+
+    def test_the_smallest_reading_is_proved_within_its_class(self):
+        table = from_rule("D5")
+        lower, best, exact = smallest(table.reference, table.domain, weight=1, cap=4)
+        self.assertEqual((lower, str(best), exact),
+                         (3, "if x0 < 2: 1\nelif x1 < 1: 0\nelif x0 - x2 >= 1: 2\nelse: 1", True))
+        self.assertEqual(grade(best, table.reference, table.domain), (1, 3))
+        lower, best, exact = smallest(table.reference, table.domain, cap=2)
+        self.assertEqual((lower, str(best), exact), (3, self.D5, False))
+        for weight in (0, 10):
+            with self.assertRaises(corewsp.OutsideDomain):
+                smallest(table.reference, table.domain, weight=weight, cap=1)
 
 
 if __name__ == "__main__":

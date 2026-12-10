@@ -543,7 +543,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("READ-GRADE", Know, "grader: agreement and size", G::Exact, K::Independent, C::Exponential, S::Subclass, "13.3", "read::grade", ""),
         implemented("READ-STRUCTURE", Know, "structure reader", G::Exact, K::Independent, C::Polynomial, S::Family, "13.4", "read::by_structure", ""),
         implemented("READ-POSITION", Know, "position reader (the control)", G::Exact, K::Independent, C::Linear, S::Convention, "13.4", "read::by_position", ""),
-        implemented("READ-GENERAL", Know, "general reader", G::Bounded, K::Independent, C::Exponential, S::Subclass, "ext P4", "read::general", ""),
+        implemented("READ-GENERAL", Know, "general reader", G::Bounded, K::Independent, C::Exponential, S::Subclass, "ext P4", "read::general, read::smallest", ""),
         implemented("SHRINK-DEAD", Know, "remove dead units", G::Certified, K::Independent, C::Polynomial, S::Subclass, "ext 6.1", "shrink::drop_dead", ""),
         implemented("SHRINK-MERGE", Know, "merge proportional duplicates", G::Exact, K::Independent, C::Polynomial, S::Subclass, "ext 6.2, 2.2", "shrink::merge_duplicates", "Chen, Goodfellow & Shlens 2015, run backwards"),
         implemented("SHRINK-SILENT", Know, "remove units nobody listens to", G::Exact, K::Independent, C::Linear, S::Core, "ext 6.1", "shrink::drop_unheard", ""),

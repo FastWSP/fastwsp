@@ -765,6 +765,16 @@ impl Synthesis<'_> {
         if budget == 0 || self.failed.contains(&(remaining.clone(), budget)) {
             return None;
         }
+        // Each rule takes one decision and the default one more, so d decisions need d - 1 rules.
+        let mut seen = Vec::new();
+        for p in members(remaining) {
+            if !seen.contains(&self.labels[p]) {
+                seen.push(self.labels[p]);
+            }
+        }
+        if seen.len() - 1 > budget {
+            return None;
+        }
         for k in 1..=budget {
             let mut chosen = Vec::with_capacity(k);
             if let Some(found) = self.rule(remaining, remaining, 0, k, budget - k, &mut chosen) {
@@ -937,6 +947,179 @@ pub fn general(
         }
     }
     Ok(None)
+}
+
+/// The most directions [`smallest`] takes: `((2w + 1)^n - 1) / 2` for `n` inputs and weight `w`.
+pub const DIRECTIONS: usize = 4096;
+
+/// What [`smallest`] proved: no list in the class smaller than `lower` agrees at every point;
+/// `best`, where there is one, agrees at every point; and `exact` when `best` has size `lower`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Smallest {
+    /// The proven lower bound on the size, within the class.
+    pub lower: usize,
+    /// The smallest list found in the class.
+    pub best: Option<RuleList>,
+    /// Whether `best` is proved smallest in the class.
+    pub exact: bool,
+}
+
+fn gcd_all(a: &[i128]) -> i128 {
+    a.iter().fold(0, |g, &x| gcd(g, x.abs()))
+}
+
+/// The smallest reading in a declared class: first-match lists whose comparisons are `a · x ≥ c`
+/// or `a · x < c`, with whole `a` of entries in `-weight..=weight`, not all 0, and `c` any value
+/// `a · x` takes on the domain's grid. The search is [`general`]'s, by total size from 0 up to
+/// `cap`, over every such comparison: a direction is taken with its first nonzero entry positive
+/// and its entries coprime, which loses no set of points, and the directions go by the sum of
+/// `|a_i|`, then in decreasing lexicographic order; within one, the values ascending, `≥` before
+/// `<`. A comparison true everywhere or nowhere is dropped, and so is one true at the same points
+/// as an earlier one.
+/// - Found at size `s`: `lower = s`, `best` that list, `exact`. No smaller list in the class
+///   agrees, because every size below was searched in full.
+/// - Nothing within `cap`: `lower = cap + 1`, `best` the general reader's reading at the same cap
+///   when every comparison in it lies in the class (it is larger than `cap`), and not `exact`.
+///
+/// The bound holds for this class only: a list with a weight over `weight` may be smaller. The
+/// cost is exponential in `cap`. Refused: a weight of 0, more than [`DIRECTIONS`] directions, and
+/// what [`general`] refuses.
+pub fn smallest(
+    net: &Network<Rational>,
+    domain: &[Vec<Rational>],
+    weight: u32,
+    cap: usize,
+) -> Result<Smallest, Error> {
+    if weight == 0 {
+        return Err(refuse("a weight of 0 gives no comparison"));
+    }
+    let w = net.widths();
+    let (inputs, outputs) = (w[0], w[w.len() - 1]);
+    let wt = i128::from(weight);
+    let side = 2 * wt + 1;
+    let count = u32::try_from(inputs)
+        .ok()
+        .and_then(|n| side.checked_pow(n))
+        .map_or(usize::MAX, |c| {
+            usize::try_from((c - 1) / 2).unwrap_or(usize::MAX)
+        });
+    if count > DIRECTIONS {
+        return Err(refuse(format!(
+            "weight {weight} on {inputs} inputs gives more than {DIRECTIONS} directions"
+        )));
+    }
+    let points = grid(domain, inputs)?;
+    let labels: Vec<usize> = points
+        .iter()
+        .map(|x| decide(net, x))
+        .collect::<Result<_, _>>()?;
+    // The directions: first nonzero entry positive, entries coprime.
+    let mut directions: Vec<Vec<i128>> = Vec::new();
+    let mut a = vec![-wt; inputs];
+    loop {
+        let first = a.iter().find(|v| **v != 0);
+        if first.is_some_and(|f| *f > 0) && gcd_all(&a) == 1 {
+            directions.push(a.clone());
+        }
+        let mut i = inputs;
+        loop {
+            if i == 0 {
+                break;
+            }
+            i -= 1;
+            if a[i] < wt {
+                a[i] += 1;
+                break;
+            }
+            a[i] = -wt;
+        }
+        if a.iter().all(|v| *v == -wt) {
+            break;
+        }
+    }
+    directions.sort_by(|x, y| {
+        let l1 = |v: &[i128]| v.iter().map(|e| e.abs()).sum::<i128>();
+        l1(x).cmp(&l1(y)).then_with(|| y.cmp(x))
+    });
+    let words = points.len().div_ceil(64);
+    let mut all: Set = vec![0; words];
+    for p in 0..points.len() {
+        all[p / 64] |= 1 << (p % 64);
+    }
+    let mut comparisons: Vec<Comparison> = Vec::new();
+    let mut literals: Vec<Set> = Vec::new();
+    let mut known = std::collections::HashSet::new();
+    for d in &directions {
+        let coefficients: Vec<Rational> = d.iter().map(|&v| int(v)).collect();
+        let values: Vec<Rational> = points
+            .iter()
+            .map(|x| {
+                coefficients
+                    .iter()
+                    .zip(x)
+                    .try_fold(ZERO, |v, (a, xi)| v.checked_add(&a.checked_mul(xi)?))
+            })
+            .collect::<Result<_, _>>()?;
+        let mut attained = values.clone();
+        attained.sort();
+        attained.dedup();
+        for &rhs in attained.iter().skip(1) {
+            for relation in [Relation::Ge, Relation::Lt] {
+                let mut set: Set = vec![0; words];
+                for (p, v) in values.iter().enumerate() {
+                    if (*v >= rhs) == (relation == Relation::Ge) {
+                        set[p / 64] |= 1 << (p % 64);
+                    }
+                }
+                if !known.insert(set.clone()) {
+                    continue;
+                }
+                comparisons.push(Comparison {
+                    coefficients: coefficients.clone(),
+                    relation,
+                    rhs,
+                });
+                literals.push(set);
+            }
+        }
+    }
+    let mut search = Synthesis {
+        literals: &literals,
+        labels: &labels,
+        failed: std::collections::HashSet::new(),
+    };
+    for size in 0..=cap {
+        if let Some((rules, default)) = search.list(&all, size) {
+            let rules: Vec<Rule> = rules
+                .into_iter()
+                .map(|(lits, action)| Rule {
+                    comparisons: lits.iter().map(|&j| comparisons[j].clone()).collect(),
+                    action,
+                })
+                .collect();
+            let best = RuleList::from_rules(&rules, default, inputs, outputs)?;
+            return Ok(Smallest {
+                lower: size,
+                best: Some(best),
+                exact: true,
+            });
+        }
+    }
+    let within = |r: &RuleList| {
+        r.rules().iter().all(|rule| {
+            rule.comparisons.iter().all(|c| {
+                c.coefficients
+                    .iter()
+                    .all(|a| a.denominator() == 1 && a.numerator().abs() <= wt)
+            })
+        })
+    };
+    let best = general(net, domain, cap)?.filter(within);
+    Ok(Smallest {
+        lower: cap + 1,
+        best,
+        exact: false,
+    })
 }
 
 #[cfg(test)]
@@ -1317,5 +1500,109 @@ mod tests {
                 None
             ]
         );
+    }
+
+    #[test]
+    fn the_smallest_reading_is_proved_within_its_class() {
+        let small = |name: &str, w: u32, cap: usize| {
+            let t = from_rule(name, Some(SEED)).unwrap();
+            let s = smallest(&t.reference, &t.domain, w, cap).unwrap();
+            (s.lower, s.exact, s.best.map(|b| b.to_string()))
+        };
+        let exact = |lower: usize, text: &str| (lower, true, Some(text.to_string()));
+        assert_eq!(small("D1", 1, 4), exact(1, "if x0 >= 10: 1\nelse: 0"));
+        assert_eq!(
+            small("D2", 1, 4),
+            exact(2, "if x0 < 4: 0\nelif x0 >= 8: 0\nelse: 1")
+        );
+        assert_eq!(
+            small("D3", 1, 4),
+            exact(2, "if x0 + x1 < 1: 0\nelif x0 + x1 >= 2: 0\nelse: 1")
+        );
+        assert_eq!(
+            small("D7", 2, 4),
+            exact(2, "if x0 - x1 < 0: 1\nelif x0 - x1 >= 1: 2\nelse: 0")
+        );
+        assert_eq!(
+            small("D6", 2, 4),
+            exact(
+                3,
+                "if x0 < 5: 0\nelif x1 < 2: 0\nelif x0 + 2*x1 >= 35: 0\nelse: 1"
+            )
+        );
+        // Compiled lists: a conjunction, and an equality that takes two comparisons.
+        let range = |hi: i128| (0..=hi).map(int).collect::<Vec<_>>();
+        let compiled = |text: &str, domain: Vec<Vec<Rational>>, outputs: usize, cap: usize| {
+            let r = RuleList::parse(text, domain.len(), outputs).unwrap();
+            let net = compile(&r, &domain);
+            let s = smallest(&net, &domain, 1, cap).unwrap();
+            (s.lower, s.exact, s.best.map(|b| b.to_string()))
+        };
+        assert_eq!(
+            compiled(
+                "if x0 >= 3 and x1 >= 2: 1\nelse: 0",
+                vec![range(7), range(7)],
+                2,
+                4
+            ),
+            exact(2, "if x0 < 3: 0\nelif x1 >= 2: 1\nelse: 0")
+        );
+        assert_eq!(
+            compiled(
+                "if x0 + x1 == 3: 1\nelif x0 <= 1 and x1 >= 5: 2\nelse: 0",
+                vec![range(5), range(6)],
+                3,
+                5
+            ),
+            exact(
+                4,
+                "if x0 + x1 < 3: 0\nelif x0 + x1 < 4: 1\nelif x0 >= 2: 0\nelif x1 >= 5: 2\nelse: 0"
+            )
+        );
+        // D5's own rule has size 4; within weight 1 the smallest has size 3.
+        let three = "if x0 < 2: 1\nelif x1 < 1: 0\nelif x0 - x2 >= 1: 2\nelse: 1";
+        assert_eq!(small("D5", 1, 4), exact(3, three));
+        // Unresolved at cap 2: no list of size 2 or less, and the general reader's reading, by
+        // structure and within the class, is the best found.
+        assert_eq!(
+            small("D5", 1, 2),
+            (
+                3,
+                false,
+                Some(
+                    "if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelif x1 >= 1: 1\nelse: 0"
+                        .to_string()
+                )
+            )
+        );
+        let t = from_rule("D5", Some(SEED)).unwrap();
+        let bias = plant(&t.reference, Fault::OutputBias { row: 0 }).unwrap();
+        let s = smallest(&bias, &t.domain, 1, 4).unwrap();
+        assert_eq!(
+            (s.lower, s.exact, s.best.map(|b| b.to_string())),
+            exact(1, "if x0 >= 2: 0\nelse: 1")
+        );
+        // Every answer agrees at every point.
+        let best = smallest(&t.reference, &t.domain, 1, 4)
+            .unwrap()
+            .best
+            .unwrap();
+        let points = grid(&t.domain, 3).unwrap();
+        for x in &points {
+            assert_eq!(best.decide(x).unwrap(), decide(&t.reference, x).unwrap());
+        }
+        // Refused: no grid, no weight, and too many directions: 21^3 gives 4630 at weight 10.
+        let none: Vec<Vec<Rational>> = vec![vec![], vec![], vec![]];
+        assert_eq!(
+            smallest(&t.reference, &none, 1, 1).unwrap_err().name(),
+            "OutsideDomain"
+        );
+        for w in [0, 10] {
+            assert_eq!(
+                smallest(&t.reference, &t.domain, w, 1).unwrap_err().name(),
+                "OutsideDomain"
+            );
+        }
+        assert!(smallest(&t.reference, &t.domain, 9, 0).is_ok());
     }
 }

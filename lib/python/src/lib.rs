@@ -2175,6 +2175,23 @@ fn read_general(
         .map_err(refused)
 }
 
+/// The smallest reading in a declared class: lists whose comparisons have whole coefficients in
+/// `-weight..=weight`, searched by size up to `cap`. Returns `(lower, best, exact)`: no list in
+/// the class smaller than `lower` agrees; `best` agrees at every point, or is `None`; and
+/// `exact` when `best` has size `lower`. The bound holds for the class only.
+#[pyfunction]
+#[pyo3(signature = (net, domain, weight = 1, cap = read::GENERAL_CAP))]
+fn read_smallest(
+    net: &PyNetwork,
+    domain: Vec<Vec<Exact>>,
+    weight: u32,
+    cap: usize,
+) -> PyResult<(usize, Option<PyRuleList>, bool)> {
+    read::smallest(&net.0, &self::domain(domain), weight, cap)
+        .map(|s| (s.lower, s.best.map(PyRuleList), s.exact))
+        .map_err(refused)
+}
+
 /// The position reader, the control: the reading of a network exactly as the compiler lays it
 /// out, or `None`.
 #[pyfunction]
@@ -3941,6 +3958,7 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(read_by_structure, m)?)?;
     m.add_function(wrap_pyfunction!(read_by_position, m)?)?;
     m.add_function(wrap_pyfunction!(read_general, m)?)?;
+    m.add_function(wrap_pyfunction!(read_smallest, m)?)?;
     m.add("read_RuleList", py.get_type::<PyRuleList>())?;
     m.add("oracle_Budget", py.get_type::<PyBudget>())?;
     m.add("oracle_Batch", py.get_type::<PyBatch>())?;
