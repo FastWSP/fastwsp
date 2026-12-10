@@ -2388,7 +2388,7 @@ fn task_score<'py>(py: Python<'py>, task: &PyTask, answer: Answer) -> PyResult<B
 /// `(repeat, slot, position, arm, view digest, answer digest, spent, member)`, and each arm's
 /// judgement: `(successes, repeats, first reason)` for P1 and P3, `(successes, repeats, first
 /// reason, network right, copy right, twin right)` for P4, and `(tag, unmet, figures)` for P2,
-/// P5 and P6.
+/// P5 and P6. `bytes()` keeps it, and `Record.read` reads it back in any process.
 #[pyclass(frozen, eq, module = "fastwsp.host.protocol", name = "Record")]
 #[derive(PartialEq)]
 struct PyProtocolRecord(protocol::Record);
@@ -2477,6 +2477,25 @@ impl PyProtocolRecord {
                 Ok((name.clone(), value))
             })
             .collect()
+    }
+
+    /// The run as ledger fields, each `<name> SP <byte length> LF <value> LF`: everything the
+    /// record holds, judgements too. `Record.read` reads the bytes back, in any process.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex: the run's name.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A record read back from `bytes()`, so `replay(a, Record.read(kept))` checks a kept run.
+    /// Refused with `OutsideDomain`, naming the first field that does not read, and for bytes
+    /// that do not write back to themselves.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        protocol::Record::read(data).map(Self).map_err(refused)
     }
 
     fn __repr__(&self) -> String {

@@ -24,9 +24,9 @@ use crate::law::sym::symmetric_copy;
 use crate::law::table::{tabulate, Point};
 use crate::make::build::Rule;
 use crate::make::data::{move_rows, relabel_twin, split, Points, MINIMUM};
-use crate::measure::ledger::{field, hex, sha256};
+use crate::measure::ledger::{field, fields, hex, sha256};
 use crate::measure::oracle::{Budget, Host};
-use crate::measure::stat::{judge, Bits, Evidence, SuccessRule, Verdict};
+use crate::measure::stat::{judge, Bits, Evidence, SuccessRule, Verdict, CONDITIONS, TAGS};
 use crate::search::arm::{placebo, random_search};
 use crate::Error;
 
@@ -683,6 +683,258 @@ pub fn replay(a: &Record, b: &Record) -> Replay {
     )
 }
 
+const RECORD: &str = "a run record";
+
+fn unread(reason: impl Into<String>) -> Error {
+    Error::OutsideDomain {
+        operation: RECORD,
+        reason: reason.into(),
+    }
+}
+
+/// A record's fields, read in order.
+struct Fields {
+    list: Vec<(String, String)>,
+    at: usize,
+}
+
+impl Fields {
+    /// The next field's value when it has this name.
+    fn maybe(&mut self, name: &str) -> Option<String> {
+        match self.list.get(self.at) {
+            Some((n, v)) if n == name => {
+                self.at += 1;
+                Some(v.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The next field's value, which must have this name.
+    fn take(&mut self, name: &str) -> Result<String, Error> {
+        self.maybe(name)
+            .ok_or_else(|| match self.list.get(self.at) {
+                Some((n, _)) => {
+                    unread(format!("field {} is `{n}` where `{name}` belongs", self.at))
+                }
+                None => unread(format!("it ends where `{name}` belongs")),
+            })
+    }
+
+    /// The next field's value as a whole number.
+    fn number<T: std::str::FromStr>(&mut self, name: &str) -> Result<T, Error> {
+        let v = self.take(name)?;
+        v.parse()
+            .map_err(|_| unread(format!("`{name}` is not a whole number: {v:?}")))
+    }
+}
+
+/// The name in `known` that `value` spells.
+fn known(known: &[&'static str], value: &str, what: &str) -> Result<&'static str, Error> {
+    known
+        .iter()
+        .find(|k| **k == value)
+        .copied()
+        .ok_or_else(|| unread(format!("{value:?} is not a {what}")))
+}
+
+fn joined<T: ToString>(values: &[T]) -> String {
+    values
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+impl Record {
+    /// The run as ledger fields, each `<name> SP <byte length> LF <value> LF`, in this order:
+    /// `record run`; `seed`; `before`; one `order` for each repeat, its arm indices joined by
+    /// spaces; for each call, `call` with its index, then `repeat`, `slot`, `position`, `arm`,
+    /// `view`, `answer`, `spent` and, in a read task, `member`; for each arm, `judgement` with its
+    /// name, then `kind` (`tally`, `members` or `verdict`) and its values. A value that may be
+    /// absent is left out when it is: `member`, `first` and `figures`. [`Record::read`] reads
+    /// the bytes back.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut put = |name: &str, value: &str| out.extend(field(name, value));
+        put("record", "run");
+        put("seed", &self.seed.0.to_string());
+        put("before", &self.before.to_string());
+        for row in &self.order {
+            put("order", &joined(row));
+        }
+        for (i, c) in self.calls.iter().enumerate() {
+            put("call", &i.to_string());
+            put("repeat", &c.repeat.to_string());
+            put("slot", &c.slot.to_string());
+            put("position", &c.position.to_string());
+            put("arm", &c.arm);
+            put("view", &c.view);
+            put("answer", &c.answer);
+            put("spent", &c.spent.to_string());
+            if let Some(m) = c.member {
+                put("member", m);
+            }
+        }
+        for (name, j) in &self.judgements {
+            put("judgement", name);
+            match j {
+                Judgement::Tally {
+                    successes,
+                    repeats,
+                    first,
+                } => {
+                    put("kind", "tally");
+                    put("successes", &successes.to_string());
+                    put("repeats", &repeats.to_string());
+                    if let Some(f) = first {
+                        put("first", f);
+                    }
+                }
+                Judgement::Members {
+                    successes,
+                    repeats,
+                    first,
+                    network,
+                    copy,
+                    twin,
+                } => {
+                    put("kind", "members");
+                    put("successes", &successes.to_string());
+                    put("repeats", &repeats.to_string());
+                    if let Some(f) = first {
+                        put("first", f);
+                    }
+                    put("network", &network.to_string());
+                    put("copy", &copy.to_string());
+                    put("twin", &twin.to_string());
+                }
+                Judgement::Verdict(v) => {
+                    put("kind", "verdict");
+                    put("tag", v.tag);
+                    for (condition, reason) in &v.unmet {
+                        put("unmet", condition);
+                        put("reason", reason);
+                    }
+                    if let Some(f) = &v.figures {
+                        put("figures", &joined(f));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The SHA-256 of [`Record::bytes`], in hex: the run's name.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A record read back from [`Record::bytes`]. Refused with `OutsideDomain`, naming the first
+    /// field that does not read, when the bytes are not ledger fields, a field is missing or out
+    /// of place, a number does not read, a name is not one the record can hold, or the record
+    /// read does not write back to the same bytes.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let list = fields(bytes).ok_or_else(|| unread("its bytes are not ledger fields"))?;
+        let mut f = Fields { list, at: 0 };
+        if f.take("record")? != "run" {
+            return Err(unread("its first field is not `record run`"));
+        }
+        let seed = Seed(f.number("seed")?);
+        let before = f.number("before")?;
+        let mut order = Vec::new();
+        while let Some(row) = f.maybe("order") {
+            let indices = row.split(' ').map(str::parse::<usize>);
+            order.push(
+                indices
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| unread(format!("`order` is not arm indices: {row:?}")))?,
+            );
+        }
+        let mut calls = Vec::new();
+        while f.maybe("call").is_some() {
+            calls.push(Call {
+                repeat: f.number("repeat")?,
+                slot: f.number("slot")?,
+                position: f.number("position")?,
+                arm: f.take("arm")?,
+                view: f.take("view")?,
+                answer: f.take("answer")?,
+                spent: f.number("spent")?,
+                member: match f.maybe("member") {
+                    Some(m) => Some(known(&["network", "copy", "twin"], &m, "member")?),
+                    None => None,
+                },
+            });
+        }
+        let mut judgements = Vec::new();
+        while let Some(name) = f.maybe("judgement") {
+            let kind = f.take("kind")?;
+            let judgement = match kind.as_str() {
+                "tally" => Judgement::Tally {
+                    successes: f.number("successes")?,
+                    repeats: f.number("repeats")?,
+                    first: f.maybe("first"),
+                },
+                "members" => Judgement::Members {
+                    successes: f.number("successes")?,
+                    repeats: f.number("repeats")?,
+                    first: f.maybe("first"),
+                    network: f.number("network")?,
+                    copy: f.number("copy")?,
+                    twin: f.number("twin")?,
+                },
+                "verdict" => {
+                    let tag = known(&TAGS, &f.take("tag")?, "tag")?;
+                    let mut unmet = Vec::new();
+                    while let Some(condition) = f.maybe("unmet") {
+                        let condition = known(&CONDITIONS, &condition, "condition")?;
+                        unmet.push((condition, f.take("reason")?));
+                    }
+                    let figures = match f.maybe("figures") {
+                        None => None,
+                        Some(v) if v.is_empty() => Some(Vec::new()),
+                        Some(v) => Some(
+                            v.split(' ')
+                                .map(str::parse::<Rational>)
+                                .collect::<Result<Vec<_>, _>>()
+                                .map_err(|_| unread(format!("`figures` do not read: {v:?}")))?,
+                        ),
+                    };
+                    Judgement::Verdict(Verdict {
+                        tag,
+                        unmet,
+                        figures,
+                    })
+                }
+                other => {
+                    return Err(unread(format!(
+                        "`kind` {other:?} is not tally, members or verdict"
+                    )))
+                }
+            };
+            judgements.push((name, judgement));
+        }
+        if let Some((n, _)) = f.list.get(f.at) {
+            return Err(unread(format!(
+                "field {} is `{n}` where a judgement or the end belongs",
+                f.at
+            )));
+        }
+        let record = Self {
+            seed,
+            before,
+            order,
+            calls,
+            judgements,
+        };
+        if record.bytes() != bytes {
+            return Err(unread("it does not write back to the same bytes"));
+        }
+        Ok(record)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -695,6 +947,14 @@ mod tests {
     use std::cell::Cell;
 
     const SEED: Seed = Seed(20_261_204);
+
+    /// The record writes and reads back to itself, and replays itself.
+    fn kept(rec: &Record) {
+        let back = Record::read(&rec.bytes()).unwrap();
+        assert_eq!(&back, rec);
+        assert_eq!(back.digest(), rec.digest());
+        assert_eq!(replay(rec, &back), Replay::Yes(rec.calls.len()));
+    }
     const ARCH: &str = "arch 3-6-3-3 relu relu linear";
 
     type Boxed<'a> = Box<dyn FnMut(&[u8], &mut dyn Oracle) -> Answer + 'a>;
@@ -811,6 +1071,7 @@ mod tests {
         let mut z = |_: &[u8], _: &mut dyn Oracle| Answer::Network(ARCH.to_string());
         let mut arms: Vec<(&str, Programmer<'_>)> = vec![("right", &mut r), ("zero", &mut z)];
         let rec = run(&task, &p1, &d1, &mut arms, &mut own, 2, SEED, 0).unwrap();
+        kept(&rec);
         let sat: Vec<(usize, usize, u64, &str)> = rec
             .calls
             .iter()
@@ -843,6 +1104,7 @@ mod tests {
         let (p30, d30) = rule("rule P1\nsize-limit 30\n");
         let mut arms: Vec<(&str, Programmer<'_>)> = vec![("right", &mut r)];
         let rec = run(&task, &p30, &d30, &mut arms, &mut own, 1, SEED, 0).unwrap();
+        kept(&rec);
         assert_eq!(
             rec.judgements[0].1,
             tally(0, 1, Some("57 weights over the limit 30"))
@@ -898,6 +1160,7 @@ mod tests {
         let mut f = |_: &[u8], _: &mut dyn Oracle| Answer::Network(answer.to_string());
         let mut arms: Vec<(&str, Programmer<'_>)> = vec![("arm", &mut f)];
         let rec = run(task, rule, recorded, &mut arms, &mut own, repeats, SEED, 0).unwrap();
+        kept(&rec);
         rec.judgements[0].1.clone()
     }
 
@@ -1001,6 +1264,7 @@ mod tests {
         };
         let mut arms: Vec<(&str, Programmer<'_>)> = vec![("search", &mut search)];
         let rec = run(&repair, &p2, &d2, &mut arms, &mut own, 3, SEED, 0).unwrap();
+        kept(&rec);
         assert_eq!(
             rec.calls.iter().map(|c| c.spent).collect::<Vec<_>>(),
             [2, 2, 2]
@@ -1026,6 +1290,7 @@ mod tests {
         let mut arms: Vec<(&str, Programmer<'_>)> = vec![("g", &mut g)];
         let (p3, d3) = rule("rule P3\n");
         let rec = run(&grow, &p3, &d3, &mut arms, &mut own, 2, SEED, 0).unwrap();
+        kept(&rec);
         assert_eq!(
             (rec.calls[0].spent, rec.judgements[0].1.clone()),
             (1, tally(2, 2, None))
@@ -1049,6 +1314,7 @@ mod tests {
             ("none", &mut none),
         ];
         let rec = run(&choose, &p6, &d6, &mut arms, &mut own, 3, SEED, 0).unwrap();
+        kept(&rec);
         let w = |n: i128| Rational::integer(n);
         assert_eq!(
             verdict(rec.judgements[0].1.clone()),
@@ -1113,6 +1379,7 @@ mod tests {
         };
         let mut arms: Vec<(&str, Programmer<'_>)> = vec![("alternating", &mut alternating)];
         let rec = run(&task, &p4, &d4, &mut arms, &mut own, 6, SEED, 0).unwrap();
+        kept(&rec);
         let sat: Vec<&str> = rec.calls.iter().map(|c| c.member.unwrap()).collect();
         let (n, c, w) = ("network", "copy", "twin");
         assert_eq!(sat, [n, c, w, c, w, n, w, n, c, n, c, w, c, w, n, w, n, c]);
@@ -1161,6 +1428,7 @@ mod tests {
             ("recall", &mut recall),
         ];
         let rec = run(&task, &p4, &d4, &mut arms, &mut own, 3, SEED, 0).unwrap();
+        kept(&rec);
         assert_eq!(members(&rec.judgements[0].1), (3, 3, 3, 3, 3));
         assert_eq!(members(&rec.judgements[1].1), (0, 3, 3, 0, 0));
         assert_eq!(members(&rec.judgements[2].1), (0, 3, 3, 3, 0));
@@ -1192,6 +1460,53 @@ mod tests {
                 "OutsideDomain"
             );
         }
+    }
+
+    #[test]
+    fn a_record_reads_back_from_its_bytes_and_nothing_else() {
+        let a = handles(&["A", "B"], 2, 0, 4, SEED);
+        let bytes = a.bytes();
+        assert!(bytes.starts_with(b"record 3\nrun\nseed 8\n20261204\nbefore 1\n0\norder 3\n1 0\n"));
+        let refused = |b: &[u8]| match Record::read(b) {
+            Err(Error::OutsideDomain { reason, .. }) => reason,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(refused(b"record 3\nrun"), "its bytes are not ledger fields");
+        assert_eq!(
+            refused(&field("record", "ledger")),
+            "its first field is not `record run`"
+        );
+        assert_eq!(
+            refused(&field("record", "run")),
+            "it ends where `seed` belongs"
+        );
+        // A record cut short is not ledger fields.
+        assert_eq!(
+            refused(&bytes[..bytes.len() - 1]),
+            "its bytes are not ledger fields"
+        );
+        // A number with a leading zero reads, and does not write back.
+        let zero = [
+            field("record", "run"),
+            field("seed", "020261204"),
+            field("before", "0"),
+        ]
+        .concat();
+        assert_eq!(refused(&zero), "it does not write back to the same bytes");
+        let odd = [
+            field("record", "run"),
+            field("seed", "1"),
+            field("before", "0"),
+            field("judgement", "a"),
+            field("kind", "verdict"),
+            field("tag", "failed"),
+            field("unmet", "luck"),
+            field("reason", "-"),
+        ]
+        .concat();
+        assert_eq!(refused(&odd), "\"luck\" is not a condition");
+        let late = [bytes.clone(), field("order", "0 1")].concat();
+        assert!(refused(&late).starts_with("field "));
     }
 
     #[test]

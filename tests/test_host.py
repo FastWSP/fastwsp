@@ -13,7 +13,7 @@ from fractions import Fraction as F
 import fastwsp
 from fastwsp.ground.edit import apply
 from fastwsp.ground.text import parse, render
-from fastwsp.host.protocol import order, replay, run
+from fastwsp.host.protocol import Record, order, replay, run
 from fastwsp.host.socket import budgeted, healthy, once, reader, recipe
 from fastwsp.host.task import Task, score, view
 from fastwsp.know.read import general
@@ -184,6 +184,17 @@ class Protocol(unittest.TestCase):
         self.assertEqual(replay(a, self.served(["A", "B", "C", "D"], 0)),
                          ("no", "order of repeat 0: [1, 0] against [1, 2, 3, 0]"))
         self.assertEqual(replay(a, self.served(["B", "A"], 0)), ("no", "call 0: arm 'B' against 'A'"))
+
+    def test_a_kept_record_reads_back_and_replays(self):
+        a = self.served(["A", "B"], 0)
+        kept = a.bytes()
+        back = Record.read(kept)
+        self.assertEqual((back, back.digest(), back.judgements, back.calls), (a, a.digest(), a.judgements, a.calls))
+        self.assertEqual(replay(back, self.served(["A", "B"], 0)), ("yes", 8))
+        self.assertEqual(replay(back, self.served(["A", "B"], 0, seed=SEED + 1)), ("no", f"seed {SEED} against {SEED + 1}"))
+        for bad in [kept[:-1], kept.replace(b"seed 8\n20261204", b"seed 9\n020261204"), b"", b"record 3\nrun\n"]:
+            with self.assertRaises(fastwsp.OutsideDomain):
+                Record.read(bad)
 
     def test_a_refused_run_calls_no_one(self):
         called = []

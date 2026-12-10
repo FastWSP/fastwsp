@@ -514,6 +514,22 @@ pub fn above(d: &[Rational], k: &Rational) -> Result<bool, Error> {
     Ok(m > Rational::ZERO && m.checked_mul(&m)? > k.checked_mul(k)?.checked_mul(&v)?)
 }
 
+/// Every tag a verdict carries.
+pub const TAGS: [&str; 3] = ["success", "partial", "failed"];
+
+/// Every condition a verdict can name as unmet.
+pub const CONDITIONS: [&str; 9] = [
+    "agreement",
+    "size-limit",
+    "unchanged",
+    "size",
+    "copy",
+    "floor",
+    "over-placebo",
+    "over-search",
+    "over-random",
+];
+
 fn verdict(unmet: Vec<(&'static str, String)>, figures: Option<Vec<Rational>>) -> Verdict {
     let tag = if unmet.is_empty() {
         "success"
