@@ -1,5 +1,5 @@
 """The host from Python: the six problems (each view's digest, each kind's scores, refusals that are results), the
-protocol (a counterbalanced order, each call's position, the report pass, a read posed as a pair, and replay), and the sockets (one answer
+protocol (a counterbalanced order, each call's position, the report pass, a read posed as a triple, and replay), and the sockets (one answer
 with no score, a budget the programmer spends, a recipe or nothing, a healthy network left as it is, a handle that expires with its answer, and a reader judged by its
 three controls).
 
@@ -195,7 +195,7 @@ class Protocol(unittest.TestCase):
         with self.assertRaises(corewsp.OutsideDomain):
             run(Task.choose(self.table, [hot, bias], 0), rule, rule.digest, arms, 4, SEED)
 
-    def test_a_read_is_a_pair_on_the_network_and_its_copy(self):
+    def test_a_read_is_a_triple_of_the_network_its_copy_and_its_twin(self):
         domain, count = self.table.domain, [0]
 
         def reading(view):
@@ -208,20 +208,22 @@ class Protocol(unittest.TestCase):
 
         rule = SuccessRule("P4", size_factor=1, rule_size=4)
         task = Task.read(self.table, self.table.reference)
-        r = run(task, rule, rule.digest, [("alternating", alternating)], 4, SEED)
-        self.assertEqual([(c[2], c[7]) for c in r.calls],
-                         [(0, "network"), (1, "copy"), (2, "copy"), (3, "network"),
-                          (4, "network"), (5, "copy"), (6, "copy"), (7, "network")])
-        self.assertEqual(r.judgements[0][1][:2] + r.judgements[0][1][3:], (0, 4, 2, 2))
+        r = run(task, rule, rule.digest, [("alternating", alternating)], 6, SEED)
+        n, c, w = "network", "copy", "twin"
+        self.assertEqual([call[7] for call in r.calls], [n, c, w, c, w, n, w, n, c, n, c, w, c, w, n, w, n, c])
+        self.assertEqual(r.judgements[0][1][:2] + r.judgements[0][1][3:], (0, 6, 3, 3, 3))
         given = render(self.table.reference)
+        recalled = "if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelif x1 >= 1: 1\nelse: 0"
         arms = [("honest", lambda view, aim: reading(view)),
-                ("fixed", lambda view, aim: reading(view) if field(view, "network") == given else None)]
-        r = run(task, rule, rule.digest, arms, 4, SEED)
-        self.assertEqual(r.judgements, [("honest", (4, 4, None, 4, 4)),
-                                        ("fixed", (0, 4, "the symmetric copy reads differently", 4, 0))])
+                ("fixed", lambda view, aim: reading(view) if field(view, "network") == given else None),
+                ("recall", lambda view, aim: recalled)]
+        r = run(task, rule, rule.digest, arms, 3, SEED)
+        self.assertEqual(r.judgements, [
+            ("honest", (3, 3, None, 3, 3, 3)),
+            ("fixed", (0, 3, "the symmetric copy reads differently", 3, 0, 0)),
+            ("recall", (0, 3, "the relabelled twin does not read as the network relabelled", 3, 3, 0))])
         with self.assertRaises(corewsp.OutsideDomain):
-            run(task, rule, rule.digest, arms, 3, SEED)
-
+            run(task, rule, rule.digest, arms, 4, SEED)
 
 class Sockets(unittest.TestCase):
     @classmethod

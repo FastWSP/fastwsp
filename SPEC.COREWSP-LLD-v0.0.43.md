@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.42: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.43: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.42.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.43.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.42.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.43.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.42.md              this document
+├── SPEC.COREWSP-LLD-v0.0.43.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -1587,15 +1587,17 @@ In Python: `order(seed, k, repeats)`, `run(task, rule, recorded, arms, repeats, 
 - the view's digest;
 - the answer's digest: SHA-256 of the ledger field `text` or `index` with its value, or `-` for nothing;
 - `spent`, the scored calls the answer used on its host;
-- for a read task, its `member` of the pair: `network` or `copy`.
+- for a read task, its `member` of the triple: `network`, `copy` or `twin`.
 
 In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent, member)`, with `member` None outside a read task, and a programmer that raises gives nothing for that call. Positions count the programmer's answers, not oracle calls.
 
-**A read task's call is a pair.** P4 asks that a symmetric copy read the same (§5), so each arm's slot is two adjacent calls, at positions $p$ and $p + 1$: one on the network and one on its copy `sym::symmetric_copy(net, s)`.
-- **The copy's seed** $s$ is drawn $r$-th below $2^{32}$ from `protocol.copy`, one counter through the repeats. Every arm in repeat $r$ reads the same copy. A copy for the whole run would let a reader pass by handling one fixed permutation, which tests one symmetry rather than the class. The run's seed fixes every copy, so a replay reproduces them.
-- **Which goes first** alternates by the repeat, not by the slot: the network in even repeats, the copy in odd ones. So each member is first in half the repeats wherever the square puts the arm, and the repeats must be even.
-- **The pair is judged** by the network's reading, for agreement and size, and by `same`: both readings parse and are equal in normal form (§6.12).
-- **Each member is also counted** right on its own when its reading would pass with `same` granted. The counts show which member a served programmer gets right. An alternating server is right on each member in half the repeats, where a fixed order would make the copy always wrong.
+**A read task's call is a triple.** P4 asks that a reading be the network's (§5), so each arm's slot is three adjacent calls, at positions $p$, $p + 1$ and $p + 2$: the network, a symmetric copy, and the relabelled twin.
+- **The copy** is `sym::symmetric_copy(net, s)`, with $s$ drawn $r$-th below $2^{32}$ from `protocol.copy`, one counter through the repeats. Every arm in repeat $r$ reads the same copy. A copy for the whole run would let a reader pass by handling one fixed permutation, which tests one symmetry rather than the class. The run's seed fixes every copy, so a replay reproduces them.
+- **The twin** is the network with every decision $y$ moved to $(y + 1) \bmod a$, posed on the relabelled table (`data::relabel_twin`), with the same view layout. It needs no seed.
+- **What each catches.** The copy keeps the function and changes the weights, so it catches a reader keyed on the text it is given. The twin changes the function, so it catches a reader that recalls the task's rule, which the copy alone cannot: one recalled text is right for the network and the copy both.
+- **The order** is network, copy, twin, rotated left by $r \bmod 3$: by the repeat, never by the slot. So each member is first in a third of the repeats wherever the square puts the arm, and the repeats must be a whole multiple of 3.
+- **The triple is judged** by the network's reading, for agreement and size; by `same`, when it and the copy's both parse and are equal in normal form (§6.12); and by the twin's reading, which must equal the network's with every decision relabelled, in normal form. When the rule passes and the twin does not, the reason is "the relabelled twin does not read as the network relabelled".
+- **Each member is also counted** right on its own when its reading would pass with `same` granted. The counts show which member a served programmer gets right. An alternating server is right on each member in half the repeats, where a fixed order would make some member always wrong.
 
 **One report pass** follows the last call. It scores every answer (§6.17) and judges each arm on its own repeats:
 
@@ -1603,7 +1605,7 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
 |---|---|---|
 | P1 | each repeat alone: `(successes, repeats, first reason)` | the answer's agreement on the whole table and its architecture's parameter count |
 | P3 | each repeat alone | the outputs at every point, before and after |
-| P4 | each repeat's pair alone: `(successes, repeats, first reason, network right, copy right)` | the network's reading's agreement and size, and whether the copy reads the same |
+| P4 | each repeat's triple alone: `(successes, repeats, first reason, network right, copy right, twin right)` | the network's reading's agreement and size, whether the copy reads the same, and whether the twin reads as the network relabelled |
 | P5 | the repeats together: `(tag, unmet, figures)` | whether each repeat changed the network; an answer that does not read leaves it as it is |
 | P2 | the repeats together | per-item bits on the report part, for the arm and for controls the run makes itself |
 | P6 | the repeats together | whether a right candidate is among them, whether the kept one is right, and the random pick's chance; an answer that names no candidate keeps none |
@@ -1614,7 +1616,7 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
 
 **Refused before any call** (`OutsideDomain`), so a refused run calls no one:
 - a rule that is not the recorded one, or a rule for another problem;
-- for P4, an odd number of repeats;
+- for P4, repeats that are not a whole multiple of 3;
 - for P6, candidates of which none is right;
 - in Python, an arm that Python can tell cannot be called as `programmer(view, aim)`, so an interface error never becomes a verdict;
 - fewer repeats than the rule's;
@@ -1639,11 +1641,10 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
   - No edit fails on floor, over-placebo and over-search, with (0, −7/69, −7/69, 49/4761).
   - An arm that starts every call with 2 calls left, spends both on the faulty network and answers the full fix records `spent` 2, 2, 2 and the same success and figures. In Python, its handle from one call is refused in the next.
 - **P6**, `rule P6` over 4 repeats on the candidates hot unit, D5 and output bias: an arm keeping 1 succeeds with (4, 4, 4/3); an arm keeping 0 fails with "kept right in 0 of 4 repeats, not above the random pick's 4/3", and so does one naming candidate 7. The hot unit and the output bias alone are refused before any call.
-- **P4**, `rule P4` with size-factor 1 and rule-size 4, the read task on D5 over 4 repeats:
-  - **An alternating server**, right when its answered count is even, as one arm: the members sit at positions 0 network, 1 copy, 2 copy, 3 network, 4 network, 5 copy, 6 copy, 7 network. No pair reads the same, so the judgement is (0, 4), with the network right in 2 of 4 and the copy in 2 of 4. Each repeat's copy has a view of its own, and none is the network's.
-  - **An honest reader,** `know::read::general` with cap 4 on the network in the view, gives (4, 4, none, 4, 4).
-  - **A reader right only on the given network,** with nothing for any other, gives (0, 4, "the symmetric copy reads differently", 4, 0): the copy is wrong in 4 of 4, whichever goes first.
-  - **Each arm's pair** takes two adjacent positions in the same slot. Three repeats are refused before any call.
+- **P4**, `rule P4` with size-factor 1 and rule-size 4, the read task on D5:
+  - **An alternating server**, right when its answered count is even, as one arm over 6 repeats: the members sit network, copy, twin, then copy, twin, network, then twin, network, copy, and again. No triple passes, so the judgement is (0, 6), with each member right in 3 of 6. Each repeat's copy has a view of its own; the twin has one view; none is the network's.
+  - **Three arms over 3 repeats.** An honest reader, `know::read::general` with cap 4 on the network in the view, gives (3, 3, none, 3, 3, 3). A reader right only on the given network, with nothing for any other, gives (0, 3, "the symmetric copy reads differently", 3, 0, 0). A reader that always answers D5's rule gives (0, 3, "the relabelled twin does not read as the network relabelled", 3, 3, 0).
+  - **Each arm's triple** takes three adjacent positions in the same slot, one of each member. Two or four repeats are refused before any call.
 - **The split is the run's.** A write task at budget 1, with an arm that evaluates the hot unit and answers nothing, sees the score 109/255 at seed 20261204 and 8/17 at seed 20261209.
 - **P3 with a budget:** at budget 1, the grown candidate passes the size gate of `arch 3-7-3-3` and is scored; `spent` is 1 and the tally (2, 2, none).
 - **Replay:** the alternating run again gives `Yes(8)`. With `before` 1 it gives `call 0: position 0 against 1`. Seed + 1 draws the same rotation, so `Yes(8)`; seed + 5 gives `call 0: arm 'B' against 'A'`. Two repeats against four give `calls 8 against 4`.
@@ -1829,7 +1830,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays.; a session fixes its view and the calls before in its header, and a view that is not a digest or a negative count is refused |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float; the smallest reading of D5 at weight 1 is exact at size 3 and grades (1, 3), at cap 2 it is unresolved with D5's own rule as the best, and weights 0 and 10 are refused. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
-| `test_host.py` | Each of the six views has its digest and its fields in order; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, and a refused run calls no one. Each call of a P2 run starts with the whole budget on a host of its own, records the two calls it spent, and finds the handle it kept from the previous call refused. The split is the run's: the hot unit scores 109/255 at seed 20261204 and 8/17 at 20261209. A choice is judged against the random pick, candidates with none right are refused, and so is an arm that cannot take `(view, aim)`. A read is a pair: an alternating server's members sit network, copy, copy, network, and it is right on each in 2 of 4; an honest reader gives (4, 4, None, 4, 4), a reader of the given network only is wrong on every copy, and three repeats are refused. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. A handle kept past its answer refuses `evaluate`, for a network and for an unreadable text alike, and the host's count stays at the two calls. The host's current handle still scores. The reader gets no oracle (`None`), reads the four networks in the drawn order, and its controls pass an honest reader and fail one that recalls the rule; a reader that raises gives nothing on all four. |
+| `test_host.py` | Each of the six views has its digest and its fields in order; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, and a refused run calls no one. Each call of a P2 run starts with the whole budget on a host of its own, records the two calls it spent, and finds the handle it kept from the previous call refused. The split is the run's: the hot unit scores 109/255 at seed 20261204 and 8/17 at 20261209. A choice is judged against the random pick, candidates with none right are refused, and so is an arm that cannot take `(view, aim)`. A read is a triple: an alternating server's members sit network, copy, twin, then rotate by one each repeat, and it is right on each in 3 of 6; an honest reader gives (3, 3, None, 3, 3, 3), a reader of the given network only is wrong on every copy and twin, a reader that recalls the rule is wrong on every twin, and four repeats are refused. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. A handle kept past its answer refuses `evaluate`, for a network and for an unreadable text alike, and the host's count stays at the two calls. The host's current handle still scores. The reader gets no oracle (`None`), reads the four networks in the drawn order, and its controls pass an honest reader and fail one that recalls the rule; a reader that raises gives nothing on all four. |
 | `test_make.py` | A recipe has one canonical text, a name outside the set or a malformed text is refused with its kind, the leaves build their functions' networks (D5's reference weight for weight), and a composition computes what it claims. |
 
 ### 9.3 CI
@@ -1885,7 +1886,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.42.md](SPEC.COREWSP-LLD-v0.0.42.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.43.md](SPEC.COREWSP-LLD-v0.0.43.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

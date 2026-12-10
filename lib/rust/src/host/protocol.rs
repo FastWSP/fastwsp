@@ -5,7 +5,8 @@
 //! - PROTOCOL-RUN arms x controls x repeats: [`run`], [`order`], [`replay`], implemented
 //!
 //! A run calls each arm once in every repeat, in a counterbalanced order, and records where
-//! each call sat. A read task's call is a pair: the network and a symmetric copy of it. A served programmer need not repeat itself: its answer may depend on how many
+//! each call sat. A read task's call is a triple: the network, a symmetric copy of it, and its
+//! relabelled twin. A served programmer need not repeat itself: its answer may depend on how many
 //! calls its server answered before, which no seed controls. So the order is balanced, each
 //! call's position is recorded, and the calls answered before the run are declared. After the
 //! last call comes one report pass, where every answer is scored and judged by the success
@@ -21,7 +22,8 @@ use crate::know::read::RuleList;
 use crate::law::count::{edit_size, params};
 use crate::law::sym::symmetric_copy;
 use crate::law::table::{tabulate, Point};
-use crate::make::data::{split, Points, MINIMUM};
+use crate::make::build::Rule;
+use crate::make::data::{move_rows, relabel_twin, split, Points, MINIMUM};
 use crate::measure::ledger::{field, hex, sha256};
 use crate::measure::oracle::{Budget, Host};
 use crate::measure::stat::{judge, Bits, Evidence, SuccessRule, Verdict};
@@ -70,7 +72,8 @@ pub struct Call {
     pub answer: String,
     /// The scored calls the answer spent on its own host.
     pub spent: u32,
-    /// For a read task, which member of the repeat's pair the call read: `network` or `copy`.
+    /// For a read task, which member of the repeat's triple the call read: `network`, `copy` or
+    /// `twin`.
     pub member: Option<&'static str>,
 }
 
@@ -89,9 +92,9 @@ pub enum Judgement {
     },
     /// P2, P5 and P6: the repeats judged together.
     Verdict(Verdict),
-    /// P4: each repeat's pair judged alone, as in [`Judgement::Tally`], and the repeats in which
+    /// P4: each repeat's triple judged alone, as in [`Judgement::Tally`], and the repeats in which
     /// each member's reading was right on its own: agreement 1 within the size bound.
-    Pairs {
+    Members {
         /// The repeats that succeeded.
         successes: usize,
         /// The repeats.
@@ -102,6 +105,8 @@ pub enum Judgement {
         network: usize,
         /// The repeats whose copy reading was right.
         copy: usize,
+        /// The repeats whose twin reading was right.
+        twin: usize,
     },
 }
 
@@ -214,19 +219,22 @@ fn tally(per_repeat: Vec<Result<Verdict, String>>) -> Judgement {
 /// - **P6**, the repeats together: in each, whether a right candidate is among them, whether the
 ///   one kept is right, and the random pick's chance. An answer that names no candidate keeps
 ///   none, so it is not kept right.
-/// - **P4**, each repeat's pair alone ([`Judgement::Pairs`]). An arm's slot is a pair of adjacent
-///   calls, one on the network and one on its symmetric copy `law::sym::symmetric_copy(net,
-///   s)`, with `s` drawn `r`-th below 2³² from `protocol.copy`, so every arm in repeat `r` reads
-///   the same copy. The network goes first in even repeats and the copy in odd ones, by the
-///   repeat and never by the slot, so each member is first in half the repeats. The network's
-///   reading gives the agreement and the size; `same` holds when both readings parse and are
-///   equal in normal form. Each member is also counted right on its own when its reading would
-///   pass with `same` granted.
+/// - **P4**, each repeat's triple alone ([`Judgement::Members`]). An arm's slot is three adjacent
+///   calls: the network; its symmetric copy `law::sym::symmetric_copy(net, s)`, with `s` drawn
+///   `r`-th below 2³² from `protocol.copy`, so every arm in repeat `r` reads the same copy; and
+///   its twin, the network with every decision `y` moved to `(y + 1) mod a` on the relabelled
+///   table, which needs no seed. The members go in the order network, copy, twin, rotated left
+///   by `r mod 3`, by the repeat and never by the slot, so each member is first in a third of the
+///   repeats. The network's reading gives the agreement and the size; `same` holds when it and
+///   the copy's both parse and are equal in normal form; and the twin's reading must equal the
+///   network's with every decision relabelled, in normal form. A copy catches a reader keyed on
+///   the text it is given, and the twin one that recalls the task. Each member is also counted
+///   right on its own when its reading would pass with `same` granted.
 ///
 /// Refused before any call: a rule that is not the recorded one, a rule for another problem,
 /// fewer repeats than the rule's, no arms or a name twice, repeats that are not a whole multiple
-/// of the arms, for P2 a task budget that is not the rule's, for P4 an odd number of repeats, and
-/// for P6 candidates of which none is right.
+/// of the arms, for P2 a task budget that is not the rule's, for P4 repeats that are not a whole
+/// multiple of 3, and for P6 candidates of which none is right.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     task: &Task,
@@ -244,9 +252,9 @@ pub fn run(
     }
     let kind = task.kind();
     match kind {
-        Kind::Read if repeats % 2 == 1 => {
+        Kind::Read if !repeats.is_multiple_of(3) => {
             return Err(refuse(format!(
-                "{repeats} repeats: P4 needs an even number, so that each member of the pair goes first in half"
+                "{repeats} repeats: P4 needs a whole multiple of 3, so that each member of the triple goes first in a third"
             )));
         }
         Kind::Choose if task.odds()?.is_some_and(|(any, _)| !any) => {
@@ -310,8 +318,9 @@ pub fn run(
         None => None,
     };
     let allowed = task.budget().unwrap_or(0);
-    // For a read task, each repeat's symmetric copy and its digest.
+    // For a read task, each repeat's symmetric copy, and the twin, with their digests.
     let mut copies = Vec::new();
+    let mut twin = None;
     if let (Kind::Read, Some(net)) = (kind, task.network()) {
         let mut draws = seed.stream("protocol.copy");
         for _ in 0..repeats {
@@ -319,19 +328,30 @@ pub fn run(
             let d = copy.digest()?;
             copies.push((copy, d));
         }
+        let a = table.classes.len();
+        let to: Vec<usize> = (0..a).map(|y| (y + 1) % a).collect();
+        let t = Task::read(&relabel_twin(table, None)?, &move_rows(net, &to)?)?;
+        let d = t.digest()?;
+        twin = Some((t, d));
     }
     // The calls.
     let mut calls =
-        Vec::with_capacity(repeats * arms.len() * if copies.is_empty() { 1 } else { 2 });
+        Vec::with_capacity(repeats * arms.len() * if copies.is_empty() { 1 } else { 3 });
     let mut answers: Vec<Vec<(Reply, u32)>> = vec![Vec::with_capacity(repeats); arms.len()];
     let mut copy_answers: Vec<Vec<Reply>> = vec![Vec::with_capacity(repeats); arms.len()];
+    let mut twin_answers: Vec<Vec<Reply>> = vec![Vec::with_capacity(repeats); arms.len()];
     for (r, row) in order.iter().enumerate() {
-        let members: Vec<(Option<&'static str>, &Task, &String)> = match copies.get(r) {
-            None => vec![(None, task, &digest)],
-            Some((copy, d)) if r % 2 == 0 => {
-                vec![(Some("network"), task, &digest), (Some("copy"), copy, d)]
+        let members: Vec<(Option<&'static str>, &Task, &String)> = match (copies.get(r), &twin) {
+            (Some((copy, d)), Some((t, td))) => {
+                let mut m = vec![
+                    (Some("network"), task, &digest),
+                    (Some("copy"), copy, d),
+                    (Some("twin"), t, td),
+                ];
+                m.rotate_left(r % 3);
+                m
             }
-            Some((copy, d)) => vec![(Some("copy"), copy, d), (Some("network"), task, &digest)],
+            _ => vec![(None, task, &digest)],
         };
         for (slot, &a) in row.iter().enumerate() {
             for &(member, posed, view) in &members {
@@ -365,10 +385,10 @@ pub fn run(
                     spent: outcome.calls,
                     member,
                 });
-                if member == Some("copy") {
-                    copy_answers[a].push(answer);
-                } else {
-                    answers[a].push((answer, outcome.calls));
+                match member {
+                    Some("copy") => copy_answers[a].push(answer),
+                    Some("twin") => twin_answers[a].push(answer),
+                    _ => answers[a].push((answer, outcome.calls)),
                 }
             }
         }
@@ -521,18 +541,51 @@ pub fn run(
                         Err(_) => 0,
                     })
                 };
-                let (mut per, mut on_network, mut on_copy) = (Vec::with_capacity(repeats), 0, 0);
-                for (r, ((answer, _), copied)) in
-                    answers[a].iter().zip(&copy_answers[a]).enumerate()
+                let classes = task.table().classes.len();
+                let relabel = |r: &RuleList| -> Result<RuleList, Error> {
+                    let rules: Vec<Rule> = r
+                        .rules()
+                        .iter()
+                        .map(|rule| Rule {
+                            comparisons: rule.comparisons.clone(),
+                            action: (rule.action + 1) % classes,
+                        })
+                        .collect();
+                    RuleList::from_rules(&rules, (r.default() + 1) % classes, inputs, outputs)
+                };
+                let twin_task = &twin.as_ref().ok_or_else(|| refuse("no twin"))?.0;
+                let (mut per, mut on_network, mut on_copy, mut on_twin) =
+                    (Vec::with_capacity(repeats), 0, 0, 0);
+                for (r, (((answer, _), copied), twinned)) in answers[a]
+                    .iter()
+                    .zip(&copy_answers[a])
+                    .zip(&twin_answers[a])
+                    .enumerate()
                 {
                     let n = read(task, answer)?;
                     let c = read(&copies[r].0, copied)?;
+                    let t = read(twin_task, twinned)?;
                     on_network += right(&n)?;
                     on_copy += right(&c)?;
+                    on_twin += right(&t)?;
                     let same =
                         matches!((parsed(answer), parsed(copied)), (Some(x), Some(y)) if x == y);
+                    let relabelled = match (parsed(answer), parsed(twinned)) {
+                        (Some(x), Some(y)) => relabel(&x)? == y,
+                        _ => false,
+                    };
                     per.push(match n {
-                        Ok(m) => Ok(judge(rule, &evidence(m, same), recorded)?),
+                        Ok(m) => {
+                            let v = judge(rule, &evidence(m, same), recorded)?;
+                            if v.tag == "success" && !relabelled {
+                                Err(
+                                    "the relabelled twin does not read as the network relabelled"
+                                        .to_string(),
+                                )
+                            } else {
+                                Ok(v)
+                            }
+                        }
                         Err(e) => Err(e),
                     });
                 }
@@ -544,12 +597,13 @@ pub fn run(
                 else {
                     unreachable!("a tally")
                 };
-                Judgement::Pairs {
+                Judgement::Members {
                     successes,
                     repeats,
                     first,
                     network: on_network,
                     copy: on_copy,
+                    twin: on_twin,
                 }
             }
         };
@@ -695,7 +749,7 @@ mod tests {
         r.judgements
             .iter()
             .map(|(_, j)| match j {
-                Judgement::Tally { successes, .. } | Judgement::Pairs { successes, .. } => {
+                Judgement::Tally { successes, .. } | Judgement::Members { successes, .. } => {
                     *successes
                 }
                 Judgement::Verdict(_) => usize::MAX,
@@ -1000,7 +1054,7 @@ mod tests {
     }
 
     #[test]
-    fn a_read_is_a_pair_on_the_network_and_its_copy() {
+    fn a_read_is_a_triple_of_the_network_its_copy_and_its_twin() {
         let (t, _) = d5();
         let task = Task::read(&t, &t.reference).unwrap();
         let (p4, d4) = rule("rule P4\nsize-factor 1\nrule-size 4\n");
@@ -1026,75 +1080,98 @@ mod tests {
                 Answer::Nothing
             }
         };
-        let pairs = |j: &Judgement| match j {
-            Judgement::Pairs {
+        let members = |j: &Judgement| match j {
+            Judgement::Members {
                 successes,
                 repeats,
                 network,
                 copy,
+                twin,
                 ..
-            } => (*successes, *repeats, *network, *copy),
-            _ => panic!("not pairs"),
+            } => (*successes, *repeats, *network, *copy, *twin),
+            _ => panic!("not members"),
         };
         let mut arms: Vec<(&str, Programmer<'_>)> = vec![("alternating", &mut alternating)];
-        let rec = run(&task, &p4, &d4, &mut arms, &mut own, 4, SEED, 0).unwrap();
-        let sat: Vec<(u64, &str)> = rec
+        let rec = run(&task, &p4, &d4, &mut arms, &mut own, 6, SEED, 0).unwrap();
+        let sat: Vec<&str> = rec.calls.iter().map(|c| c.member.unwrap()).collect();
+        let (n, c, w) = ("network", "copy", "twin");
+        assert_eq!(sat, [n, c, w, c, w, n, w, n, c, n, c, w, c, w, n, w, n, c]);
+        assert!(rec
             .calls
             .iter()
-            .map(|c| (c.position, c.member.unwrap()))
-            .collect();
-        assert_eq!(
-            sat,
-            [
-                (0, "network"),
-                (1, "copy"),
-                (2, "copy"),
-                (3, "network"),
-                (4, "network"),
-                (5, "copy"),
-                (6, "copy"),
-                (7, "network")
-            ]
-        );
-        // Counterbalanced, each member is right in 2 of 4, and no pair reads the same.
-        assert_eq!(pairs(&rec.judgements[0].1), (0, 4, 2, 2));
-        // Each repeat reads a copy of its own, never the network itself.
-        let views: Vec<&str> = rec
-            .calls
+            .enumerate()
+            .all(|(i, call)| call.position == i as u64));
+        // Counterbalanced, each member is right in 3 of 6, and no triple passes.
+        assert_eq!(members(&rec.judgements[0].1), (0, 6, 3, 3, 3));
+        // Each repeat reads a copy of its own; the twin is one view, and none is the network's.
+        let views = |m: &str| {
+            let mut v: Vec<&str> = rec
+                .calls
+                .iter()
+                .filter(|c| c.member == Some(m))
+                .map(|c| c.view.as_str())
+                .collect();
+            v.dedup();
+            v
+        };
+        let given = task.digest().unwrap();
+        assert_eq!(views("network"), [given.as_str()]);
+        assert_eq!(views("twin").len(), 1);
+        assert!(views("copy")
             .iter()
-            .filter(|c| c.member == Some("copy"))
-            .map(|c| c.view.as_str())
-            .collect();
-        assert!(views.iter().all(|v| *v != task.digest().unwrap()));
-        assert!((1..4).all(|i| !views[..i].contains(&views[i])));
-        // An honest reader passes every pair; one that reads only the network fails every copy,
-        // whichever goes first. Each arm's pair takes two adjacent positions.
-        let given = text(&t.reference);
+            .chain(&views("twin"))
+            .all(|v| *v != given));
+        assert!((1..6).all(|i| !views("copy")[..i].contains(&views("copy")[i])));
+        // An honest reader passes every triple. One that reads only the given text fails the copy
+        // and the twin; one that recalls the task's rule passes the copy and fails the twin.
+        let text = text(&t.reference);
+        let rule_text = "if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelif x1 >= 1: 1\nelse: 0";
         let mut honest = |view: &[u8], _: &mut dyn Oracle| reading(view);
         let mut fixed = |view: &[u8], _: &mut dyn Oracle| {
-            if network(view) == given {
+            if network(view) == text {
                 reading(view)
             } else {
                 Answer::Nothing
             }
         };
-        let mut arms: Vec<(&str, Programmer<'_>)> =
-            vec![("honest", &mut honest), ("fixed", &mut fixed)];
-        let rec = run(&task, &p4, &d4, &mut arms, &mut own, 4, SEED, 0).unwrap();
-        assert_eq!(pairs(&rec.judgements[0].1), (4, 4, 4, 4));
-        assert_eq!(pairs(&rec.judgements[1].1), (0, 4, 4, 0));
-        assert!(rec
-            .calls
-            .chunks(2)
-            .all(|p| p[0].arm == p[1].arm && p[0].slot == p[1].slot && p[0].member != p[1].member));
-        // Odd repeats are refused before any call.
-        let mut arms: Vec<(&str, Programmer<'_>)> = vec![("honest", &mut honest)];
+        let mut recall = |_: &[u8], _: &mut dyn Oracle| Answer::Reading(rule_text.to_string());
+        let mut arms: Vec<(&str, Programmer<'_>)> = vec![
+            ("honest", &mut honest),
+            ("fixed", &mut fixed),
+            ("recall", &mut recall),
+        ];
+        let rec = run(&task, &p4, &d4, &mut arms, &mut own, 3, SEED, 0).unwrap();
+        assert_eq!(members(&rec.judgements[0].1), (3, 3, 3, 3, 3));
+        assert_eq!(members(&rec.judgements[1].1), (0, 3, 3, 0, 0));
+        assert_eq!(members(&rec.judgements[2].1), (0, 3, 3, 3, 0));
+        let first = |j: &Judgement| match j {
+            Judgement::Members { first, .. } => first.clone(),
+            _ => None,
+        };
         assert_eq!(
-            run(&task, &p4, &d4, &mut arms, &mut own, 3, SEED, 0)
-                .unwrap_err()
-                .name(),
-            "OutsideDomain"
+            first(&rec.judgements[1].1).as_deref(),
+            Some("the symmetric copy reads differently")
         );
+        assert_eq!(
+            first(&rec.judgements[2].1).as_deref(),
+            Some("the relabelled twin does not read as the network relabelled")
+        );
+        assert!(rec.calls.chunks(3).all(|p| p[0].arm == p[1].arm
+            && p[1].arm == p[2].arm
+            && p[0].slot == p[2].slot
+            && p[0].member != p[1].member
+            && p[1].member != p[2].member
+            && p[0].member != p[2].member));
+        // Repeats that are not a multiple of 3 are refused before any call.
+        let mut arms: Vec<(&str, Programmer<'_>)> = vec![("honest", &mut honest)];
+        for repeats in [2, 4] {
+            assert_eq!(
+                run(&task, &p4, &d4, &mut arms, &mut own, repeats, SEED, 0)
+                    .unwrap_err()
+                    .name(),
+                "OutsideDomain"
+            );
+        }
     }
 
     #[test]
