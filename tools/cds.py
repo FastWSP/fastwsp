@@ -83,7 +83,7 @@ REPO_URL = "https://github.com/FastWSP/fastwsp/blob/main/"
 NOTEBOOK_NAME = "NOTEBOOK.FASTWSP.v0.2.ipynb"
 NOTEBOOK_URL = REPO_URL + NOTEBOOK_NAME
 NOTEBOOK_CHECK = re.compile(r'@check\(\s*"\w+"((?:\s*,\s*"[A-Z0-9-]+")*)')
-SPEC_URL = REPO_URL + "SPEC.FASTWSP-LLD-v0.0.48.md"
+SPEC_URL = REPO_URL + "SPEC.FASTWSP-LLD-v0.0.49.md"
 CSV_NAME = "FASTWSP-DETERMINISM-SCORE-INDEX-1.csv"
 CSV_COLUMNS = ["code", "stratum", "module", "name", "entry", "class", "G", "K", "C", "S", "CDS", "band", "anchor",
                "status", "credit"]

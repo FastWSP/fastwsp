@@ -12,7 +12,7 @@ from pathlib import Path
 import fastwsp.registry
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCS = ["README.md", "SPEC.FASTWSP-LLD-v0.0.48.md", "NOTEBOOK.FASTWSP.v0.2.ipynb", "ATTRIBUTIONS.md"]
+DOCS = ["README.md", "SPEC.FASTWSP-LLD-v0.0.49.md", "NOTEBOOK.FASTWSP.v0.2.ipynb", "ATTRIBUTIONS.md"]
 REPO_URL = "https://github.com/FastWSP/fastwsp/blob/main/"
 
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
