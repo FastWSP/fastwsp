@@ -16,7 +16,7 @@
 
 use std::fmt;
 
-use crate::ground::net::{decide, forward, Act, Network};
+use crate::ground::net::{decide, forward, Act, Layer, Network};
 use crate::ground::num::Rational;
 use crate::Error;
 
@@ -53,6 +53,47 @@ pub enum Candidate {
     Layers(Vec<Written>),
     /// Not a list of `(W, b, activation)` triples.
     Unreadable,
+}
+
+impl Candidate {
+    /// A candidate written as network text (NB §10): the layers of the network it reads as, or
+    /// [`Candidate::Unreadable`] when it does not read under the grammar.
+    pub fn read(text: &str) -> Self {
+        crate::ground::text::parse(text).map_or(Self::Unreadable, |net| Self::from(&net))
+    }
+
+    /// The network of a candidate that passes the shape and finite gates, every value exact: a
+    /// double is taken at its exact value. Its layers are named `L1, L2, …`. Refused when the
+    /// candidate does not read as a network, and with `Overflow` for a double whose exact value
+    /// needs more than 127 bits.
+    pub fn network(&self) -> Result<Network<Rational>, Error> {
+        let refuse = || Error::OutsideDomain {
+            operation: "a candidate",
+            reason: "it does not read as a network".into(),
+        };
+        let Self::Layers(layers) = self else {
+            return Err(refuse());
+        };
+        let exact = |v: &Value| match v {
+            Value::Exact(r) => Ok(*r),
+            Value::Float(x) => Rational::from_f64(*x),
+            Value::Other => Err(refuse()),
+        };
+        let mut built = Vec::with_capacity(layers.len());
+        for (i, l) in layers.iter().enumerate() {
+            let rows = l.w.len();
+            let cols = l.w.first().map_or(0, Vec::len);
+            let w =
+                l.w.iter()
+                    .flatten()
+                    .map(exact)
+                    .collect::<Result<Vec<_>, _>>()?;
+            let b = l.b.iter().map(exact).collect::<Result<Vec<_>, _>>()?;
+            let act = Act::from_name(&l.act).ok_or_else(refuse)?;
+            built.push(Layer::new(format!("L{}", i + 1), rows, cols, w, b, act)?);
+        }
+        Network::new(built)
+    }
 }
 
 impl From<&Network<Rational>> for Candidate {

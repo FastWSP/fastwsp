@@ -241,6 +241,11 @@ fn exactly_these_capabilities_are_implemented() {
             "READ-GRADE",
             "READ-STRUCTURE",
             "READ-POSITION",
+            "ORACLE-BUDGET",
+            "ORACLE-FREE-GATES",
+            "ORACLE-HOST",
+            "ORACLE-BATCH",
+            "ORACLE-RESCORE",
         ]
     );
 }

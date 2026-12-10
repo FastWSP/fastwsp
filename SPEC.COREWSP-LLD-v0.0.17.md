@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.16: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.17: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.16.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.17.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.16.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.17.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.16.md              this document
+├── SPEC.COREWSP-LLD-v0.0.17.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -811,27 +811,44 @@ The notebook's two readers "read only networks that the compiler wrote" (NB §15
 
 ### 6.9 Oracle, seed and ledger (ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, ORACLE-RESCORE, SEED-STREAMS, LEDGER-HASH-CHAIN, LEDGER-REPLAY)
 
-**The oracle.** The separations of NB §11.1 are enforced by **types**, not by discipline.
+**The oracle.** The separations of NB §11.1 are enforced by **types**, not by discipline. The host owns a table's three parts; the programmer holds only an `Aim`, which borrows the host and reaches nothing but the aim part.
 
 ```rust
-pub struct Host<'d, S: Scalar> { parts: Parts<'d>, budget: Budget, calls: u32, report_read: bool, mode: Mode, batch: Batch }
-pub struct Aim<'h, 'd, S: Scalar> { host: &'h mut Host<'d, S> }   // the only handle a programmer ever holds
+pub struct Budget(pub u32);                 // at most B scored calls; Budget(0) is the zero-feedback setting
+pub struct Batch(usize);                    // Batch::new(n), n ≥ 1; n may exceed the aim part
+pub struct Host { /* parts, gate limits, budget and calls, report_read, mode, batch stream */ }
+pub struct Aim<'h> { host: &'h mut Host }  // the only handle a programmer ever holds
 
-impl<S: Scalar> Aim<'_, '_, S> {
-    pub fn evaluate(&mut self, candidate: &str) -> Result<Score, Refusal>;  // gates first: a refusal costs nothing
+impl Host {
+    pub fn new(table: &Table, parts: Split, budget: Budget, batch: Option<Batch>, mode: Mode,
+               seed: Option<Seed>, max_params: Option<u128>) -> Result<Self, Error>;
+    pub fn aim(&mut self) -> Aim<'_>;
+    pub fn keeps(&self, candidate: &Network<Rational>, incumbent: &Network<Rational>) -> Result<bool, Error>;
+    pub fn report(&mut self, net: &Network<Rational>) -> Result<Rational, Error>;  // once; then Err(ReportRead)
+}
+impl Aim<'_> {
+    pub fn evaluate(&mut self, candidate: &Candidate) -> Result<(Option<Rational>, Vec<Gate>), Error>;
+    pub fn calls(&self) -> u32;
     pub fn remaining(&self) -> u32;
 }
-impl<'d, S: Scalar> Host<'d, S> {
-    pub fn aim(&mut self) -> Aim<'_, 'd, S>;
-    pub fn keeps(&self, candidate: &Network<S>, incumbent: &Network<S>) -> bool;  // select part; costs nothing
-    pub fn report(&mut self, net: &Network<S>) -> Result<Score, Error>;           // once; the second call is Err(ReportRead)
-}
+pub fn rescore_exact(net: &Network<Rational>, points: &[Point]) -> Result<Rational, Error>;
 ```
 
+**The host.**
+- **The gate limits** are the table's inputs, the reference's outputs and, unless `max_params` says otherwise, the reference's parameter count: a candidate may not be larger than the network it replaces.
+- **The mode** is exact or float, and every score the host takes uses it. An interval mode is refused, and so is float mode on a curve, whose values are scored exactly.
+- **A batch needs a seed**; without one the host is refused. Without a batch, every call scores on the whole aim part.
+- **`keeps`** is true when the candidate's score on the select part is at least the incumbent's. It costs nothing and changes no count, and its answer never reaches the programmer.
+- **`report`** scores the report part. It costs no call and may be read after the budget is spent, but only once: the second reading is refused with `ReportRead`, whatever the network.
+
 **What `evaluate` does, in order:**
-1. **Parse** the candidate text (L6) and run the four gates. A failure returns the refusal and does not change the call count (NB §11.1, item 2; NB §7.3).
-2. **Check the budget.** If `calls == B`, the call is refused with `BudgetSpent`.
-3. **Score** on the whole aim part, or on a fresh batch drawn **with replacement** from the stream `"oracle.batch"` (NB §11.2), so that the noise law of NB §8.1 applies as written.
+1. **Gates.** The candidate is a network, layers as written, or text, which is read under the grammar (L6) and is unreadable when it does not parse. The four gates run first. A candidate that fails them is answered `(None, gates)` and does not change the call count (NB §11.1, item 2; NB §7.3). The gates answer even after the budget is spent.
+2. **Budget.** If `calls == B`, the call is refused with `BudgetSpent`.
+3. **Score** on the whole aim part, or on a fresh batch of `n` points drawn **with replacement**, each `below(|aim|)`, from the stream `"oracle.batch"` (NB §11.2), so that the noise law of NB §8.1 applies as written. One counter runs through all of the host's calls, and a refused call draws nothing. A batch score is right/n, with repeats counted.
+
+On D5, split with seed 20261204, the hot unit 3 scores 109/255 on the aim part, 54/127 on the select part and 61/130 on the report part. Scored five times on batches of 64 from the same seed, it scores 15/32, 27/64, 15/32, 29/64 and 1/2, and the stream stands at 320 draws.
+
+**Two modes (ORACLE-RESCORE).** `rescore_exact` is the exact agreement on points. On a network whose weights and inputs are whole numbers, float mode gives the same scores (NB §11.3): the reference and the four planted faults of D5 agree in both modes on each of the three parts.
 
 **The seed.**
 - `Seed(u64)`. Each stream is keyed by the seed together with the stream's name: $K = \operatorname{mix}(\text{seed} \oplus \operatorname{fnv1a}(\text{name}))$, with `fnv1a` the 64-bit FNV-1a hash of the name's UTF-8 bytes (Fowler, Noll and Vo, 1991).
@@ -931,12 +948,12 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 
 **Refusals in Python.** An exception carries its variant's fields as attributes: `GrammarError.errors` is the list of `(line, reason)`; `OutsideDomain` has `operation` and `reason`; `Overflow` and `InexactRefused` have `operation`. A conversion that fails on the way in is refused the same way, never as a builtin error. A layer width must be an `int` of at least 1, and a count or an index an `int` of at least 0. A `bool`, a `float` or a smaller number is `OutsideDomain`, and a number too large for its Rust type is `Overflow`.
 
-**The handle a Python programmer holds.** §6.9 keeps the oracle's separations with Rust types: the programmer only ever holds an `Aim<'h, 'd, S>`, which borrows the host. A Python object cannot hold a borrow, so the binding needs a handle of its own. The proposal:
-- `PyAim` is a frozen `#[pyclass]` that holds a shared reference to the host's state and a generation number.
-- The binding advances the generation when `answer` returns, so a handle kept past its call refuses every use.
-- `PyAim` exposes `evaluate` and `remaining`, and nothing that reaches the select or report parts.
+**The handle a Python programmer holds.** §6.9 keeps the oracle's separations with Rust types: the programmer only ever holds an `Aim`, which borrows the host. A Python object cannot hold a borrow, so the binding has handles of its own:
+- `Host` is a frozen `#[pyclass]` that owns the Rust host behind a lock. It has `keeps`, `report`, `calls`, `remaining` and the property `aim`.
+- `host.aim` is an `Aim`, a frozen `#[pyclass]` that holds a reference to its host. It exposes `evaluate`, `calls` and `remaining`, and nothing that reaches the select or report parts. Every `Aim` of a host shares the host's count.
+- `evaluate` takes a `Network`, a text or plain layers, and returns `(score, failed)` with `score` a `Fraction` or `None`.
 
-The proposal is settled before 0.6.0 (§10, question 9).
+Whether a handle should also expire once a socket's `answer` returns is settled before 0.6.0 (§10, question 9).
 
 ### 6.11 Tables, twins, the split and the planted faults (DATA-RULE-TABLE, DATA-EVERY-DRAW, DATA-TWINS, DATA-SPLIT, FAULT-VARAM)
 
@@ -1193,7 +1210,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 6. **The general reader's candidates.** They are first-layer steps only. A rule over features the network builds deeper would be missed, and that should be measured on grown and shrunk networks.
 7. **A second scorer.** CDS is a design tool. Before 1.0.0, a second person should score the 91 capabilities independently, and the bands should be published with the disagreements.
 8. **Typing stubs** (`.pyi`) generated from the Rust signatures, so the Python surface is typed without containing any Python logic.
-9. **The handle a Python programmer holds.** Is the generation-checked handle of §6.10 enough to keep the select and report parts out of a programmer's reach, or does a Python socket need a process boundary?
+9. **The handle a Python programmer holds.** Is the `Aim` handle of §6.10 enough to keep the select and report parts out of a programmer's reach, or does a Python socket need a generation check, so that a handle kept past its call refuses every use, or a process boundary?
 10. **The fields of each error.** Four are settled by the functions that return them:
     - `GrammarError { errors }`, every unreadable line as `(line, reason)`;
     - `OutsideDomain { operation, reason }`, an input outside an operation's domain, such as a zero denominator or a network with no layers;
@@ -1213,7 +1230,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.16.md](SPEC.COREWSP-LLD-v0.0.16.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.17.md](SPEC.COREWSP-LLD-v0.0.17.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

@@ -10,6 +10,7 @@ use corewsp::ground::{edit, gate, net, num, seed, text};
 use corewsp::know::read;
 use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
+use corewsp::measure::oracle;
 use corewsp::registry;
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
@@ -748,8 +749,8 @@ fn written(layer: &Bound<'_, PyAny>) -> Option<gate::Written> {
     })
 }
 
-/// Whatever the gates are handed: a `Network`, or layers as plain lists. Reading it never fails;
-/// what does not read as layers is unreadable, and fails the shape gate.
+/// Whatever the gates are handed: a `Network`, a text in the one grammar, or layers as plain
+/// lists. Reading it never fails; what does not read is unreadable, and fails the shape gate.
 struct Candidate(gate::Candidate);
 
 impl<'py> FromPyObject<'_, 'py> for Candidate {
@@ -758,6 +759,10 @@ impl<'py> FromPyObject<'_, 'py> for Candidate {
     fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
         if let Ok(n) = ob.cast::<PyNetwork>() {
             return Ok(Self(gate::Candidate::from(&n.get().0)));
+        }
+        if ob.is_instance_of::<PyString>() {
+            let text: String = ob.extract()?;
+            return Ok(Self(gate::Candidate::read(&text)));
         }
         let layers = items(&ob).and_then(|l| l.iter().map(written).collect::<Option<Vec<_>>>());
         Ok(Self(layers.map_or(
@@ -768,7 +773,7 @@ impl<'py> FromPyObject<'_, 'py> for Candidate {
 }
 
 /// The validity gates a candidate fails, in the order `"shape"`, `"finite"`, `"bound"`, `"size"`;
-/// an empty list when it passes them all. The candidate is a `Network` or plain lists
+/// an empty list when it passes them all. The candidate is a `Network`, a text, or plain lists
 /// `[(W, b, activation), ...]`, and whatever it is, the answer is a list, never an error.
 #[pyfunction]
 fn gate_check(
@@ -1866,6 +1871,188 @@ fn read_by_position(net: &PyNetwork) -> Option<PyRuleList> {
     read::by_position(&net.0).map(PyRuleList)
 }
 
+/// The budget: at most `calls` scored calls. `Budget(0)` is the zero-feedback setting.
+#[pyclass(frozen, eq, hash, module = "corewsp.measure.oracle", name = "Budget")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyBudget(oracle::Budget);
+
+#[pymethods]
+impl PyBudget {
+    #[new]
+    fn new(calls: Count<u32>) -> Self {
+        Self(oracle::Budget(calls.0))
+    }
+
+    #[getter]
+    fn calls(&self) -> u32 {
+        self.0 .0
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Budget({})", self.0 .0)
+    }
+}
+
+/// Fresh batches of `size ≥ 1` points, drawn with replacement from the aim part.
+#[pyclass(frozen, eq, hash, module = "corewsp.measure.oracle", name = "Batch")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyBatch(oracle::Batch);
+
+#[pymethods]
+impl PyBatch {
+    #[new]
+    fn new(size: Count<usize>) -> PyResult<Self> {
+        oracle::Batch::new(size.0).map(Self).map_err(refused)
+    }
+
+    #[getter]
+    fn size(&self) -> usize {
+        self.0.size()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Batch({})", self.0.size())
+    }
+}
+
+/// The host of one table and its parts. The programmer is handed only `aim`; the host alone
+/// `keeps` on the select part, and the report part is read once.
+///
+/// `mode` is `"exact"` or `"float"`; with a `batch`, a `seed` is required, and every call scores
+/// on a fresh batch drawn from its stream `oracle.batch`. `max_params` is the size gate's limit,
+/// by default the reference's parameter count.
+#[pyclass(frozen, module = "corewsp.measure.oracle", name = "Host")]
+struct PyHost(std::sync::Mutex<oracle::Host>);
+
+impl PyHost {
+    fn host(&self) -> std::sync::MutexGuard<'_, oracle::Host> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[pymethods]
+impl PyHost {
+    #[new]
+    #[pyo3(signature = (table, parts, budget, batch = None, mode = "exact", seed = None, max_params = None))]
+    fn new(
+        table: &PyTable,
+        parts: &PySplit,
+        budget: &PyBudget,
+        batch: Option<&PyBatch>,
+        mode: &str,
+        seed: Option<Count<u64>>,
+        max_params: Option<Count<u128>>,
+    ) -> PyResult<Self> {
+        let mode: net::Mode = mode.parse().map_err(refused)?;
+        oracle::Host::new(
+            &table.0,
+            parts.0.clone(),
+            budget.0,
+            batch.map(|b| b.0),
+            mode,
+            seed.map(|s| seed::Seed(s.0)),
+            max_params.map(|m| m.0),
+        )
+        .map(|h| Self(std::sync::Mutex::new(h)))
+        .map_err(refused)
+    }
+
+    /// The programmer's only handle: it scores on the aim part and reaches nothing else.
+    #[getter]
+    fn aim(slf: &Bound<'_, Self>) -> PyAim {
+        PyAim(slf.clone().unbind())
+    }
+
+    /// The scored calls made so far.
+    #[getter]
+    fn calls(&self) -> u32 {
+        self.host().calls()
+    }
+
+    /// The scored calls left.
+    #[getter]
+    fn remaining(&self) -> u32 {
+        self.host().remaining()
+    }
+
+    /// True when `candidate` scores at least as well as `incumbent` on the select part. It costs
+    /// nothing.
+    fn keeps(&self, candidate: &PyNetwork, incumbent: &PyNetwork) -> PyResult<bool> {
+        let kept = self.host().keeps(&candidate.0, &incumbent.0);
+        kept.map_err(refused)
+    }
+
+    /// The score on the report part, as a `Fraction`. It costs no call, and can be read once:
+    /// the second reading raises `ReportRead`.
+    fn report<'py>(&self, py: Python<'py>, net: &PyNetwork) -> PyResult<Bound<'py, PyAny>> {
+        let read = self.host().report(&net.0);
+        fraction(py, &read.map_err(refused)?)
+    }
+
+    fn __repr__(&self) -> String {
+        let h = self.host();
+        format!("Host(calls={}, remaining={})", h.calls(), h.remaining())
+    }
+}
+
+/// The programmer's view of a host: `evaluate`, `calls` and `remaining`, and nothing else.
+#[pyclass(frozen, module = "corewsp.measure.oracle", name = "Aim")]
+struct PyAim(Py<PyHost>);
+
+#[pymethods]
+impl PyAim {
+    /// Scores a candidate (a `Network`, a text, or plain layers) on the aim part: `(score, [])`
+    /// with `score` a `Fraction`, or `(None, failed)` naming the gates it fails, which costs no
+    /// call. The call after the last raises `BudgetSpent`.
+    fn evaluate<'py>(
+        &self,
+        py: Python<'py>,
+        candidate: Candidate,
+    ) -> PyResult<(Option<Bound<'py, PyAny>>, Vec<&'static str>)> {
+        let answer = self.0.get().host().aim().evaluate(&candidate.0);
+        let (score, failed) = answer.map_err(refused)?;
+        let score = score.map(|s| fraction(py, &s)).transpose()?;
+        Ok((score, failed.into_iter().map(gate::Gate::name).collect()))
+    }
+
+    /// The scored calls made so far.
+    #[getter]
+    fn calls(&self) -> u32 {
+        self.0.get().host().calls()
+    }
+
+    /// The scored calls left.
+    #[getter]
+    fn remaining(&self) -> u32 {
+        self.0.get().host().remaining()
+    }
+
+    fn __repr__(&self) -> String {
+        let h = self.0.get().host();
+        format!("Aim(calls={}, remaining={})", h.calls(), h.remaining())
+    }
+}
+
+/// The exact share of the points `(x, class)` the network decides right: the re-score that checks
+/// a float-mode result, as a `Fraction`.
+#[pyfunction]
+fn oracle_rescore_exact<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    points: Vec<(Vec<Exact>, Count<usize>)>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let points: Vec<table::Point> = points
+        .into_iter()
+        .map(|(x, c)| (x.into_iter().map(|v| v.0).collect(), c.0))
+        .collect();
+    fraction(
+        py,
+        &oracle::rescore_exact(&net.0, &points).map_err(refused)?,
+    )
+}
+
 /// The name of every `corewsp::Error` variant: one Python exception each.
 #[pyfunction]
 fn error_names() -> Vec<&'static str> {
@@ -1936,6 +2123,11 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(read_by_structure, m)?)?;
     m.add_function(wrap_pyfunction!(read_by_position, m)?)?;
     m.add("read_RuleList", py.get_type::<PyRuleList>())?;
+    m.add("oracle_Budget", py.get_type::<PyBudget>())?;
+    m.add("oracle_Batch", py.get_type::<PyBatch>())?;
+    m.add("oracle_Host", py.get_type::<PyHost>())?;
+    m.add("oracle_Aim", py.get_type::<PyAim>())?;
+    m.add_function(wrap_pyfunction!(oracle_rescore_exact, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
