@@ -10,7 +10,7 @@ from fractions import Fraction as F
 import corewsp
 from corewsp.ground.edit import apply
 from corewsp.ground.text import parse, render
-from corewsp.know.bound import decision_safe, interval, linear, unit_status
+from corewsp.know.bound import complete, decision_safe, interval, linear, query, unit_status, verify
 from corewsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, merge_duplicates
 from corewsp.make.grow import add_identity_layer, add_silent_unit, split_unit
 
@@ -48,6 +48,27 @@ class Bounds(unittest.TestCase):
         self.assertFalse(decision_safe(line, [F(2)], F(1, 6)))
         with self.assertRaises(corewsp.OutsideDomain):
             decision_safe(line, [F(2)], F(-1, 2))
+
+    def test_branch_and_bound_proves_the_exact_maximum(self):
+        y0 = ([F(1), F(0)], F(0))
+        cert = complete(self.n0, cube(-2, 2), y0)
+        self.assertEqual((cert["bound"], cert["x"]), (F(9), [F(2), F(-2), F(2)]))
+        self.assertEqual((cert["leaves"], cert["branches"], cert["fixed"]), (71, 70, 74))
+        self.assertEqual(verify(self.n0, cube(-2, 2), y0, cert), [])
+        self.assertEqual(query(self.n0, cube(-2, 2), y0, F(9)), ("proven", F(9)))
+        self.assertEqual(query(self.n0, cube(-2, 2), y0, F(8)), ("counterexample", [F(2), F(-2), F(2)]))
+        with self.assertRaises(corewsp.OutsideDomain):
+            complete(self.n0, cube(-2, 2), y0, cap=2)
+
+    def test_the_checker_gives_reasons_for_a_forgery(self):
+        y0 = ([F(1), F(0)], F(0))
+        cert = complete(self.n0, cube(-2, 2), y0)
+        self.assertNotEqual(verify(self.n0, cube(-2, 2), y0, dict(cert, bound=cert["bound"] - F(1, 1000))), [])
+        tag, active, _ = cert["tree"] if cert["tree"][0] == "branch" else (None, None, None)
+        self.assertEqual(tag, "branch")
+        reasons = verify(self.n0, cube(-2, 2), y0, dict(cert, tree=("branch", active)))
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("missing a child", reasons[0])
 
     def test_unit_status_names_each_relu_unit(self):
         self.assertEqual(unit_status(self.n0, cube(-2, 2)), [["unstable"] * 4, ["unstable"] * 4, None])

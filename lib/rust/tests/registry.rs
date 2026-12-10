@@ -239,6 +239,7 @@ fn exactly_these_capabilities_are_implemented() {
             "FAULT-INVISIBLE",
             "BOUND-INTERVAL",
             "BOUND-LINEAR-RELAXATION",
+            "BOUND-BRANCH-AND-BOUND",
             "BOUND-SAFE-DECISION",
             "BOUND-UNIT-STATUS",
             "READ-DECISION-LIST",

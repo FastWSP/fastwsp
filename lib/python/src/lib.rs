@@ -17,7 +17,7 @@ use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyList, PyString, PyTuple};
+use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 
 create_exception!(
     corewsp,
@@ -928,6 +928,165 @@ fn bound_linear<'py>(
 fn bound_decision_safe(net: &PyNetwork, x: Vec<Exact>, delta: Exact) -> PyResult<bool> {
     let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
     bound::decision_safe(&net.0, &x, &delta.0).map_err(refused)
+}
+
+/// An objective `(g, g0)`: one exact coefficient per output, and a constant.
+type PyObjective = (Vec<Exact>, Exact);
+
+fn objective(o: PyObjective) -> bound::Objective {
+    (o.0.into_iter().map(|v| v.0).collect(), o.1 .0)
+}
+
+/// A tree node as nested tuples: `("leaf", u)`, `("inactive", u, child)`, `("active", u, child)`
+/// or `("branch", active, inactive)`.
+fn node_out<'py>(py: Python<'py>, node: &bound::Node) -> PyResult<Bound<'py, PyAny>> {
+    let t = match node {
+        bound::Node::Leaf(u) => ("leaf", fractions(py, u)?).into_pyobject(py)?.into_any(),
+        bound::Node::Inactive(u, c) => ("inactive", fractions(py, u)?, node_out(py, c)?)
+            .into_pyobject(py)?
+            .into_any(),
+        bound::Node::Active(u, c) => ("active", fractions(py, u)?, node_out(py, c)?)
+            .into_pyobject(py)?
+            .into_any(),
+        bound::Node::Branch(a, i) => ("branch", node_out(py, a)?, node_out(py, i)?)
+            .into_pyobject(py)?
+            .into_any(),
+    };
+    Ok(t)
+}
+
+/// A tree node read back from nested tuples; what does not read is a reason, not an exception.
+fn node_in(ob: &Bound<'_, PyAny>) -> Result<bound::Node, String> {
+    let parts = items(ob).ok_or("a node is not a tuple")?;
+    let tag: String = parts
+        .first()
+        .ok_or("an empty node")?
+        .extract()
+        .map_err(|_| "a node's tag is not text")?;
+    let mults = |i: usize| -> Result<Vec<num::Rational>, String> {
+        let u: Vec<Exact> = parts
+            .get(i)
+            .ok_or(format!("a {tag} node has no multipliers"))?
+            .extract()
+            .map_err(|_| format!("a {tag} node's multipliers are not exact numbers"))?;
+        Ok(u.into_iter().map(|v| v.0).collect())
+    };
+    let child = |i: usize| -> Result<Box<bound::Node>, String> {
+        Ok(Box::new(node_in(
+            parts
+                .get(i)
+                .ok_or(format!("a {tag} node is missing a child"))?,
+        )?))
+    };
+    let want = |n: usize| {
+        if parts.len() == n {
+            Ok(())
+        } else {
+            Err(format!("a {tag} node has {} parts, not {n}", parts.len()))
+        }
+    };
+    match tag.as_str() {
+        "leaf" => {
+            let n = bound::Node::Leaf(mults(1)?);
+            want(2).map(|()| n)
+        }
+        "inactive" => {
+            let n = bound::Node::Inactive(mults(1)?, child(2)?);
+            want(3).map(|()| n)
+        }
+        "active" => {
+            let n = bound::Node::Active(mults(1)?, child(2)?);
+            want(3).map(|()| n)
+        }
+        "branch" => {
+            let n = bound::Node::Branch(child(1)?, child(2)?);
+            want(3).map(|()| n)
+        }
+        other => Err(format!("a node tagged {other:?}")),
+    }
+}
+
+/// The exact maximum of `g · y + g0` over the box, by branch and bound, as a certificate:
+/// `{"bound", "x", "tree", "leaves", "branches", "fixed"}`. Refused past `cap` leaves, 4096
+/// unless given.
+#[pyfunction]
+#[pyo3(signature = (net, r#box, objective, cap = Count(4096)))]
+fn bound_complete<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    r#box: Vec<(Exact, Exact)>,
+    objective: PyObjective,
+    cap: Count<usize>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let cert = bound::complete(&net.0, &ranges(r#box), &self::objective(objective), cap.0)
+        .map_err(refused)?;
+    let (leaves, branches, fixed) = cert.size();
+    let d = PyDict::new(py);
+    d.set_item("bound", fraction(py, &cert.bound)?)?;
+    d.set_item("x", fractions(py, &cert.x)?)?;
+    d.set_item("tree", node_out(py, &cert.tree)?)?;
+    d.set_item("leaves", leaves)?;
+    d.set_item("branches", branches)?;
+    d.set_item("fixed", fixed)?;
+    Ok(d)
+}
+
+/// `("proven", bound)` when `g · y + g0 ≤ c` everywhere on the box, the boundary included, with
+/// the exact maximum; otherwise `("counterexample", x)`. `cap` is 4096 unless given.
+#[pyfunction]
+#[pyo3(signature = (net, r#box, objective, c, cap = Count(4096)))]
+fn bound_query<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    r#box: Vec<(Exact, Exact)>,
+    objective: PyObjective,
+    c: Exact,
+    cap: Count<usize>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let answer = bound::query(
+        &net.0,
+        &ranges(r#box),
+        &self::objective(objective),
+        &c.0,
+        cap.0,
+    )
+    .map_err(refused)?;
+    Ok(match answer {
+        bound::Answer::Proven(b) => ("proven", fraction(py, &b)?).into_pyobject(py)?.into_any(),
+        bound::Answer::Counterexample(x) => ("counterexample", fractions(py, &x)?)
+            .into_pyobject(py)?
+            .into_any(),
+    })
+}
+
+/// The reasons a certificate fails, checked against the network alone; empty when it holds.
+#[pyfunction]
+fn bound_verify(
+    net: &PyNetwork,
+    r#box: Vec<(Exact, Exact)>,
+    objective: PyObjective,
+    certificate: &Bound<'_, PyDict>,
+) -> PyResult<Vec<String>> {
+    let get = |k: &str| certificate.get_item(k).ok().flatten();
+    let Some(bound) = get("bound").and_then(|b| b.extract::<Exact>().ok()) else {
+        return Ok(vec!["the certificate has no exact bound".into()]);
+    };
+    let Some(x) = get("x").and_then(|x| x.extract::<Vec<Exact>>().ok()) else {
+        return Ok(vec!["the certificate has no exact point x".into()]);
+    };
+    let tree = match get("tree")
+        .ok_or_else(|| "the certificate has no tree".to_string())
+        .and_then(|t| node_in(&t))
+    {
+        Ok(t) => t,
+        Err(reason) => return Ok(vec![format!("the tree does not read: {reason}")]),
+    };
+    let cert = bound::Certificate {
+        bound: bound.0,
+        x: x.into_iter().map(|v| v.0).collect(),
+        tree,
+    };
+    bound::verify(&net.0, &ranges(r#box), &self::objective(objective), &cert).map_err(refused)
 }
 
 /// Each relu layer's units as `"dead"`, `"active"` or `"unstable"` over the box; `None` for a
@@ -2778,6 +2937,9 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bound_unit_status, m)?)?;
     m.add_function(wrap_pyfunction!(bound_linear, m)?)?;
     m.add_function(wrap_pyfunction!(bound_decision_safe, m)?)?;
+    m.add_function(wrap_pyfunction!(bound_complete, m)?)?;
+    m.add_function(wrap_pyfunction!(bound_query, m)?)?;
+    m.add_function(wrap_pyfunction!(bound_verify, m)?)?;
     m.add_function(wrap_pyfunction!(shrink_drop_unheard, m)?)?;
     m.add_function(wrap_pyfunction!(shrink_merge_duplicates, m)?)?;
     m.add_function(wrap_pyfunction!(shrink_drop_identity_layers, m)?)?;

@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.23: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.24: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.23.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.24.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.23.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.24.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.23.md              this document
+├── SPEC.COREWSP-LLD-v0.0.24.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -365,7 +365,7 @@ The same index, with every column, is [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](CO
 |---|---|---|:-:|:-:|--:|---|---|
 | BOUND-INTERVAL | interval propagation | `bound::interval` | C | 32·25·20·15 | **92** | ext of §9.4 | Moore 1966; Gowal et al. 2018 |
 | BOUND-LINEAR-RELAXATION | linear relaxation, back-substituted | `bound::linear` | C | 32·25·15·10 | **82** | ext of §9.4 | Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019 |
-| BOUND-BRANCH-AND-BOUND | complete bound by branch and bound | `bound::complete` | E | 40·25·8·10 | **83** | ext of §4.1 | Land & Doig 1960; Bunel et al. 2018 |
+| BOUND-BRANCH-AND-BOUND | complete bound by branch and bound | `bound::complete, bound::query, bound::verify` | E | 40·25·8·10 | **83** | ext of §4.1 | Land & Doig 1960; Bunel et al. 2018 |
 | BOUND-SAFE-DECISION | decision safety under rounding | `bound::decision_safe` | C | 32·25·20·15 | **92** | §9.4 | Ahmed 2026 |
 | BOUND-UNIT-STATUS | unit status: dead, active, unstable | `bound::unit_status` | C | 32·25·20·10 | **87** | ext of §6.1 | Katz et al. 2017; Tjeng, Xiao & Tedrake 2019 |
 | READ-DECISION-LIST | the form of a reading | `read::RuleList` | E | 40·25·20·15 | **100** | §13.2 | Rivest 1987 |
@@ -378,6 +378,7 @@ The same index, with every column, is [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](CO
 | SHRINK-SILENT | remove units nobody listens to | `shrink::drop_unheard` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 | SHRINK-IDENTITY | remove identity layers | `shrink::drop_identity_layers` | E | 40·25·20·10 | **95** | ext of §6.3 | Chen, Goodfellow & Shlens 2015, run backwards |
 
+=== §5.5 measure
 ### 5.5 measure: 13 capabilities, mean CDS 94.2
 
 | Code | Capability | Rust entry (`corewsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
@@ -747,7 +748,7 @@ The domain is a box of reals, or a finite integer grid inside one.
 | BOUND-INTERVAL interval | exact rational endpoints through the network: $W$'s positive part takes the upper end, its negative part the lower | sound, loose | linear |
 | BOUND-UNIT-STATUS unit status | from the pre-activation bounds $[l, u]$: **dead** if $u \le 0$, **active** if $l \ge 0$, **unstable** otherwise | sound: "dead" and "active" are proofs; "unstable" may be a false alarm | linear |
 | BOUND-LINEAR-RELAXATION linear relaxation | for an unstable unit, $\alpha z \le \operatorname{relu}(z) \le \frac{u}{u - l}(z - l)$, with $\alpha = 1$ when $u > -l$ and $\alpha = 0$ otherwise, a tie going to 0 (Singh et al. 2019). Substituting these back, layer by layer, makes each output's bounds linear functions of the input, maximized over the box in closed form (each coefficient's sign picks a corner) | sound; much tighter than intervals | polynomial |
-| BOUND-BRANCH-AND-BOUND complete | branch on an unstable unit (each branch fixes its phase, which adds one linear constraint), re-bound, prune. A leaf with no unstable unit is linear; its exact maximum over the leaf's polyhedron is **an exact rational linear program solved in the crate** | exact. The answer is a `Certificate`: `Proven { bound, tree, multipliers }` or `Counterexample(x)` | exponential in the number of unstable units, with a declared cap; beyond it the call is refused |
+| BOUND-BRANCH-AND-BOUND complete | decide every relu unit in a fixed order: fixed when an exact LP shows it inactive or active on the node, split otherwise (each side adds one row). A leaf is linear; its exact maximum over the leaf's polyhedron is **an exact rational linear program solved in the crate** | exact. The answer is a `Certificate { bound, x, tree }`: the maximum, a point attaining it, and the multipliers that prove it | exponential in the number of unstable units, with a declared cap; beyond it the call is refused |
 | BOUND-SAFE-DECISION decision safety | NB §9.4: rounding each weight by at most δ moves a unit by at most $\delta(\lVert x\rVert_1 + 1)$. This is carried as an interval through the remaining layers; the decision is safe when the best output's lower bound exceeds every other output's upper bound | sound | linear |
 
 **Intervals and unit status, as built.** `interval(net, box)` gives each output's exact $[lo, hi]$ over the box, one `(lo, hi)` per input; `interval_layers(net, box)` (in Python, `interval(net, box, layers=True)`) gives every layer's pre-activation interval, the last after its activation. The endpoints are exact rationals, never rounded, so a unit whose upper bound is exactly 0 is dead and not a false alarm. A box of the wrong length or with $lo > hi$ is refused as `OutsideDomain`. A tanh network is refused: its bounds are not exact. `unit_status(net, box)` gives each relu layer's units as dead, active or unstable, and nothing for a layer that is not relu.
@@ -763,11 +764,32 @@ The domain is a box of reals, or a finite integer grid inside one.
 - The outputs $[x, 1]$ at $x = 2$ move by $3\delta$ each: safe at δ = 1/7, not at 1/6, which is the exact tie.
 - The compiled list of §6.4 is safe at all 512 points for δ = 0, 5/10000 and 17/10000. At 18/10000 it is not; the first point to fail, in grid order, is (7, 7, 4).
 
-**Checking a certificate.** The checker of a BOUND-BRANCH-AND-BOUND certificate is independent of the solver:
-- it verifies the multipliers at each leaf;
-- it verifies that the tree's phases cover the box.
+**Branch and bound, as built.** `complete(net, box, (g, g0), cap = 4096)` gives the exact maximum of $g \cdot y + g_0$ over the box, where $y$ is the network's output.
+- **The order.** Every relu unit is decided in a fixed order, layer by layer and unit by unit; a linear layer is never split. At a node, P is the box and the rows added above it. A unit is fixed inactive when the exact LP maximum of its pre-activation over P is at most 0. Otherwise it is fixed active when its minimum is at least 0. Otherwise it is split: the active side adds the row $z \ge 0$, then the inactive side adds $z \le 0$. Each side holds the point where z reaches its maximum or its minimum, so no node is empty, and no proof of infeasibility is ever needed.
+- **The LP.** $\max g \cdot x$ subject to $a_r \cdot x \le \beta_r$ is solved on its dual, $\min \sum_r \beta_r u_r$ subject to $\sum_r u_r a_r = g$, $u \ge 0$. It uses two-phase simplex with Bland's rule, in exact rationals. The box rows give the rows full column rank, so the final basis fixes a point, and that point attains the maximum.
+- **The certificate.** A leaf, and each fixed unit, carries multipliers $u \ge 0$, one per row. The rows are the box's uppers $x_i \le hi_i$, then its lowers $-x_i \le -lo_i$, then the split rows in path order. A node does not name its unit, because the order does.
+- **The answer.** `bound` is the largest leaf maximum, and `x` is the point attaining it at the first such leaf. `query(net, box, objective, c)` gives `Proven(bound)` when the bound is at most c, the boundary included, and otherwise `Counterexample(x)`. Past `cap` leaves the call is refused, never answered in part.
 
-It runs in time linear in the certificate.
+**Checking a certificate.** `verify(net, box, objective, certificate)` is independent of the search:
+- it rebuilds every row from the network and the path alone;
+- each fixed unit's multipliers must be one per row, none negative, combine exactly to its pre-activation (or its negation), and bound it by 0;
+- each leaf's multipliers must do the same for the objective, bounded by `bound`;
+- `x` must lie in the box and give exactly `bound`, so the bound is attained as well as proven.
+
+It runs in time linear in the certificate, and it gives the reasons it fails, none when it holds. Multipliers are not unique, so they are verified, never compared with a stored answer.
+
+**Vectors.**
+- **The LP.** With $x, y \ge 0$: $\max x + y$ subject to $x + 2y \le 4$ and $3x + y \le 6$ is 14/5 at (8/5, 6/5). $\max -x - 2y$ subject to $x + y \ge 2$ and $x \le 3$ needs phase 1, and is −2 at (2, 0). $x \le -1$ with $x \ge 0$ is infeasible; $\max x$ with $x \ge 0$ is unbounded. $\max 2x - y$ on $[0, 1]^2$ with $x + y \le 1$ is 2 at (1, 0): both [2, 0, 0, 1, 0] and [1, 0, 0, 2, 1] certify it. [1, 0, −1, 1, 0] combines exactly to (2, −1) but claims a false 1, and only the sign check refuses it.
+- **N0 on $[-2, 2]^3$.** $\max y_0 = 9$ at (2, −2, 2); $\min y_0 = -583/64$ at (−2, 2, −2); $\max y_1 = 219/16$ at (−2, 2, −2); $\min y_1 = -17/4$ at (2, −2, 2); $\max y_0 - y_1 = 53/4$ at (2, −2, 2). The tree has 71 leaves, 70 splits and 74 fixed units for every objective: it depends only on the network and the box. For $\max y_0$ the linear relaxation gives 1297/112 and the intervals 243/16.
+- **The compiled list of §6.4 on $[0, 7]^3$.** The maxima of the three outputs are 1, 10 and 4, where the linear relaxation gives 1, 18 and 28. The tree has 19 leaves, 18 splits and 60 fixed units.
+- **Queries.** $y_0 \le 8$ gives a counterexample where $y_0 = 9$; $y_0 \le 9$ gives `Proven(9)`. With a cap of 2 leaves on N0 the call is refused.
+- **Forgeries the checker refuses.**
+  - The bound lowered by 1/1000.
+  - One leaf multiplier's sign flipped.
+  - A cancelling pair: at every leaf, 1 taken from the upper and the lower box row of input 0, with the bound lowered by 4, to 5. The combination is unchanged, and only the sign check catches it.
+  - The first split unit declared fixed inactive, with the bound set to 647/192. Only verifying the fixed claim catches it.
+  - The same unit declared fixed active, with the bound left at 9.
+  - In Python, a split missing a child.
 
 **What BOUND-SAFE-DECISION adds.** The notebook's own test moves every weight of D5 "by up to 0.0005, 25 times over" and sees no decision change (NB §9). BOUND-SAFE-DECISION turns that sampled test into a proof for every rounding at once.
 
@@ -928,7 +950,7 @@ On D5, split with seed 20261204, the hot unit 3 scores 109/255 on the aim part, 
   - The header is `{kind header, streams -, in.seed, in.task, in.budget, in.batch, in.mode, in.streams}`, where `in.batch` is `-` without a batch.
   - The one seed fixes the table's draws, the split and the batches: `from_rule(task, seed)`, `split(table, seed)`, and the host's batches.
   - `in.streams` names the session's streams in the order they are used: `data.<task>` when the table draws, then `data.split`, then `oracle.batch` with a batch.
-  - `evaluate(answer)` records `{in.candidate, out.score, out.failed, out.refused, out.calls}`, whatever the oracle answers. `report(answer)` records `{in.network, out.score, out.refused}`. A refusal is a result, so it is recorded, and the call draws nothing.
+  - `evaluate(answer)` records `{in.candidate, out.score, out.failed, out.refused, out.calls}`, whatever the oracle answers. `report(answer)` records `{in.network, out.score, out.refused}`. A refusal is a result, so it is recorded, then raised, and the call draws nothing. A report whose text does not read records `out.score -` and `out.refused OutsideDomain`, the candidate's own refusal. Nothing reached the report data, so the report is not spent: after `report("not a network")`, `report("arch 3-2 linear")` in the session below still scores 6/65.
   - `finish()` ends the ledger.
 - **Replay (LEDGER-REPLAY)** reads the seed, the task and the settings from the header and the answers from the records. It derives every other byte again, and gives the first `(record, field)` that differs, or `NoEnd`. **A ledger that replays is reproduced byte for byte.** A Frontier run can therefore be audited: the open part is recorded, and everything else is derived again. The chain alone does not stop someone who rewrites the whole ledger; replay does. An answer is the open part, so a ledger whose answers were changed and rechained replays without a difference.
 
@@ -1341,7 +1363,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_index.py` | COREWSP-DETERMINISM-SCORE-INDEX-1.csv is what `tools/cds.py --csv` renders from the crate. |
 | `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; no check waits for a release later than its group's (§8). |
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found. |
-| `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only. |
+| `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only. |
 
 ### 9.3 CI
 
@@ -1391,7 +1413,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.23.md](SPEC.COREWSP-LLD-v0.0.23.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.24.md](SPEC.COREWSP-LLD-v0.0.24.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |
