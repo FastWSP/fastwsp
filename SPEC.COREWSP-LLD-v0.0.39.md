@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.38: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.39: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.38.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.39.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.38.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.39.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.38.md              this document
+├── SPEC.COREWSP-LLD-v0.0.39.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -1769,7 +1769,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 |---|---|
 | `test_carrier.py` | L1: every Python file is a docstring, imports from `corewsp._corewsp` and `__all__`, and exports exactly what it imports; every name resolves; no public name is a Python keyword or builtin; no stratum star-exports a standard-library name. |
 | `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; both crates and the package carry one version; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
-| `test_readme.py` | The README is one text in three places; its Python example prints what it says; its index section is what the crate renders. |
+| `test_readme.py` | The README is one text in three places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what the crate renders. |
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
 | `test_index.py` | COREWSP-DETERMINISM-SCORE-INDEX-1.csv is what `tools/cds.py --csv` renders from the crate. |
@@ -1833,7 +1833,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.38.md](SPEC.COREWSP-LLD-v0.0.38.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.39.md](SPEC.COREWSP-LLD-v0.0.39.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

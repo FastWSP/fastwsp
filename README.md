@@ -77,7 +77,7 @@ Each stratum answers one question and may use only the strata before it: `ground
 
 ### The Core Determinism Score
 
-CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's result is fixed by mathematics inside the crate (its guarantee, how a second party can check it, its cost law and its scope), and how much is decided outside it. The mean is **87.7**. [The design](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.38.md#4-the-core-determinism-score-cds) defines each component. The band says which kind of test a capability needs:
+CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's result is fixed by mathematics inside the crate (its guarantee, how a second party can check it, its cost law and its scope), and how much is decided outside it. The mean is **87.7**. [The design](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.39.md#4-the-core-determinism-score-cds) defines each component. The band says which kind of test a capability needs:
 
 | Band | CDS | What it means for corewsp | Count |
 |---|---|---|--:|
@@ -101,7 +101,7 @@ Each release ships whole strata. A group of the notebook's checks turns green in
 | **0.6.0** | host | 91 | (none; the protocol and socket tests are corewsp's own) | **125 / 125** |
 | **1.0.0** | the API frozen | 91 | all 125 green on every wheel platform and under 100 seeds | **125 / 125** |
 
-The full index lists every capability with its code, scores, notebook anchor and credit (44 of 91 rest on work that can be named): [§5 of the design](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.38.md#5-capability-index), or [as CSV](https://github.com/corewsp/corewsp/blob/main/COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+The full index lists every capability with its code, scores, notebook anchor and credit (44 of 91 rest on work that can be named): [§5 of the design](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.39.md#5-capability-index), or [as CSV](https://github.com/corewsp/corewsp/blob/main/COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 <!-- corewsp:index:end -->
 
@@ -110,14 +110,16 @@ The full index lists every capability with its code, scores, notebook anchor and
 | Document | What it holds |
 |---|---|
 | [NOTEBOOK.COREWSP.v0.2.ipynb](https://github.com/corewsp/corewsp/blob/main/NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, chapters 1–15 and problems P1–P6, with the 125 checks that run through corewsp |
-| [SPEC.COREWSP-LLD-v0.0.38.md](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.38.md) | The design: [naming](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.38.md#3-naming), [the score](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.38.md#4-the-core-determinism-score-cds), [the full index](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.38.md#5-capability-index), [the hard parts](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.38.md#6-low-level-design-of-the-hard-parts), [the construction order](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.38.md#8-construction-order) and [the tests](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.38.md#9-conformance-and-ci) |
+| [SPEC.COREWSP-LLD-v0.0.39.md](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.39.md) | The design: [naming](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.39.md#3-naming), [the score](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.39.md#4-the-core-determinism-score-cds), [the full index](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.39.md#5-capability-index), [the hard parts](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.39.md#6-low-level-design-of-the-hard-parts), [the construction order](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.39.md#8-construction-order) and [the tests](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-v0.0.39.md#9-conformance-and-ci) |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](https://github.com/corewsp/corewsp/blob/main/COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor and credit |
 | [ATTRIBUTIONS.md](https://github.com/corewsp/corewsp/blob/main/ATTRIBUTIONS.md) | Everyone whose work corewsp and the notebook rest on |
 
 ## Trying it
 
-The first capabilities compute: a network read from text, its decisions, an edit and its difference. The whole index
-can be read from either language. Releases from 0.0.4 on carry both; the earlier ones predate them.
+Every capability in the index computes. The first example reads a network from text and takes its decisions, an edit
+and its difference; the second poses a repair to a programmer, which spends one call of its budget of five before it
+answers and is scored by the host. The whole index can be read from either language. Releases from 0.0.4 on carry
+both; the earlier ones predate them.
 
 ```python
 from corewsp import registry
@@ -135,6 +137,27 @@ print(len(registry.capabilities()))
 # L1.b[0] = -12
 # L1.b[1] = -13
 # 91
+```
+
+```python
+from corewsp.host.socket import budgeted
+from corewsp.host.task import Task
+from corewsp.make.data import from_rule, split
+from corewsp.make.fault import plant
+from corewsp.measure.oracle import Budget, Host
+
+table = from_rule("D5", 20261204)
+parts = split(table, 20261204, 16)
+hot = plant(table.reference, "hot_unit", unit=3)
+task = Task.repair(table, hot, 5, parts)
+
+def programmer(view, aim):                   # code, a person, or a model behind a server
+    score, failed = aim.evaluate(hot)        # one scored call on the aim part
+    return "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"
+
+out = budgeted(task, programmer, Host(table, parts, Budget(5), seed=20261204))
+print(*out.verdict, out.calls, out.form)
+# 1 2/57 True 1 edit
 ```
 
 ```rust

@@ -25,15 +25,18 @@ class Readme(unittest.TestCase):
         texts = {path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in READMES}
         self.assertEqual(len(set(texts.values())), 1, "they differ: " + ", ".join(texts))
 
-    def test_the_python_example_prints_what_it_says(self):
+    def test_each_python_example_prints_what_it_says(self):
         text = READMES[0].read_text(encoding="utf-8")
-        block = text.split("```python\n", 1)[1].split("```", 1)[0]
-        code = "\n".join(line for line in block.splitlines() if not line.startswith("# "))
-        said = [line[2:] for line in block.splitlines() if line.startswith("# ")]
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            exec(compile(code, "README.md (python example)", "exec"), {})
-        self.assertEqual(out.getvalue().splitlines(), said)
+        blocks = [part.split("```", 1)[0] for part in text.split("```python\n")[1:]]
+        self.assertEqual(len(blocks), 2)
+        for i, block in enumerate(blocks):
+            with self.subTest(example=i):
+                code = "\n".join(line for line in block.splitlines() if not line.startswith("# "))
+                said = [line[2:] for line in block.splitlines() if line.startswith("# ")]
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    exec(compile(code, f"README.md (python example {i})", "exec"), {})
+                self.assertEqual(out.getvalue().splitlines(), said)
 
     def test_the_index_section_is_what_the_crate_renders(self):
         tool = load_tool()
