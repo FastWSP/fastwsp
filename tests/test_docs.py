@@ -1,0 +1,87 @@
+"""The repository's documents refer only to the repository, and only to capabilities that exist.
+
+The README, the design specification, the notebook and the attributions are read on GitHub, and the README also on
+crates.io and PyPI. Each link into the repository, relative or by its GitHub URL, must name a file that is here; each
+capability code must be one the registry holds; and no document may point at a file outside the repository.
+"""
+import json
+import re
+import unittest
+from pathlib import Path
+
+import corewsp.registry
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ["README.md", "SPEC.COREWSP-LLD-1.md", "NOTEBOOK.COREWSP.v0.2.ipynb", "ATTRIBUTIONS.md"]
+REPO_URL = "https://github.com/corewsp/corewsp/blob/main/"
+
+LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
+CODE = re.compile(r"\b([A-Z]+)-(\d{3})\b")
+FENCE = re.compile(r"^```.*?^```", re.S | re.M)
+# Signs of a reference to something outside the repository: private notes or a local path.
+OUTSIDE = re.compile(r"_WIP|/Users/|/home/|/private/|file://")
+
+
+def present():
+    """The documents that exist; test_every_document_exists reports any that do not."""
+    return [name for name in DOCS if (ROOT / name).is_file()]
+
+
+def read(name, prose_only=False):
+    """A document's text. Of a notebook: its markdown cells, and unless `prose_only` its code and stored output."""
+    text = (ROOT / name).read_text(encoding="utf-8")
+    if not name.endswith(".ipynb"):
+        return text
+    parts = []
+    for cell in json.loads(text)["cells"]:
+        if cell["cell_type"] == "markdown" or not prose_only:
+            parts.append("".join(cell["source"]))
+        if not prose_only:
+            parts += ["".join(o.get("text", "")) for o in cell.get("outputs", [])]
+    return "\n".join(parts)
+
+
+def link_targets(name):
+    """Every link target outside code, without its #fragment."""
+    return [target.split("#", 1)[0] for target in LINK.findall(FENCE.sub("", read(name, prose_only=True)))]
+
+
+class Docs(unittest.TestCase):
+    def test_every_document_exists(self):
+        for name in DOCS:
+            with self.subTest(doc=name):
+                self.assertTrue((ROOT / name).is_file(), name + " is missing")
+
+    def test_relative_links_name_files_in_the_repository(self):
+        for name in present():
+            for target in link_targets(name):
+                if not target or re.match(r"[a-z][a-z0-9+.-]*:", target):
+                    continue  # a fragment within the page, or an absolute URL
+                with self.subTest(doc=name, link=target):
+                    self.assertTrue((ROOT / name).parent.joinpath(target).resolve().is_file())
+
+    def test_links_to_this_repository_on_github_name_files_in_it(self):
+        for name in present():
+            for target in link_targets(name):
+                if target.startswith(REPO_URL):
+                    with self.subTest(doc=name, link=target):
+                        self.assertTrue((ROOT / target[len(REPO_URL):]).is_file())
+
+    def test_capability_codes_exist(self):
+        codes = {c.code for c in corewsp.registry.capabilities()}
+        prefixes = {code.split("-")[0] for code in codes}
+        for name in present():
+            named = {f"{p}-{n}" for p, n in CODE.findall(read(name)) if p in prefixes}
+            with self.subTest(doc=name):
+                self.assertEqual(sorted(named - codes), [], "codes the registry does not hold")
+
+    def test_nothing_points_outside_the_repository(self):
+        for name in present():
+            for number, line in enumerate(read(name).splitlines(), 1):
+                if OUTSIDE.search(line):
+                    with self.subTest(doc=name, line=number):
+                        self.fail(f"{name}:{number}: {line.strip()[:120]}")
+
+
+if __name__ == "__main__":
+    unittest.main()

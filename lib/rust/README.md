@@ -20,11 +20,12 @@ functionality, and the API will change without notice until 1.0.0. Please do not
 
 Weight-space programming treats a network's weights as a program. The weights are read to understand what the
 network computes, and written or edited directly to change it, without gradient training. It is a young idea: the
-evidence so far is a set of demonstrations, and the authors who named it describe it as a concept, not yet a method
-(*Sparks of Weight-Space Programming*, Takehi, Teoh, Zhang and Khattab, 2026).
+evidence so far is a set of demonstrations. Rikiya Takehi, Jayden Teoh, Alex Zhang and Omar Khattab, who named it in
+[*Sparks of Weight-Space Programming*](https://rikiyat.github.io/blog/weight-space-programming/) (MIT CSAIL, 2026),
+write that it "is not a method", but "the name of an emerging concept".
 
 corewsp does not set out to show that the idea works. It sets out to make it testable. It follows a mathematical
-write-up of the subject (laws, symmetries, constructions, datasets defined by rule, problem statements and a
+notebook of the subject (laws, symmetries, constructions, datasets defined by rule, problem statements and a
 measurement harness) and turns it into a library in which:
 
 - a law is a function, together with a test that the law holds;
@@ -36,7 +37,11 @@ corewsp is meant to be **a host, never a programmer**. It poses problems, enforc
 records everything. Whoever does the programming (a person, a script or a language model) is plugged in from
 outside; corewsp contains no client for a language model.
 
-The write-up is not yet published alongside this repository. The index below cites it by section.
+Two documents in this repository carry the design. [The notebook](https://github.com/corewsp/corewsp/blob/main/NOTEBOOK.COREWSP.v0.2.ipynb) states the
+mathematics, and each of its 125 checks is a cell that runs through corewsp once the capabilities it names are
+implemented; until then the cell reports the release it waits for. [The design
+specification](https://github.com/corewsp/corewsp/blob/main/SPEC.COREWSP-LLD-1.md) lays out the crate, the index, the tests and the release plan. The index
+below cites the notebook by section.
 
 ## Aims
 
@@ -48,7 +53,7 @@ The write-up is not yet published alongside this repository. The index below cit
   Rust and as an exception of the same name in Python.
 - **Standard library only.** The Rust core has no dependencies and forbids unsafe code. The Python package does no
   work of its own: it carries calls into the crate.
-- **Conformance.** The write-up checks its own claims with 125 executable gates. Each is to be ported as a Rust test;
+- **Conformance.** The notebook checks its own claims with 125 executable gates. Each is to be ported as a Rust test;
   the release plan below says when each group is meant to turn green.
 
 ## What it does not claim
@@ -56,9 +61,9 @@ The write-up is not yet published alongside this repository. The index below cit
 - That networks can, in general, be programmed this way. corewsp is machinery for asking the question.
 - That it reaches beyond small networks. Its core class is the feed-forward network with ReLU or tanh units, at the
   scale of tens to a few hundred weights.
-- That the Core Determinism Score is more than a design tool. It was scored by one person. An independent second
-  scoring is planned before 1.0.0, with the disagreements published.
-- That the write-up is settled. Where corewsp goes beyond it, the index marks the capability as an extension.
+- That the Core Determinism Score is more than a design tool. Its scores have not been reviewed independently yet;
+  a second, independent scoring is planned before 1.0.0, with the disagreements published.
+- That the notebook is settled. Where corewsp goes beyond it, the index marks the capability as an extension.
 
 ## corewsp and its Core Determinism Score (CDS)
 
@@ -150,7 +155,7 @@ Five worked examples. CDS scores determinism, not usefulness: the position reade
 
 ### The index
 
-Codes are stable: never renumbered, never reused. An anchor cites a section (§) or problem statement (P1–P6) of the write-up; "ext of" marks an extension derived from one.
+Codes are stable: never renumbered, never reused. An anchor cites a section (§) or problem statement (P1–P6) of [the notebook](https://github.com/corewsp/corewsp/blob/main/NOTEBOOK.COREWSP.v0.2.ipynb); "ext of" marks an extension derived from one.
 
 #### ground: 13 capabilities, mean CDS 97.0, 0 implemented
 
@@ -280,9 +285,9 @@ Codes are stable: never renumbered, never reused. An anchor cites a section (§)
 
 ### Release plan
 
-Each release ships whole strata. The write-up's checks are to be ported one for one as Rust tests; a check group turns green in the release that ships the last module it touches.
+Each release ships whole strata. The notebook's checks are to be ported one for one as Rust tests; a check group turns green in the release that ships the last module it touches.
 
-| Release | Ships | Capabilities (cumulative) | Write-up check groups turned green | Checks green (cumulative) |
+| Release | Ships | Capabilities (cumulative) | Notebook check groups turned green | Checks green (cumulative) |
 |---|---|--:|---|--:|
 | **0.1.0** | ground + law | 26 | nb01_count (10), nb02_symmetry (7) | **17 / 125** |
 | **0.2.0** | make | 46 | nb03_vocabulary (17), nb04_datasets (21), nb05_faults (5), nb06_growth (7), nb07_gates (9), nb09_cost (4), nb10_text (9) | **89 / 125** |
@@ -323,10 +328,14 @@ CPython 3.9 and later. Each wheel carries the compiled Rust core, so installing 
 ## Repository layout
 
 ```text
-lib/rust/     the crate corewsp (crates.io): standard library only, unsafe code forbidden
-lib/python/   the crate corewsp-py, which maturin builds into the PyPI package corewsp
-tests/        cross-library tests: both halves keep one shape, one version and one README
-tools/        cds.py renders the index, gate.sh runs the whole local gate, bump.py moves both versions
+lib/rust/                     the crate corewsp (crates.io): standard library only, unsafe code forbidden
+lib/python/                   the crate corewsp-py, which maturin builds into the PyPI package corewsp
+tests/                        cross-library tests: both halves keep one shape, one version and one README
+tools/                        cds.py renders the index, notebook.py runs the notebook, gate.sh runs the whole
+                              local gate, bump.py moves both versions
+NOTEBOOK.COREWSP.v0.2.ipynb   the mathematics, proven through corewsp as its capabilities ship
+SPEC.COREWSP-LLD-1.md         the design: strata, modules, the index, the tests and the release plan
+ATTRIBUTIONS.md               the work corewsp builds on
 ```
 
 `lib/rust` and `lib/python` are standalone crates, each with its own lockfile and build folder; there is no Cargo
@@ -346,6 +355,14 @@ tools/gate.sh                                              # both crates, the bu
 A release is a tag `v<version>` on a commit of `main`. The release workflow checks that both crate versions equal the
 tag, runs the gate, builds the wheels and an sdist, and publishes to crates.io and PyPI by Trusted Publishing, with
 build provenance attestations. `tools/bump.py <version>` moves both crates and their lockfiles together.
+
+## Acknowledgments
+
+corewsp exists because of the people who opened the subject: Rikiya Takehi, Jayden Teoh, Alex Zhang and Omar Khattab,
+who named weight-space programming; Josh Reini, Nazmus Sakib Ahmed, Dennis Gross, the Charité team of Lindholz et al.
+and the EPFL team of Varam, Aminosharieh Najafi and Atienza, whose studies the notebook checks and builds on.
+[ATTRIBUTIONS.md](https://github.com/corewsp/corewsp/blob/main/ATTRIBUTIONS.md) credits
+every source, dataset and tool by name.
 
 ## License
 

@@ -1,0 +1,964 @@
+# SPEC.COREWSP-LLD-1: the low-level design of corewsp
+
+**Version 1.** This is corewsp's design authority. It describes the repository as it stands. The structure it describes exists; **no capability is implemented yet**. Every capability below is planned, and the registry's status field says so.
+
+**Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
+- It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
+- The work the notebook builds on is credited in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
+
+**Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
+- `python tools/cds.py` prints them, section by section.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-1.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+
+**The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
+
+---
+
+## 0. In brief
+
+- **What corewsp is.** It is the notebook's mathematics and harness, implemented as a library.
+  - It is one Rust crate, `corewsp`, published to crates.io. Its source is `lib/rust/`.
+  - The Python package `corewsp`, published to PyPI, does no work of its own: it only carries calls into that crate. Its source is `lib/python/`.
+  - corewsp hosts a programmer. It never is one: it contains no client for a language model.
+- **Seven strata.** Each stratum is named by one word, and each may use only the strata before it:
+
+  **ground → law → make → know → measure → search → host**
+
+  The 25 modules have unique one-word names. A Rust path such as `corewsp::make::build::compile_rules` has the Python twin `corewsp.make.build.compile_rules`.
+- **91 capabilities.** Each has a stable code of the form MODULE-NNN.
+  - By guarantee: 67 are exact, 7 certified, 8 bounded, 3 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 15 are extensions derived from one (§7.2).
+- **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
+  - The mean is **87.7**.
+  - The bands are **Law 49 · Proof 26 · Bound 7 · Trial 7 · Frontier 2**.
+  - The undetermined part of corewsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 87 or more.
+- **Conformance.** The notebook's **125 checks** are cells that run through corewsp, each once the capabilities it names are implemented. They are also to be ported one for one as Rust tests.
+  - Releases turn them green in this order: **0.1.0 → 17 · 0.2.0 → 89 · 0.3.0 → 101 · 0.4.0 → 115 · 0.5.0 → 125**.
+  - 0.6.0 ships the host stratum, and 1.0.0 freezes the API.
+- **Where it stands (0.0.x).** The structure exists and is tested: the seven strata and 25 modules in both languages, the registry, the error type, the Python carrier, the cross-library tests and the tools (§3.3, §9). No capability is implemented.
+- **Build pipeline.** A tag `v<version>` on `main` releases both packages. The gate runs inside each crate, seven wheel platforms are built, three of them run the cross-library tests against the installed wheel, and both registries are published by trusted publishing with attestations (§9.3).
+
+---
+
+## 1. What corewsp is, and what it refuses to be
+
+### 1.1 What it is
+
+The notebook has two halves.
+- **The mathematics (NB §1–§9).** Laws, symmetries, a constructive vocabulary, datasets defined by rule, problem statements, growth, edits and gates, measurement, and cost.
+- **The harness (NB §10–§13).** One text grammar, an oracle with a budget, model-free arms, and a grader for readings.
+
+corewsp makes both halves into an API. The general rule is to keep each part's shape and give it a typed home.
+
+| Notebook part | Becomes in corewsp |
+|---|---|
+| A law | a function, plus a test that the law holds |
+| A construction | a compiler that refuses inputs outside its domain |
+| A problem statement (NB §5) | a typed value. The programmer sees its "Given"; its "Scored by" is never shown to the programmer |
+| The oracle (NB §11) | a state machine whose separations are enforced by the type system |
+| The protocol (NB §14) | a runner. It records everything in an append-only ledger that can be replayed byte for byte |
+
+The repository has this shape (§3.3):
+
+- **Two standalone crates under `lib/`**, and no Cargo workspace. Each has its own `Cargo.toml`, `Cargo.lock` and `target/`, and an empty `[workspace]` table, so that no manifest above it can adopt it.
+  - `lib/rust/` is the crate `corewsp`, published to crates.io.
+  - `lib/python/` is the crate `corewsp-py`. It is never published to crates.io; maturin builds it into the PyPI wheel `corewsp`, whose binary module is `corewsp._corewsp`. It depends on the core by path (`../rust`).
+- **`tests/` and `tools/` at the root**, outside both libraries: the tests that span both languages, and the tools that build, check and render them (§9).
+- **A release workflow:**
+  - It runs only on a `v*` tag of a commit on `main`.
+  - Both crate versions must equal the tag.
+  - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied, `cargo test` and a publish dry run; for `lib/python`, fmt and clippy.
+  - It builds wheels for seven platforms and an sdist. Three of the wheels are installed and run the cross-library tests.
+  - It publishes to crates.io and PyPI by trusted publishing, with provenance attestations.
+
+The structure is in place. What remains to be built is the content: the 91 capabilities.
+
+### 1.2 What it refuses
+
+NB §14.5 lists what the notebook did not take on, as "a decision to stop and think about before anything is added". corewsp makes each of those decisions, explicitly.
+
+| NB §14.5 leaves open | corewsp decides |
+|---|---|
+| an array library | **No dependency.** The core is the standard library only. A network is a list of layers of exact scalars. An array backend, if one ever comes, is an optional feature outside the core. |
+| automatic differentiation | **Not in the core.** One optional arm, ARM-006 (the trained control of NB §14.1), sits behind the cargo feature `trained`. It is a few dozen lines of in-crate gradient code for networks of a hundred weights or so (NB §14.5 says as much), and it is off by default. |
+| a plotting library | **No.** corewsp's output is tables, typed values and ledger bytes. |
+| a client for a language model | **Never.** corewsp hosts a programmer (SOCKET-001) and never is one. Whoever plugs a programmer in brings their own. |
+| a tokenizer | **No.** Lengths are counted in characters (TEXT-002), as in NB §10, takeaway 7. |
+| a boundary for code that a model writes | **Not needed.** corewsp never runs code it is handed. A reading is data the grader interprets, never run (NB §13.2). corewsp extends that rule to every recipe (BUILD-010), edit and rule list: closed forms, interpreted by the crate. |
+
+One more exclusion follows from scope. The core class is the feed-forward network of NB §1.1. NB §1.2 also gives the parameter count of one convolutional network; that count, and every other layer kind, is outside version 1 (§10, question 4).
+
+---
+
+## 2. Laws of the crate
+
+These are fourteen rules. Each one is checked, most of them by the test suite (§9). **In place** marks a check that runs today; the others name the release that brings theirs.
+
+| # | Law | Anchor | How it is checked |
+|---|---|---|---|
+| L1 | **Rust is the implementation; Python carries calls.** Every Python name re-exports exactly one Rust function or type. The Python package contains no `def`, no branch and no loop. | the carrier contract (§6.10) | test: `tests/test_carrier.py` (**in place**) |
+| L2 | **Standard library only.** The core crate's `[dependencies]` table is empty. The binding crate keeps the one binding library it already has. | NB §15.2 | test: `lib/rust/tests/architecture.rs`, no dependency table (**in place**) |
+| L3 | **Exact first.** Functions and scores are compared as exact rationals. Floating point is a declared mode, never an implicit conversion, and a float result that decides anything is re-scored exactly. Exact mode *refuses* what it cannot compute exactly, a tanh layer for example; it never approximates in silence. | NB §11.3, §15.2, "What changed", C3 | tests, from NUM-001…003 (0.1.0) |
+| L4 | **Determinism.** One seed fixes every random choice. Each consumer draws from its own named substream, so adding a consumer never moves another's draws. Maps are ordered. There is no clock and no environment read, and the result never depends on thread scheduling. | NB §15.2 | the 100-seed sweep (0.2.0); cross-platform ledger identity (0.4.0) |
+| L5 | **Total gates, no panics.** Every gate gives a verdict on anything it is handed. More generally, no public function panics, and every refusal is a typed error with a reason. | NB §7.2 | tests on malformed inputs; a check that refusal tests cover every error variant (from 0.1.0) |
+| L6 | **One strict grammar** for networks and edits: <ul><li>one unreadable line refuses the whole program;</li><li>a number is an integer, a decimal or a fraction;</li><li>`nan`, `inf` and exponent notation are not numbers;</li><li>a wrong shape is a wrong count, refused while reading.</li></ul> | NB §10.2–§10.3 | nb10 tests (0.2.0) |
+| L7 | **Addresses by name.** A weight is addressed by (layer name, row, column), never by its position in a flat list. Growth never renumbers. | NB §2.4 | growth tests (0.2.0) |
+| L8 | **A capability is a law, a gate and a check.** Nothing ships without the equation or rule it implements, refusals for inputs outside its domain, and at least one conformance test. | NB, "How to read this notebook" | the capability registry (§9.4): every capability carries its status (**in place**); its tests ship with it |
+| L9 | **Host, never programmer.** corewsp poses problems, enforces budgets, scores and records. Any arm that "reasons" is plugged in from outside. | NB §14.1: those arms are "not run" | review; no client crate can be added (L2) |
+| L10 | **Data, not code.** Recipes, readings, edits and rule lists are values in closed forms, which the crate interprets. Text is never executed. | NB §13.2, §14.5 | grammar tests refuse everything outside the form (0.2.0) |
+| L11 | **No unsafe code.** The crate root carries `#![forbid(unsafe_code)]`. | (none) | the compiler, and `lib/rust/tests/architecture.rs` (**in place**) |
+| L12 | **One numeric trait.** `Scalar` is implemented by `Rational`, `Float` and `Interval`, and every network algorithm is written once, over `Scalar`. | NB §11.3, the two modes | the type system (0.1.0) |
+| L13 | **Errors cross intact.** There is one Rust `Error` enum, and each variant maps to one Python exception with the same name and fields. | (none) | test: `tests/test_layout.py`, names match (**in place**); fields with the first functions |
+| L14 | **The programmer is passed in; the budget stays out.** A Python callable is wrapped as a Rust `Programmer`. The budget, the select part and the report part live in Rust, where the callable cannot reach them. | NB §11.1 | type-level (0.6.0); the Python handle is §6.10's proposal |
+
+---
+
+## 3. Naming
+
+### 3.1 Seven strata
+
+Each stratum answers one question, and **may use only the strata above it in this table**. A test enforces this (§9).
+
+| # | Stratum | The question it answers | Modules | Caps | Mean CDS |
+|--:|---|---|---|--:|--:|
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 13 | 97.0 |
+| 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 13 | 93.9 |
+| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 20 | 94.2 |
+| 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 14 | 87.4 |
+| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 13 | 94.2 |
+| 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 73.2 |
+| 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 54.4 |
+
+**Why this order.**
+- **It follows the notebook's verbs.** NB §1.3 names three verbs, read, fix and write, and adds two of its own, grow and choose.
+  - *write* and *grow* live in make;
+  - *read* lives in know;
+  - *fix* and *choose* live in search.
+- **It follows the dependencies.** Each stratum needs the strata before it:
+  - a dataset needs the compiler (make after ground and law);
+  - a reader needs the canonical form (know after law);
+  - the oracle needs the datasets' three parts (measure after make);
+  - an arm needs the oracle (search after measure);
+  - a protocol needs arms (host last).
+- **It concentrates what is undetermined.** All 16 capabilities scoring below 80 are in make (2), know (1), search (7) and host (6). Everything a programmer would have to decide sits in the last stratum.
+
+**Why `table` is in law.** "The same function on a domain" and "the score on a table" are the definitions every later stratum is judged by (P1, P3; NB §14.3). They need nothing but a forward pass.
+
+**Why `data` and `fault` are in make.** A dataset is a rule turned into a table and a reference network (NB §4.1). A fault is an edit applied to a healthy network (NB §5, P2). Both produce something from a specification, and nearly every check in the notebook runs on them. This choice decides the release ladder (§8).
+
+### 3.2 Rules for names
+
+| Kind | Rule | Examples |
+|---|---|---|
+| Stratum | one lowercase word; the order is fixed | `ground` … `host` |
+| Module | one lowercase noun, **unique across all strata**, so `<module>_<name>` is a unique flat name inside the binary module | `num`, `sym`, `oracle`, `socket` |
+| Operation | verb_object | `compile_rules`, `add_silent_unit`, `drop_dead`, `project_out` |
+| Law, a closed-form quantity | a noun | `params`, `edit_size`, `selection_gain`, `rounding_shift` |
+| Predicate | `is_`, `same_` or `check` | `is_invisible`, `same_function`, `gate::check` |
+| Type | an UpperCamel noun | `Network`, `Architecture`, `Address`, `Edit`, `Rational`, `Interval`, `RuleList`, `Certificate`, `Budget`, `Ledger`, `Task`, `Programmer` |
+| Capability code | `MODULE-NNN`; stable; never renumbered and never reused | `BUILD-005` |
+| Python path | `corewsp.<stratum>.<module>.<name>`, mirroring Rust's `corewsp::<stratum>::<module>::<name>` | `corewsp.know.read.by_structure` |
+| Error | a noun phrase naming what was refused | `GrammarError`, `GateFailed`, `BudgetSpent`, `ReportRead`, `InexactRefused`, `Overflow` |
+| **Forbidden** | **any Python keyword or builtin** | hence `conj`, `disj` and `neg` (not `and`, `or`, `not`); `text::render` (not `print`); stratum `host` (not `open`) |
+
+Two module names, `stat` and `socket`, coincide with Python standard-library modules. They are reached only as `corewsp.measure.stat` and `corewsp.host.socket` and are never star-exported, so nothing is shadowed.
+
+### 3.3 The tree
+
+```
+corewsp/                               the repository; no Cargo workspace
+├── README.md                          the public page; its index section is generated (tools/cds.py)
+├── SPEC.COREWSP-LLD-1.md              this document
+├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
+├── ATTRIBUTIONS.md                    the sources
+├── .github/workflows/release.yml      a tag on main releases to crates.io and PyPI
+├── lib/
+│   ├── rust/                          crate `corewsp`, published to crates.io
+│   │   ├── Cargo.toml  Cargo.lock     standalone; no dependency table
+│   │   ├── src/
+│   │   │   ├── lib.rs                 #![forbid(unsafe_code)]; pub mod error, registry and the seven strata
+│   │   │   ├── error.rs               one enum, one variant per kind of refusal
+│   │   │   ├── registry.rs            CAPABILITIES, CONFORMANCE; Stratum, Guarantee, Check, Cost, Scope, Band, Status
+│   │   │   ├── ground/   mod.rs  num.rs  seed.rs  net.rs  text.rs  edit.rs  gate.rs
+│   │   │   ├── law/      mod.rs  count.rs  sym.rs  table.rs
+│   │   │   ├── make/     mod.rs  build.rs  grow.rs  data.rs  fault.rs
+│   │   │   ├── know/     mod.rs  bound.rs  read.rs  shrink.rs
+│   │   │   ├── measure/  mod.rs  oracle.rs  stat.rs  ledger.rs
+│   │   │   ├── search/   mod.rs  arm.rs  repair.rs  choose.rs
+│   │   │   └── host/     mod.rs  task.rs  protocol.rs  socket.rs
+│   │   └── tests/
+│   │       ├── registry.rs            the index is consistent and reproduces this document's figures
+│   │       ├── architecture.rs        files, strata order, module docs, no unsafe code, no dependencies
+│   │       └── nb01_count.rs …        the notebook's 125 checks, added as each group's modules ship (§9.1)
+│   └── python/                        crate `corewsp-py` (publish = false), built into the PyPI wheel `corewsp`
+│       ├── Cargo.toml  Cargo.lock  pyproject.toml
+│       ├── src/lib.rs                 #[pymodule] _corewsp: the carrier, and nothing else (§6.10)
+│       └── corewsp/
+│           ├── __init__.py            __version__, capabilities, Refused and one subclass per Error variant
+│           ├── registry.py            capabilities, strata, bands, conformance
+│           ├── ground/__init__.py  ground/num.py … ground/gate.py
+│           ├── …
+│           └── host/socket.py         re-export lines only (L1)
+├── tests/                             across the libraries, run against the built package (§9.2)
+│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py
+└── tools/
+    ├── cds.py                         renders the index and its CDS from the crate; checks the README and this document
+    ├── notebook.py                    runs the notebook's cells and stores their output; checks it is current
+    ├── gate.sh                        the whole local gate
+    └── bump.py                        one version for both crates and both lockfiles
+```
+
+---
+
+## 4. The Core Determinism Score (CDS)
+
+**The question CDS asks of each capability:** how much of its result is fixed by mathematics inside the crate, and how much is decided by something outside it?
+
+$$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
+
+### 4.1 Four components
+
+**G, the guarantee: what the output promises.**
+
+| Class | G | Meaning |
+|:-:|--:|---|
+| **E** exact | 40 | The output is the mathematical answer: an equality, with no tolerance. |
+| **C** certified | 32 | The output is a sound enclosure or a proof. It is never wrong, but it may be loose, or answer "unknown". |
+| **B** bounded | 24 | Right within a stated error, or complete only within a declared class. |
+| **S** seeded | 12 | A random procedure, reproducible from the seed. Its meaning is a distribution. |
+| **O** open | 0 | Decided by a programmer outside the crate. corewsp hosts it, measures it and records it. |
+
+**K, checkability: how a second party confirms one output.**
+
+| K | Meaning |
+|--:|---|
+| 25 | **An independent check**: cheaper than producing the output, and trusting nothing of the producer. Examples: recount, re-evaluate, verify a certificate. |
+| 18 | **Exhaustive**: only by enumerating a finite domain or a finite class. |
+| 10 | **Statistical**: only across repeats or seeds, with a standard error. |
+| 0 | No check. |
+
+**C, the cost law.**
+
+| C | Meaning |
+|--:|---|
+| 20 | Linear in the size of the input: weights, characters or table points. |
+| 15 | Polynomial. |
+| 8 | Exponential in one declared small parameter (input bits, unstable units, a size cap), and polynomial otherwise. |
+| 0 | No law: the cost is whatever a programmer spends within the budget. |
+
+**S, the scope.**
+
+| S | Meaning |
+|--:|---|
+| 15 | The whole core class: every feed-forward network of NB §1.1, both activations, every architecture. |
+| 10 | A declared subclass: ReLU only, tanh only, integer inputs, or a finite domain. |
+| 5 | One construction family: the networks the compiler writes, or the four planted faults. |
+| 0 | One convention: it relies on a layout that the symmetries destroy. |
+
+### 4.2 Five bands
+
+| Band | CDS | What it means for corewsp | Count |
+|---|---|---|--:|
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 49 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 26 |
+| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 7 |
+| **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 7 |
+| **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 2 |
+
+### 4.3 Worked examples
+
+| Capability | G | K | C | S | CDS | Reading |
+|---|--:|--:|--:|--:|--:|---|
+| COUNT-001, the parameter-count law | 40 | 25 | 20 | 15 | **100** | Exact. Anyone can recount it. Linear. Holds for every network. |
+| BOUND-003, the complete bound | 40 | 25 | 8 | 10 | **83** | Exact, with an independently checkable certificate. Exponential in the number of unstable units. ReLU only. |
+| READ-004, the position reader | 40 | 25 | 20 | 0 | **85** | Exact on what it reads, but it relies on the compiler's unit order: it reads none of the symmetric copies (NB §13, takeaway 4). **It exists as the control the structure reader must beat.** |
+| CHOOSE-001, choose among k | 24 | 10 | 20 | 15 | **69** | Its value lies between a random pick and the offer (NB §8.3), and is known only statistically. |
+| SOCKET-001, the programmer interface | 0 | 10 | 0 | 15 | **25** | Open. Statistical across repeats. Its cost is whatever the programmer spends. Fully general. |
+
+**CDS scores determinism, not usefulness.** READ-004 scores 85 and fails on every symmetric copy; SOCKET-001 scores 25 and is the reason corewsp exists. CDS shows where proofs end and experiments begin, so that each capability is tested by the right kind of check: an equality for Law and Proof, a declared error for Bound, a spread across seeds for Trial, a protocol for Frontier.
+
+---
+
+## 5. Capability index
+
+The columns are:
+- **G·K·C·S**: the four CDS components (§4).
+- **NB**: the anchor in the notebook. "ext of" marks an extension derived from that anchor (§7.2).
+- **Rust entry**: the path relative to the stratum. Each Python path mirrors it.
+
+### 5.1 ground: 13 capabilities, mean CDS 97.0
+
+| Code | Capability | Rust entry (`corewsp::ground::`…) | Class | G·K·C·S | CDS | NB |
+|---|---|---|:-:|:-:|--:|---|
+| NUM-001 | exact rationals | `num::Rational` | E | 40·25·15·15 | **95** | §11.3, §15.2 |
+| NUM-002 | outward-rounded intervals | `num::Interval` | C | 32·25·20·15 | **92** | ext of §9.4 |
+| NUM-003 | float mode with an error bound | `num::float_error` | B | 24·25·20·15 | **84** | §9.4, §11.3 |
+| SEED-001 | one seed, named substreams | `seed::Seed::stream` | E | 40·25·20·15 | **100** | §15.2 |
+| NET-001 | network value, architecture, addresses | `net::Network, net::Address` | E | 40·25·20·15 | **100** | §1.1, §2.4 |
+| NET-002 | forward pass and decision | `net::forward, net::decide` | E | 40·25·20·10 | **95** | §1.1 |
+| TEXT-001 | one strict grammar: parse and render | `text::parse, text::render` | E | 40·25·20·15 | **100** | §10.2, §10.3 |
+| TEXT-002 | text-length law | `text::length` | E | 40·25·20·15 | **100** | §9.1, §10 |
+| EDIT-001 | edits as short programs | `edit::Edit, edit::apply` | E | 40·25·20·15 | **100** | §7.1, §10.2 |
+| EDIT-002 | difference of two networks | `edit::diff` | E | 40·25·20·15 | **100** | §10.4, §1.4 |
+| EDIT-003 | projection edit | `edit::project_out` | E | 40·25·15·15 | **95** | §7.1 |
+| GATE-001 | four validity gates, total | `gate::check` | E | 40·25·20·15 | **100** | §7.2 |
+| GATE-002 | stated-output spot check | `gate::spot_check` | E | 40·25·20·15 | **100** | §7.2 |
+
+### 5.2 law: 13 capabilities, mean CDS 93.9
+
+| Code | Capability | Rust entry (`corewsp::law::`…) | Class | G·K·C·S | CDS | NB |
+|---|---|---|:-:|:-:|--:|---|
+| COUNT-001 | parameter-count law | `count::params` | E | 40·25·20·15 | **100** | §1.2 |
+| COUNT-002 | edit size and share | `count::edit_size, count::edit_share` | E | 40·25·20·15 | **100** | §1.4 |
+| COUNT-003 | compiled-size law | `count::compiled_size` | E | 40·25·20·15 | **100** | §3.5 |
+| COUNT-004 | written-network signature | `count::signature` | E | 40·25·20·15 | **100** | §9.3 |
+| COUNT-005 | rounding law | `count::rounding_shift` | C | 32·25·20·15 | **92** | §9.4 |
+| SYM-001 | unit permutation | `sym::permute` | E | 40·25·20·15 | **100** | §2.1 |
+| SYM-002 | positive rescaling (ReLU) | `sym::rescale` | E | 40·25·20·10 | **95** | §2.2 |
+| SYM-003 | sign flip (tanh) | `sym::flip` | E | 40·25·20·10 | **95** | §2.3 |
+| SYM-004 | canonical form under the symmetries | `sym::canonical` | E | 40·25·15·10 | **90** | §2, §13.4 |
+| SYM-005 | symmetric copy | `sym::symmetric_copy` | E | 40·25·20·15 | **100** | §2.4, §14.2 |
+| TABLE-001 | exhaustive table | `table::tabulate` | E | 40·25·8·10 | **83** | §4.1 |
+| TABLE-002 | functional equality on a domain | `table::same_function` | E | 40·25·8·10 | **83** | P3, §14.3 |
+| TABLE-003 | agreement, score, majority floor | `table::agreement, table::majority_floor` | E | 40·25·8·10 | **83** | P1, §14.1 |
+
+### 5.3 make: 20 capabilities, mean CDS 94.2
+
+| Code | Capability | Rust entry (`corewsp::make::`…) | Class | G·K·C·S | CDS | NB |
+|---|---|---|:-:|:-:|--:|---|
+| BUILD-001 | step on an integer form | `build::step` | E | 40·25·20·15 | **100** | §3.1 |
+| BUILD-002 | AND, OR, NOT, XOR | `build::conj, disj, neg, xor` | E | 40·25·20·15 | **100** | §3.2 |
+| BUILD-003 | parity with n units | `build::parity` | E | 40·25·20·15 | **100** | §3.3 |
+| BUILD-004 | priority weights and priority layer | `build::priority, build::priority_layer` | E | 40·25·20·15 | **100** | §3.4 |
+| BUILD-005 | rule-list compiler | `build::compile_rules` | E | 40·25·20·15 | **100** | §3.5 |
+| BUILD-006 | piecewise-linear curves | `build::curve` | E | 40·25·20·15 | **100** | §3.6 |
+| BUILD-007 | saturating soft steps | `build::soft_step` | B | 24·18·20·10 | **72** | §3.7 |
+| BUILD-008 | symmetric-function compiler | `build::compile_symmetric` | E | 40·25·20·10 | **95** | ext of §3.3, §3.6 |
+| BUILD-009 | truth-table compiler | `build::compile_truth_table` | E | 40·18·8·15 | **81** | ext of §3.2, §13.3 |
+| BUILD-010 | recipes: networks written by code | `build::Recipe, build::realize` | E | 40·25·20·15 | **100** | §9.2 |
+| GROW-001 | wider: a unit nobody listens to | `grow::add_silent_unit` | E | 40·25·20·15 | **100** | §6.1 |
+| GROW-002 | wider: a unit split in two | `grow::split_unit` | E | 40·25·20·15 | **100** | §6.2 |
+| GROW-003 | deeper with ReLU | `grow::add_identity_layer` | E | 40·25·20·10 | **95** | §6.3 |
+| GROW-004 | deeper with tanh | `grow::add_near_identity_layer` | B | 24·18·20·10 | **72** | §6.4 |
+| DATA-001 | rule tables with reference networks | `data::from_rule` | E | 40·25·15·10 | **90** | §4.1 |
+| DATA-002 | every allowed parameter checked | `data::check_every_draw` | E | 40·25·8·10 | **83** | §4.1 |
+| DATA-003 | relabelled and feature twins | `data::relabel_twin, data::feature_twin` | E | 40·25·20·15 | **100** | §4.2 |
+| DATA-004 | aim, select, report split | `data::split` | E | 40·25·20·15 | **100** | §4.3 |
+| FAULT-001 | the four planted faults | `fault::plant` | E | 40·25·20·15 | **100** | P2 |
+| FAULT-002 | invisibility check | `fault::is_invisible` | E | 40·25·15·15 | **95** | §15.1 |
+
+### 5.4 know: 14 capabilities, mean CDS 87.4
+
+| Code | Capability | Rust entry (`corewsp::know::`…) | Class | G·K·C·S | CDS | NB |
+|---|---|---|:-:|:-:|--:|---|
+| BOUND-001 | interval propagation | `bound::interval` | C | 32·25·20·15 | **92** | ext of §9.4 |
+| BOUND-002 | linear relaxation, back-substituted | `bound::linear` | C | 32·25·15·10 | **82** | ext of §9.4 |
+| BOUND-003 | complete bound by branch and bound | `bound::complete` | E | 40·25·8·10 | **83** | ext of §4.1 |
+| BOUND-004 | decision safety under rounding | `bound::decision_safe` | C | 32·25·20·15 | **92** | §9.4 |
+| BOUND-005 | unit status: dead, active, unstable | `bound::unit_status` | C | 32·25·20·10 | **87** | ext of §6.1 |
+| READ-001 | the form of a reading | `read::RuleList` | E | 40·25·20·15 | **100** | §13.2 |
+| READ-002 | grader: agreement and size | `read::grade` | E | 40·25·8·10 | **83** | §13.3 |
+| READ-003 | structure reader | `read::by_structure` | E | 40·25·15·5 | **85** | §13.4 |
+| READ-004 | position reader (the control) | `read::by_position` | E | 40·25·20·0 | **85** | §13.4 |
+| READ-005 | general reader | `read::general` | B | 24·25·8·10 | **67** | ext of P4 |
+| SHRINK-001 | remove dead units | `shrink::drop_dead` | C | 32·25·15·10 | **82** | ext of §6.1 |
+| SHRINK-002 | merge proportional duplicates | `shrink::merge_duplicates` | E | 40·25·15·10 | **90** | ext of §6.2, §2.2 |
+| SHRINK-003 | remove units nobody listens to | `shrink::drop_unheard` | E | 40·25·20·15 | **100** | ext of §6.1 |
+| SHRINK-004 | remove identity layers | `shrink::drop_identity_layers` | E | 40·25·20·10 | **95** | ext of §6.3 |
+
+### 5.5 measure: 13 capabilities, mean CDS 94.2
+
+| Code | Capability | Rust entry (`corewsp::measure::`…) | Class | G·K·C·S | CDS | NB |
+|---|---|---|:-:|:-:|--:|---|
+| ORACLE-001 | budget | `oracle::Budget` | E | 40·25·20·15 | **100** | §11.1 |
+| ORACLE-002 | free gates | `oracle::Aim::evaluate (refusals)` | E | 40·25·20·15 | **100** | §11.1, §7.3 |
+| ORACLE-003 | evaluate, keeps, report | `oracle::Aim::evaluate, Host::keeps, Host::report` | E | 40·25·20·15 | **100** | §11.2 |
+| ORACLE-004 | fresh batches with replacement | `oracle::Batch` | E | 40·25·20·15 | **100** | §11.1, §11.2 |
+| ORACLE-005 | two modes, exact re-score | `oracle::rescore_exact` | B | 24·25·20·15 | **84** | §11.3 |
+| STAT-001 | standard error and paired SE | `stat::se, stat::se_paired` | E | 40·10·20·15 | **85** | §8.1 |
+| STAT-002 | false gain from choosing | `stat::selection_gain` | E | 40·10·20·15 | **85** | §8.2 |
+| STAT-003 | offer and choice | `stat::offer, stat::random_pick` | E | 40·10·20·15 | **85** | §8.3 |
+| STAT-004 | width against depth | `stat::width, stat::depth` | E | 40·10·20·15 | **85** | §8.4 |
+| STAT-005 | four gains | `stat::gains` | E | 40·25·20·15 | **100** | §12.2 |
+| STAT-006 | success rules fixed before a run | `stat::SuccessRule, stat::judge` | E | 40·25·20·15 | **100** | §14.3 |
+| LEDGER-001 | append-only chained record | `ledger::Ledger::append` | E | 40·25·20·15 | **100** | §15.2 |
+| LEDGER-002 | replay to identical bytes | `ledger::replay` | E | 40·25·20·15 | **100** | §15.2 |
+
+### 5.6 search: 10 capabilities, mean CDS 73.2
+
+| Code | Capability | Rust entry (`corewsp::search::`…) | Class | G·K·C·S | CDS | NB |
+|---|---|---|:-:|:-:|--:|---|
+| ARM-001 | no edit | `arm::no_edit` | E | 40·25·20·15 | **100** | §12.1 |
+| ARM-002 | reference repair | `arm::reference` | E | 40·25·20·15 | **100** | §12.1 |
+| ARM-003 | placebo | `arm::placebo` | S | 12·10·20·15 | **57** | §12.1, §8.5 |
+| ARM-004 | random search under a budget | `arm::random_search` | S | 12·10·20·15 | **57** | §12.1, §8.5 |
+| ARM-005 | majority floor | `arm::majority` | E | 40·25·20·15 | **100** | §14.1 |
+| ARM-006 | trained arm (optional) | `arm::trained (feature)` | S | 12·10·15·10 | **47** | §14.1, §14.5 |
+| REPAIR-001 | visible faults by structure | `repair::visible` | B | 24·18·15·5 | **62** | ext of P2 |
+| REPAIR-002 | invisible faults by class enumeration | `repair::invisible` | E | 40·18·15·5 | **78** | ext of P2, §12 |
+| REPAIR-003 | repair guided by a reading | `repair::from_reading` | B | 24·18·15·5 | **62** | ext of §15.1 |
+| CHOOSE-001 | choose among k candidates | `choose::pick` | B | 24·10·20·15 | **69** | P6, §8.3 |
+
+### 5.7 host: 8 capabilities, mean CDS 54.4
+
+| Code | Capability | Rust entry (`corewsp::host::`…) | Class | G·K·C·S | CDS | NB |
+|---|---|---|:-:|:-:|--:|---|
+| TASK-001 | problems P1-P6 as typed values | `task::Task` | E | 40·25·20·15 | **100** | §5 |
+| PROTOCOL-001 | arms x controls x repeats | `protocol::run` | E | 40·10·20·15 | **85** | §14.1, §14.2 |
+| SOCKET-001 | the programmer interface | `socket::Programmer` | O | 0·10·0·15 | **25** | §1.3 |
+| SOCKET-002 | zero-feedback programmer (B = 0) | `socket::once` | O | 0·18·20·15 | **53** | §1.5, §14.1 |
+| SOCKET-003 | budgeted programmer (B > 0) | `socket::budgeted` | O | 0·10·0·15 | **25** | §14.1 |
+| SOCKET-004 | recipe programmer | `socket::recipe` | O | 0·18·20·15 | **53** | §9.2, §14.5 |
+| SOCKET-005 | reader programmer with controls | `socket::reader` | O | 0·18·8·15 | **41** | P4, §13 |
+| SOCKET-006 | healthy-network control | `socket::healthy` | O | 0·18·20·15 | **53** | P5, §12.3 |
+
+### 5.8 From deterministic to open
+
+These are the same 91 capabilities, ordered by CDS.
+
+- **Law (49)**
+  - **100:** SEED-001, NET-001, TEXT-001, TEXT-002, EDIT-001, EDIT-002, GATE-001, GATE-002, COUNT-001, COUNT-002, COUNT-003, COUNT-004, SYM-001, SYM-005, BUILD-001, BUILD-002, BUILD-003, BUILD-004, BUILD-005, BUILD-006, BUILD-010, GROW-001, GROW-002, DATA-003, DATA-004, FAULT-001, READ-001, SHRINK-003, ORACLE-001, ORACLE-002, ORACLE-003, ORACLE-004, STAT-005, STAT-006, LEDGER-001, LEDGER-002, ARM-001, ARM-002, ARM-005, TASK-001
+  - **95:** NUM-001, NET-002, EDIT-003, SYM-002, SYM-003, BUILD-008, GROW-003, FAULT-002, SHRINK-004
+- **Proof (26)**
+  - **92:** NUM-002, COUNT-005, BOUND-001, BOUND-004
+  - **90:** SYM-004, DATA-001, SHRINK-002
+  - **87:** BOUND-005
+  - **85:** READ-003, READ-004, STAT-001, STAT-002, STAT-003, STAT-004, PROTOCOL-001
+  - **84:** NUM-003, ORACLE-005
+  - **83:** TABLE-001, TABLE-002, TABLE-003, DATA-002, BOUND-003, READ-002
+  - **82:** BOUND-002, SHRINK-001
+  - **81:** BUILD-009
+- **Bound (7)**
+  - **78:** REPAIR-002
+  - **72:** BUILD-007, GROW-004
+  - **69:** CHOOSE-001
+  - **67:** READ-005
+  - **62:** REPAIR-001, REPAIR-003
+- **Trial (7)**
+  - **57:** ARM-003, ARM-004
+  - **53:** SOCKET-002, SOCKET-004, SOCKET-006
+  - **47:** ARM-006
+  - **41:** SOCKET-005
+- **Frontier (2)**
+  - **25:** SOCKET-001, SOCKET-003
+
+The tanh capabilities (BUILD-007, GROW-004) are the only ones in make that fall below Proof. That is the notebook's own finding: a tanh rule holds "up to such a margin, not exactly" (NB §3.7), and a tanh network "can be deepened only approximately" (NB §6.4).
+
+---
+
+## 6. Low-level design of the hard parts
+
+The Law-band capabilities are close to their equations, and the notebook already states them. This section designs the parts where the equation alone does not settle the implementation.
+
+### 6.1 Numbers: `Rational`, `Float`, `Interval`, and the `Scalar` trait (NUM-001…003)
+
+```rust
+pub trait Scalar: Clone + PartialOrd {
+    fn zero() -> Self;
+    fn one() -> Self;
+    fn add(&self, o: &Self) -> Result<Self, Error>;  // Rational: checked, Overflow is refused
+    fn mul(&self, o: &Self) -> Result<Self, Error>;
+    fn relu(&self) -> Self;
+    fn tanh(&self) -> Result<Self, Error>;           // Rational: Err(InexactRefused)
+}
+```
+
+**`Rational`.**
+- A numerator and a non-zero denominator, both `i128`, always reduced, with a positive denominator.
+- Arithmetic is checked: an overflow is refused, never wrapped. That is L3 applied to integer width.
+- Networks of the notebook's size stay far inside `i128`. An in-crate big integer is an open question (§10).
+
+**`Float`.**
+- An `f64` newtype.
+- **tanh is implemented in the crate** from `+ − × ÷`. The standard tanh calls the platform's maths library, whose last bit differs between the seven wheel targets; the in-crate one gives identical bits everywhere. The cross-platform ledger identity (§9) depends on this.
+
+**`Interval`.**
+- A pair `[lo, hi]` of `f64`, widened outward by one unit in the last place after every operation, so the true value is always inside.
+- `relu` and `tanh` are monotone, so they map endpoints to endpoints. The in-crate tanh's own error bound is added before the result widens.
+
+**Float error bound (NUM-003).**
+- For one layer with fan-in n:
+
+  $$\lvert \mathrm{fl}(Wh + b) - (Wh + b) \rvert \le \gamma_{n+1}\,(\lvert W\rvert \lvert h\rvert + \lvert b\rvert), \qquad \gamma_k = \frac{k u}{1 - k u}, \quad u = 2^{-53}$$
+
+- relu and tanh are both 1-Lipschitz, so the error carried in from layer ℓ−1 passes through layer ℓ multiplied by $\lvert W_\ell\rvert$.
+- The per-output bound adds up layer by layer. A decision is float-safe when the margin between the best output and the second exceeds twice the bound.
+- When every weight, input and intermediate sum is a whole number below $2^{53}$, every operation is exact. NUM-003 detects that case and reports a bound of 0. This is the law behind NB §11.3's remark that float mode gives the same scores on such networks.
+
+### 6.2 Network, address, text (NET-001…002, TEXT-001…002, EDIT-001…003)
+
+```rust
+pub enum Act { Relu, Tanh, Linear }
+pub struct Layer<S> { name: LayerName, rows: usize, cols: usize, w: Vec<S>, b: Vec<S>, act: Act }
+pub struct Network<S> { layers: Vec<Layer<S>> }   // chained shapes are checked when a network is built
+pub struct Address { layer: LayerName, place: Place }  // Place::W { row, col } | Place::B { row }
+```
+
+**Decision.** `decide` is the arg max, and **a tie goes to the lowest index**. This is the notebook's convention: its engine's `predict` carries that comment (NB §1.1). It is stated as a law and tested.
+
+**Text.** The grammar is the notebook's, character for character. The D1 reference network, as the notebook prints it (NB §10), reads unchanged:
+
+```
+arch 1-2-1-2 relu relu linear
+L1.W[:, :] = [1, 1]
+L1.b[:] = [-10, -11]
+L2.W[:, :] = [1, -1]
+L2.b[:] = [0]
+L3.W[:, :] = [0, 2]
+L3.b[:] = [1, 0]
+```
+
+- **One operation.** `parse` returns a `Program`: an optional `arch` line and a list of statements.
+  - A network is a program with an `arch` line, applied to zeros.
+  - An edit is a program without one, applied to a given network.
+
+  So "reading a network and applying an edit are one operation" (NB §10.2).
+- **Rendering.** `render(net, Layout::{Dense, Sparse}, Digits::{Exact, Fixed(d)})`.
+- **Round-trip law.** `parse(render(θ, _, Exact))` gives back θ for every θ.
+- **Lengths.** `text::length` counts characters, which gives the cost tables of NB §10.
+
+**Layer names.**
+- A new network names its layers `L1 … Lk`, so the notebook's texts read unchanged.
+- A layer inserted by growth receives a fresh name, and no other layer is renumbered (L7).
+- How a grown network should *print* is open (§10, question 2).
+
+**The projection edit (EDIT-003).** `project_out(layer, d, J)` applies
+
+$$W'_{:,j} = (I - d d^{\top})\,W_{:,j}, \quad j \in J$$
+
+with ‖d‖ = 1 (NB §7.1).
+- In exact mode, d is given as a rational vector, and the operation computes $d d^{\top} / (d^{\top} d)$, so no square root is needed.
+- Its size is bounded by rows × |J| (COUNT-002).
+
+### 6.3 Canonical form under the symmetries (SYM-004)
+
+**Purpose.**
+- Decide exactly whether two networks are "the same up to the three symmetry families" of NB §2.
+- Give every reader one representative to read. NB §13.4's structure reader takes this as its first step, but only for scale; this capability generalizes it.
+
+**Algorithm.** For layers ℓ = 1 … L−1, front to back:
+
+1. **Scale (ReLU).**
+   - For each unit i with a non-zero incoming row $(w_i, b_i)$, choose $c_i > 0$ that makes $c_i (w_i, b_i)$ whole numbers with no common factor: $c_i$ is the least common multiple of the denominators divided by the greatest common divisor of the numerators.
+   - Multiply column i of $W_{\ell+1}$ by $1/c_i$.
+   - $c_i$ is always positive, because a negative factor changes the function (NB §2, takeaway 2).
+2. **Sign (tanh).**
+   - Multiply $(w_i, b_i)$ and column i of $W_{\ell+1}$ by −1 when the first non-zero entry of $(w_i, b_i)$ is negative.
+3. **Order.**
+   - Sort the units by $(w_i, b_i)$, compared lexicographically as exact rationals.
+   - Apply the same permutation to the columns of $W_{\ell+1}$.
+   - Units whose incoming rows are identical are duplicates. They are ordered by their outgoing columns, and SHRINK-002 merges them.
+4. **Next layer.** Layer ℓ+1's rows now carry the pushed scales, and the procedure repeats.
+
+**Laws tested.**
+- `canonical(g·θ) = canonical(θ)` for every g generated by NB §2.1–§2.3.
+- `canonical(θ)` computes the same function as θ, on every input.
+
+**Cost.** O(P log n).
+
+**Not claimed.** That two networks computing the same function have the same canonical form. A split unit or a dead unit gives other weights for one function. That question is TABLE-002 on a finite domain, after shrinking (§6.6).
+
+### 6.4 Compilers and the one `RuleList` (BUILD-005, -008, -009; READ-001)
+
+**One type for both directions.** `RuleList` is both the **input of the compiler** and the **output of every reader**. Its form is NB §13.2's:
+- a comparison is a whole-number combination of inputs;
+- the operator is one of `>=`, `<`, `<=`, `>`, `==`;
+- the right-hand side is a whole number;
+- there is no `or`, no product of inputs and no call.
+
+```
+if x0 < 2: 1
+elif x1 >= 1 and x0 - x2 >= 1: 2
+elif x1 >= 1: 1
+else: 0
+```
+
+**`compile_rules(rules, domain, layout)`** builds the network of NB §3.5.
+
+1. **Normalize** every comparison to $a \cdot x \ge c$:
+   - `<` is the negation of `>=`;
+   - `<=` and `>` move c by one;
+   - `==` becomes two comparisons.
+2. **Layer 1:** the two units of a step for each distinct comparison (NB §3.1).
+3. **Layer 2:** one AND unit for each rule. A negated comparison enters as one minus its step (NB §3.2).
+4. **Output.** The output depends on the layout:
+
+   | Layout | Output | Source |
+   |---|---|---|
+   | `Weighted` | priority weights $2^{r-i+1}$, with a bias of 1 on the default | NB §3.4 |
+   | `Layered` | a priority layer, then outputs with weights in {−1, 0, 1} | NB §3.4 |
+
+**Size law (COUNT-003).** The size is computed *before* compiling and asserted after:
+
+$$P = (d+1)\,2\lambda + (2\lambda+1)\,r + (r+1)\,a$$
+
+`Layered` adds $(r+1)\,r$.
+
+**Refusal.** `Weighted` with r ≥ 20 is refused before it is built: under the bound $10^6$ the gate would refuse the network anyway (NB §7.2; "What changed", C2). The refusal names `Layered` as the cure.
+
+**Laws tested.**
+- `decide(compile(R), x) = R(x)` for every x of the declared integer domain.
+- `by_structure(compile(R)) = normal_form(R)`: the read–compile round trip (NB §13, takeaway 3).
+
+**Symmetric functions (BUILD-008).** Any $f:\{0,1\}^n \to \mathbb{Z}$ that depends only on $s = \sum z_i$ is a hinge curve through the integers. Write $\Delta_k = f(k+1) - f(k)$ and $\Delta_{-1} = 0$:
+
+$$\hat f(s) = f(0) + \sum_{k=0}^{n-1} (\Delta_k - \Delta_{k-1})\,\operatorname{relu}(s - k)$$
+
+- This uses at most n units and is exact on every integer s.
+- It joins NB §3.6's hinges with NB §3.3's parity. Parity is the case $f(s) = s \bmod 2$, and the test requires NB §3.3's coefficients, $1, -2, 2, -2, \ldots$, to come out exactly.
+
+**Truth tables (BUILD-009).**
+- Any $f:\{0,1\}^n \to$ actions becomes one AND unit per minterm of each non-default action, followed by the priority output.
+- Its size is exponential in n. n is declared, with a default cap of 16.
+- This is the compiler of last resort. Its size is **the lookup table of NB §13.3**: the length every reading has to beat.
+
+### 6.5 Bounds on a box (BOUND-001…005)
+
+The domain is a box of reals, or a finite integer grid inside one.
+
+| Capability | Method | Guarantee | Cost |
+|---|---|---|---|
+| BOUND-001 interval | the `Interval` scalar through the network | sound, loose | linear |
+| BOUND-005 unit status | from the pre-activation bounds $[l, u]$: **dead** if $u \le 0$, **active** if $l \ge 0$, **unstable** otherwise | sound: "dead" and "active" are proofs; "unstable" may be a false alarm | linear |
+| BOUND-002 linear relaxation | for an unstable unit, $\alpha z \le \operatorname{relu}(z) \le \frac{u}{u - l}(z - l)$ for any $\alpha \in [0, 1]$. Substituting these back, layer by layer, makes each output's bounds linear functions of the input, maximized over the box in closed form (each coefficient's sign picks a corner) | sound; much tighter than intervals | polynomial |
+| BOUND-003 complete | branch on an unstable unit (each branch fixes its phase, which adds one linear constraint), re-bound, prune. A leaf with no unstable unit is linear; its exact maximum over the leaf's polyhedron is **an exact rational linear program solved in the crate** | exact. The answer is a `Certificate`: `Proven { bound, tree, multipliers }` or `Counterexample(x)` | exponential in the number of unstable units, with a declared cap; beyond it the call is refused |
+| BOUND-004 decision safety | NB §9.4: rounding each weight by at most δ moves a unit by at most $\delta(\lVert x\rVert_1 + 1)$. This is carried as an interval through the remaining layers; the decision is safe when the best output's lower bound exceeds every other output's upper bound | sound | linear |
+
+**Checking a certificate.** The checker of a BOUND-003 certificate is independent of the solver:
+- it verifies the multipliers at each leaf;
+- it verifies that the tree's phases cover the box.
+
+It runs in time linear in the certificate.
+
+**What BOUND-004 adds.** The notebook's own test moves every weight of D5 "by up to 0.0005, 25 times over" and sees no decision change (NB §9). BOUND-004 turns that sampled test into a proof for every rounding at once.
+
+### 6.6 Shrink: the growth laws run backwards (SHRINK-001…004)
+
+NB §6 gives four ways to grow a network without changing its function. Each has an inverse that removes what growth, or carelessness, added.
+
+| Capability | Removes | Inverse of | Guarantee |
+|---|---|---|---|
+| SHRINK-003 | a unit whose outgoing column is all zero | NB §6.1 | exact, everywhere |
+| SHRINK-002 | units that are duplicates after canonical form; their outgoing columns are added together | NB §6.2, with §2.2 | exact, everywhere |
+| SHRINK-004 | a ReLU layer with W = I and b = 0 after a ReLU layer, and the pair form relu(x) − relu(−x) | NB §6.3 | exact, everywhere |
+| SHRINK-001 | units that are dead on the declared domain (BOUND-005) | NB §6.1, the dual: a unit that never fires | certified on that domain only |
+
+**Laws tested.**
+- The function is unchanged on the domain.
+- P never grows.
+- `shrink(grow(θ))` equals θ up to symmetry, for every growth move.
+
+### 6.7 The general reader (READ-005)
+
+The notebook's two readers "read only networks that the compiler wrote" (NB §15.2). The general reader takes **any ReLU network on a finite integer domain**:
+
+1. **Normalize.** Compute the canonical form (SYM-004), then shrink (SHRINK-*). This removes what symmetry and growth added.
+2. **Read by structure.** Try `by_structure`. If it returns a `RuleList` whose grade (READ-002) is full agreement, stop.
+3. **Synthesize.** Otherwise, search for a rule list:
+   - The candidate comparisons are the steps the network itself draws: each first-layer unit's canonical whole-number form $a \cdot x \ge c$, together with its neighbour $a \cdot x \ge c + 1$.
+   - Rule lists are tried in order of increasing size, up to a declared cap.
+   - The first one in full agreement on the whole table wins.
+4. **Answer "no rule"** if nothing within the cap agrees. NB §13, takeaway 7 shows that this is the right answer for random weights.
+
+**Guarantee (B).**
+- Every answer agrees with the network on the whole table, and READ-002 checks this independently.
+- The size is minimal within the candidate set and the cap, not globally.
+- The cost is exponential in the cap.
+
+### 6.8 Repair with nobody reasoning (FAULT-002, REPAIR-001…003)
+
+**Invisibility (FAULT-002).** A fault is invisible when the **multiset of weights is unchanged**: NB §5 lists swapped outputs and mirrored inputs. No statistic of the weights that ignores position can see such a fault (NB §15.1, item 3). The check is exact.
+
+**The three repair arms.**
+
+| Arm | Method | Guarantee |
+|---|---|---|
+| REPAIR-002, invisible faults | Enumerate the class: every transposition of two output rows or two input columns, $\binom{a}{2} + \binom{d}{2}$ candidates (6 for D5), each scored exactly against the specification | exact whenever the fault is in the class |
+| REPAIR-003, guided by a reading | Read the faulty network (READ-003 or READ-005) and compare the reading with the specification's `RuleList`. The difference names the fault (NB §13, takeaway 6: "a reading shows the fault itself"). Apply that permutation as the edit | bounded by the reader's scope |
+| REPAIR-001, visible faults | A first-layer row that is a scalar multiple of the compiler's canonical form is rescaled back. An output bias outside the margin law of NB §3.4 is restored | one fault family; bounded |
+
+**How the arms are judged.** All three are *arms*: they run beside ARM-001…006 under the same protocol and are judged by the same rule (STAT-006). That rule is **a full repair on the report part**, because NB §12 shows that partial recovery is reached by random search alone.
+
+### 6.9 Oracle, seed and ledger (ORACLE-001…005, SEED-001, LEDGER-001…002)
+
+**The oracle.** The separations of NB §11.1 are enforced by **types**, not by discipline.
+
+```rust
+pub struct Host<'d, S: Scalar> { parts: Parts<'d>, budget: Budget, calls: u32, report_read: bool, mode: Mode, batch: Batch }
+pub struct Aim<'h, 'd, S: Scalar> { host: &'h mut Host<'d, S> }   // the only handle a programmer ever holds
+
+impl<S: Scalar> Aim<'_, '_, S> {
+    pub fn evaluate(&mut self, candidate: &str) -> Result<Score, Refusal>;  // gates first: a refusal costs nothing
+    pub fn remaining(&self) -> u32;
+}
+impl<'d, S: Scalar> Host<'d, S> {
+    pub fn aim(&mut self) -> Aim<'_, 'd, S>;
+    pub fn keeps(&self, candidate: &Network<S>, incumbent: &Network<S>) -> bool;  // select part; costs nothing
+    pub fn report(&mut self, net: &Network<S>) -> Result<Score, Error>;           // once; the second call is Err(ReportRead)
+}
+```
+
+**What `evaluate` does, in order:**
+1. **Parse** the candidate text (L6) and run the four gates. A failure returns the refusal and does not change the call count (NB §11.1, item 2; NB §7.3).
+2. **Check the budget.** If `calls == B`, the call is refused with `BudgetSpent`.
+3. **Score** on the whole aim part, or on a fresh batch drawn **with replacement** from the stream `"oracle.batch"` (NB §11.2), so that the noise law of NB §8.1 applies as written.
+
+**The seed.**
+- `Seed(u64)`. Each stream is keyed by the seed together with the stream's name.
+- The generator is built into the crate and is counter-based, so the k-th draw of a stream needs none of the k−1 draws before it.
+- Stream names are part of the API and are written into the ledger header: `data.D1.threshold`, `data.split`, `oracle.batch`, `arm.placebo`, and so on.
+
+**The ledger.**
+- **Records.** It is an append-only sequence of records. Each record holds canonical bytes:
+  - its kind;
+  - the streams it drew from;
+  - its inputs and outputs, as grammar text and exact `p/q` numbers;
+  - the hash of the record before it, a 256-bit hash implemented in the crate and checked against its published test vectors.
+- **The programmer's answers** are recorded verbatim.
+- **Replay (LEDGER-002)** recomputes every deterministic step from the seed and the recorded answers. **It must reproduce the ledger byte for byte.** A Frontier run can therefore be audited: the open part is recorded, and everything else is derived again.
+
+### 6.10 The socket and the Python carrier (SOCKET-001…006)
+
+```rust
+pub trait Programmer {
+    fn answer(&mut self, task: &TaskView, aim: &mut Aim<'_, '_, Rational>) -> Answer;
+}
+pub enum Answer { Network(String), Edit(String), Recipe(Recipe), Reading(RuleList), Choice(usize), Nothing }
+```
+
+**`TaskView`** shows exactly the **Given** of a problem statement (NB §5) and nothing of its **Scored by**.
+
+**The six sockets** fix the setting, not the programmer:
+
+| Socket | Setting | Source |
+|---|---|---|
+| `once` | B = 0: one answer, with no look at a score | NB §1.5 |
+| `budgeted` | B ∈ {5, 10, 25, 50} | NB §14.1 |
+| `recipe` | the answer is a `Recipe`, realized by the crate | NB §9.2: a program's length does not grow with P |
+| `reader` | P4, with its three controls: the relabelled twin, a symmetric copy, and random weights | NB §5 |
+| `healthy` | P5, the negative control | NB §12.3 |
+| `Programmer` | the trait itself | (none) |
+
+**From Python.** The user's code is the programmer; corewsp is the host.
+
+```python
+from corewsp.host import protocol, socket
+from corewsp.host.task import Task
+
+def my_programmer(task, aim):          # user code: it may call anything, including a model
+    text = ...                         # a network in the one grammar
+    score = aim.evaluate(text)         # Rust counts the call and applies the gates
+    return text
+
+run = protocol.run(Task.write("D5"), socket.budgeted(my_programmer, budget=10), seed=7)
+run.ledger.replay()                    # byte for byte, or an exception
+```
+
+**Inside the binding crate**, every function has the same shape:
+
+```rust
+#[pyfunction]
+fn sym_canonical(net: &PyNetwork) -> PyResult<PyNetwork> {
+    corewsp::law::sym::canonical(&net.0).map(PyNetwork).map_err(to_py)
+}
+```
+
+The matching Python file contains only this:
+
+```python
+"""corewsp.law.sym: the symmetries of weight space (NB §2)."""
+from corewsp._corewsp import sym_canonical as canonical, sym_flip as flip, sym_permute as permute, \
+    sym_rescale as rescale, sym_symmetric_copy as symmetric_copy
+__all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
+```
+
+**The carrier contract.**
+
+1. A `#[pyfunction]` body is one call to one `corewsp::` path, plus conversions. It has no branch beyond `?`.
+2. A value crosses as a frozen `#[pyclass]` that mirrors one Rust type and computes nothing. Its only methods are its getters and `__repr__`. Today there are four: `Capability`, `Stratum`, `Band` and `CheckGroup`. `Network`, `Edit`, `RuleList` and the rest will follow as their capabilities ship.
+3. A flat name in `corewsp._corewsp` is `<module>_<name>` (`registry_capabilities` today, `sym_canonical` later), and a Python file re-exports it as `<name>`.
+4. A Python file contains a docstring, `from corewsp._corewsp import … as …` lines and `__all__`, and nothing else. It exports exactly what it imports.
+5. Exact numbers cross as `fractions.Fraction`, never as `float`. Network and edit texts cross as `str`.
+6. Long calls release the interpreter lock. The core is pure and needs none.
+7. A Python programmer is wrapped once, as `PyProgrammer: Programmer`. If it raises an exception, the result is `Answer::Nothing` and the exception's text is recorded in the ledger. **A programmer's crash is a result, not a corewsp error.**
+8. Errors (L13): `corewsp.Refused` is the base class, and there is one subclass for each `Error` variant, with the same name. Each variant's fields cross with the first function that returns it.
+
+**What exists today.** The binary module carries `__version__`; the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`); `error_names`; the four value classes; and `Refused` with its six subclasses. `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists, with an empty `__all__`.
+
+**The handle a Python programmer holds.** §6.9 keeps the oracle's separations with Rust types: the programmer only ever holds an `Aim<'h, 'd, S>`, which borrows the host. A Python object cannot hold a borrow, so the binding needs a handle of its own. The proposal:
+- `PyAim` is a frozen `#[pyclass]` that holds a shared reference to the host's state and a generation number.
+- The binding advances the generation when `answer` returns, so a handle kept past its call refuses every use.
+- `PyAim` exposes `evaluate` and `remaining`, and nothing that reaches the select or report parts.
+
+The proposal is settled before 0.6.0 (§10, question 9).
+
+---
+
+## 7. Coverage
+
+### 7.1 From the notebook to corewsp
+
+| NB | What the notebook establishes | corewsp |
+|---|---|---|
+| §1.1 | The object; the decision is the arg max | NET-001, NET-002 |
+| §1.2 | The parameter-count law | COUNT-001 (the convolutional count is outside v1, §1.2) |
+| §1.3 | Programming as a map Π(S, A, θ₀, 𝒪_B) → θ; the verbs read, fix and write, plus grow and choose | TASK-001, SOCKET-001; the strata make, know and search |
+| §1.4 | The edit size ‖Δ‖₀ and the share ρ | COUNT-002, EDIT-002 |
+| §1.5 | The budgeted oracle; aim, select and report; B = 0 | ORACLE-001…004, DATA-004, SOCKET-002 |
+| §2.1–§2.3 | The three symmetry families | SYM-001…003 |
+| §2.4 | A position has no meaning; addresses must survive growth; relabelling is not a symmetry | NET-001 (addresses), SYM-004, SYM-005, DATA-003 |
+| §3.1–§3.7 | The constructive vocabulary, the compiler and its size law | BUILD-001…007, COUNT-003 |
+| §4.1–§4.3 | Datasets defined by rule, every draw checked, twins, the three roles | DATA-001…004, TABLE-001 |
+| §5, P1–P6 | Six problem statements | TASK-001; P2 → FAULT-001; P3 → TABLE-002; P4 → READ-001…004, SOCKET-005; P5 → SOCKET-006; P6 → CHOOSE-001 |
+| §6.1–§6.5 | Growth that keeps the function, and why it saves budget | GROW-001…004 |
+| §7.1 | Edits as short programs; the projection edit | EDIT-001, EDIT-003 |
+| §7.2–§7.3 | Four total gates and the spot check; a failed gate costs nothing | GATE-001, GATE-002, ORACLE-002 |
+| §8.1–§8.4 | Noise, the false gain, offer times choice, width against depth | STAT-001…004 |
+| §8.5 | The two controls for "it understood" | ARM-003, ARM-004 |
+| §9.1–§9.3 | Weights as text, weights written by code, what written networks look like | TEXT-002, BUILD-010, SOCKET-004, COUNT-004 |
+| §9.4 | Rounding | COUNT-005, BOUND-004, NUM-003 |
+| §10.2–§10.4 | One grammar, three decisions, the difference of two networks | TEXT-001, EDIT-001, EDIT-002 |
+| §11.1–§11.3 | The oracle as machinery; two modes of arithmetic | ORACLE-001…005, NUM-001, NUM-003 |
+| §12.1–§12.3 | Model-free arms, four gains, the healthy network | ARM-001…004, STAT-005, SOCKET-006 |
+| §13.2–§13.4 | The form of a reading, its two-part grade, two readers | READ-001…004, SYM-004 |
+| §14.1–§14.3 | Arms, controls, success rules fixed in advance | PROTOCOL-001, ARM-005, ARM-006, SOCKET-002, SOCKET-003, SYM-005, STAT-006, TABLE-003 |
+| §14.4 | Predictions about programmers | not capabilities. PROTOCOL-001 is how each one would be tested |
+| §14.5 | Decisions not taken | §1.2 of this document takes them |
+| §15.1 | The synthesis; two faults that are provably invisible | FAULT-002 |
+| §15.2 | One seed, the standard library only, exact arithmetic, no result typed in | SEED-001, NUM-001, LEDGER-001…002; laws L2–L4 |
+
+Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; corewsp provides the machinery to test them, not the predictions themselves.
+
+### 7.2 Fifteen extensions
+
+Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
+
+| Code | Extension | Derived from |
+|---|---|---|
+| NUM-002 | Outward-rounded intervals | NB §9.4 bounds the effect of rounding at one point; an interval carries the bound through a whole network |
+| BUILD-008 | The symmetric-function compiler | NB §3.3 (parity is one symmetric function) and §3.6 (hinges make all of them) |
+| BUILD-009 | The truth-table compiler | NB §3.2 (gates) and §13.3 (a lookup table is the size to beat) |
+| BOUND-001 | Interval propagation | NB §9.4, taken from a point to a box |
+| BOUND-002 | Linear relaxation | NB §9.4, tightened |
+| BOUND-003 | The complete bound | NB §4.1's exhaustive check, for domains too large to enumerate |
+| BOUND-005 | Unit status | NB §6.1: a unit that never fires is the dual of one that nobody hears |
+| READ-005 | The general reader | P4 for networks the compiler did not write (NB §15.2) |
+| SHRINK-001…004 | Four ways to shrink | NB §6's four growth moves, run backwards |
+| REPAIR-001…003 | Three repair arms | P2 solved by structure; NB §13, takeaway 6 (a reading shows the fault); NB §12's arms as the bar |
+
+### 7.3 What corewsp deliberately leaves out
+
+| Left out | Why |
+|---|---|
+| The predictions of NB §14.4 | They concern programmers, and corewsp is never the programmer (L9) |
+| The convolutional count of NB §1.2, and all other layer kinds | The core class is NB §1.1's feed-forward network; widening it would change every S score |
+| A tokenizer, plotting, a model client, an array library, and running untrusted code | §1.2 |
+| Fixing the numbers of one random draw | Seeded figures, such as the thresholds of D1, D2 and D6, the knots of D8, the splits and the simulations, come from corewsp's generator (SEED). A claim about them is stated and checked as a claim that holds for every seed, never as the numbers of one draw (§9) |
+
+---
+
+## 8. Construction order
+
+**0.0.x: the structure.** The releases 0.0.1 and 0.0.2 carry no functionality. The work after 0.0.2 laid out the strata, the registry, the error type, the carrier, the tests and the tools, and that is where corewsp stands. None of it is a capability.
+
+From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabilities come with unit tests (L8).
+
+**When a notebook check goes green.** Each check group turns green in **the release that ships the last capability it touches**. Most of the notebook's checks run on the rule-defined datasets and the planted faults, and those live in make. That is why 0.2.0 carries most of the ladder, and why checks of ground capabilities such as the gates and the grammar turn green there.
+
+| Release | Ships | Capabilities (cumulative) | Notebook check groups turned green | Checks green (cumulative) |
+|---|---|--:|---|--:|
+| **0.1.0** | ground + law | 26 | nb01_count (10), nb02_symmetry (7) | **17 / 125** |
+| **0.2.0** | make | 46 | nb03_vocabulary (17), nb04_datasets (21), nb05_faults (5), nb06_growth (7), nb07_gates (9), nb09_cost (4), nb10_text (9) | **89 / 125** |
+| **0.3.0** | know | 60 | nb13_reading (12) | **101 / 125** |
+| **0.4.0** | measure | 73 | nb08_measurement (7), nb11_oracle (7) | **115 / 125** |
+| **0.5.0** | search | 83 | nb12_arms (10) | **125 / 125** |
+| **0.6.0** | host | 91 | (none; the protocol and socket tests are corewsp's own) | **125 / 125** |
+| **1.0.0** | the API frozen | 91 | all 125 green on every wheel platform and under 100 seeds | **125 / 125** |
+
+**Group sizes.** Group nbNN ports the checks of NB chapter NN: count 10, symmetry 7, vocabulary 17, datasets 13 + 8 = 21, faults 5, growth 7, gates 9, measurement 7, cost 4, text 9, oracle 7, arms 10, reading 12. That makes 125, the number the notebook's last cell prints.
+
+**Each release is a normal release of the pipeline:**
+1. `python tools/bump.py <version>` moves both crates and both lockfiles.
+2. Commit, and tag the commit on `main`.
+3. CI gates the release, builds and tests the wheels, and publishes with attestations (§9.3).
+
+---
+
+## 9. Conformance and CI
+
+### 9.1 Tests inside each library
+
+| Where | What it holds | State |
+|---|---|---|
+| `lib/rust/src/error.rs` | `Error::NAMES` lists every variant once, in order; every error has a message. | in place |
+| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (91 capabilities; 67, 7, 8, 3 and 6 by guarantee; 15 extensions; mean 87.7; bands 49, 26, 7, 7 and 2; each stratum's count and mean; the ladder of 17, 89, 101, 115, 125 and 125 checks); nothing claims to be implemented. | in place |
+| `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). | in place |
+| `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. | in place |
+| `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | from 0.1.0, group by group (§8) |
+| `lib/rust/tests/seeds.rs` | Every seed-dependent claim under seeds 0 … 99. NB §15.2 asks that a seeded claim hold for every seed; this test is that sweep, inside the gate. | from 0.2.0 |
+| each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). | as each capability ships |
+
+### 9.2 Tests across the libraries
+
+`tests/` holds what spans both languages. These tests run against the built package, never a source tree: locally in the project's virtualenv (`tools/gate.sh`), and in CI against the installed wheel on three platforms (§9.3).
+
+| Test file | What it holds |
+|---|---|
+| `test_carrier.py` | L1: every Python file is a docstring, imports from `corewsp._corewsp` and `__all__`, and exports exactly what it imports; every name resolves; no public name is a Python keyword or builtin; no stratum star-exports a standard-library name. |
+| `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; both crates and the package carry one version; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
+| `test_readme.py` | The README is one text in three places; its Python example prints what it says; its index section is what the crate renders. |
+| `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
+| `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here; every capability code they name exists; nothing points outside the repository. |
+| `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; no check waits for a release later than its group's (§8). |
+
+### 9.3 CI
+
+`.github/workflows/release.yml` runs on a `v*` tag of a commit on `main`, and at no other time:
+
+1. **Gate**, inside each crate. Both versions equal the tag. `lib/rust`: fmt, clippy with warnings denied, `cargo test`, publish dry run. `lib/python`: fmt, clippy with warnings denied.
+2. **Wheels** for seven platforms, and an **sdist**. On Linux x86_64, Windows x64 and macOS arm64 the wheel is installed, the job asserts that `import corewsp` resolves to the installed wheel, and **the cross-library tests run against it** (§9.2).
+3. **Publish** to crates.io and PyPI by trusted publishing, with build provenance attestations.
+
+**Planned: cross-platform identity (0.4.0).** Each of the three smoke-tested wheels will run one fixed protocol in exact mode and upload the ledger's digest, and one more job will require the three digests to be equal. No digest is typed into the repository: the platforms are checked against each other. This holds to the notebook's rule that no result is typed in (NB §15.2).
+
+The dependency check is a test, not a workflow step: `architecture.rs` refuses any dependency table in the manifest (L2), inside the existing `cargo test`.
+
+### 9.4 The registry
+
+`corewsp::CAPABILITIES` is the index in §5, held as data in the crate and exposed to Python as `corewsp.capabilities()` and `corewsp.registry`. The tables of this document and of the README are rendered from it by `tools/cds.py`. A capability moves from `Planned` to `Implemented` only with its law, its refusals and at least one test (L8). `registry.rs` holds a test that must be changed by hand when the first one does, so the move is always deliberate.
+
+---
+
+## 10. Open questions for version 2
+
+1. **Big integers.** An overflow of `i128` is refused today. A big integer built in the crate (standard library only) would lift that limit. When would a realistic network reach it?
+2. **Printing after growth.** Should a grown network print the notebook's positional `L<k>`, renumbered, or its stable layer names? Reading must accept both; the open question is only what gets written out.
+3. **The in-crate exact linear program** behind BOUND-003. How large can a problem get before the certificate costs more than enumerating the table?
+4. **A wider core class.** Convolution, and NB §1.2's count. Adding it would re-score S for every capability, so it belongs in a major version.
+5. **An array backend** for networks beyond a few hundred weights (NB §14.5). It would be a feature with its own crate, never a dependency of the core.
+6. **The general reader's candidates.** They are first-layer steps only. A rule over features the network builds deeper would be missed, and that should be measured on grown and shrunk networks.
+7. **A second scorer.** CDS is a design tool. Before 1.0.0, a second person should score the 91 capabilities independently, and the bands should be published with the disagreements.
+8. **Typing stubs** (`.pyi`) generated from the Rust signatures, so the Python surface is typed without containing any Python logic.
+9. **The handle a Python programmer holds.** Is the generation-checked handle of §6.10 enough to keep the select and report parts out of a programmer's reach, or does a Python socket need a process boundary?
+10. **The fields of each error.** The six variants carry provisional fields (`line` and `reason`, `gate`, `budget`, `operation`). Each is settled by the first function that returns it, and crosses to Python with it (L13).
+11. **Structured entries.** A registry entry is text today, for example `build::conj, disj, neg, xor` or `oracle::Aim::evaluate (refusals)`. From 0.1.0 it should be a list of paths that the architecture test resolves against the crate's public items.
+
+**LLD-2** will replace *planned* with *measured* once 0.1.0 ships. For each capability it will record: implemented or not, its tests, its CDS re-scored on the implementation, and the conformance count actually green.
+
+---
+
+## 11. The documents and their authority
+
+| Document | Its job | What keeps it true |
+|---|---|---|
+| [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
+| [SPEC.COREWSP-LLD-1.md](SPEC.COREWSP-LLD-1.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
+| [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
+| [ATTRIBUTIONS.md](ATTRIBUTIONS.md) | Every source the notebook names, credited. | review |
+
+Four rules hold for all of them:
+- No document claims more than the registry's status says.
+- A generated block is never edited by hand. Change the registry, then regenerate the README (`python tools/cds.py --readme README.md lib/rust/README.md lib/python/README.md`) and update this document until `--check` passes.
+- No document refers to a file outside the repository.
+- A change to a law or to the index is recorded in the next version of this document.
