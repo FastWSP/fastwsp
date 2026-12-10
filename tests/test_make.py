@@ -1,5 +1,5 @@
 """Recipes from Python: one canonical text, leaves that are the build functions, and compositions that compute what
-they claim.
+they claim. A table's domain lists every value of each input, where a recipe takes ranges.
 
 A recipe is data: its text is read by the crate and never run. Its length does not grow with the network it
 describes (NB §9.2).
@@ -46,6 +46,19 @@ class Recipes(unittest.TestCase):
         with self.assertRaises(fastwsp.OutsideDomain):
             realize(Recipe("beside(conj(2), then(conj(2), neg()))"))
         self.assertEqual(Recipe("parity(8)").length, 9)
+
+
+class Domains(unittest.TestCase):
+    def test_a_domain_lists_every_value_and_a_recipe_takes_ranges(self):
+        table = from_rule("D5")
+        own = lambda domain: from_rule(table.rules, None, table.default, 3, domain)
+        whole = own([range(8)] * 3)
+        self.assertEqual((len(whole.points), whole.domain[0]), (512, list(range(8))))
+        self.assertEqual(whole.reference, realize(Recipe(f'compile_rules("{D5}", 3, [[0, 7], [0, 7], [0, 7]])')))
+        for ends in ([[0, 7]] * 3, [(0, 7)] * 3):
+            self.assertEqual((len(own(ends).points), own(ends).domain[0]), (8, [0, 7]))
+        with self.assertRaises(fastwsp.OutsideDomain):
+            from_rule(table.rules, None, table.default, table.classes, [range(8)] * 3)
 
 
 if __name__ == "__main__":

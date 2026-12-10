@@ -364,8 +364,10 @@ pub fn from_rule(name: &str, seed: Option<Seed>) -> Result<Table, Error> {
 }
 
 /// The table of a rule list of one's own: every point of `domain` with the list's answer, and
-/// the weighted compiled list as its reference. The features are named `x0, x1, …` and the
-/// classes `0, 1, …`. Refused as the rule compiler refuses.
+/// the weighted compiled list as its reference. `actions` is the number of classes, and
+/// `domain` lists every value of each input, so `[0, 7]` is the two values 0 and 7. The
+/// features are named `x0, x1, …` and the classes `0, 1, …`. Refused as the rule compiler
+/// refuses.
 pub fn from_rules(
     rules: &[Rule],
     default: usize,

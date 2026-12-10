@@ -676,7 +676,7 @@ elif x1 >= 1: 1
 else: 0
 ```
 
-**`compile_rules(rules, default, actions, domain, layout = Weighted)`** builds the network of NB §3.5. A rule is a `Rule { comparisons, action }` and a comparison a `Comparison { coefficients, relation, rhs }`; `RuleList` will carry the same rules with their default. `actions` is explicit: an action that no rule names still needs its output row. In Python a rule is `(comparisons, action)` and a comparison `(coefficients, op, rhs)`, as the notebook writes them, and `layout` is `"weighted"` or `"layered"`.
+**`compile_rules(rules, default, actions, domain, layout = Weighted)`** builds the network of NB §3.5. A rule is a `Rule { comparisons, action }` and a comparison a `Comparison { coefficients, relation, rhs }`; `RuleList` will carry the same rules with their default. `actions` is explicit: an action that no rule names still needs its output row. `domain` lists every value of each input, so `[0, 7]` is two values; a recipe's `compile_rules` takes `[low, high]` ranges instead. In Python a rule is `(comparisons, action)` and a comparison `(coefficients, op, rhs)`, as the notebook writes them, and `layout` is `"weighted"` or `"layered"`.
 
 1. **Normalize** every comparison to $a \cdot x \ge c$, negated or not:
 
@@ -1174,7 +1174,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 - `points`: `(x, class)`, or `(x, value)` for the curve;
 - `reference`.
 
-`from_rule(rules, default=, actions=, domain=)` makes the table of a rule list of one's own. Its features are `x0, x1, …`, its classes `0, 1, …`, and it is refused as the compiler refuses. On the table of a curve, `agreement` counts the points where the one output equals the value exactly (`table::score`), in exact mode only.
+`from_rule(rules, default=, actions=, domain=)` makes the table of a rule list of one's own. `actions` is the number of classes, and `domain` lists every value of each input, as the compiler takes it: `[0, 7]` is the two values 0 and 7, and in Python `range(8)` is 0 to 7. Its features are `x0, x1, …`, its classes `0, 1, …`, and it is refused as the compiler refuses. On the table of a curve, `agreement` counts the points where the one output equals the value exactly (`table::score`), in exact mode only.
 
 | | rule | drawn, each from its own stream, in the order named | reference |
 | --- | --- | --- | --- |

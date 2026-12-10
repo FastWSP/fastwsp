@@ -1156,8 +1156,10 @@ fn rule(r: PyRule) -> PyResult<build::Rule> {
 
 /// Compiles a rule list: `rules` is a list of `(comparisons, action)`, a comparison is
 /// `(coefficients, op, rhs)` with `op` one of `">="`, `"<"`, `"<="`, `">"`, `"=="`. The first rule
-/// that holds answers; `default` answers when none does. `domain` has one range of whole numbers
-/// for each input. `layout` is `"weighted"` or `"layered"`.
+/// that holds answers; `default` answers when none does. `actions` is the number of outputs.
+/// `domain` lists every whole value of each input: `[0, 7]` is the two values 0 and 7, and
+/// `range(8)` is 0 to 7. A recipe's `compile_rules` takes `[low, high]` ranges instead.
+/// `layout` is `"weighted"` or `"layered"`.
 #[pyfunction]
 #[pyo3(signature = (rules, default, actions, domain, layout = "weighted"))]
 fn build_compile_rules(
@@ -1906,7 +1908,8 @@ impl PyDraws {
 
 /// A table by name, `"D1"` to `"D8"`, its parameters drawn from `seed` where it has any; or
 /// the table of a rule list of one's own, given as `compile_rules` takes it, with `default`,
-/// `actions` and `domain`.
+/// `actions`, the number of classes, and `domain`, which lists every value of each input:
+/// `[0, 7]` is the two values 0 and 7, and `range(8)` is 0 to 7.
 #[pyfunction]
 #[pyo3(signature = (rules, seed = None, default = None, actions = None, domain = None))]
 fn data_from_rule(
