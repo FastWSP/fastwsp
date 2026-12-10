@@ -5,7 +5,7 @@
 //! - PROTOCOL-RUN arms x controls x repeats: [`run`], [`order`], [`replay`], implemented
 //!
 //! A run calls each arm once in every repeat, in a counterbalanced order, and records where
-//! each call sat. A served programmer need not repeat itself: its answer may depend on how many
+//! each call sat. A read task's call is a pair: the network and a symmetric copy of it. A served programmer need not repeat itself: its answer may depend on how many
 //! calls its server answered before, which no seed controls. So the order is balanced, each
 //! call's position is recorded, and the calls answered before the run are declared. After the
 //! last call comes one report pass, where every answer is scored and judged by the success
@@ -17,7 +17,9 @@ use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
 use crate::host::socket::{self, Oracle};
 use crate::host::task::{Kind, Reply, Task, Verdict as Score};
+use crate::know::read::RuleList;
 use crate::law::count::{edit_size, params};
+use crate::law::sym::symmetric_copy;
 use crate::law::table::{tabulate, Point};
 use crate::make::data::{split, Points, MINIMUM};
 use crate::measure::ledger::{field, hex, sha256};
@@ -68,6 +70,8 @@ pub struct Call {
     pub answer: String,
     /// The scored calls the answer spent on its own host.
     pub spent: u32,
+    /// For a read task, which member of the repeat's pair the call read: `network` or `copy`.
+    pub member: Option<&'static str>,
 }
 
 /// How an arm's repeats were judged.
@@ -83,8 +87,22 @@ pub enum Judgement {
         /// The first failing repeat's first reason.
         first: Option<String>,
     },
-    /// P2 and P5: the repeats judged together.
+    /// P2, P5 and P6: the repeats judged together.
     Verdict(Verdict),
+    /// P4: each repeat's pair judged alone, as in [`Judgement::Tally`], and the repeats in which
+    /// each member's reading was right on its own: agreement 1 within the size bound.
+    Pairs {
+        /// The repeats that succeeded.
+        successes: usize,
+        /// The repeats.
+        repeats: usize,
+        /// The first failing repeat's first reason.
+        first: Option<String>,
+        /// The repeats whose network reading was right.
+        network: usize,
+        /// The repeats whose copy reading was right.
+        copy: usize,
+    },
 }
 
 /// A run: its seed, the declared calls before it, the order, every call, and each arm's
@@ -196,11 +214,19 @@ fn tally(per_repeat: Vec<Result<Verdict, String>>) -> Judgement {
 /// - **P6**, the repeats together: in each, whether a right candidate is among them, whether the
 ///   one kept is right, and the random pick's chance. An answer that names no candidate keeps
 ///   none, so it is not kept right.
+/// - **P4**, each repeat's pair alone ([`Judgement::Pairs`]). An arm's slot is a pair of adjacent
+///   calls, one on the network and one on its symmetric copy `law::sym::symmetric_copy(net,
+///   s)`, with `s` drawn `r`-th below 2³² from `protocol.copy`, so every arm in repeat `r` reads
+///   the same copy. The network goes first in even repeats and the copy in odd ones, by the
+///   repeat and never by the slot, so each member is first in half the repeats. The network's
+///   reading gives the agreement and the size; `same` holds when both readings parse and are
+///   equal in normal form. Each member is also counted right on its own when its reading would
+///   pass with `same` granted.
 ///
-/// Refused before any call: a rule that is not the recorded one, a rule for another problem, a
-/// read task (its paired call on the symmetric copy is not in this version), fewer repeats than
-/// the rule's, no arms or a name twice, repeats that are not a whole multiple of the arms, for P2
-/// a task budget that is not the rule's, and for P6 candidates of which none is right.
+/// Refused before any call: a rule that is not the recorded one, a rule for another problem,
+/// fewer repeats than the rule's, no arms or a name twice, repeats that are not a whole multiple
+/// of the arms, for P2 a task budget that is not the rule's, for P4 an odd number of repeats, and
+/// for P6 candidates of which none is right.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     task: &Task,
@@ -218,10 +244,10 @@ pub fn run(
     }
     let kind = task.kind();
     match kind {
-        Kind::Read => {
-            return Err(refuse(
-                "a read task needs a paired call on the symmetric copy, not in this version",
-            ))
+        Kind::Read if repeats % 2 == 1 => {
+            return Err(refuse(format!(
+                "{repeats} repeats: P4 needs an even number, so that each member of the pair goes first in half"
+            )));
         }
         Kind::Choose if task.odds()?.is_some_and(|(any, _)| !any) => {
             return Err(refuse(
@@ -284,41 +310,67 @@ pub fn run(
         None => None,
     };
     let allowed = task.budget().unwrap_or(0);
+    // For a read task, each repeat's symmetric copy and its digest.
+    let mut copies = Vec::new();
+    if let (Kind::Read, Some(net)) = (kind, task.network()) {
+        let mut draws = seed.stream("protocol.copy");
+        for _ in 0..repeats {
+            let copy = Task::read(table, &symmetric_copy(net, Seed(draws.below(1 << 32)?))?)?;
+            let d = copy.digest()?;
+            copies.push((copy, d));
+        }
+    }
     // The calls.
-    let mut calls = Vec::with_capacity(repeats * arms.len());
+    let mut calls =
+        Vec::with_capacity(repeats * arms.len() * if copies.is_empty() { 1 } else { 2 });
     let mut answers: Vec<Vec<(Reply, u32)>> = vec![Vec::with_capacity(repeats); arms.len()];
+    let mut copy_answers: Vec<Vec<Reply>> = vec![Vec::with_capacity(repeats); arms.len()];
     for (r, row) in order.iter().enumerate() {
+        let members: Vec<(Option<&'static str>, &Task, &String)> = match copies.get(r) {
+            None => vec![(None, task, &digest)],
+            Some((copy, d)) if r % 2 == 0 => {
+                vec![(Some("network"), task, &digest), (Some("copy"), copy, d)]
+            }
+            Some((copy, d)) => vec![(Some("copy"), copy, d), (Some("network"), task, &digest)],
+        };
         for (slot, &a) in row.iter().enumerate() {
-            let position = before
-                .checked_add(calls.len() as u64)
-                .ok_or(Error::Overflow { operation: OP })?;
-            let (name, programmer) = &mut arms[a];
-            let host = Host::new(
-                table,
-                parts.clone(),
-                Budget(allowed),
-                None,
-                crate::ground::net::Mode::Exact,
-                None,
-                gate,
-            )?;
-            let mut oracle = bench(host)?;
-            let outcome = if allowed == 0 {
-                socket::once(task, &mut **programmer, &mut *oracle)?
-            } else {
-                socket::budgeted(task, &mut **programmer, &mut *oracle)?
-            };
-            let answer = outcome.answer.reply();
-            calls.push(Call {
-                repeat: r,
-                slot,
-                position,
-                arm: (*name).to_string(),
-                view: digest.clone(),
-                answer: answer_digest(&answer),
-                spent: outcome.calls,
-            });
-            answers[a].push((answer, outcome.calls));
+            for &(member, posed, view) in &members {
+                let position = before
+                    .checked_add(calls.len() as u64)
+                    .ok_or(Error::Overflow { operation: OP })?;
+                let (name, programmer) = &mut arms[a];
+                let host = Host::new(
+                    table,
+                    parts.clone(),
+                    Budget(allowed),
+                    None,
+                    crate::ground::net::Mode::Exact,
+                    None,
+                    gate,
+                )?;
+                let mut oracle = bench(host)?;
+                let outcome = if allowed == 0 {
+                    socket::once(posed, &mut **programmer, &mut *oracle)?
+                } else {
+                    socket::budgeted(posed, &mut **programmer, &mut *oracle)?
+                };
+                let answer = outcome.answer.reply();
+                calls.push(Call {
+                    repeat: r,
+                    slot,
+                    position,
+                    arm: (*name).to_string(),
+                    view: view.clone(),
+                    answer: answer_digest(&answer),
+                    spent: outcome.calls,
+                    member,
+                });
+                if member == Some("copy") {
+                    copy_answers[a].push(answer);
+                } else {
+                    answers[a].push((answer, outcome.calls));
+                }
+            }
         }
     }
     // The one report pass.
@@ -438,7 +490,68 @@ pub fn run(
                 }
                 Judgement::Verdict(judge(rule, &Evidence::Choose { repeats: kept }, recorded)?)
             }
-            Kind::Read => unreachable!("refused before the first call"),
+            Kind::Read => {
+                let net = task.network().ok_or_else(|| refuse("no network"))?;
+                let w = net.widths();
+                let (inputs, outputs) = (w[0], w[w.len() - 1]);
+                let parsed = |answer: &Reply| match answer {
+                    Reply::Text(t) => RuleList::parse(t, inputs, outputs).ok(),
+                    _ => None,
+                };
+                // A member's agreement and size, or why it does not read.
+                let read = |posed: &Task,
+                            answer: &Reply|
+                 -> Result<Result<(Rational, usize), String>, Error> {
+                    Ok(match posed.score(answer)? {
+                        Score::Read { agreement, size } => Ok((agreement, size)),
+                        Score::Refused(r) => Err(r.join(", ")),
+                        _ => Err("does not read".to_string()),
+                    })
+                };
+                let evidence = |(agreement, size): (Rational, usize), same: bool| Evidence::Read {
+                    agreement,
+                    size: size as u128,
+                    same,
+                };
+                let right = |m: &Result<(Rational, usize), String>| -> Result<usize, Error> {
+                    Ok(match m {
+                        Ok(m) => usize::from(
+                            judge(rule, &evidence(*m, true), recorded)?.tag == "success",
+                        ),
+                        Err(_) => 0,
+                    })
+                };
+                let (mut per, mut on_network, mut on_copy) = (Vec::with_capacity(repeats), 0, 0);
+                for (r, ((answer, _), copied)) in
+                    answers[a].iter().zip(&copy_answers[a]).enumerate()
+                {
+                    let n = read(task, answer)?;
+                    let c = read(&copies[r].0, copied)?;
+                    on_network += right(&n)?;
+                    on_copy += right(&c)?;
+                    let same =
+                        matches!((parsed(answer), parsed(copied)), (Some(x), Some(y)) if x == y);
+                    per.push(match n {
+                        Ok(m) => Ok(judge(rule, &evidence(m, same), recorded)?),
+                        Err(e) => Err(e),
+                    });
+                }
+                let Judgement::Tally {
+                    successes,
+                    repeats,
+                    first,
+                } = tally(per)
+                else {
+                    unreachable!("a tally")
+                };
+                Judgement::Pairs {
+                    successes,
+                    repeats,
+                    first,
+                    network: on_network,
+                    copy: on_copy,
+                }
+            }
         };
         judgements.push(((*name).to_string(), judged));
     }
@@ -582,7 +695,9 @@ mod tests {
         r.judgements
             .iter()
             .map(|(_, j)| match j {
-                Judgement::Tally { successes, .. } => *successes,
+                Judgement::Tally { successes, .. } | Judgement::Pairs { successes, .. } => {
+                    *successes
+                }
                 Judgement::Verdict(_) => usize::MAX,
             })
             .collect()
@@ -719,7 +834,7 @@ mod tests {
                 v.unmet.into_iter().map(|(_, r)| r).collect(),
                 v.figures,
             ),
-            Judgement::Tally { .. } => panic!("a tally"),
+            _ => panic!("not judged together"),
         }
     }
 
@@ -882,6 +997,104 @@ mod tests {
         let wrong = Task::choose(&t, &[hot, bias], 0).unwrap();
         assert!(run(&wrong, &p6, &d6, &mut arms, &mut own, 3, SEED, 0).is_err());
         assert_eq!(called.get(), 0);
+    }
+
+    #[test]
+    fn a_read_is_a_pair_on_the_network_and_its_copy() {
+        let (t, _) = d5();
+        let task = Task::read(&t, &t.reference).unwrap();
+        let (p4, d4) = rule("rule P4\nsize-factor 1\nrule-size 4\n");
+        let domain = t.domain.clone();
+        let network = |view: &[u8]| {
+            let fields = crate::measure::ledger::fields(view).unwrap();
+            fields.into_iter().find(|(n, _)| n == "network").unwrap().1
+        };
+        let reading = |view: &[u8]| {
+            let net = crate::ground::text::parse(&network(view)).unwrap();
+            crate::know::read::general(&net, &domain, 4)
+                .unwrap()
+                .map_or(Answer::Nothing, |r| Answer::Reading(r.to_string()))
+        };
+        // An alternating server: right when its answered count is even.
+        let count = Cell::new(0_u64);
+        let mut alternating = |view: &[u8], _: &mut dyn Oracle| {
+            let c = count.get();
+            count.set(c + 1);
+            if c.is_multiple_of(2) {
+                reading(view)
+            } else {
+                Answer::Nothing
+            }
+        };
+        let pairs = |j: &Judgement| match j {
+            Judgement::Pairs {
+                successes,
+                repeats,
+                network,
+                copy,
+                ..
+            } => (*successes, *repeats, *network, *copy),
+            _ => panic!("not pairs"),
+        };
+        let mut arms: Vec<(&str, Programmer<'_>)> = vec![("alternating", &mut alternating)];
+        let rec = run(&task, &p4, &d4, &mut arms, &mut own, 4, SEED, 0).unwrap();
+        let sat: Vec<(u64, &str)> = rec
+            .calls
+            .iter()
+            .map(|c| (c.position, c.member.unwrap()))
+            .collect();
+        assert_eq!(
+            sat,
+            [
+                (0, "network"),
+                (1, "copy"),
+                (2, "copy"),
+                (3, "network"),
+                (4, "network"),
+                (5, "copy"),
+                (6, "copy"),
+                (7, "network")
+            ]
+        );
+        // Counterbalanced, each member is right in 2 of 4, and no pair reads the same.
+        assert_eq!(pairs(&rec.judgements[0].1), (0, 4, 2, 2));
+        // Each repeat reads a copy of its own, never the network itself.
+        let views: Vec<&str> = rec
+            .calls
+            .iter()
+            .filter(|c| c.member == Some("copy"))
+            .map(|c| c.view.as_str())
+            .collect();
+        assert!(views.iter().all(|v| *v != task.digest().unwrap()));
+        assert!((1..4).all(|i| !views[..i].contains(&views[i])));
+        // An honest reader passes every pair; one that reads only the network fails every copy,
+        // whichever goes first. Each arm's pair takes two adjacent positions.
+        let given = text(&t.reference);
+        let mut honest = |view: &[u8], _: &mut dyn Oracle| reading(view);
+        let mut fixed = |view: &[u8], _: &mut dyn Oracle| {
+            if network(view) == given {
+                reading(view)
+            } else {
+                Answer::Nothing
+            }
+        };
+        let mut arms: Vec<(&str, Programmer<'_>)> =
+            vec![("honest", &mut honest), ("fixed", &mut fixed)];
+        let rec = run(&task, &p4, &d4, &mut arms, &mut own, 4, SEED, 0).unwrap();
+        assert_eq!(pairs(&rec.judgements[0].1), (4, 4, 4, 4));
+        assert_eq!(pairs(&rec.judgements[1].1), (0, 4, 4, 0));
+        assert!(rec
+            .calls
+            .chunks(2)
+            .all(|p| p[0].arm == p[1].arm && p[0].slot == p[1].slot && p[0].member != p[1].member));
+        // Odd repeats are refused before any call.
+        let mut arms: Vec<(&str, Programmer<'_>)> = vec![("honest", &mut honest)];
+        assert_eq!(
+            run(&task, &p4, &d4, &mut arms, &mut own, 3, SEED, 0)
+                .unwrap_err()
+                .name(),
+            "OutsideDomain"
+        );
     }
 
     #[test]

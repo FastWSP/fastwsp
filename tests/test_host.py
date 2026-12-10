@@ -1,5 +1,5 @@
 """The host from Python: the six problems (each view's digest, each kind's scores, refusals that are results), the
-protocol (a counterbalanced order, each call's position, the report pass, and replay), and the sockets (one answer
+protocol (a counterbalanced order, each call's position, the report pass, a read posed as a pair, and replay), and the sockets (one answer
 with no score, a budget the programmer spends, a recipe or nothing, a healthy network left as it is, a handle that expires with its answer, and a reader judged by its
 three controls).
 
@@ -194,6 +194,33 @@ class Protocol(unittest.TestCase):
                                                                "the random pick's 4/3")], (0, 4, F(4, 3))))])
         with self.assertRaises(corewsp.OutsideDomain):
             run(Task.choose(self.table, [hot, bias], 0), rule, rule.digest, arms, 4, SEED)
+
+    def test_a_read_is_a_pair_on_the_network_and_its_copy(self):
+        domain, count = self.table.domain, [0]
+
+        def reading(view):
+            found = general(parse(field(view, "network")), domain, 4)
+            return None if found is None else str(found)
+
+        def alternating(view, aim):
+            count[0] += 1
+            return reading(view) if count[0] % 2 == 1 else None
+
+        rule = SuccessRule("P4", size_factor=1, rule_size=4)
+        task = Task.read(self.table, self.table.reference)
+        r = run(task, rule, rule.digest, [("alternating", alternating)], 4, SEED)
+        self.assertEqual([(c[2], c[7]) for c in r.calls],
+                         [(0, "network"), (1, "copy"), (2, "copy"), (3, "network"),
+                          (4, "network"), (5, "copy"), (6, "copy"), (7, "network")])
+        self.assertEqual(r.judgements[0][1][:2] + r.judgements[0][1][3:], (0, 4, 2, 2))
+        given = render(self.table.reference)
+        arms = [("honest", lambda view, aim: reading(view)),
+                ("fixed", lambda view, aim: reading(view) if field(view, "network") == given else None)]
+        r = run(task, rule, rule.digest, arms, 4, SEED)
+        self.assertEqual(r.judgements, [("honest", (4, 4, None, 4, 4)),
+                                        ("fixed", (0, 4, "the symmetric copy reads differently", 4, 0))])
+        with self.assertRaises(corewsp.OutsideDomain):
+            run(task, rule, rule.digest, arms, 3, SEED)
 
 
 class Sockets(unittest.TestCase):

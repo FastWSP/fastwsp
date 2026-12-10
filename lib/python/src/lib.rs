@@ -2359,13 +2359,23 @@ fn task_score<'py>(py: Python<'py>, task: &PyTask, answer: Answer) -> PyResult<B
 }
 
 /// A protocol run: its seed, the calls declared before it, the order, every call as
-/// `(repeat, slot, position, arm, view digest, answer digest)`, and each arm's judgement:
-/// `(successes, repeats, first reason)` for P1 and P3, `(tag, unmet, figures)` for P2 and P5.
+/// `(repeat, slot, position, arm, view digest, answer digest, spent, member)`, and each arm's
+/// judgement: `(successes, repeats, first reason)` for P1 and P3, `(successes, repeats, first
+/// reason, network right, copy right)` for P4, and `(tag, unmet, figures)` for P2, P5 and P6.
 #[pyclass(frozen, eq, module = "corewsp.host.protocol", name = "Record")]
 #[derive(PartialEq)]
 struct PyProtocolRecord(protocol::Record);
 
-type CallTuple = (usize, usize, u64, String, String, String, u32);
+type CallTuple = (
+    usize,
+    usize,
+    u64,
+    String,
+    String,
+    String,
+    u32,
+    Option<&'static str>,
+);
 
 #[pymethods]
 impl PyProtocolRecord {
@@ -2402,6 +2412,7 @@ impl PyProtocolRecord {
                     c.view.clone(),
                     c.answer.clone(),
                     c.spent,
+                    c.member,
                 )
             })
             .collect()
@@ -2420,6 +2431,15 @@ impl PyProtocolRecord {
                         repeats,
                         first,
                     } => (*successes, *repeats, first.clone())
+                        .into_pyobject(py)?
+                        .into_any(),
+                    protocol::Judgement::Pairs {
+                        successes,
+                        repeats,
+                        first,
+                        network,
+                        copy,
+                    } => (*successes, *repeats, first.clone(), *network, *copy)
                         .into_pyobject(py)?
                         .into_any(),
                     protocol::Judgement::Verdict(v) => {
@@ -2457,6 +2477,8 @@ fn protocol_order(
 /// A protocol run. `arms` is a list of `(name, programmer)`; a programmer is called as
 /// `programmer(view, aim)`, with the view's bytes and the `Aim` of the call's own host, at the
 /// task's budget, and returns an answer. A programmer that raises gives nothing for that call.
+/// For a read task each arm's slot is a pair of adjacent calls, on the network and on the
+/// repeat's symmetric copy, the network first in even repeats.
 #[pyfunction]
 #[pyo3(signature = (task, rule, recorded, arms, repeats, seed, before = Count(0)))]
 #[allow(clippy::too_many_arguments)]
