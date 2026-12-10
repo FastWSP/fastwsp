@@ -2,13 +2,18 @@
 # A standalone crate: its own lockfile and target/. Its version must equal ../python/Cargo.toml's and the release tag.
 [package]
 name = "corewsp"
-version = "0.0.25"
+version = "0.0.26"
 edition = "2021"
 authors = ["Peter Styk <peter@styk.tv>"]
 license = "Apache-2.0"
 repository = "https://github.com/corewsp/corewsp"
 description = "corewsp"
 readme = "README.md"
+
+[features]
+default = []
+# The trained arm, ARM-TRAINED: a few dozen lines of in-crate gradient descent, off by default.
+trained = []
 
 # Its own workspace root, so no Cargo.toml above this folder can ever adopt it.
 [workspace]

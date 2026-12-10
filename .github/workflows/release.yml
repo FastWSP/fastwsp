@@ -68,10 +68,10 @@ jobs:
         run: cargo fmt --check
       - name: rust clippy
         working-directory: lib/rust
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
       - name: rust test
         working-directory: lib/rust
-        run: cargo test --locked
+        run: cargo test --all-features --locked
       - name: rust publish dry run
         working-directory: lib/rust
         run: cargo publish --dry-run --locked

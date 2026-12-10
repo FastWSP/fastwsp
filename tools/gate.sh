@@ -26,7 +26,8 @@ fi
 step() { printf '\n== %s\n' "$*"; }
 
 step "lib/rust"
-(cd lib/rust && cargo fmt --check && cargo clippy --all-targets --locked -q -- -D warnings && cargo test --locked -q)
+(cd lib/rust && cargo fmt --check && cargo clippy --all-targets --all-features --locked -q -- -D warnings \
+  && cargo test --all-features --locked -q)
 
 step "lib/python"
 (cd lib/python && cargo fmt --check && cargo clippy --all-targets --locked -q -- -D warnings \

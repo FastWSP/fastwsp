@@ -7,7 +7,7 @@
 //! - ARM-PLACEBO placebo: [`placebo`], implemented
 //! - ARM-RANDOM-SEARCH random search under a budget: [`random_search`], implemented
 //! - ARM-MAJORITY majority floor: [`majority`], implemented
-//! - ARM-TRAINED trained arm (optional): `arm::trained (feature)`, planned
+//! - ARM-TRAINED trained arm (optional): `trained`, behind the feature `trained`, implemented
 //!
 //! The arms of NB §12 need no model. Each takes the host and the network it starts from, and
 //! returns the host's [`Run`] of it: the host's one reading of the report part.
@@ -164,6 +164,185 @@ pub fn majority(host: &mut Host, start: &Network<Rational>) -> Result<Run, Error
     };
     floor.set(&address, Rational::ONE)?;
     host.record(start, &floor, &floor, None)
+}
+
+/// One layer's weights in `f64`, row by row, its biases and its activation.
+#[cfg(feature = "trained")]
+struct Fit {
+    w: Vec<f64>,
+    b: Vec<f64>,
+    rows: usize,
+    cols: usize,
+    act: crate::ground::net::Act,
+}
+
+#[cfg(feature = "trained")]
+fn act_f64(act: crate::ground::net::Act, z: f64) -> f64 {
+    use crate::ground::net::Act;
+    use crate::ground::num::{Float, Scalar};
+    match act {
+        Act::Relu => z.max(0.0),
+        Act::Linear => z,
+        Act::Tanh => Float(z).tanh().map_or(z, |t| t.0),
+    }
+}
+
+#[cfg(feature = "trained")]
+fn slope_f64(act: crate::ground::net::Act, z: f64, a: f64) -> f64 {
+    use crate::ground::net::Act;
+    match act {
+        Act::Relu => {
+            if z > 0.0 {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        Act::Linear => 1.0,
+        Act::Tanh => 1.0 - a * a,
+    }
+}
+
+/// The trained arm (NB §14.1): the start's architecture fitted by gradient descent on `labels`
+/// points of the aim part with their answers. It answers what the result costs in labels, and
+/// spends no call.
+/// - The points are drawn without replacement from the stream `arm.trained` of `seed`, by
+///   Fisher–Yates steps from the front. The weights start uniform in `±1/√fan_in` from the same
+///   stream, row by row and layer by layer, and the biases at 0. Only the architecture of
+///   `start` is used: a start with every weight 0 could not break its own symmetry.
+/// - Each of `steps` steps is one full-batch step of size `rate` on the mean squared error to
+///   the answer: one-hot for classes, the value for a curve. Only `+ − × ÷ √` and the crate's own
+///   tanh are used, so the steps give the same bits on every platform.
+/// - The fitted weights are rounded to 4 decimals and become exact.
+///
+/// Refused for 0 labels or more than the aim part holds, and for an output width the table does
+/// not have.
+#[cfg(feature = "trained")]
+pub fn trained(
+    host: &mut Host,
+    start: &Network<Rational>,
+    labels: usize,
+    steps: u32,
+    rate: &Rational,
+    seed: Seed,
+) -> Result<Run, Error> {
+    use crate::ground::net::Layer;
+    use crate::make::data::Points;
+    const OP: &str = "the trained arm";
+    let widths = start.widths();
+    let outputs = *widths.last().unwrap_or(&0);
+    let data: Vec<(Vec<f64>, Vec<f64>)> = match host.aim_points() {
+        Points::Classes(p) => p
+            .iter()
+            .map(|(x, c)| {
+                let t = (0..outputs)
+                    .map(|k| if k == *c { 1.0 } else { 0.0 })
+                    .collect();
+                (x.iter().map(Rational::to_f64).collect(), t)
+            })
+            .collect(),
+        Points::Values(p) => p
+            .iter()
+            .map(|(x, y)| (x.iter().map(Rational::to_f64).collect(), vec![y.to_f64()]))
+            .collect(),
+    };
+    let fits = match host.aim_points() {
+        Points::Classes(p) => p.iter().all(|(_, c)| *c < outputs),
+        Points::Values(_) => outputs == 1,
+    };
+    if !fits || data.iter().any(|(x, _)| x.len() != widths[0]) {
+        return Err(refuse(OP, "the network's widths do not fit the table"));
+    }
+    if labels == 0 || labels > data.len() {
+        return Err(refuse(
+            OP,
+            format!("{labels} labels of an aim part of {}", data.len()),
+        ));
+    }
+    let mut stream = seed.stream("arm.trained");
+    let mut order: Vec<usize> = (0..data.len()).collect();
+    for j in 0..labels {
+        let r = j + stream.below((order.len() - j) as u64)? as usize;
+        order.swap(j, r);
+    }
+    let batch: Vec<&(Vec<f64>, Vec<f64>)> = order[..labels].iter().map(|&i| &data[i]).collect();
+    let mut fit: Vec<Fit> = Vec::new();
+    for l in start.layers() {
+        let s = 1.0 / (l.cols() as f64).sqrt();
+        let w = (0..l.rows() * l.cols())
+            .map(|_| (2.0 * stream.unit() - 1.0) * s)
+            .collect();
+        fit.push(Fit {
+            w,
+            b: vec![0.0; l.rows()],
+            rows: l.rows(),
+            cols: l.cols(),
+            act: l.act(),
+        });
+    }
+    let (eta, n) = (rate.to_f64(), labels as f64);
+    for _ in 0..steps {
+        let mut gw: Vec<Vec<f64>> = fit.iter().map(|f| vec![0.0; f.w.len()]).collect();
+        let mut gb: Vec<Vec<f64>> = fit.iter().map(|f| vec![0.0; f.b.len()]).collect();
+        for (x, t) in &batch {
+            // Forward, keeping each layer's input, pre-activation and output.
+            let mut h = vec![x.clone()];
+            let mut zs = Vec::with_capacity(fit.len());
+            for f in &fit {
+                let input = h.last().map(Vec::as_slice).unwrap_or_default();
+                let z: Vec<f64> = (0..f.rows)
+                    .map(|r| {
+                        f.b[r]
+                            + (0..f.cols)
+                                .map(|c| f.w[r * f.cols + c] * input[c])
+                                .sum::<f64>()
+                    })
+                    .collect();
+                h.push(z.iter().map(|v| act_f64(f.act, *v)).collect());
+                zs.push(z);
+            }
+            // Backward: d(loss)/d(output) is (y − t)/N for the loss Σ ‖y − t‖² / 2N.
+            let y = h.last().map(Vec::as_slice).unwrap_or_default();
+            let mut delta: Vec<f64> = y.iter().zip(t).map(|(a, b)| (a - b) / n).collect();
+            for (k, f) in fit.iter().enumerate().rev() {
+                let d: Vec<f64> = (0..f.rows)
+                    .map(|r| delta[r] * slope_f64(f.act, zs[k][r], h[k + 1][r]))
+                    .collect();
+                for r in 0..f.rows {
+                    gb[k][r] += d[r];
+                    for c in 0..f.cols {
+                        gw[k][r * f.cols + c] += d[r] * h[k][c];
+                    }
+                }
+                delta = (0..f.cols)
+                    .map(|c| (0..f.rows).map(|r| f.w[r * f.cols + c] * d[r]).sum())
+                    .collect();
+            }
+        }
+        for (k, f) in fit.iter_mut().enumerate() {
+            for (w, g) in f.w.iter_mut().zip(&gw[k]) {
+                *w -= eta * g;
+            }
+            for (b, g) in f.b.iter_mut().zip(&gb[k]) {
+                *b -= eta * g;
+            }
+        }
+    }
+    let exact = |v: f64| -> Result<Rational, Error> {
+        let k = (v * 10_000.0).round();
+        if !k.is_finite() || k.abs() > 1e30 {
+            return Err(refuse(OP, "the fit diverged"));
+        }
+        Rational::new(k as i128, 10_000)
+    };
+    let mut layers = Vec::with_capacity(fit.len());
+    for (f, l) in fit.iter().zip(start.layers()) {
+        let w = f.w.iter().map(|v| exact(*v)).collect::<Result<_, _>>()?;
+        let b = f.b.iter().map(|v| exact(*v)).collect::<Result<_, _>>()?;
+        layers.push(Layer::new(l.name(), f.rows, f.cols, w, b, f.act)?);
+    }
+    let net = Network::new(layers)?;
+    host.record(start, &net, &net, None)
 }
 
 #[cfg(test)]
@@ -324,5 +503,28 @@ mod tests {
         assert_eq!(a, b);
         let run = random_search(&mut host(&t, &parts, 0, 4), d5, 2, Seed(4)).unwrap();
         assert_eq!((run.calls, run.seen), (0, None));
+    }
+
+    #[cfg(feature = "trained")]
+    #[test]
+    fn the_trained_arm_pays_in_labels() {
+        let (t, parts) = d5();
+        let tenth = Rational::new(1, 10).unwrap();
+        let run = |labels: usize, seed: u64| {
+            let mut h = host(&t, &parts, 0, 0);
+            trained(&mut h, &t.reference, labels, 300, &tenth, Seed(seed))
+        };
+        let (a, b) = (run(64, 0).unwrap(), run(64, 0).unwrap());
+        assert_eq!(
+            (a.reported, a.aim.1),
+            (
+                Rational::new(107, 130).unwrap(),
+                Rational::new(43, 51).unwrap()
+            )
+        );
+        assert_eq!(a, b);
+        assert_eq!(a.calls, 0);
+        assert!(run(0, 0).is_err());
+        assert!(run(256, 0).is_err());
     }
 }

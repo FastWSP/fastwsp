@@ -180,6 +180,12 @@ impl Host {
         check(candidate, self.inputs, self.outputs, self.max_params)
     }
 
+    /// The aim part with its answers, for an arm that is given labels instead of calls.
+    #[cfg(feature = "trained")]
+    pub(crate) fn aim_points(&self) -> &Points {
+        &self.parts.aim
+    }
+
     /// The score on the select part, which the host keeps and the programmer never sees. It costs
     /// no call.
     pub(crate) fn select(&self, net: &Network<Rational>) -> Result<Rational, Error> {

@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.25: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.26: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.25.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.26.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.25.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.26.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -70,7 +70,7 @@ The repository has this shape (§3.3):
 - **A release workflow:**
   - It runs only on a `v*` tag of a commit on `main`.
   - Both crate versions must equal the tag.
-  - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied, `cargo test` and a publish dry run; for `lib/python`, fmt and clippy.
+  - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature, and a publish dry run; for `lib/python`, fmt and clippy.
   - It builds wheels for seven platforms and an sdist. Three of the wheels are installed and run the cross-library tests.
   - It publishes to crates.io and PyPI by trusted publishing, with provenance attestations while the repository is public.
 
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.25.md              this document
+├── SPEC.COREWSP-LLD-v0.0.26.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -204,7 +204,7 @@ corewsp/                               the repository; no Cargo workspace
 │           ├── …
 │           └── host/socket.py         re-export lines only (L1)
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py  test_index.py  test_ledger.py  test_know.py  test_choose.py
+│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py  test_index.py  test_ledger.py  test_know.py  test_search.py
 └── tools/
     ├── cds.py                         renders the index and its CDS from the crate; writes the CSV; checks the README,
     │                                  this document and the CSV
@@ -1245,6 +1245,23 @@ Every score is taken in the host's mode.
   - it leaves its best in place: seen gain 1/64, true gain 26/255, recovery 1/69.
 - The majority arm answers the commonest class everywhere. It reports 7/13, and scores 137/255 on the aim part.
 
+**The trained arm (ARM-TRAINED).** It sits behind the cargo feature `trained`, which is off by default; the Python wheel turns it on. `trained(host, start, labels, steps, rate, seed)` fits the start's architecture to `labels` points of the aim part with their answers. It answers NB §14.1's question, what the result costs in labels, and it spends no call.
+- **The data.** The points are drawn without replacement from the stream `arm.trained`, by Fisher–Yates steps from the front.
+- **The start.** The weights start uniform in $\pm 1/\sqrt{\text{fan-in}}$ from the same stream, row by row and layer by layer, and the biases at 0. Only the start's architecture is used, because a start with every weight 0 could not break its own symmetry.
+- **The fit.** Each step is one full-batch step of size `rate` on the mean squared error to the answer: one-hot for classes, the value for a curve. Only $+ - \times \div \sqrt{}$ and the crate's own tanh are used, so every platform computes the same bits. The fitted weights are rounded to 4 decimals and become exact.
+- **Refusals.** It refuses 0 labels, more labels than the aim part holds, and an output width that does not fit the table.
+
+**The price in labels.** On D5 with seed 20261204, at rate 1/10, seed 0 and 2000 steps:
+
+| Labels | Reported |
+|---|---|
+| 0 (the compiled reference) | 1 |
+| 255 (the whole aim part) | 25/26 |
+| 64 | 9/10 |
+| 16 | 103/130 |
+
+At 300 steps, 64 labels report 107/130 and score 43/51 on the aim part, the vector the tests pin.
+
 ### 6.15 Choosing among k (CHOOSE-BEST-OF-K)
 
 NB P6 gives k candidates for one problem and asks for one of them. NB §8.3 scores the answer as an offer times a choice: more candidates raise the offer, the chance that a right one is among them, and do nothing for a pick at random. A rule for choosing is therefore worth what it adds over the random pick (`stat::random_pick`, `stat::random_pick_cases`), and that is known only statistically.
@@ -1380,13 +1397,13 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; no check waits for a release later than its group's (§8). |
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found. |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only. |
-| `test_choose.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused. |
+| `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
 
 ### 9.3 CI
 
 `.github/workflows/release.yml` runs on a `v*` tag of a commit on `main`, and at no other time:
 
-1. **Gate**, inside each crate. Both versions equal the tag. `lib/rust`: fmt, clippy with warnings denied, `cargo test`, publish dry run. `lib/python`: fmt, clippy with warnings denied.
+1. **Gate**, inside each crate. Both versions equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature, then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied.
 2. **Wheels** for seven platforms, and an **sdist**. On Linux x86_64, Windows x64 and macOS arm64 the wheel is installed, the job asserts that `import corewsp` resolves to the installed wheel, and **the cross-library tests run against it** (§9.2).
 3. **Publish** to crates.io and PyPI by trusted publishing. While the repository is public, both are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them.
 
@@ -1430,7 +1447,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.25.md](SPEC.COREWSP-LLD-v0.0.25.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.26.md](SPEC.COREWSP-LLD-v0.0.26.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

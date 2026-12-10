@@ -2631,6 +2631,30 @@ fn arm_majority(host: &PyHost, net: &PyNetwork) -> PyResult<PyRun> {
     run.map(PyRun).map_err(refused)
 }
 
+/// The trained arm: the start's architecture fitted by `steps` full-batch steps of size `rate` on
+/// `labels` points of the aim part, drawn from the stream `arm.trained` of `seed`, the weights
+/// rounded to 4 decimals. It spends no call; its price is in labels.
+#[pyfunction]
+fn arm_trained(
+    host: &PyHost,
+    start: &PyNetwork,
+    labels: Count<usize>,
+    steps: Count<u32>,
+    rate: Exact,
+    seed: Count<u64>,
+) -> PyResult<PyRun> {
+    arm::trained(
+        &mut host.host(),
+        &start.0,
+        labels.0,
+        steps.0,
+        &rate.0,
+        seed::Seed(seed.0),
+    )
+    .map(PyRun)
+    .map_err(refused)
+}
+
 /// The candidate to keep, by index: the one scoring highest on the host's select part, a tie
 /// going to the lowest index; one that does not read or fails a free gate is never kept, and
 /// `None` when none is left. It costs no call, and no score leaves the host.
@@ -2995,6 +3019,7 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(arm_placebo, m)?)?;
     m.add_function(wrap_pyfunction!(arm_random_search, m)?)?;
     m.add_function(wrap_pyfunction!(arm_majority, m)?)?;
+    m.add_function(wrap_pyfunction!(arm_trained, m)?)?;
     m.add_function(wrap_pyfunction!(choose_pick, m)?)?;
     m.add_function(wrap_pyfunction!(repair_visible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;

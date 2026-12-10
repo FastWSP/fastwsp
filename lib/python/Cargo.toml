@@ -2,7 +2,7 @@
 # A standalone crate: its own lockfile and target/. Its version must equal ../rust/Cargo.toml's and the release tag.
 [package]
 name = "corewsp-py"
-version = "0.0.25"
+version = "0.0.26"
 edition = "2021"
 authors = ["Peter Styk <peter@styk.tv>"]
 license = "Apache-2.0"
@@ -16,7 +16,7 @@ name = "_corewsp"
 crate-type = ["cdylib"]
 
 [dependencies]
-corewsp = { path = "../rust" }
+corewsp = { path = "../rust", features = ["trained"] }
 pyo3 = { version = "0.30", features = ["abi3-py39"] }
 
 # Its own workspace root, so no Cargo.toml above this folder can ever adopt it.
