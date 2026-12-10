@@ -293,7 +293,7 @@ fn rule_values(problem: &str) -> Option<&'static [Value]> {
         ],
         "P3" => &[],
         "P4" => &[("size-factor", None), ("rule-size", None)],
-        "P5" => &[("repeats", Some((3, 1)))],
+        "P5" | "P6" => &[("repeats", Some((3, 1)))],
         _ => return None,
     })
 }
@@ -306,12 +306,13 @@ pub struct SuccessRule {
 }
 
 impl SuccessRule {
-    /// The rule for problem `P1` to `P5` with `given` values; the others take their defaults.
+    /// The rule for problem `P1` to `P6` with `given` values; the others take their defaults.
     /// - P1: `size-limit`.
     /// - P2: `repeats` 3, `budget`, `floor` 1/2, `over-placebo` 1/4, `over-search` 2.
     /// - P3: no values.
     /// - P4: `size-factor`, `rule-size`.
     /// - P5: `repeats` 3.
+    /// - P6: `repeats` 3.
     ///
     /// Refused: another problem, an unknown or a missing value, `floor` or `over-placebo` outside
     /// `[0, 1]`, `repeats`, `budget`, `size-limit` or `rule-size` not a whole number of at least 1,
@@ -320,7 +321,7 @@ impl SuccessRule {
     pub fn new(problem: &str, given: &[(&str, Rational)]) -> Result<Self, Error> {
         const OP: &str = "a success rule";
         let names = rule_values(problem)
-            .ok_or_else(|| refuse(OP, format!("{problem:?} is not P1 to P5")))?;
+            .ok_or_else(|| refuse(OP, format!("{problem:?} is not P1 to P6")))?;
         if let Some((n, _)) = given
             .iter()
             .find(|(n, _)| !names.iter().any(|(m, _)| m == n))
@@ -349,14 +350,14 @@ impl SuccessRule {
             }
             values.push((*name, v));
         }
-        let problem = ["P1", "P2", "P3", "P4", "P5"]
+        let problem = ["P1", "P2", "P3", "P4", "P5", "P6"]
             .into_iter()
             .find(|p| *p == problem)
             .unwrap_or("P1");
         Ok(Self { problem, values })
     }
 
-    /// The problem, `P1` to `P5`.
+    /// The problem, `P1` to `P6`.
     pub fn problem(&self) -> &'static str {
         self.problem
     }
@@ -454,6 +455,12 @@ pub enum Evidence {
         /// One flag for each repeat.
         changed: Vec<bool>,
     },
+    /// P6: for each repeat, whether a right candidate was among the `k`, whether the one kept was
+    /// right, and the random pick's chance, the right candidates over `k`.
+    Choose {
+        /// One `(any right, kept right, chance)` for each repeat.
+        repeats: Vec<(bool, bool, Rational)>,
+    },
 }
 
 /// A rule's verdict.
@@ -464,8 +471,9 @@ pub struct Verdict {
     /// The conditions not met, each with its reason; none on success.
     pub unmet: Vec<(&'static str, String)>,
     /// For P2: the mean arm recovery, the mean placebo recovery, the mean paired difference to
-    /// random search, and the variance of that mean.
-    pub figures: Option<(Rational, Rational, Rational, Rational)>,
+    /// random search, and the variance of that mean. For P6: the repeats kept right, the
+    /// repeats, and the sum of the random pick's chances.
+    pub figures: Option<Vec<Rational>>,
 }
 
 /// The mean of `d` and the variance of that mean, `Σ (d_r − d̄)² / (n (n − 1))`. Refused for
@@ -506,10 +514,7 @@ pub fn above(d: &[Rational], k: &Rational) -> Result<bool, Error> {
     Ok(m > Rational::ZERO && m.checked_mul(&m)? > k.checked_mul(k)?.checked_mul(&v)?)
 }
 
-fn verdict(
-    unmet: Vec<(&'static str, String)>,
-    figures: Option<(Rational, Rational, Rational, Rational)>,
-) -> Verdict {
+fn verdict(unmet: Vec<(&'static str, String)>, figures: Option<Vec<Rational>>) -> Verdict {
     let tag = if unmet.is_empty() {
         "success"
     } else {
@@ -526,13 +531,17 @@ fn verdict(
 /// before the run. P1 succeeds with agreement 1 within the size limit; P3 when no decision
 /// changed; P4 with agreement 1, a size within `size-factor × rule-size` and the same reading of
 /// the symmetric copy; P5 when no repeat changed the network, with at least the rule's repeats.
+/// P6 succeeds when the one kept is right in every repeat; otherwise it is `partial` when the
+/// repeats kept right are above `E`, the sum of the random pick's chances (equality is not
+/// above), and `failed` on `over-random`.
 /// P2 succeeds when every repeat recovers fully; otherwise it is `partial` when the mean recovery
 /// meets `floor`, exceeds the placebo's by `over-placebo`, and is [`above`] random search by
 /// `over-search` standard errors, run by run, and `failed` with the unmet conditions named.
 /// Refused: a digest that differs, evidence for another problem, and P2 evidence with no room
 /// (the reference no better than the start), fewer repeats than the rule's, a search run for
 /// each repeat missing, a run not of `m` items, a search run not spending the budget, an arm run
-/// over it, or no placebo.
+/// over it, or no placebo; P6 evidence with fewer repeats than the rule's, a repeat with no right
+/// candidate, whatever chance it states, or a chance outside `(0, 1]`.
 pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<Verdict, Error> {
     const OP: &str = "a judgement";
     if rule.digest() != recorded {
@@ -701,7 +710,7 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
                 .collect::<Result<_, _>>()?;
             let (mean_arm, mean_placebo) = (mean(&arms)?, mean(&placebos)?);
             let (mean_d, v) = mean_and_variance(&d)?;
-            let figures = Some((mean_arm, mean_placebo, mean_d, v));
+            let figures = Some(vec![mean_arm, mean_placebo, mean_d, v]);
             if arms.iter().all(|r| *r == one) {
                 return Ok(Verdict {
                     tag: "success",
@@ -734,6 +743,53 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
                 "partial"
             } else {
                 "failed"
+            };
+            Ok(Verdict {
+                tag,
+                unmet,
+                figures,
+            })
+        }
+        ("P6", Evidence::Choose { repeats }) => {
+            let n = repeats.len();
+            if whole(n as u64) < rule.get("repeats") {
+                return Err(refuse(
+                    OP,
+                    format!("{n} repeats, fewer than the rule's {}", rule.get("repeats")),
+                ));
+            }
+            let mut e = Rational::ZERO;
+            for (i, (any, _, chance)) in repeats.iter().enumerate() {
+                if !any {
+                    return Err(refuse(
+                        OP,
+                        format!("repeat {i} has no right candidate: P6 judges a choice among candidates of which one is right"),
+                    ));
+                }
+                if *chance <= Rational::ZERO || *chance > Rational::ONE {
+                    return Err(refuse(
+                        OP,
+                        format!("repeat {i}: the chance {chance} is outside (0, 1]"),
+                    ));
+                }
+                e = e.checked_add(chance)?;
+            }
+            let kept = repeats.iter().filter(|(_, k, _)| *k).count();
+            let figures = Some(vec![whole(kept as u64), whole(n as u64), e]);
+            let (tag, unmet) = if kept == n {
+                ("success", vec![])
+            } else if whole(kept as u64) > e {
+                ("partial", vec![])
+            } else {
+                (
+                    "failed",
+                    vec![(
+                        "over-random",
+                        format!(
+                            "kept right in {kept} of {n} repeats, not above the random pick's {e}"
+                        ),
+                    )],
+                )
             };
             Ok(Verdict {
                 tag,
@@ -994,7 +1050,7 @@ mod tests {
         let p1 = SuccessRule::new("P1", &[("size-limit", Rational::integer(57))]).unwrap();
         assert_eq!(p1.text(), "rule P1\nsize-limit 57\n");
         let bad = |p: &str, v: &[(&str, Rational)]| SuccessRule::new(p, v).is_err();
-        assert!(bad("P6", &[]));
+        assert!(bad("P7", &[]));
         assert!(bad("P1", &[]));
         assert!(bad("P3", &[("budget", Rational::ONE)]));
         assert!(bad(
@@ -1036,7 +1092,7 @@ mod tests {
         assert_eq!((full.tag, full.unmet.len()), ("success", 0));
         assert_eq!(
             full.figures,
-            Some((Rational::ONE, Rational::ZERO, r(2, 3), Rational::ZERO))
+            Some(vec![Rational::ONE, Rational::ZERO, r(2, 3), Rational::ZERO])
         );
         let two = v(&repair(
             1,
@@ -1047,7 +1103,7 @@ mod tests {
         assert_eq!(two.tag, "partial");
         assert_eq!(
             two.figures,
-            Some((r(7, 9), Rational::ZERO, r(4, 9), r(1, 81)))
+            Some(vec![r(7, 9), Rational::ZERO, r(4, 9), r(1, 81)])
         );
         let three = v(&repair(
             1,
@@ -1071,7 +1127,7 @@ mod tests {
             (four.tag, four.figures),
             (
                 "partial",
-                Some((r(1, 2), Rational::ZERO, r(1, 2), Rational::ZERO))
+                Some(vec![r(1, 2), Rational::ZERO, r(1, 2), Rational::ZERO])
             )
         );
         assert_eq!(v(&repair(0, &half, &none, &[[1, 0, 0, 0]])).tag, "partial");
@@ -1193,5 +1249,68 @@ mod tests {
             &d5
         )
         .is_err());
+    }
+
+    #[test]
+    fn p6_is_kept_right_against_the_random_pick() {
+        let rule = SuccessRule::new("P6", &[]).unwrap();
+        assert_eq!(rule.text(), "rule P6\nrepeats 3\n");
+        let d = rule.digest();
+        let third = r(1, 3);
+        let judge6 = |reps: &[(bool, bool, Rational)]| {
+            judge(
+                &rule,
+                &Evidence::Choose {
+                    repeats: reps.to_vec(),
+                },
+                &d,
+            )
+        };
+        let v = |reps: &[(bool, bool, Rational)]| {
+            let v = judge6(reps).unwrap();
+            (v.tag, v.unmet, v.figures.unwrap())
+        };
+        let w = |n: i128| Rational::integer(n);
+        let (t, f) = (true, false);
+        assert_eq!(
+            v(&[(t, t, third); 3]),
+            ("success", vec![], vec![w(3), w(3), w(1)])
+        );
+        assert_eq!(
+            v(&[(t, t, third), (t, t, third), (t, f, third)]),
+            ("partial", vec![], vec![w(2), w(3), w(1)])
+        );
+        assert_eq!(
+            v(&[(t, t, third), (t, f, third), (t, f, third)]),
+            (
+                "failed",
+                vec![(
+                    "over-random",
+                    "kept right in 1 of 3 repeats, not above the random pick's 1".to_string()
+                )],
+                vec![w(1), w(3), w(1)]
+            )
+        );
+        let two = r(2, 3);
+        assert_eq!(v(&[(t, t, two), (t, t, two), (t, f, two)]).0, "failed");
+        assert_eq!(v(&[(t, t, two); 3]).0, "success");
+        let (half, quarter) = (r(1, 2), r(1, 4));
+        assert_eq!(
+            v(&[
+                (t, t, half),
+                (t, t, quarter),
+                (t, t, quarter),
+                (t, f, quarter)
+            ]),
+            ("partial", vec![], vec![w(3), w(4), r(5, 4)])
+        );
+        for bad in [
+            vec![(t, t, third); 2],
+            vec![(f, f, Rational::ZERO), (t, t, third), (t, t, third)],
+            vec![(f, f, third), (t, t, third), (t, t, third)],
+            vec![(t, t, Rational::ZERO), (t, t, third), (t, t, third)],
+        ] {
+            assert_eq!(judge6(&bad).unwrap_err().name(), "OutsideDomain", "{bad:?}");
+        }
     }
 }

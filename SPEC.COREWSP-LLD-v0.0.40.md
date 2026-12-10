@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.39: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.40: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.39.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.40.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.39.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.40.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.39.md              this document
+├── SPEC.COREWSP-LLD-v0.0.40.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -1120,7 +1120,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 4. A Python file contains a docstring, `from corewsp._corewsp import … as …` lines and `__all__`, and nothing else. It exports exactly what it imports.
 5. Exact numbers cross as `fractions.Fraction`, never as `float`. Only what is a double by its law crosses as `float`: a float-mode output and a float error bound. An interval crosses as `Interval`. Network and edit texts cross as `str`.
 6. Long calls release the interpreter lock. The core is pure and needs none.
-7. A Python programmer is wrapped as a closure, which is a `Programmer`. If it raises an exception, the answer is `Answer::Nothing`, the same as in `protocol.run`. The exception's text is not kept. **A programmer's crash is a result, not a corewsp error.**
+7. A Python programmer is wrapped as a closure, which is a `Programmer`. One that Python can tell cannot be called as `programmer(view, aim)` is refused with `OutsideDomain` before any call; a callable whose signature Python cannot read is taken as it is. If it raises an exception, the answer is `Answer::Nothing`, the same as in `protocol.run`. The exception's text is not kept. **A programmer's crash is a result, not a corewsp error.**
 8. Errors (L13): `corewsp.Refused` is the base class, and there is one subclass for each `Error` variant, with the same name. Each variant's fields cross with the first function that returns it.
 
 **What exists today.** The binary module carries:
@@ -1378,6 +1378,7 @@ NB §14.3 fixes each problem's success rule before any run. In corewsp the rule 
 | P3 | none |
 | P4 | `size-factor`, `rule-size` |
 | P5 | `repeats` 3 |
+| P6 | `repeats` 3 |
 
 In Python a keyword's underscores stand for the hyphens: `over_placebo`.
 - **Refusals.** It refuses, as `OutsideDomain`: another problem, an unknown or a missing value, `floor` or `over-placebo` outside $[0, 1]$, a `repeats`, `budget`, `size-limit` or `rule-size` that is not a whole number of at least 1, a `size-factor` below 1, an `over-search` below 0, and fewer than 2 repeats for P2. A float is refused as `InexactRefused`.
@@ -1420,8 +1421,13 @@ The repeat is the unit because the items of one run succeed or fail together. Po
 - P3 succeeds when the outputs are equal at every point of the table: the same function, as TABLE-SAME-FUNCTION decides it.
 - P4 succeeds with agreement 1, a size within `size-factor × rule-size`, and the same reading of the symmetric copy.
 - P5 succeeds when no repeat changed the network. It needs at least the rule's repeats.
+- **P6** judges a choice against the random pick (NB §8.3).
+  - **Evidence.** Each repeat gives `(any right, kept right, chance)`, where the chance is the right candidates over $k$.
+  - **The verdict.** Let $K$ be the repeats kept right of $n$, and $E = \sum_r \text{chance}_r$, exactly. It is `success` when $K = n$, `partial` when $K > E$, and `failed` on `over-random` otherwise; equality is not above. The figures are $(K, n, E)$.
+  - **Why the sum.** $K > E$ is "the kept-right share is above the mean chance", $K/n > E/n$. With a different $k$ in each repeat, only the summed form is exact.
+  - **Refusals:** fewer repeats than the rule's; a repeat with no right candidate, whatever chance it states; a chance outside $(0, 1]$.
 
-Each unmet condition is named.
+Each unmet condition is named. A verdict's figures are a list: four values for P2, three for P6, none for the others.
 
 **Vectors.** P2 has budget 5, m = 4, start 1, ceiling 4, placebo bits [1,0,0,0] and [0,1,0,0], and search bits [1,1,0,0] beside every repeat.
 - Three full repeats give `success`, with figures (1, 0, 2/3, 0).
@@ -1439,6 +1445,13 @@ Each unmet condition is named.
 - P3 fails when the outputs change at 2 of 4 points.
 - P4 with factor 2 and rule size 6 succeeds at size 12. At size 13, with a copy that reads differently, it fails on both conditions.
 - P5 fails when one of 3 repeats moved the network. Two repeats are refused.
+- **P6**, `rule P6\nrepeats 3\n`, with T for true and F for false:
+  - three (T, T, 1/3) give success with (3, 3, 1);
+  - kept T, T, F at chance 1/3 give partial with (2, 3, 1);
+  - kept T, F, F give failed, "kept right in 1 of 3 repeats, not above the random pick's 1", with (1, 3, 1);
+  - at chance 2/3, kept 2 of 3 fails (E = 2) and 3 of 3 succeeds;
+  - chances 1/2, 1/4, 1/4, 1/4, kept T, T, T, F, give partial with (3, 4, 5/4).
+  - Refused: two repeats; a repeat (F, F, 0) or (F, F, 1/3); a repeat (T, T, 0).
 
 ### 6.17 The six problems as typed values (TASK-PROBLEMS)
 
@@ -1543,6 +1556,8 @@ In Python: `order(seed, k, repeats)`, `run(task, rule, recorded, arms, repeats, 
 - **Why a fresh host.** A repeat is a replicate. A host shared across repeats would let repeat $r$'s calls inform repeat $r + 1$, the repeats would stop being independent, and the paired difference to search would lose its meaning.
 - **The split** is the task's for repair. A task without one uses `make::data::split(table, seed, 16)` on the run's seed, the same for every call.
 - **The size gate** is the task's architecture for write and grow, so a grown candidate can be scored, and the reference's otherwise.
+- **What the split decides.** P1, P3 and P5 judge the whole table, so for those the split decides only what the oracle scores. On D3, `split(table, 20261204)` puts all 4 points in each part, so the oracle at a budget of 1 or more scores every judged point. That is what a budget allows.
+- **Not observable.** A fresh host always holds exactly the task's budget. So which socket poses the call, and the sockets' check of the calls left, cannot be observed from outside a run.
 - **The handle.** `bench` turns the host into the oracle the programmer calls: in Rust the host itself, reached only through `Oracle`. The binding moves each host into a Python `Host` and hands the programmer its `Aim`, which expires when the answer returns. So a handle kept from one call is refused in the next.
 
 **The calls.** In each repeat every arm is called once, with the task's view bytes and its host's oracle. A call is recorded as:
@@ -1563,6 +1578,7 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
 | P3 | each repeat alone | the outputs at every point, before and after |
 | P5 | the repeats together: `(tag, unmet, figures)` | whether each repeat changed the network; an answer that does not read leaves it as it is |
 | P2 | the repeats together | per-item bits on the report part, for the arm and for controls the run makes itself |
+| P6 | the repeats together | whether a right candidate is among them, whether the kept one is right, and the random pick's chance; an answer that names no candidate keeps none |
 
 - **The P2 controls.** In repeat $r$ there is one placebo and one random search, at the rule's budget. Both are at the size of the arm's own edit in $r$, and at least 1. Both use the seed drawn $r$-th below $2^{32}$ from `protocol.controls`, on a host with no batch, in exact mode.
 - **An answer that does not read** is no edit, for the arm.
@@ -1571,7 +1587,8 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
 **Refused before any call** (`OutsideDomain`), so a refused run calls no one:
 - a rule that is not the recorded one, or a rule for another problem;
 - a read task, whose paired call on the symmetric copy is not in this version;
-- a choose task, since P6 has no rule yet;
+- for P6, candidates of which none is right;
+- in Python, an arm that Python can tell cannot be called as `programmer(view, aim)`, so an interface error never becomes a verdict;
 - fewer repeats than the rule's;
 - no arms, or a name given twice;
 - repeats that are not a whole multiple of the arms;
@@ -1593,6 +1610,8 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
   - The row alone gives partial with (40/69, −7/69, 11/23, 49/4761).
   - No edit fails on floor, over-placebo and over-search, with (0, −7/69, −7/69, 49/4761).
   - An arm that starts every call with 2 calls left, spends both on the faulty network and answers the full fix records `spent` 2, 2, 2 and the same success and figures. In Python, its handle from one call is refused in the next.
+- **P6**, `rule P6` over 4 repeats on the candidates hot unit, D5 and output bias: an arm keeping 1 succeeds with (4, 4, 4/3); an arm keeping 0 fails with "kept right in 0 of 4 repeats, not above the random pick's 4/3", and so does one naming candidate 7. The hot unit and the output bias alone are refused before any call.
+- **The split is the run's.** A write task at budget 1, with an arm that evaluates the hot unit and answers nothing, sees the score 109/255 at seed 20261204 and 8/17 at seed 20261209.
 - **P3 with a budget:** at budget 1, the grown candidate passes the size gate of `arch 3-7-3-3` and is scored; `spent` is 1 and the tally (2, 2, none).
 - **Replay:** the alternating run again gives `Yes(8)`. With `before` 1 it gives `call 0: position 0 against 1`. Seed + 1 draws the same rotation, so `Yes(8)`; seed + 5 gives `call 0: arm 'B' against 'A'`. Two repeats against four give `calls 8 against 4`.
 
@@ -1777,7 +1796,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays.; a session fixes its view and the calls before in its header, and a view that is not a digest or a negative count is refused |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
-| `test_host.py` | Each of the six views has its digest and its fields in order; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, and a refused run calls no one. Each call of a P2 run starts with the whole budget on a host of its own, records the two calls it spent, and finds the handle it kept from the previous call refused. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. A handle kept past its answer refuses `evaluate`, for a network and for an unreadable text alike, and the host's count stays at the two calls. The host's current handle still scores. The reader gets no oracle (`None`), reads the four networks in the drawn order, and its controls pass an honest reader and fail one that recalls the rule; a reader that raises gives nothing on all four. |
+| `test_host.py` | Each of the six views has its digest and its fields in order; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, and a refused run calls no one. Each call of a P2 run starts with the whole budget on a host of its own, records the two calls it spent, and finds the handle it kept from the previous call refused. The split is the run's: the hot unit scores 109/255 at seed 20261204 and 8/17 at 20261209. A choice is judged against the random pick, candidates with none right are refused, and so is an arm that cannot take `(view, aim)`. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. A handle kept past its answer refuses `evaluate`, for a network and for an unreadable text alike, and the host's count stays at the two calls. The host's current handle still scores. The reader gets no oracle (`None`), reads the four networks in the drawn order, and its controls pass an honest reader and fail one that recalls the rule; a reader that raises gives nothing on all four. |
 | `test_make.py` | A recipe has one canonical text, a name outside the set or a malformed text is refused with its kind, the leaves build their functions' networks (D5's reference weight for weight), and a composition computes what it claims. |
 
 ### 9.3 CI
@@ -1833,7 +1852,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.39.md](SPEC.COREWSP-LLD-v0.0.39.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.40.md](SPEC.COREWSP-LLD-v0.0.40.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

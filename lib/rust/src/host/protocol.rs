@@ -181,10 +181,11 @@ fn tally(per_repeat: Vec<Result<Verdict, String>>) -> Judgement {
 /// no call's oracle informs another's. The host holds the task's split, or for a task without
 /// one the split `make::data::split(table, seed, 16)`, the same for every call; its size gate is
 /// the task's architecture for write and grow, and the reference's otherwise. `bench` turns the
-/// host into the oracle the programmer calls, and the call records the calls it `spent`.
+/// host into the oracle the programmer calls, and the call records the calls it `spent`. Since
+/// a fresh host always holds exactly the task's budget, the choice between the two sockets is
+/// not observable from outside a run.
 ///
-/// Then one report pass
-/// scores every answer and judges each arm by `rule`, on its own repeats:
+/// Then one report pass scores every answer and judges each arm by `rule`, on its own repeats:
 /// - **P1** and **P3**, each repeat alone ([`Judgement::Tally`]). P3 compares the outputs at
 ///   every point of the table.
 /// - **P5**, the repeats together. An answer that does not read leaves the network as it is.
@@ -192,11 +193,14 @@ fn tally(per_repeat: Vec<Result<Verdict, String>>) -> Judgement {
 ///   placebo and one random search at the rule's budget, both at the size of the arm's own
 ///   edit in `r` (at least 1), on the seed drawn `r`-th below 2³² from `protocol.controls`. An
 ///   answer that does not read is no edit. The arm's calls are those its call spent.
+/// - **P6**, the repeats together: in each, whether a right candidate is among them, whether the
+///   one kept is right, and the random pick's chance. An answer that names no candidate keeps
+///   none, so it is not kept right.
 ///
 /// Refused before any call: a rule that is not the recorded one, a rule for another problem, a
-/// read task (its paired call on the symmetric copy is not in this version) or a choose task
-/// (P6 has no rule yet), fewer repeats than the rule's, no arms or a name twice, repeats that
-/// are not a whole multiple of the arms, and for P2 a task budget that is not the rule's.
+/// read task (its paired call on the symmetric copy is not in this version), fewer repeats than
+/// the rule's, no arms or a name twice, repeats that are not a whole multiple of the arms, for P2
+/// a task budget that is not the rule's, and for P6 candidates of which none is right.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     task: &Task,
@@ -219,7 +223,11 @@ pub fn run(
                 "a read task needs a paired call on the symmetric copy, not in this version",
             ))
         }
-        Kind::Choose => return Err(refuse("P6 has no success rule yet")),
+        Kind::Choose if task.odds()?.is_some_and(|(any, _)| !any) => {
+            return Err(refuse(
+                "no candidate is right: P6 judges a choice among candidates of which one is right",
+            ));
+        }
         _ => {}
     }
     if rule.problem() != kind.problem() {
@@ -415,7 +423,22 @@ pub fn run(
                 };
                 Judgement::Verdict(judge(rule, &evidence, recorded)?)
             }
-            Kind::Read | Kind::Choose => unreachable!("refused before the first call"),
+            Kind::Choose => {
+                let (any, chance) = task.odds()?.ok_or_else(|| refuse("no candidates"))?;
+                let mut kept = Vec::with_capacity(repeats);
+                for (answer, _) in &answers[a] {
+                    let right = matches!(
+                        task.score(answer)?,
+                        Score::Choose {
+                            kept_right: true,
+                            ..
+                        }
+                    );
+                    kept.push((any, right, chance));
+                }
+                Judgement::Verdict(judge(rule, &Evidence::Choose { repeats: kept }, recorded)?)
+            }
+            Kind::Read => unreachable!("refused before the first call"),
         };
         judgements.push(((*name).to_string(), judged));
     }
@@ -488,11 +511,7 @@ mod tests {
     const ARCH: &str = "arch 3-6-3-3 relu relu linear";
 
     type Boxed<'a> = Box<dyn FnMut(&[u8], &mut dyn Oracle) -> Answer + 'a>;
-    type Judged = (
-        &'static str,
-        Vec<String>,
-        Option<(Rational, Rational, Rational, Rational)>,
-    );
+    type Judged = (&'static str, Vec<String>, Option<Vec<Rational>>);
 
     fn d5() -> (Table, Split) {
         let t = from_rule("D5", Some(SEED)).unwrap();
@@ -757,18 +776,22 @@ mod tests {
             (
                 "success",
                 vec![],
-                Some((Rational::ONE, q(-10, 69), q(62, 69), v))
+                Some(vec![Rational::ONE, q(-10, 69), q(62, 69), v])
             )
         );
         let (tag, _, figures) = verdict(one_arm(&repair, &p2, &d2, "L1.W[3, :] *= 1/20", 3));
         assert_eq!(
             (tag, figures),
-            ("partial", Some((q(40, 69), q(-7, 69), q(11, 23), v)))
+            ("partial", Some(vec![q(40, 69), q(-7, 69), q(11, 23), v]))
         );
         let (tag, unmet, figures) = verdict(one_arm(&repair, &p2, &d2, "", 3));
         assert_eq!(
             (tag, unmet.len(), figures),
-            ("failed", 3, Some((Rational::ZERO, q(-7, 69), q(-7, 69), v)))
+            (
+                "failed",
+                3,
+                Some(vec![Rational::ZERO, q(-7, 69), q(-7, 69), v])
+            )
         );
     }
 
@@ -798,7 +821,7 @@ mod tests {
             (
                 "success",
                 vec![],
-                Some((Rational::ONE, q(-10, 69), q(62, 69), q(49, 4761)))
+                Some(vec![Rational::ONE, q(-10, 69), q(62, 69), q(49, 4761)])
             )
         );
         // A grown candidate passes the size gate of the task's architecture.
@@ -818,6 +841,47 @@ mod tests {
             (rec.calls[0].spent, rec.judgements[0].1.clone()),
             (1, tally(2, 2, None))
         );
+    }
+
+    #[test]
+    fn a_choice_is_judged_against_the_random_pick() {
+        let (t, _) = d5();
+        let hot = plant(&t.reference, Fault::HotUnit { unit: 3 }).unwrap();
+        let bias = plant(&t.reference, Fault::OutputBias { row: 0 }).unwrap();
+        let choose =
+            Task::choose(&t, &[hot.clone(), t.reference.clone(), bias.clone()], 0).unwrap();
+        let (p6, d6) = rule("rule P6\nrepeats 3\n");
+        let mut right = |_: &[u8], _: &mut dyn Oracle| Answer::Choice(1);
+        let mut first = |_: &[u8], _: &mut dyn Oracle| Answer::Choice(0);
+        let mut none = |_: &[u8], _: &mut dyn Oracle| Answer::Choice(7);
+        let mut arms: Vec<(&str, Programmer<'_>)> = vec![
+            ("right", &mut right),
+            ("first", &mut first),
+            ("none", &mut none),
+        ];
+        let rec = run(&choose, &p6, &d6, &mut arms, &mut own, 3, SEED, 0).unwrap();
+        let w = |n: i128| Rational::integer(n);
+        assert_eq!(
+            verdict(rec.judgements[0].1.clone()),
+            ("success", vec![], Some(vec![w(3), w(3), w(1)]))
+        );
+        let failed = (
+            "failed",
+            vec!["kept right in 0 of 3 repeats, not above the random pick's 1".to_string()],
+            Some(vec![w(0), w(3), w(1)]),
+        );
+        assert_eq!(verdict(rec.judgements[1].1.clone()), failed);
+        assert_eq!(verdict(rec.judgements[2].1.clone()), failed);
+        // With no right candidate there is nothing to choose: refused before any call.
+        let called = Cell::new(0);
+        let mut f = |_: &[u8], _: &mut dyn Oracle| {
+            called.set(called.get() + 1);
+            Answer::Choice(0)
+        };
+        let mut arms: Vec<(&str, Programmer<'_>)> = vec![("f", &mut f)];
+        let wrong = Task::choose(&t, &[hot, bias], 0).unwrap();
+        assert!(run(&wrong, &p6, &d6, &mut arms, &mut own, 3, SEED, 0).is_err());
+        assert_eq!(called.get(), 0);
     }
 
     #[test]

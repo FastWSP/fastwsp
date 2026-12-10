@@ -72,6 +72,25 @@ class Ledgers(unittest.TestCase):
             SuccessRule("P2", budget=5, floor=0.5)
         self.assertFalse(above([F(3, 10), F(1, 10)], 2))
 
+    def test_p6_is_kept_right_against_the_random_pick(self):
+        rule, third = SuccessRule("P6"), F(1, 3)
+        self.assertEqual(rule.text, "rule P6\nrepeats 3\n")
+
+        def v(reps):
+            return judge(rule, Evidence.choose(reps), rule.digest)
+
+        self.assertEqual(v([(True, True, third)] * 3), ("success", [], (3, 3, 1)))
+        self.assertEqual(v([(True, True, third)] * 2 + [(True, False, third)]), ("partial", [], (2, 3, 1)))
+        self.assertEqual(v([(True, True, third)] + [(True, False, third)] * 2),
+                         ("failed", [("over-random", "kept right in 1 of 3 repeats, not above the random pick's 1")],
+                          (1, 3, 1)))
+        self.assertEqual(v([(True, True, F(1, 2))] + [(True, True, F(1, 4))] * 2 + [(True, False, F(1, 4))]),
+                         ("partial", [], (3, 4, F(5, 4))))
+        for bad in ([(True, True, third)] * 2, [(False, False, third)] + [(True, True, third)] * 2,
+                    [(True, True, 0)] + [(True, True, third)] * 2):
+            with self.assertRaises(corewsp.OutsideDomain):
+                v(bad)
+
     def test_a_session_can_fix_its_rule_in_the_header(self):
         rule = SuccessRule("P2", budget=2)
         session = Session("D5", 20261204, Budget(2), batch=Batch(8), rule=rule)

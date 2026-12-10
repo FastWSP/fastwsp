@@ -481,6 +481,24 @@ impl Task {
         }
     }
 
+    /// P6's odds, which no answer changes: whether a right candidate is among them, and the
+    /// random pick's chance, the right candidates over `k`. `None` for another kind.
+    pub(crate) fn odds(&self) -> Result<Option<(bool, Rational)>, Error> {
+        let Given::Choose { candidates, .. } = &self.given else {
+            return Ok(None);
+        };
+        let mut count = 0;
+        for c in candidates {
+            if self.right(c)? == Rational::ONE {
+                count += 1;
+            }
+        }
+        Ok(Some((
+            count > 0,
+            Rational::new(count, candidates.len() as i128)?,
+        )))
+    }
+
     pub(crate) const fn split(&self) -> Option<&Split> {
         match &self.given {
             Given::Repair { split, .. } => Some(split),

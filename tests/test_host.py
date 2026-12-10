@@ -168,7 +168,32 @@ class Protocol(unittest.TestCase):
             run(self.task, self.rule, "0" * 64, [("a", lambda view, aim: called.append(1))], 2, SEED)
         with self.assertRaises(corewsp.OutsideDomain):
             run(self.task, self.rule, self.rule.digest, [("a", len), ("a", len)], 2, SEED)
+        # An arm that cannot take (view, aim) is an interface error, not a verdict.
+        with self.assertRaises(corewsp.OutsideDomain):
+            run(self.task, self.rule, self.rule.digest, [("old", lambda view: called.append(1))], 2, SEED)
+        with self.assertRaises(corewsp.OutsideDomain):
+            once(self.task, lambda view: called.append(1), Host(self.table, split(self.table, SEED, 16), Budget(0)))
         self.assertEqual(called, [])
+
+    def test_the_split_is_the_runs(self):
+        hot = plant(self.table.reference, "hot_unit", unit=3)
+        task = Task.write(self.table, NAMES, ARCH, 57, 1)
+        for seed, score in ((SEED, F(109, 255)), (20261209, F(8, 17))):
+            seen = []
+            run(task, self.rule, self.rule.digest, [("a", lambda view, aim: seen.append(aim.evaluate(hot)[0]))], 1, seed)
+            self.assertEqual(seen, [score])
+
+    def test_a_choice_is_judged_against_the_random_pick(self):
+        ref = self.table.reference
+        hot, bias = plant(ref, "hot_unit", unit=3), plant(ref, "output_bias", row=0)
+        rule = SuccessRule("P6")
+        arms = [("right", lambda view, aim: 1), ("first", lambda view, aim: 0)]
+        r = run(Task.choose(self.table, [hot, ref, bias], 0), rule, rule.digest, arms, 4, SEED)
+        self.assertEqual(r.judgements, [("right", ("success", [], (4, 4, F(4, 3)))),
+                                        ("first", ("failed", [("over-random", "kept right in 0 of 4 repeats, not above "
+                                                               "the random pick's 4/3")], (0, 4, F(4, 3))))])
+        with self.assertRaises(corewsp.OutsideDomain):
+            run(Task.choose(self.table, [hot, bias], 0), rule, rule.digest, arms, 4, SEED)
 
 
 class Sockets(unittest.TestCase):

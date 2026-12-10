@@ -2470,6 +2470,9 @@ fn protocol_run(
     seed: Count<u64>,
     before: Count<u64>,
 ) -> PyResult<PyProtocolRecord> {
+    for (name, f) in &arms {
+        two_arguments(f, "a protocol run", &format!("the arm {name:?}"))?;
+    }
     let kind = task.0.kind();
     let current: std::cell::RefCell<Option<Py<PyHost>>> = std::cell::RefCell::new(None);
     let mut bench = |h: oracle::Host| -> Result<Box<dyn socket::Oracle>, corewsp::Error> {
@@ -2593,6 +2596,27 @@ impl socket::Oracle for HostOracle {
     }
 }
 
+/// Refuses a programmer that Python can tell cannot be called as `programmer(view, aim)`, so an
+/// interface error is never turned into a verdict. A callable whose signature Python cannot read
+/// is taken as it is.
+fn two_arguments(f: &Bound<'_, PyAny>, operation: &'static str, who: &str) -> PyResult<()> {
+    let py = f.py();
+    let fits = py
+        .import("inspect")
+        .and_then(|inspect| inspect.call_method1("signature", (f,)))
+        .map_or(true, |sig| {
+            sig.call_method1("bind", (py.None(), py.None())).is_ok()
+        });
+    if fits {
+        Ok(())
+    } else {
+        Err(refused(corewsp::Error::OutsideDomain {
+            operation,
+            reason: format!("{who} cannot be called as programmer(view, aim)"),
+        }))
+    }
+}
+
 /// A programmer's answer as Python hands it: a `Recipe`; a `str`, read as the task's kind asks;
 /// an `int` (not a `bool`) of at least 0, a choice; anything else, nothing.
 fn socket_answer(kind: task::Kind, ob: &Bound<'_, PyAny>) -> socket::Answer {
@@ -2622,6 +2646,7 @@ fn socket_pose(
         &mut dyn socket::Oracle,
     ) -> Result<socket::Outcome, corewsp::Error>,
 ) -> PyResult<PySocketOutcome> {
+    two_arguments(programmer, "a socket", "the programmer")?;
     let kind = task.0.kind();
     let aim = Py::new(programmer.py(), PyAim::of(host))?;
     let mut p = |view: &[u8], _: &mut dyn socket::Oracle| {
@@ -2816,6 +2841,7 @@ fn socket_reader(
     seed: Count<u64>,
     cap: usize,
 ) -> PyResult<PyReadings> {
+    two_arguments(programmer, "a socket", "the programmer")?;
     let kind = task.0.kind();
     let mut p = |view: &[u8], _: &mut dyn socket::Oracle| {
         programmer
@@ -3400,6 +3426,14 @@ impl PyEvidence {
     fn healthy(changed: Vec<bool>) -> Self {
         Self(stat::Evidence::Healthy { changed })
     }
+
+    /// P6: for each repeat, `(any right, kept right, chance)`, the chance the random pick's.
+    #[staticmethod]
+    fn choose(repeats: Vec<(bool, bool, Exact)>) -> Self {
+        Self(stat::Evidence::Choose {
+            repeats: repeats.into_iter().map(|(a, k, c)| (a, k, c.0)).collect(),
+        })
+    }
 }
 
 type Judged<'py> = (
@@ -3410,8 +3444,9 @@ type Judged<'py> = (
 
 /// The verdict of `rule` on `evidence`, once its digest equals the one `recorded` before the run:
 /// `(tag, unmet, figures)`, the tag `"success"`, `"partial"` or `"failed"`, the unmet conditions
-/// as `(name, reason)`, and for P2 the figures `(mean recovery, mean placebo recovery, mean paired
-/// difference to random search, variance of that mean)`.
+/// as `(name, reason)`, and the figures: for P2 `(mean recovery, mean placebo recovery, mean
+/// paired difference to random search, variance of that mean)`, for P6 `(kept right, repeats,
+/// sum of the random pick's chances)`.
 #[pyfunction]
 fn stat_judge<'py>(
     py: Python<'py>,
@@ -3428,14 +3463,12 @@ fn stat_judge<'py>(
 /// A verdict as `(tag, unmet, figures)`.
 fn judged(py: Python<'_>, v: stat::Verdict) -> PyResult<Judged<'_>> {
     let figures = match v.figures {
-        Some((a, b, c, d)) => Some(PyTuple::new(
+        Some(values) => Some(PyTuple::new(
             py,
-            [
-                fraction(py, &a)?,
-                fraction(py, &b)?,
-                fraction(py, &c)?,
-                fraction(py, &d)?,
-            ],
+            values
+                .iter()
+                .map(|x| fraction(py, x))
+                .collect::<PyResult<Vec<_>>>()?,
         )?),
         None => None,
     };
