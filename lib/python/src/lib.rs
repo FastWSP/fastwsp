@@ -7,7 +7,7 @@
 //! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
 use corewsp::ground::{edit, net, num, text};
-use corewsp::law::count;
+use corewsp::law::{count, table};
 use corewsp::registry;
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
@@ -106,42 +106,90 @@ fn fractions<'py>(py: Python<'py>, rs: &[num::Rational]) -> PyResult<Vec<Bound<'
     rs.iter().map(|r| fraction(py, r)).collect()
 }
 
-/// A layer width: a Python `int` of at least 1 (a `bool` is not a width). Anything else is
-/// refused as `OutsideDomain`, and a width past 64 bits as `Overflow`, never as a builtin error.
+/// A Python `int` of at least `least`, read as `T`, for the quantity `what`. A `bool`, a `float`
+/// or a smaller number is refused as `OutsideDomain`, and one too large for `T` as `Overflow`,
+/// never as a builtin error.
+fn whole<'py, T>(ob: pyo3::Borrowed<'_, 'py, PyAny>, least: u8, what: &'static str) -> PyResult<T>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+{
+    let outside = |reason: String| {
+        refused(corewsp::Error::OutsideDomain {
+            operation: what,
+            reason,
+        })
+    };
+    if ob.is_instance_of::<PyBool>() || !ob.is_instance_of::<PyInt>() {
+        return Err(outside(format!("{} is not a whole number", ob.repr()?)));
+    }
+    if ob.lt(least)? {
+        return Err(outside(format!("{} is below {least}", ob.repr()?)));
+    }
+    ob.extract::<T>()
+        .map_err(|_| refused(corewsp::Error::Overflow { operation: what }))
+}
+
+/// A layer width: an `int` of at least 1.
 struct Width(u64);
 
 impl<'py> FromPyObject<'_, 'py> for Width {
     type Error = PyErr;
 
     fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
-        let outside = |reason: String| {
-            refused(corewsp::Error::OutsideDomain {
-                operation: "a width",
-                reason,
-            })
-        };
-        if ob.is_instance_of::<PyBool>() || !ob.is_instance_of::<PyInt>() {
-            return Err(outside(format!(
-                "{} is not a whole number of units",
-                ob.repr()?
-            )));
-        }
-        if ob.lt(1)? {
-            return Err(outside(format!(
-                "{} is not a width; a width is at least 1",
-                ob.repr()?
-            )));
-        }
-        ob.extract::<u64>().map(Width).map_err(|_| {
-            refused(corewsp::Error::Overflow {
-                operation: "a width",
-            })
-        })
+        whole(ob, 1, "a width").map(Width)
     }
 }
 
-fn to_widths(ws: Vec<Width>) -> Vec<u64> {
-    ws.into_iter().map(|w| w.0).collect()
+/// A count or an index: an `int` of at least 0.
+struct Count<T>(T);
+
+impl<'py, T> FromPyObject<'_, 'py> for Count<T>
+where
+    T: for<'a> FromPyObject<'a, 'py>,
+{
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        whole(ob, 0, "a count").map(Count)
+    }
+}
+
+/// The widths of an architecture: a list of widths, or a network, whose widths are read.
+struct Widths(Vec<u64>);
+
+impl<'py> FromPyObject<'_, 'py> for Widths {
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(n) = ob.cast::<PyNetwork>() {
+            return Ok(Widths(
+                n.get().0.widths().into_iter().map(|w| w as u64).collect(),
+            ));
+        }
+        let ws: Vec<Width> = ob.extract()?;
+        Ok(Widths(ws.into_iter().map(|w| w.0).collect()))
+    }
+}
+
+/// A domain: for each input, a list of exact values.
+fn domain(d: Vec<Vec<Exact>>) -> Vec<Vec<num::Rational>> {
+    d.into_iter()
+        .map(|v| v.into_iter().map(|e| e.0).collect())
+        .collect()
+}
+
+/// A point of a table as Python numbers: an integer as `int`, anything else as `Fraction`, so a
+/// point reads as the domain gave it.
+fn point<'py>(py: Python<'py>, x: &[num::Rational]) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    x.iter()
+        .map(|r| {
+            if r.is_integer() {
+                Ok(r.numerator().into_pyobject(py)?.into_any())
+            } else {
+                fraction(py, r)
+            }
+        })
+        .collect()
 }
 
 /// A Python number read as an exact rational: a `Rational`, an `int`, or any object with integer
@@ -268,8 +316,63 @@ impl PyRational {
 
 /// The number of weights and biases of a fully connected network with these widths, input first.
 #[pyfunction]
-fn count_params(widths: Vec<Width>) -> PyResult<u128> {
-    count::params(&to_widths(widths)).map_err(refused)
+fn count_params(widths: Widths) -> PyResult<u128> {
+    count::params(&widths.0).map_err(refused)
+}
+
+/// The number of weights that differ between two networks of one architecture.
+#[pyfunction]
+fn count_edit_size(a: &PyNetwork, b: &PyNetwork) -> PyResult<usize> {
+    count::edit_size(&a.0, &b.0).map_err(refused)
+}
+
+/// The share `changed / total` as an exact `Fraction`.
+#[pyfunction]
+fn count_edit_share<'py>(
+    py: Python<'py>,
+    changed: Count<u128>,
+    total: Count<u128>,
+) -> PyResult<Bound<'py, PyAny>> {
+    fraction(py, &count::edit_share(changed.0, total.0).map_err(refused)?)
+}
+
+/// The edit that removes the direction `d` from the columns of a layer's `W`, exactly.
+#[pyfunction]
+fn edit_project_out(
+    net: &PyNetwork,
+    layer: &str,
+    d: Vec<Exact>,
+    columns: Vec<Count<usize>>,
+) -> PyResult<PyEdit> {
+    let d: Vec<num::Rational> = d.into_iter().map(|v| v.0).collect();
+    let columns: Vec<usize> = columns.into_iter().map(|c| c.0).collect();
+    edit::project_out(&net.0, layer, &d, &columns)
+        .map(PyEdit)
+        .map_err(refused)
+}
+
+/// One row of a table in Python: a point and its outputs.
+type Row<'py> = (Vec<Bound<'py, PyAny>>, Vec<Bound<'py, PyAny>>);
+
+/// Every point of the domain, first input slowest, with the network's exact outputs there: a
+/// list of `(point, outputs)`.
+#[pyfunction]
+fn table_tabulate<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    domain: Vec<Vec<Exact>>,
+) -> PyResult<Vec<Row<'py>>> {
+    table::tabulate(&net.0, &self::domain(domain))
+        .map_err(refused)?
+        .iter()
+        .map(|(x, y)| Ok((point(py, x)?, fractions(py, y)?)))
+        .collect()
+}
+
+/// True when the two networks give exactly the same outputs at every point of the domain.
+#[pyfunction]
+fn table_same_function(a: &PyNetwork, b: &PyNetwork, domain: Vec<Vec<Exact>>) -> PyResult<bool> {
+    table::same_function(&a.0, &b.0, &self::domain(domain)).map_err(refused)
 }
 
 /// A feed-forward network with exact weights. Built by `text.parse`, changed by `edit.apply`;
@@ -686,6 +789,11 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("OutsideDomain", py.get_type::<OutsideDomain>())?;
     m.add("num_Rational", py.get_type::<PyRational>())?;
     m.add_function(wrap_pyfunction!(count_params, m)?)?;
+    m.add_function(wrap_pyfunction!(count_edit_size, m)?)?;
+    m.add_function(wrap_pyfunction!(count_edit_share, m)?)?;
+    m.add_function(wrap_pyfunction!(edit_project_out, m)?)?;
+    m.add_function(wrap_pyfunction!(table_tabulate, m)?)?;
+    m.add_function(wrap_pyfunction!(table_same_function, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;

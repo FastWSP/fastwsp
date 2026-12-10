@@ -226,6 +226,14 @@ impl<S: Clone> Network<S> {
         &self.layers
     }
 
+    /// True when `other` has the same architecture: the same widths, activations and layer names.
+    pub fn same_shape<T: Clone>(&self, other: &Network<T>) -> bool {
+        self.layers.len() == other.layers.len()
+            && self.layers.iter().zip(&other.layers).all(|(a, b)| {
+                a.name == b.name && a.rows == b.rows && a.cols == b.cols && a.act == b.act
+            })
+    }
+
     /// The position of the layer with this name.
     pub fn layer_index(&self, name: &str) -> Option<usize> {
         self.layers.iter().position(|l| l.name == name)

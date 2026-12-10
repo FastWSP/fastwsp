@@ -1,6 +1,9 @@
 """corewsp.law.table: exhaustive table; functional equality on a domain; agreement, score, majority floor.
 
-Planned: TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT. Nothing is exported yet.
+Implemented: TABLE-EXHAUSTIVE, as tabulate; TABLE-SAME-FUNCTION, as same_function. Planned: TABLE-AGREEMENT.
 """
 
-__all__ = []
+from corewsp._corewsp import table_same_function as same_function
+from corewsp._corewsp import table_tabulate as tabulate
+
+__all__ = ["same_function", "tabulate"]

@@ -4,7 +4,7 @@
 //!
 //! - EDIT-PROGRAM edits as short programs: [`Edit`], [`apply`], implemented
 //! - EDIT-DIFF difference of two networks: [`diff`], implemented
-//! - EDIT-PROJECT projection edit: `edit::project_out`, planned
+//! - EDIT-PROJECT projection edit: [`project_out`], implemented
 //!
 //! An edit is a program of the one grammar without an `arch` line (see [`crate::ground::text`]).
 //! It is applied whole or not at all: one statement that does not apply to the network refuses
@@ -12,7 +12,7 @@
 
 use crate::ground::net::Network;
 use crate::ground::num::Rational;
-use crate::ground::text::{self, Base, Statement};
+use crate::ground::text::{self, Base, Index, Op, Statement, Target, Value};
 use crate::Error;
 use std::fmt;
 use std::str::FromStr;
@@ -118,10 +118,7 @@ pub fn apply<'a>(
 ///
 /// The two networks must have one architecture: the same widths, activations and layer names.
 pub fn diff(a: &Network<Rational>, b: &Network<Rational>) -> Result<Edit, Error> {
-    let names = |n: &Network<Rational>| -> Vec<String> {
-        n.layers().iter().map(|l| l.name().to_string()).collect()
-    };
-    if a.widths() != b.widths() || a.acts() != b.acts() || names(a) != names(b) {
+    if !a.same_shape(b) {
         return Err(Error::OutsideDomain {
             operation: "a difference",
             reason: "the two networks differ in architecture".into(),
@@ -135,6 +132,85 @@ pub fn diff(a: &Network<Rational>, b: &Network<Rational>) -> Result<Edit, Error>
         .enumerate()
         .map(|(i, s)| (i + 1, s))
         .collect();
+    Ok(Edit { statements })
+}
+
+/// The edit that removes the direction `d` from the columns `J` of a layer's `W` (NB §7.1):
+///
+/// $$W'_{:,j} = \Bigl(I - \frac{d\,d^{\top}}{d^{\top} d}\Bigr) W_{:,j}, \qquad j \in J$$
+///
+/// It is exact: dividing by `dᵀd` stands in for normalizing `d`, so no square root is taken. The
+/// edit writes one statement `L<k>.W[:, j] = [...]` for each column it changes, in column order,
+/// so it changes at most rows × |J| weights (NB §1.4). `d` must have one entry for each row and
+/// must not be zero; every column must exist. Repeated columns count once.
+///
+/// ```
+/// use corewsp::ground::{edit, text};
+/// use corewsp::ground::num::Rational;
+/// let net = text::parse("arch 2-3 linear\nL1.W[:, :] = [3, 1, 0, 1, 0, 1]")?;
+/// let d: Vec<Rational> = [1, 2, 2].map(Rational::integer).to_vec();
+/// let e = edit::project_out(&net, "L1", &d, &[0])?;
+/// assert_eq!(e.to_string(), "L1.W[:, 0] = [8/3, -2/3, -2/3]");
+/// # Ok::<(), corewsp::Error>(())
+/// ```
+pub fn project_out(
+    net: &Network<Rational>,
+    layer: &str,
+    d: &[Rational],
+    columns: &[usize],
+) -> Result<Edit, Error> {
+    let refuse = |reason: String| Error::OutsideDomain {
+        operation: "the projection edit",
+        reason,
+    };
+    let i = net
+        .layer_index(layer)
+        .ok_or_else(|| refuse(format!("there is no layer {layer}")))?;
+    let l = &net.layers()[i];
+    if d.len() != l.rows() {
+        return Err(refuse(format!(
+            "d has {} entries and {layer} has {} rows",
+            d.len(),
+            l.rows()
+        )));
+    }
+    let dd = d
+        .iter()
+        .try_fold(Rational::ZERO, |s, v| s.checked_add(&v.checked_mul(v)?))?;
+    if dd == Rational::ZERO {
+        return Err(refuse("d is zero, so it names no direction".into()));
+    }
+    let mut js = columns.to_vec();
+    js.sort_unstable();
+    js.dedup();
+    if let Some(&j) = js.iter().find(|&&j| j >= l.cols()) {
+        return Err(refuse(format!("column {j} is outside 0..{}", l.cols() - 1)));
+    }
+    let mut statements = Vec::new();
+    for j in js {
+        let w: Vec<Rational> = (0..l.rows()).map(|r| *l.w(r, j)).collect();
+        let dw = d.iter().zip(&w).try_fold(Rational::ZERO, |s, (a, b)| {
+            s.checked_add(&a.checked_mul(b)?)
+        })?;
+        if dw == Rational::ZERO {
+            continue;
+        }
+        let c = dw.checked_div(&dd)?;
+        let new = w
+            .iter()
+            .zip(d)
+            .map(|(wi, di)| wi.checked_sub(&c.checked_mul(di)?))
+            .collect::<Result<Vec<_>, _>>()?;
+        statements.push((
+            statements.len() + 1,
+            Statement {
+                layer: layer.to_string(),
+                target: Target::W(Index::Span(None, None), Index::At(j)),
+                op: Op::Set,
+                value: Value::List(new),
+            },
+        ));
+    }
     Ok(Edit { statements })
 }
 
@@ -210,6 +286,60 @@ mod tests {
             Edit::parse("arch 1-1 linear").unwrap_err().name(),
             "GrammarError"
         );
+    }
+
+    #[test]
+    fn the_projection_vectors() {
+        let net = parse("arch 2-3 linear\nL1.W[:, :] = [3, 1, 0, 1, 0, 1]").unwrap();
+        let ints = |v: &[i128]| v.iter().map(|&n| Rational::integer(n)).collect::<Vec<_>>();
+        let out = apply(
+            &net,
+            &project_out(&net, "L1", &ints(&[1, 2, 2]), &[0]).unwrap(),
+        )
+        .unwrap();
+        let l = &out.layers()[0];
+        assert_eq!(
+            (l.w(0, 0), l.w(1, 0), l.w(2, 0)),
+            (&q(8, 3), &q(-2, 3), &q(-2, 3))
+        );
+        assert_eq!(
+            (l.w(0, 1), l.w(1, 1), l.w(2, 1)),
+            (&q(1, 1), &q(1, 1), &q(1, 1))
+        );
+        let ones = parse("arch 2-3 linear\nL1.W[:, :] = 1").unwrap();
+        let e = project_out(&ones, "L1", &ints(&[1, 1, 1]), &[0, 1, 1]).unwrap();
+        assert_eq!(e.len(), 2);
+        assert!(apply(&ones, &e).unwrap().layers()[0]
+            .w_all()
+            .iter()
+            .all(|v| *v == Rational::ZERO));
+        // The column already orthogonal to d is left alone, and the result is orthogonal to d.
+        let e = project_out(&net, "L1", &ints(&[0, 1, -1]), &[0, 1]).unwrap();
+        assert!(e.is_empty());
+        for (d, cols, why) in [
+            (ints(&[0, 0, 0]), vec![0], "zero"),
+            (ints(&[1, 2]), vec![0], "entries"),
+            (ints(&[1, 2, 2]), vec![2], "column"),
+        ] {
+            let err = project_out(&net, "L1", &d, &cols).unwrap_err();
+            assert_eq!(err.name(), "OutsideDomain", "{why}");
+        }
+        assert_eq!(
+            project_out(&net, "L2", &ints(&[1, 2, 2]), &[0])
+                .unwrap_err()
+                .name(),
+            "OutsideDomain"
+        );
+    }
+
+    #[test]
+    fn the_size_law_of_the_two_layer_projection() {
+        let net = parse("arch 64-1024-1024 relu linear\nL1.W[:, :] = 1\nL2.W[:, :] = 1").unwrap();
+        let d = vec![Rational::ONE; 1024];
+        let cols: Vec<usize> = (0..64).collect();
+        let one = apply(&net, &project_out(&net, "L1", &d, &cols).unwrap()).unwrap();
+        let two = apply(&one, &project_out(&one, "L2", &d, &cols).unwrap()).unwrap();
+        assert_eq!(diff(&net, &two).unwrap().len(), 131_072);
     }
 
     #[test]

@@ -199,7 +199,11 @@ fn exactly_these_capabilities_are_implemented() {
             "TEXT-LENGTH",
             "EDIT-PROGRAM",
             "EDIT-DIFF",
-            "COUNT-PARAMS"
+            "EDIT-PROJECT",
+            "COUNT-PARAMS",
+            "COUNT-EDIT",
+            "TABLE-EXHAUSTIVE",
+            "TABLE-SAME-FUNCTION"
         ]
     );
 }
