@@ -2,7 +2,7 @@
 # tools/gate.sh: the whole local gate, from outside the libraries.
 #
 #   1. lib/rust, on its own: fmt, clippy (warnings denied), tests        the same steps release.yml runs
-#   2. lib/python, on its own: fmt, clippy (warnings denied)
+#   2. lib/python, on its own: fmt, clippy (warnings denied), tests      linked against the Python below
 #   3. build lib/python into the local virtualenv (maturin develop)
 #   4. the cross-library tests in tests/, against that build
 #   5. the README's generated index section is current (tools/cds.py)
@@ -29,7 +29,8 @@ step "lib/rust"
 (cd lib/rust && cargo fmt --check && cargo clippy --all-targets --locked -q -- -D warnings && cargo test --locked -q)
 
 step "lib/python"
-(cd lib/python && cargo fmt --check && cargo clippy --all-targets --locked -q -- -D warnings)
+(cd lib/python && cargo fmt --check && cargo clippy --all-targets --locked -q -- -D warnings \
+  && PYO3_PYTHON="$py" cargo test --locked -q)
 
 step "build lib/python into $venv"
 (cd lib/python && VIRTUAL_ENV="$venv" "$py" -m maturin develop --locked -q)
