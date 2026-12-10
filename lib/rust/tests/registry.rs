@@ -256,6 +256,9 @@ fn exactly_these_capabilities_are_implemented() {
             "ARM-PLACEBO",
             "ARM-RANDOM-SEARCH",
             "ARM-MAJORITY",
+            "REPAIR-VISIBLE",
+            "REPAIR-INVISIBLE",
+            "REPAIR-BY-READING",
         ]
     );
 }

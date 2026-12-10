@@ -569,9 +569,9 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("ARM-RANDOM-SEARCH", Search, "random search under a budget", G::Seeded, K::Statistical, C::Linear, S::Core, "12.1, 8.5", "arm::random_search", "Anderson 1953; Brooks 1958"),
         implemented("ARM-MAJORITY", Search, "majority floor", G::Exact, K::Independent, C::Linear, S::Core, "14.1", "arm::majority", ""),
         planned("ARM-TRAINED", Search, "trained arm (optional)", G::Seeded, K::Statistical, C::Polynomial, S::Subclass, "14.1, 14.5", "arm::trained (feature)", ""),
-        planned("REPAIR-VISIBLE", Search, "visible faults by structure", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext P2", "repair::visible", ""),
-        planned("REPAIR-INVISIBLE", Search, "invisible faults by class enumeration", G::Exact, K::Exhaustive, C::Polynomial, S::Family, "ext P2, 12", "repair::invisible", ""),
-        planned("REPAIR-BY-READING", Search, "repair guided by a reading", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext 15.1", "repair::from_reading", ""),
+        implemented("REPAIR-VISIBLE", Search, "visible faults by structure", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext P2", "repair::visible", ""),
+        implemented("REPAIR-INVISIBLE", Search, "invisible faults by class enumeration", G::Exact, K::Exhaustive, C::Polynomial, S::Family, "ext P2, 12", "repair::invisible, repair::invisible_candidates", ""),
+        implemented("REPAIR-BY-READING", Search, "repair guided by a reading", G::Bounded, K::Exhaustive, C::Polynomial, S::Family, "ext 15.1", "repair::from_reading", ""),
         planned("CHOOSE-BEST-OF-K", Search, "choose among k candidates", G::Bounded, K::Statistical, C::Linear, S::Core, "P6, 8.3", "choose::pick", ""),
         // host
         planned("TASK-PROBLEMS", Host, "problems P1-P6 as typed values", G::Exact, K::Independent, C::Linear, S::Core, "5", "task::Task", ""),

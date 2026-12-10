@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.19: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.20: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.19.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.20.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.19.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.20.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.19.md              this document
+├── SPEC.COREWSP-LLD-v0.0.20.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -408,7 +408,7 @@ The same index, with every column, is [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](CO
 | ARM-MAJORITY | majority floor | `arm::majority` | E | 40·25·20·15 | **100** | §14.1 |  |
 | ARM-TRAINED | trained arm (optional) | `arm::trained (feature)` | S | 12·10·15·10 | **47** | §14.1, §14.5 |  |
 | REPAIR-VISIBLE | visible faults by structure | `repair::visible` | B | 24·18·15·5 | **62** | ext of P2 |  |
-| REPAIR-INVISIBLE | invisible faults by class enumeration | `repair::invisible` | E | 40·18·15·5 | **78** | ext of P2, §12 |  |
+| REPAIR-INVISIBLE | invisible faults by class enumeration | `repair::invisible, repair::invisible_candidates` | E | 40·18·15·5 | **78** | ext of P2, §12 |  |
 | REPAIR-BY-READING | repair guided by a reading | `repair::from_reading` | B | 24·18·15·5 | **62** | ext of §15.1 |  |
 | CHOOSE-BEST-OF-K | choose among k candidates | `choose::pick` | B | 24·10·20·15 | **69** | P6, §8.3 |  |
 
@@ -801,13 +801,36 @@ The notebook's two readers "read only networks that the compiler wrote" (NB §15
 
 **Invisibility (FAULT-INVISIBLE).** A fault is invisible when the **multiset of weights is unchanged**: NB §5 lists swapped outputs and mirrored inputs. `is_invisible(faulty, healthy)` holds when the two have the same widths and activations and, **in every layer, the same multiset of weights and the same multiset of biases**. Then no statistic of a layer's weights that ignores their positions can see the fault (NB §15.1, item 3). Several things fail it: a weight exchanged with a bias, a number moved to another layer, and another activation. Two equal networks pass it, since the empty fault moves nothing. The check is exact.
 
-**The three repair arms.**
+**The three repairs.** Each takes the faulty network, the specification as a `RuleList`, and the domain it holds on: `visible(net, spec, domain)`, `invisible(net, spec, domain)`, `from_reading(net, spec, domain)`. **A repair agrees with the specification at every point of the domain** (the grade's agreement is 1). Each answers in one of three ways:
+- `Some((net, None))`: the network already agrees, and is returned unchanged with no move;
+- `Some((repaired, Some(move)))`: the repair, with the `Move` it made;
+- `None`: it cannot repair.
 
-| Arm | Method | Guarantee |
+A `Move` is one of three:
+- `Outputs(order)`: row $r$ of the repair, with its bias, is row `order[r]` of the faulty network;
+- `Inputs(order)`: column $c$ of the first layer is column `order[c]`;
+- `Program(text)`: an edit program, one statement a line.
+
+In Python a repair is `(network, move)` or `(None, None)`, with the move written `("outputs", order)`, `("inputs", order)` or `("program", text)`.
+
+| Repair | Method | Bounded by |
 |---|---|---|
-| REPAIR-INVISIBLE, invisible faults | Enumerate the class: every transposition of two output rows or two input columns, $\binom{a}{2} + \binom{d}{2}$ candidates (6 for D5), each scored exactly against the specification | exact whenever the fault is in the class |
-| REPAIR-BY-READING, guided by a reading | Read the faulty network (READ-STRUCTURE or READ-GENERAL) and compare the reading with the specification's `RuleList`. The difference names the fault (NB §13, takeaway 6: "a reading shows the fault itself"). Apply that permutation as the edit | bounded by the reader's scope |
-| REPAIR-VISIBLE, visible faults | A first-layer row that is a scalar multiple of the compiler's canonical form is rescaled back. An output bias outside the margin law of NB §3.4 is restored | one fault family; bounded |
+| `invisible` | Enumerate the class. `invisible_candidates` lists the transpositions of two output rows and then of two input columns, $(i, j)$ with $i < j$: $\binom{a}{2} + \binom{d}{2}$ candidates, 6 for D5. The first that agrees is the repair | exact whenever the fault is one transposition |
+| `from_reading` | Read the network with the structure reader. A network it cannot read is not repaired, and a reading equal to the specification leaves the network as it is. Otherwise try every renaming of the outputs, then every renaming of the inputs, each in lexicographic order of `order` without the identity. When the renamed reading equals the specification, the rows or columns are put in that order, and the result is kept if it agrees. At most `RENAMINGS` $= 8!$ renamings each; more outputs or inputs than that allows are refused | the reader's scope. One renaming reaches beyond one transposition, for example a cycle of three outputs |
+| `visible` | Leave a network that agrees as it is: a network compiled from `2*x0 >= 4` has a unit with the common factor 2, and is not broken. Otherwise divide every first-layer unit whose weights and bias are whole with a common factor $g > 1$ by $g$, and set every output bias to the margin law's value (NB §3.4): 1 on the specification's default, 0 elsewhere. The result is kept if it agrees | one family of faults |
+
+**Vectors.** These use D5 and its four faults, graded on its domain of 512 points.
+- **The faults' agreement:** 7/16, 11/32, 3/32 and 55/256.
+- **The six candidates, in order:** on swapped outputs (1, 2) they agree 0, 0, 1, 31/128, 207/256 and 59/256; on mirrored inputs (0, 2), 3/64, 37/256, 207/256, 9/32, 1 and 9/32.
+- **`invisible`:**
+  - The hot unit and the output bias give `None`.
+  - Swapped outputs give D5 with `Outputs([0, 2, 1])`, and mirrored inputs give D5 with `Inputs([2, 1, 0])`.
+  - D5 itself is returned unchanged.
+  - Both invisible faults together give `None`.
+- **`from_reading`:** the same answers. A cycle of three outputs, which `invisible` cannot repair, it repairs to D5.
+- **`visible`:**
+  - The hot unit gives D5 with `L1.W[3, :] *= 1/20` and `L1.b[3] *= 1/20`. The output bias gives D5 with `L3.b[0] = 1`. The two exchanges give `None`.
+  - The network compiled from `if 2*x0 >= 4: 1`, `elif 3*x1 < 6: 2`, `else: 0` on $\{0, \dots, 4\}^2$ is returned unchanged, and so is the same network with unit 0 made hot. That fault changes no decision on the domain, so a visible fault can be harmless there.
 
 **How the arms are judged.** All three are *arms*: they run beside ARM-NO-EDIT, ARM-REFERENCE, ARM-PLACEBO, ARM-RANDOM-SEARCH, ARM-MAJORITY, ARM-TRAINED under the same protocol and are judged by the same rule (STAT-PREREGISTERED). That rule is **a full repair on the report part**, because NB §12 shows that partial recovery is reached by random search alone.
 
@@ -1317,7 +1340,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.19.md](SPEC.COREWSP-LLD-v0.0.19.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.20.md](SPEC.COREWSP-LLD-v0.0.20.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

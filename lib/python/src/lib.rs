@@ -12,7 +12,7 @@ use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
 use corewsp::measure::{oracle, stat};
 use corewsp::registry;
-use corewsp::search::arm;
+use corewsp::search::{arm, repair};
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
@@ -2357,6 +2357,79 @@ fn arm_majority(host: &PyHost, net: &PyNetwork) -> PyResult<PyRun> {
     run.map(PyRun).map_err(refused)
 }
 
+type Repaired<'py> = (Option<PyNetwork>, Option<Bound<'py, PyTuple>>);
+
+/// A repair as Python: `(network, move)`, `(network, None)` for a network left as it is, or
+/// `(None, None)`. A move is `("outputs", order)`, `("inputs", order)` or `("program", text)`.
+fn repaired<'py>(py: Python<'py>, r: repair::Repair) -> PyResult<Repaired<'py>> {
+    let Some((net, how)) = r else {
+        return Ok((None, None));
+    };
+    let how = match how {
+        None => None,
+        Some(repair::Move::Outputs(o)) => Some(("outputs", o).into_pyobject(py)?),
+        Some(repair::Move::Inputs(o)) => Some(("inputs", o).into_pyobject(py)?),
+        Some(repair::Move::Program(t)) => Some(("program", t).into_pyobject(py)?),
+    };
+    Ok((Some(PyNetwork(net)), how))
+}
+
+/// The repair of a visible fault by structure: units with a common factor divided by it, and the
+/// output biases set by the margin law, kept if the network then agrees with `spec` everywhere on
+/// `domain`.
+#[pyfunction]
+fn repair_visible<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    spec: &PyRuleList,
+    domain: Vec<Vec<Exact>>,
+) -> PyResult<Repaired<'py>> {
+    let r = repair::visible(&net.0, &spec.0, &self::domain(domain)).map_err(refused)?;
+    repaired(py, r)
+}
+
+/// The repair of an invisible fault by its class: the first transposition of two output rows,
+/// then of two input columns, that agrees with `spec` everywhere on `domain`.
+#[pyfunction]
+fn repair_invisible<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    spec: &PyRuleList,
+    domain: Vec<Vec<Exact>>,
+) -> PyResult<Repaired<'py>> {
+    let r = repair::invisible(&net.0, &spec.0, &self::domain(domain)).map_err(refused)?;
+    repaired(py, r)
+}
+
+/// The candidates of `invisible`, in its order: `[(network, move), ...]`.
+#[pyfunction]
+fn repair_invisible_candidates<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+) -> PyResult<Vec<(PyNetwork, Bound<'py, PyTuple>)>> {
+    repair::invisible_candidates(&net.0)
+        .map_err(refused)?
+        .into_iter()
+        .map(|(n, m)| {
+            let (n, m) = repaired(py, Some((n, Some(m))))?;
+            Ok((n.expect("a candidate"), m.expect("a move")))
+        })
+        .collect()
+}
+
+/// The repair guided by the structure reader's reading: a renaming of the outputs, then of the
+/// inputs, that makes the reading the specification, kept if it agrees everywhere on `domain`.
+#[pyfunction]
+fn repair_from_reading<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    spec: &PyRuleList,
+    domain: Vec<Vec<Exact>>,
+) -> PyResult<Repaired<'py>> {
+    let r = repair::from_reading(&net.0, &spec.0, &self::domain(domain)).map_err(refused)?;
+    repaired(py, r)
+}
+
 /// The name of every `corewsp::Error` variant: one Python exception each.
 #[pyfunction]
 fn error_names() -> Vec<&'static str> {
@@ -2450,6 +2523,10 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(arm_placebo, m)?)?;
     m.add_function(wrap_pyfunction!(arm_random_search, m)?)?;
     m.add_function(wrap_pyfunction!(arm_majority, m)?)?;
+    m.add_function(wrap_pyfunction!(repair_visible, m)?)?;
+    m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;
+    m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;
+    m.add_function(wrap_pyfunction!(repair_from_reading, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;

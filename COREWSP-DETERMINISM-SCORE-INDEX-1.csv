@@ -78,9 +78,9 @@ ARM-PLACEBO,search,arm,placebo,arm::placebo,S,12,10,20,15,57,Trial,"12.1, 8.5",i
 ARM-RANDOM-SEARCH,search,arm,random search under a budget,arm::random_search,S,12,10,20,15,57,Trial,"12.1, 8.5",implemented,Anderson 1953; Brooks 1958
 ARM-MAJORITY,search,arm,majority floor,arm::majority,E,40,25,20,15,100,Law,14.1,implemented,
 ARM-TRAINED,search,arm,trained arm (optional),arm::trained (feature),S,12,10,15,10,47,Trial,"14.1, 14.5",planned,
-REPAIR-VISIBLE,search,repair,visible faults by structure,repair::visible,B,24,18,15,5,62,Bound,ext P2,planned,
-REPAIR-INVISIBLE,search,repair,invisible faults by class enumeration,repair::invisible,E,40,18,15,5,78,Bound,"ext P2, 12",planned,
-REPAIR-BY-READING,search,repair,repair guided by a reading,repair::from_reading,B,24,18,15,5,62,Bound,ext 15.1,planned,
+REPAIR-VISIBLE,search,repair,visible faults by structure,repair::visible,B,24,18,15,5,62,Bound,ext P2,implemented,
+REPAIR-INVISIBLE,search,repair,invisible faults by class enumeration,"repair::invisible, repair::invisible_candidates",E,40,18,15,5,78,Bound,"ext P2, 12",implemented,
+REPAIR-BY-READING,search,repair,repair guided by a reading,repair::from_reading,B,24,18,15,5,62,Bound,ext 15.1,implemented,
 CHOOSE-BEST-OF-K,search,choose,choose among k candidates,choose::pick,B,24,10,20,15,69,Bound,"P6, 8.3",planned,
 TASK-PROBLEMS,host,task,problems P1-P6 as typed values,task::Task,E,40,25,20,15,100,Law,5,planned,
 PROTOCOL-RUN,host,protocol,arms x controls x repeats,protocol::run,E,40,10,20,15,85,Proof,"14.1, 14.2",planned,Gross 2026
