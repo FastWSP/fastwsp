@@ -6,13 +6,14 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
-use corewsp::ground::num;
+use corewsp::ground::{edit, net, num, text};
 use corewsp::law::count;
 use corewsp::registry;
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
+use pyo3::types::{PyBool, PyInt};
 
 create_exception!(
     corewsp,
@@ -63,10 +64,12 @@ create_exception!(
     "An input lies outside the domain of the operation."
 );
 
-/// A `corewsp::Error` as the Python exception of the same name.
+/// A `corewsp::Error` as the Python exception of the same name, its fields as attributes:
+/// `GrammarError.errors` lists `(line, reason)` pairs; `OutsideDomain` has `operation` and
+/// `reason`; `Overflow` and `InexactRefused` have `operation`.
 fn refused(e: corewsp::Error) -> PyErr {
     let message = e.to_string();
-    match e.name() {
+    let err = match e.name() {
         "GrammarError" => GrammarError::new_err(message),
         "GateFailed" => GateFailed::new_err(message),
         "BudgetSpent" => BudgetSpent::new_err(message),
@@ -75,7 +78,70 @@ fn refused(e: corewsp::Error) -> PyErr {
         "Overflow" => Overflow::new_err(message),
         "OutsideDomain" => OutsideDomain::new_err(message),
         _ => Refused::new_err(message),
+    };
+    Python::attach(|py| {
+        let value = err.value(py);
+        let set = match e {
+            corewsp::Error::GrammarError { errors } => value.setattr("errors", errors),
+            corewsp::Error::OutsideDomain { operation, reason } => value
+                .setattr("operation", operation)
+                .and_then(|()| value.setattr("reason", reason)),
+            corewsp::Error::Overflow { operation }
+            | corewsp::Error::InexactRefused { operation } => value.setattr("operation", operation),
+            _ => Ok(()),
+        };
+        set.map(|()| err).unwrap_or_else(|e| e)
+    })
+}
+
+/// An exact rational as `fractions.Fraction`: exact numbers cross as `Fraction`, never as `float`.
+fn fraction<'py>(py: Python<'py>, r: &num::Rational) -> PyResult<Bound<'py, PyAny>> {
+    py.import("fractions")?
+        .getattr("Fraction")?
+        .call1((r.numerator(), r.denominator()))
+}
+
+/// Exact rationals as a list of `fractions.Fraction`.
+fn fractions<'py>(py: Python<'py>, rs: &[num::Rational]) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    rs.iter().map(|r| fraction(py, r)).collect()
+}
+
+/// A layer width: a Python `int` of at least 1 (a `bool` is not a width). Anything else is
+/// refused as `OutsideDomain`, and a width past 64 bits as `Overflow`, never as a builtin error.
+struct Width(u64);
+
+impl<'py> FromPyObject<'_, 'py> for Width {
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        let outside = |reason: String| {
+            refused(corewsp::Error::OutsideDomain {
+                operation: "a width",
+                reason,
+            })
+        };
+        if ob.is_instance_of::<PyBool>() || !ob.is_instance_of::<PyInt>() {
+            return Err(outside(format!(
+                "{} is not a whole number of units",
+                ob.repr()?
+            )));
+        }
+        if ob.lt(1)? {
+            return Err(outside(format!(
+                "{} is not a width; a width is at least 1",
+                ob.repr()?
+            )));
+        }
+        ob.extract::<u64>().map(Width).map_err(|_| {
+            refused(corewsp::Error::Overflow {
+                operation: "a width",
+            })
+        })
     }
+}
+
+fn to_widths(ws: Vec<Width>) -> Vec<u64> {
+    ws.into_iter().map(|w| w.0).collect()
 }
 
 /// A Python number read as an exact rational: a `Rational`, an `int`, or any object with integer
@@ -202,8 +268,230 @@ impl PyRational {
 
 /// The number of weights and biases of a fully connected network with these widths, input first.
 #[pyfunction]
-fn count_params(widths: Vec<u64>) -> PyResult<u128> {
-    count::params(&widths).map_err(refused)
+fn count_params(widths: Vec<Width>) -> PyResult<u128> {
+    count::params(&to_widths(widths)).map_err(refused)
+}
+
+/// A feed-forward network with exact weights. Built by `text.parse`, changed by `edit.apply`;
+/// equal networks have equal hashes. `str(net)` is its dense, exact text.
+#[pyclass(frozen, eq, hash, module = "corewsp.ground.net", name = "Network")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyNetwork(net::Network<num::Rational>);
+
+#[pymethods]
+impl PyNetwork {
+    /// The all-zero network with the architecture and layer names of `net`.
+    #[staticmethod]
+    fn zeros_like(net: &Self) -> Self {
+        Self(net.0.zeros_like())
+    }
+
+    /// The widths, input first: `[n_0, n_1, …, n_L]`.
+    #[getter]
+    fn widths(&self) -> Vec<usize> {
+        self.0.widths()
+    }
+
+    /// The activations, layer by layer: `relu`, `tanh` or `linear`.
+    #[getter]
+    fn acts(&self) -> Vec<&'static str> {
+        self.0.acts().into_iter().map(net::Act::name).collect()
+    }
+
+    /// The weights as `Fraction`s, in the one order: layer by layer, `W` row by row, then `b`.
+    /// With a layer name, that layer's only.
+    #[pyo3(signature = (layer = None))]
+    fn weights<'py>(
+        &self,
+        py: Python<'py>,
+        layer: Option<&str>,
+    ) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        fractions(py, &self.0.weights_of(layer).map_err(refused)?)
+    }
+
+    /// The weight at an address, as a `Fraction`.
+    fn get<'py>(&self, py: Python<'py>, address: &PyAddress) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, self.0.get(&address.0).map_err(refused)?)
+    }
+
+    fn __str__(&self) -> String {
+        text::render(&self.0, text::Layout::Dense, text::Digits::Exact)
+    }
+
+    fn __repr__(&self) -> String {
+        let arch = text::Arch {
+            widths: self.0.widths(),
+            acts: self.0.acts(),
+        };
+        format!("Network({arch})")
+    }
+}
+
+/// Where one weight lives: `Address("L1", row, col)` is `L1.W[row, col]`, and
+/// `Address("L1", row)` is `L1.b[row]`.
+#[pyclass(frozen, eq, hash, module = "corewsp.ground.net", name = "Address")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyAddress(net::Address);
+
+#[pymethods]
+impl PyAddress {
+    #[new]
+    #[pyo3(signature = (layer, row, col = None))]
+    fn new(layer: String, row: usize, col: Option<usize>) -> Self {
+        let place = col.map_or(net::Place::B { row }, |col| net::Place::W { row, col });
+        Self(net::Address { layer, place })
+    }
+
+    #[getter]
+    fn layer(&self) -> &str {
+        &self.0.layer
+    }
+
+    #[getter]
+    fn row(&self) -> usize {
+        match self.0.place {
+            net::Place::W { row, .. } | net::Place::B { row } => row,
+        }
+    }
+
+    /// The column, or `None` for a bias.
+    #[getter]
+    fn col(&self) -> Option<usize> {
+        match self.0.place {
+            net::Place::W { col, .. } => Some(col),
+            net::Place::B { .. } => None,
+        }
+    }
+
+    fn __str__(&self) -> String {
+        self.0.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Address({})", self.0)
+    }
+}
+
+/// The outputs of `net` at input `x`: `Fraction`s in mode `"exact"`, `float`s in mode `"float"`.
+/// Exact mode refuses a tanh layer with `InexactRefused`.
+#[pyfunction]
+#[pyo3(signature = (net, x, mode = "exact"))]
+fn net_forward<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    x: Vec<Exact>,
+    mode: &str,
+) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
+    match net::evaluate(&net.0, &x, mode.parse().map_err(refused)?).map_err(refused)? {
+        net::Outputs::Exact(out) => fractions(py, &out),
+        net::Outputs::Float(out) => out
+            .into_iter()
+            .map(|v| Ok(v.into_pyobject(py)?.into_any()))
+            .collect(),
+    }
+}
+
+/// The decision at input `x`: the index of the largest exact output, a tie going to the lowest.
+#[pyfunction]
+fn net_decide(net: &PyNetwork, x: Vec<Exact>) -> PyResult<usize> {
+    let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
+    net::decide(&net.0, &x).map_err(refused)
+}
+
+/// Reads a network from its text. `GrammarError.errors` lists every unreadable line.
+#[pyfunction]
+fn text_parse(text: &str) -> PyResult<PyNetwork> {
+    text::parse(text).map(PyNetwork).map_err(refused)
+}
+
+/// Writes a network as text: `layout="dense"` or `"sparse"`; `decimals=d` rounds to d digits.
+#[pyfunction]
+#[pyo3(signature = (net, layout = "dense", decimals = None))]
+fn text_render(net: &PyNetwork, layout: &str, decimals: Option<u32>) -> PyResult<String> {
+    Ok(text::render(
+        &net.0,
+        layout.parse().map_err(refused)?,
+        decimals.into(),
+    ))
+}
+
+/// The length of a network's text, in characters.
+#[pyfunction]
+#[pyo3(signature = (net, layout = "dense", decimals = None))]
+fn text_length(net: &PyNetwork, layout: &str, decimals: Option<u32>) -> PyResult<usize> {
+    Ok(text::length(
+        &net.0,
+        layout.parse().map_err(refused)?,
+        decimals.into(),
+    ))
+}
+
+/// An edit: statements of the one grammar, without an `arch` line. `len(edit)` is its number of
+/// statements; `str(edit)` its text.
+#[pyclass(frozen, eq, hash, module = "corewsp.ground.edit", name = "Edit")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyEdit(edit::Edit);
+
+#[pymethods]
+impl PyEdit {
+    #[new]
+    fn new(text: &str) -> PyResult<Self> {
+        edit::Edit::parse(text).map(Self).map_err(refused)
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.len()
+    }
+
+    fn __str__(&self) -> String {
+        self.0.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        let n = self.0.len();
+        format!("Edit({n} statement{})", if n == 1 { "" } else { "s" })
+    }
+}
+
+/// An edit given to `apply`: a text or an `Edit`.
+enum EditArg {
+    Text(String),
+    Edit(edit::Edit),
+}
+
+impl<'py> FromPyObject<'_, 'py> for EditArg {
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(e) = ob.cast::<PyEdit>() {
+            return Ok(Self::Edit(e.get().0.clone()));
+        }
+        Ok(Self::Text(ob.extract()?))
+    }
+}
+
+impl EditArg {
+    fn source(&self) -> edit::Source<'_> {
+        match self {
+            Self::Text(t) => edit::Source::Text(t),
+            Self::Edit(e) => edit::Source::Edit(e),
+        }
+    }
+}
+
+/// The network after an edit, given as a text or an `Edit`. It applies whole or not at all.
+#[pyfunction]
+fn edit_apply(net: &PyNetwork, edit: EditArg) -> PyResult<PyNetwork> {
+    edit::apply(&net.0, edit.source())
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// The difference from `a` to `b`: one statement for each weight that differs.
+#[pyfunction]
+fn edit_diff(a: &PyNetwork, b: &PyNetwork) -> PyResult<PyEdit> {
+    edit::diff(&a.0, &b.0).map(PyEdit).map_err(refused)
 }
 
 /// One capability of corewsp, as the crate's registry holds it.
@@ -398,6 +686,16 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("OutsideDomain", py.get_type::<OutsideDomain>())?;
     m.add("num_Rational", py.get_type::<PyRational>())?;
     m.add_function(wrap_pyfunction!(count_params, m)?)?;
+    m.add("net_Network", py.get_type::<PyNetwork>())?;
+    m.add("net_Address", py.get_type::<PyAddress>())?;
+    m.add_function(wrap_pyfunction!(net_forward, m)?)?;
+    m.add_function(wrap_pyfunction!(net_decide, m)?)?;
+    m.add_function(wrap_pyfunction!(text_parse, m)?)?;
+    m.add_function(wrap_pyfunction!(text_render, m)?)?;
+    m.add_function(wrap_pyfunction!(text_length, m)?)?;
+    m.add("edit_Edit", py.get_type::<PyEdit>())?;
+    m.add_function(wrap_pyfunction!(edit_apply, m)?)?;
+    m.add_function(wrap_pyfunction!(edit_diff, m)?)?;
     m.add_class::<PyCapability>()?;
     m.add_class::<PyStratum>()?;
     m.add_class::<PyBand>()?;

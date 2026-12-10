@@ -1,8 +1,792 @@
 //! `text`: one strict grammar: parse and render; text-length law.
 //!
-//! Planned capabilities, indexed in [`crate::registry::CAPABILITIES`]:
+//! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - TEXT-GRAMMAR one strict grammar: parse and render: `text::parse, text::render`
-//! - TEXT-LENGTH text-length law: `text::length`
+//! - TEXT-GRAMMAR one strict grammar: parse and render: [`parse`], [`render`], implemented
+//! - TEXT-LENGTH text-length law: [`length`], implemented
 //!
-//! Nothing here is implemented yet.
+//! The grammar is the notebook's (NB §10.2):
+//!
+//! ```text
+//! arch <n0>-<n1>-…-<nL> <act1> … <actL>
+//! L<k>.W[<rows>, <columns>] <op> <value>
+//! L<k>.b[<rows>] <op> <value>
+//! ```
+//!
+//! - an index is one number, or a half-open range `a:b` with either end optional;
+//! - `<op>` is one of `=`, `+=`, `-=`, `*=`;
+//! - `<value>` is one number for every place, or a list `[v, …]` with one number for each place,
+//!   row by row;
+//! - a number is an integer, a decimal or a fraction `p/q` (see [`Rational`]'s grammar).
+//!
+//! A network is its `arch` line followed by statements that build it from all zeros, so reading a
+//! network and applying an edit are one operation. **One unreadable line refuses the whole text**,
+//! and every unreadable line is reported with its number and its reason (NB §10.3). The text is
+//! read as data, never run as code.
+
+use crate::ground::net::{Act, Address, Network, Place};
+use crate::ground::num::Rational;
+use crate::Error;
+use std::fmt;
+
+/// The `arch` line: the widths, input first, and one activation for each layer.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Arch {
+    /// `[n_0, n_1, …, n_L]`.
+    pub widths: Vec<usize>,
+    /// One activation for each of the L layers.
+    pub acts: Vec<Act>,
+}
+
+impl fmt::Display for Arch {
+    /// `arch 1-2-1-2 relu relu linear`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let widths: Vec<String> = self.widths.iter().map(usize::to_string).collect();
+        write!(f, "arch {}", widths.join("-"))?;
+        for a in &self.acts {
+            write!(f, " {}", a.name())?;
+        }
+        Ok(())
+    }
+}
+
+/// One index: a single row or column, or a half-open range with either end optional.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Index {
+    /// One row or column.
+    At(usize),
+    /// `a:b`, `a:`, `:b` or `:`.
+    Span(Option<usize>, Option<usize>),
+}
+
+impl Index {
+    /// The places it names in a dimension of size `n`, or why it names none.
+    fn resolve(self, n: usize) -> Result<std::ops::Range<usize>, String> {
+        let last = n.saturating_sub(1);
+        match self {
+            Self::At(i) if i < n => Ok(i..i + 1),
+            Self::At(i) => Err(format!("index {i} is outside 0..{last}")),
+            Self::Span(a, b) => {
+                let (a, b) = (a.unwrap_or(0), b.unwrap_or(n));
+                if a >= b {
+                    Err(format!("range {a}:{b} is empty"))
+                } else if b > n {
+                    Err(format!("range {a}:{b} is outside 0..{last}"))
+                } else {
+                    Ok(a..b)
+                }
+            }
+        }
+    }
+}
+
+impl fmt::Display for Index {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::At(i) => write!(f, "{i}"),
+            Self::Span(a, b) => {
+                if let Some(a) = a {
+                    write!(f, "{a}")?;
+                }
+                f.write_str(":")?;
+                if let Some(b) = b {
+                    write!(f, "{b}")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// What a statement writes to: a block of `W`, or a block of `b`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    /// `W[rows, columns]`.
+    W(Index, Index),
+    /// `b[rows]`.
+    B(Index),
+}
+
+/// The operation of a statement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Op {
+    /// `=`.
+    Set,
+    /// `+=`.
+    Add,
+    /// `-=`.
+    Sub,
+    /// `*=`.
+    Mul,
+}
+
+impl Op {
+    /// Its symbol in the grammar.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Set => "=",
+            Self::Add => "+=",
+            Self::Sub => "-=",
+            Self::Mul => "*=",
+        }
+    }
+
+    fn on(self, old: &Rational, v: &Rational) -> Result<Rational, Error> {
+        match self {
+            Self::Set => Ok(*v),
+            Self::Add => old.checked_add(v),
+            Self::Sub => old.checked_sub(v),
+            Self::Mul => old.checked_mul(v),
+        }
+    }
+}
+
+/// The value of a statement: one number for every place, or one for each place, row by row.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Value {
+    /// One number, used for every place.
+    One(Rational),
+    /// One number for each place.
+    List(Vec<Rational>),
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::One(v) => write!(f, "{v}"),
+            Self::List(vs) => {
+                let vs: Vec<String> = vs.iter().map(Rational::to_string).collect();
+                write!(f, "[{}]", vs.join(", "))
+            }
+        }
+    }
+}
+
+/// One statement: `L<k>.W[rows, columns] op value` or `L<k>.b[rows] op value`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Statement {
+    /// The layer's name, such as `L2`.
+    pub layer: String,
+    /// The block it writes to.
+    pub target: Target,
+    /// The operation.
+    pub op: Op,
+    /// The value.
+    pub value: Value,
+}
+
+impl Statement {
+    /// The statement that sets one weight.
+    pub fn set(at: &Address, v: Rational) -> Self {
+        let target = match at.place {
+            Place::W { row, col } => Target::W(Index::At(row), Index::At(col)),
+            Place::B { row } => Target::B(Index::At(row)),
+        };
+        Self {
+            layer: at.layer.clone(),
+            target,
+            op: Op::Set,
+            value: Value::One(v),
+        }
+    }
+
+    /// The addresses it writes, row by row, or why it cannot be applied to this network.
+    fn places(&self, net: &Network<Rational>) -> Result<Vec<Address>, String> {
+        let layer = net
+            .layer_index(&self.layer)
+            .map(|i| &net.layers()[i])
+            .ok_or_else(|| format!("there is no layer {}", self.layer))?;
+        let at = |place| Address {
+            layer: self.layer.clone(),
+            place,
+        };
+        let places: Vec<Address> = match self.target {
+            Target::W(r, c) => {
+                let rows = r.resolve(layer.rows())?;
+                let cols = c.resolve(layer.cols())?;
+                rows.flat_map(|row| cols.clone().map(move |col| Place::W { row, col }))
+                    .map(at)
+                    .collect()
+            }
+            Target::B(r) => r
+                .resolve(layer.rows())?
+                .map(|row| at(Place::B { row }))
+                .collect(),
+        };
+        if let Value::List(vs) = &self.value {
+            if vs.len() != places.len() {
+                let (v, p) = (vs.len(), places.len());
+                return Err(format!(
+                    "{v} value{} for {p} place{}",
+                    if v == 1 { "" } else { "s" },
+                    if p == 1 { "" } else { "s" }
+                ));
+            }
+        }
+        Ok(places)
+    }
+}
+
+impl fmt::Display for Statement {
+    /// The statement as the grammar writes it, such as `L1.W[0, :] *= -7/3`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.target {
+            Target::W(r, c) => write!(f, "{}.W[{r}, {c}]", self.layer)?,
+            Target::B(r) => write!(f, "{}.b[{r}]", self.layer)?,
+        }
+        write!(f, " {} {}", self.op.symbol(), self.value)
+    }
+}
+
+/// One line read under the grammar.
+enum Line {
+    Blank,
+    Arch(Arch),
+    Statement(Statement),
+}
+
+const NOT_A_STATEMENT: &str = "not a statement";
+
+fn read_number(token: &str) -> Result<Rational, String> {
+    token.parse::<Rational>().map_err(|e| match e {
+        Error::OutsideDomain { .. } => "a fraction with denominator 0".into(),
+        Error::Overflow { .. } => "a number too large for 128 bits".into(),
+        _ => "not a number".into(),
+    })
+}
+
+fn read_count(token: &str) -> Option<usize> {
+    if token.is_empty() || !token.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    token.parse().ok()
+}
+
+fn read_index(token: &str) -> Result<Index, String> {
+    let token = token.trim();
+    let bad = || format!("{token:?} is not an index");
+    match token.split_once(':') {
+        None => read_count(token).map(Index::At).ok_or_else(bad),
+        Some((a, b)) => {
+            let end = |s: &str| -> Result<Option<usize>, String> {
+                let s = s.trim();
+                if s.is_empty() {
+                    Ok(None)
+                } else {
+                    read_count(s).map(Some).ok_or_else(bad)
+                }
+            };
+            Ok(Index::Span(end(a)?, end(b)?))
+        }
+    }
+}
+
+fn read_arch(rest: &str) -> Result<Arch, String> {
+    let mut words = rest.split_whitespace();
+    let widths = words.next().ok_or("arch names no widths")?;
+    let widths = widths
+        .split('-')
+        .map(|w| match read_count(w) {
+            Some(0) => Err("a width of 0 has no units".to_string()),
+            Some(n) => Ok(n),
+            None => Err(format!("{w:?} is not a width")),
+        })
+        .collect::<Result<Vec<usize>, String>>()?;
+    if widths.len() < 2 {
+        return Err("arch needs at least two widths".into());
+    }
+    let acts = words
+        .map(|a| Act::from_name(a).ok_or_else(|| format!("there is no activation {a}")))
+        .collect::<Result<Vec<Act>, String>>()?;
+    let layers = widths.len() - 1;
+    if acts.len() != layers {
+        return Err(format!("{} activations for {layers} layers", acts.len()));
+    }
+    widths
+        .windows(2)
+        .try_fold(0usize, |n, w| {
+            w[0].checked_add(1)
+                .and_then(|i| i.checked_mul(w[1]))
+                .and_then(|p| n.checked_add(p))
+        })
+        .ok_or("the architecture has more weights than this machine can count")?;
+    Ok(Arch { widths, acts })
+}
+
+fn read_statement(line: &str) -> Result<Statement, String> {
+    let rest = line.strip_prefix('L').ok_or(NOT_A_STATEMENT)?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let (k, rest) = rest.split_at(digits);
+    if digits == 0 || k.starts_with('0') {
+        return Err(NOT_A_STATEMENT.into());
+    }
+    let layer = format!("L{k}");
+    let rest = rest.strip_prefix('.').ok_or(NOT_A_STATEMENT)?;
+    let (is_w, rest) = match rest.as_bytes().first() {
+        Some(b'W') => (true, &rest[1..]),
+        Some(b'b') => (false, &rest[1..]),
+        _ => return Err(NOT_A_STATEMENT.into()),
+    };
+    let rest = rest.strip_prefix('[').ok_or(NOT_A_STATEMENT)?;
+    let (inside, rest) = rest.split_once(']').ok_or(NOT_A_STATEMENT)?;
+    let parts: Vec<&str> = inside.split(',').collect();
+    let rest = rest.trim_start();
+    let (op, value) = [Op::Add, Op::Sub, Op::Mul, Op::Set]
+        .into_iter()
+        .find_map(|op| rest.strip_prefix(op.symbol()).map(|v| (op, v.trim())))
+        .ok_or(NOT_A_STATEMENT)?;
+    let target = match (is_w, parts.as_slice()) {
+        (true, [r, c]) => Target::W(read_index(r)?, read_index(c)?),
+        (true, _) => return Err("W takes a row and a column".into()),
+        (false, [r]) => Target::B(read_index(r)?),
+        (false, _) => return Err("b takes a row".into()),
+    };
+    let value = if let Some(list) = value.strip_prefix('[') {
+        let list = list.strip_suffix(']').ok_or("a list is closed by ]")?;
+        if list.trim().is_empty() {
+            Value::List(Vec::new())
+        } else {
+            Value::List(
+                list.split(',')
+                    .map(|v| read_number(v.trim()))
+                    .collect::<Result<_, _>>()?,
+            )
+        }
+    } else {
+        Value::One(read_number(value)?)
+    };
+    Ok(Statement {
+        layer,
+        target,
+        op,
+        value,
+    })
+}
+
+fn read_line(line: &str) -> Result<Line, String> {
+    let line = line.trim();
+    if line.is_empty() {
+        return Ok(Line::Blank);
+    }
+    if let Some(rest) = line.strip_prefix("arch") {
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+            return read_arch(rest).map(Line::Arch);
+        }
+    }
+    read_statement(line).map(Line::Statement)
+}
+
+/// What a program is applied to: the zeros of its own `arch` line, a given network, or nothing
+/// yet.
+pub(crate) enum Base<'a> {
+    /// A network text: its first line is its architecture.
+    Arch,
+    /// An edit: no `arch` line, applied to this network.
+    Given(&'a Network<Rational>),
+    /// An edit read on its own: no `arch` line, and its places are checked when it is applied.
+    Free,
+}
+
+/// The statements of a text with their line numbers, and the network they start from.
+type Read = (Vec<(usize, Statement)>, Option<Network<Rational>>);
+
+/// Reads every line of a text, then checks each statement against the network it applies to.
+/// Returns the statements with their line numbers and the network they start from, or every
+/// unreadable line.
+fn read(text: &str, base: Base<'_>) -> Result<Read, Error> {
+    let mut errors = Vec::new();
+    let mut statements = Vec::new();
+    let mut start: Option<Network<Rational>> = match base {
+        Base::Arch | Base::Free => None,
+        Base::Given(net) => Some(net.clone()),
+    };
+    let mut first = true;
+    for (i, raw) in text.lines().enumerate() {
+        let n = i + 1;
+        match read_line(raw) {
+            Ok(Line::Blank) => continue,
+            Ok(Line::Arch(arch)) => match (&base, first) {
+                (Base::Arch, true) => match Network::zeros(&arch.widths, &arch.acts) {
+                    Ok(net) => start = Some(net),
+                    Err(e) => errors.push((n, e.to_string())),
+                },
+                (Base::Arch, false) => {
+                    errors.push((n, "a network has one arch line, first".into()))
+                }
+                (Base::Given(_) | Base::Free, _) => {
+                    errors.push((n, "an edit has no arch line".into()))
+                }
+            },
+            Ok(Line::Statement(s)) => {
+                if first && matches!(base, Base::Arch) {
+                    errors.push((n, "a network text begins with its arch line".into()));
+                }
+                statements.push((n, s));
+            }
+            Err(reason) => errors.push((n, reason)),
+        }
+        first = false;
+    }
+    if first && matches!(base, Base::Arch) {
+        errors.push((1, "a network text begins with its arch line".into()));
+    }
+    if let Some(net) = &start {
+        for (n, s) in &statements {
+            if let Err(reason) = s.places(net) {
+                errors.push((*n, reason));
+            }
+        }
+    }
+    errors.sort_by_key(|(n, _)| *n);
+    if errors.is_empty() {
+        Ok((statements, start))
+    } else {
+        Err(Error::GrammarError { errors })
+    }
+}
+
+/// Applies statements that have been read and checked against `net`, in order. The whole program
+/// applies, or none of it.
+fn run(
+    statements: &[(usize, Statement)],
+    mut net: Network<Rational>,
+) -> Result<Network<Rational>, Error> {
+    for (n, s) in statements {
+        let places = s.places(&net).map_err(|reason| Error::GrammarError {
+            errors: vec![(*n, reason)],
+        })?;
+        for (i, at) in places.iter().enumerate() {
+            let v = match &s.value {
+                Value::One(v) => v,
+                Value::List(vs) => &vs[i],
+            };
+            let new = s.op.on(net.get(at)?, v)?;
+            net.set(at, new)?;
+        }
+    }
+    Ok(net)
+}
+
+/// Reads the statements of an edit, with their line numbers. Their places are checked when the
+/// edit is applied.
+pub(crate) fn statements(text: &str) -> Result<Vec<(usize, Statement)>, Error> {
+    read(text, Base::Free).map(|(s, _)| s)
+}
+
+/// Applies a text to `base`, or builds the network its `arch` line declares.
+pub(crate) fn apply_text(text: &str, base: Base<'_>) -> Result<Network<Rational>, Error> {
+    match read(text, base)? {
+        (statements, Some(start)) => run(&statements, start),
+        (_, None) => Err(Error::OutsideDomain {
+            operation: "reading a text",
+            reason: "it has no network to apply to".into(),
+        }),
+    }
+}
+
+/// Applies statements already read, with their line numbers, to a network.
+pub(crate) fn apply_statements(
+    net: &Network<Rational>,
+    statements: &[(usize, Statement)],
+) -> Result<Network<Rational>, Error> {
+    let mut errors: Vec<(usize, String)> = statements
+        .iter()
+        .filter_map(|(n, s)| s.places(net).err().map(|r| (*n, r)))
+        .collect();
+    if !errors.is_empty() {
+        errors.sort_by_key(|(n, _)| *n);
+        return Err(Error::GrammarError { errors });
+    }
+    run(statements, net.clone())
+}
+
+/// Reads a network: its `arch` line, then statements that build it from all zeros.
+///
+/// One unreadable line refuses the whole text; [`Error::GrammarError`] lists every unreadable line
+/// with its number and its reason. A matrix with a value too many is a count error found while
+/// reading (`19 values for 18 places`), never a shape found later.
+///
+/// ```
+/// use corewsp::ground::text::parse;
+/// let net = parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n\
+///                  L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]")?;
+/// assert_eq!(net.widths(), [1, 2, 1, 2]);
+/// # Ok::<(), corewsp::Error>(())
+/// ```
+pub fn parse(text: &str) -> Result<Network<Rational>, Error> {
+    apply_text(text, Base::Arch)
+}
+
+/// How a network is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Layout {
+    /// Two statements a layer, `W` and `b`, each with the whole list of values.
+    Dense,
+    /// One statement for each non-zero weight: layer by layer, `W` row by row, then `b`.
+    Sparse,
+}
+
+impl std::str::FromStr for Layout {
+    type Err = Error;
+
+    /// `dense` or `sparse`.
+    fn from_str(name: &str) -> Result<Self, Error> {
+        match name {
+            "dense" => Ok(Self::Dense),
+            "sparse" => Ok(Self::Sparse),
+            _ => Err(Error::OutsideDomain {
+                operation: "rendering a network",
+                reason: format!(
+                    "there is no layout {name:?}; the layouts are \"dense\" and \"sparse\""
+                ),
+            }),
+        }
+    }
+}
+
+/// How a number is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Digits {
+    /// Exactly: `p` or `p/q`.
+    Exact,
+    /// A decimal with at most this many digits after the point, rounded to the nearest, a half
+    /// away from zero, with trailing zeros dropped.
+    Fixed(u32),
+}
+
+/// `r` as a decimal with at most `d` digits after the point.
+fn decimal(r: &Rational, d: u32) -> String {
+    let den = r.denominator().unsigned_abs();
+    let num = r.numerator().unsigned_abs();
+    let mut whole = num / den;
+    let mut rem = num % den;
+    let mut digits = Vec::with_capacity(d as usize);
+    for _ in 0..d {
+        // 10·rem / den without overflow: rem < den ≤ 2^127, so acc + rem < 2^128.
+        let (mut acc, mut q) = (0u128, 0u8);
+        for _ in 0..10 {
+            acc += rem;
+            if acc >= den {
+                acc -= den;
+                q += 1;
+            }
+        }
+        digits.push(q);
+        rem = acc;
+    }
+    if rem >= den - rem {
+        let mut carry = true;
+        for q in digits.iter_mut().rev() {
+            if *q == 9 {
+                *q = 0;
+            } else {
+                *q += 1;
+                carry = false;
+                break;
+            }
+        }
+        if carry {
+            whole += 1;
+        }
+    }
+    while digits.last() == Some(&0) {
+        digits.pop();
+    }
+    let negative = r.numerator() < 0 && (whole != 0 || !digits.is_empty());
+    let mut s = String::new();
+    if negative {
+        s.push('-');
+    }
+    s.push_str(&whole.to_string());
+    if !digits.is_empty() {
+        s.push('.');
+        s.extend(digits.iter().map(|q| char::from(b'0' + q)));
+    }
+    s
+}
+
+impl From<Option<u32>> for Digits {
+    /// `None` is [`Digits::Exact`]; `Some(d)` is [`Digits::Fixed`] with `d` digits.
+    fn from(decimals: Option<u32>) -> Self {
+        decimals.map_or(Self::Exact, Self::Fixed)
+    }
+}
+
+fn number(r: &Rational, digits: Digits) -> String {
+    match digits {
+        Digits::Exact => r.to_string(),
+        Digits::Fixed(d) => decimal(r, d),
+    }
+}
+
+/// Writes a network as text: its `arch` line, then its weights.
+///
+/// - **Round-trip law.** `parse(render(θ, _, Digits::Exact)) == θ` for every θ whose layers are
+///   named `L1 … Lk`.
+/// - `Dense` writes two statements a layer, including a list of zeros; `Sparse` writes one
+///   statement for each non-zero weight. Lines are joined by `\n`, with none after the last.
+pub fn render(net: &Network<Rational>, layout: Layout, digits: Digits) -> String {
+    let arch = Arch {
+        widths: net.widths(),
+        acts: net.acts(),
+    };
+    let mut lines = vec![arch.to_string()];
+    match layout {
+        Layout::Dense => {
+            for l in net.layers() {
+                let w: Vec<String> = l.w_all().iter().map(|v| number(v, digits)).collect();
+                let b: Vec<String> = l.b_all().iter().map(|v| number(v, digits)).collect();
+                lines.push(format!("{}.W[:, :] = [{}]", l.name(), w.join(", ")));
+                lines.push(format!("{}.b[:] = [{}]", l.name(), b.join(", ")));
+            }
+        }
+        Layout::Sparse => {
+            for (at, v) in net.entries() {
+                if *v != Rational::ZERO {
+                    lines.push(format!("{at} = {}", number(v, digits)));
+                }
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// The length of a network's text, in characters: the cost of showing it (NB §9.1, §10).
+pub fn length(net: &Network<Rational>, layout: Layout, digits: Digits) -> usize {
+    render(net, layout, digits).chars().count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const D1: &str = "arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n\
+                      L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]";
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn errors(e: Error) -> Vec<(usize, String)> {
+        match e {
+            Error::GrammarError { errors } => errors,
+            other => panic!("not a grammar error: {other}"),
+        }
+    }
+
+    #[test]
+    fn the_d1_text_reads_and_writes_back_character_for_character() {
+        let net = parse(D1).unwrap();
+        assert_eq!(render(&net, Layout::Dense, Digits::Exact), D1);
+        assert_eq!(length(&net, Layout::Dense, Digits::Exact), 142);
+        assert_eq!(length(&net, Layout::Sparse, Digits::Exact), 145);
+        let sparse = render(&net, Layout::Sparse, Digits::Exact);
+        assert_eq!(parse(&sparse).unwrap(), net);
+        assert!(sparse.contains("\nL3.W[1, 0] = 2\nL3.b[0] = 1"));
+    }
+
+    #[test]
+    fn the_ten_refused_lines_of_the_notebook() {
+        let base =
+            parse("arch 3-4-4-3 relu relu linear\nL1.W[:, :] = 1\nL2.W[:, :] = 1\nL3.W[:, :] = 1")
+                .unwrap();
+        let lines = [
+            ("L9.b[0] = 1", "there is no layer L9"),
+            ("L3.b[7] = 1", "index 7 is outside 0..2"),
+            ("L1.W[0, 0:2] = [1, 2, 3]", "3 values for 2 places"),
+            ("L1.W[0] = 1", "W takes a row and a column"),
+            ("L1.b[0] = nan", "not a number"),
+            ("L1.b[0] = 1e9", "not a number"),
+            ("L1.b[0] = 1/0", "a fraction with denominator 0"),
+            ("L1.b[0] := 1", "not a statement"),
+            ("L1.W[2:2, 0] = 1", "range 2:2 is empty"),
+            ("import os", "not a statement"),
+        ];
+        let text: Vec<&str> = lines.iter().map(|(l, _)| *l).collect();
+        let got = errors(apply_text(&text.join("\n"), Base::Given(&base)).unwrap_err());
+        let want: Vec<(usize, String)> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, (_, r))| (i + 1, r.to_string()))
+            .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn one_bad_line_refuses_the_whole_program() {
+        let net = parse(D1).unwrap();
+        let e = apply_text("L3.b[0] = 5\nthis is not a statement", Base::Given(&net)).unwrap_err();
+        assert_eq!(errors(e), [(2, "not a statement".to_string())]);
+    }
+
+    #[test]
+    fn a_value_too_many_is_a_count_error() {
+        let text = D1.replace("L2.W[:, :] = [", "L2.W[:, :] = [0, ");
+        let e = parse(&text).unwrap_err();
+        assert_eq!(errors(e), [(4, "3 values for 2 places".to_string())]);
+    }
+
+    #[test]
+    fn a_network_text_begins_with_its_arch_line_and_an_edit_has_none() {
+        assert_eq!(
+            errors(parse("L1.b[0] = 1").unwrap_err()),
+            [(1, "a network text begins with its arch line".to_string())]
+        );
+        assert_eq!(
+            errors(parse("").unwrap_err()),
+            [(1, "a network text begins with its arch line".to_string())]
+        );
+        let net = parse(D1).unwrap();
+        assert_eq!(
+            errors(apply_text("arch 1-1 linear", Base::Given(&net)).unwrap_err()),
+            [(1, "an edit has no arch line".to_string())]
+        );
+        for (arch, reason) in [
+            ("arch 1-0-1 relu linear", "a width of 0 has no units"),
+            ("arch 2 linear", "arch needs at least two widths"),
+            ("arch 1-2 relu linear", "2 activations for 1 layers"),
+            ("arch 1-2 sigmoid", "there is no activation sigmoid"),
+        ] {
+            assert_eq!(errors(parse(arch).unwrap_err()), [(1, reason.to_string())]);
+        }
+    }
+
+    #[test]
+    fn operations_ranges_and_broadcast() {
+        let net = parse(
+            "arch 2-3-1 relu linear\nL1.W[:, :] = 1\nL1.W[1:, 1] += [1/2, 2]\nL1.b[:2] -= 3\n\
+             L2.W[0, :] = [1, 2, 3]\nL2.W[:, 1:] *= -1",
+        )
+        .unwrap();
+        let l1 = &net.layers()[0];
+        let one = q(1, 1);
+        assert_eq!(l1.w_all(), [one, one, one, q(3, 2), one, q(3, 1)]);
+        assert_eq!(l1.b_all(), [q(-3, 1), q(-3, 1), q(0, 1)]);
+        assert_eq!(net.layers()[1].w_all(), [q(1, 1), q(-2, 1), q(-3, 1)]);
+    }
+
+    #[test]
+    fn decimals_round_to_the_nearest_with_trailing_zeros_dropped() {
+        for (n, d, places, want) in [
+            (1, 7, 3, "0.143"),
+            (-1, 7, 3, "-0.143"),
+            (5, 2, 3, "2.5"),
+            (1, 2000, 3, "0.001"),
+            (-1, 2001, 3, "0"),
+            (999, 1000, 2, "1"),
+            (-3, 1, 0, "-3"),
+            (2, 3, 0, "1"),
+        ] {
+            assert_eq!(decimal(&q(n, d), places), want, "{n}/{d} at {places}");
+        }
+        let net = parse("arch 1-1 linear\nL1.W[0, 0] = 1/7\nL1.b[0] = -6/7").unwrap();
+        let back = parse(&render(&net, Layout::Dense, Digits::Fixed(3))).unwrap();
+        assert_eq!(back.weights(), [q(143, 1000), q(-857, 1000)]);
+    }
+
+    #[test]
+    fn whitespace_between_tokens_and_blank_lines_are_read() {
+        let a = parse("arch 1-1 linear\n\n  L1.W[ 0 , 0 ]=[ 3/2 ]  \nL1.b[0]+= 1\n").unwrap();
+        assert_eq!(a.weights(), [q(3, 2), q(1, 1)]);
+    }
+}

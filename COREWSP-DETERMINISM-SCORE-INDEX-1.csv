@@ -3,12 +3,12 @@ NUM-RATIONAL,ground,num,exact rationals,num::Rational,E,40,25,15,15,95,Law,"11.3
 NUM-INTERVAL,ground,num,outward-rounded intervals,num::Interval,C,32,25,20,15,92,Proof,ext 9.4,planned,Young 1931; Sunaga 1958; Moore 1966
 NUM-FLOAT,ground,num,float mode with an error bound,num::float_error,B,24,25,20,15,84,Proof,"9.4, 11.3",planned,
 SEED-STREAMS,ground,seed,"one seed, named substreams",seed::Seed::stream,E,40,25,20,15,100,Law,15.2,planned,
-NET-VALUE,ground,net,"network value, architecture, addresses","net::Network, net::Address",E,40,25,20,15,100,Law,"1.1, 2.4",planned,
-NET-FORWARD,ground,net,forward pass and decision,"net::forward, net::decide",E,40,25,20,10,95,Law,1.1,planned,
-TEXT-GRAMMAR,ground,text,one strict grammar: parse and render,"text::parse, text::render",E,40,25,20,15,100,Law,"10.2, 10.3",planned,Reini 2026
-TEXT-LENGTH,ground,text,text-length law,text::length,E,40,25,20,15,100,Law,"9.1, 10",planned,Reini 2026; Farnschläder 2026
-EDIT-PROGRAM,ground,edit,edits as short programs,"edit::Edit, edit::apply",E,40,25,20,15,100,Law,"7.1, 10.2",planned,Reini 2026
-EDIT-DIFF,ground,edit,difference of two networks,edit::diff,E,40,25,20,15,100,Law,"10.4, 1.4",planned,
+NET-VALUE,ground,net,"network value, architecture, addresses","net::Network, net::Address",E,40,25,20,15,100,Law,"1.1, 2.4",implemented,
+NET-FORWARD,ground,net,forward pass and decision,"net::forward, net::decide",E,40,25,20,10,95,Law,1.1,implemented,
+TEXT-GRAMMAR,ground,text,one strict grammar: parse and render,"text::parse, text::render",E,40,25,20,15,100,Law,"10.2, 10.3",implemented,Reini 2026
+TEXT-LENGTH,ground,text,text-length law,text::length,E,40,25,20,15,100,Law,"9.1, 10",implemented,Reini 2026; Farnschläder 2026
+EDIT-PROGRAM,ground,edit,edits as short programs,"edit::Edit, edit::apply",E,40,25,20,15,100,Law,"7.1, 10.2",implemented,Reini 2026
+EDIT-DIFF,ground,edit,difference of two networks,edit::diff,E,40,25,20,15,100,Law,"10.4, 1.4",implemented,
 EDIT-PROJECT,ground,edit,projection edit,edit::project_out,E,40,25,15,15,95,Law,7.1,planned,"Takehi, Teoh, Zhang & Khattab 2026"
 GATE-VALIDITY,ground,gate,"four validity gates, total",gate::check,E,40,25,20,15,100,Law,7.2,planned,Gross 2026; Reini 2026
 GATE-SPOT-CHECK,ground,gate,stated-output spot check,gate::spot_check,E,40,25,20,15,100,Law,7.2,planned,Gross 2026

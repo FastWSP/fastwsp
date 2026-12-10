@@ -6,6 +6,9 @@
 //! - NUM-INTERVAL outward-rounded intervals: `num::Interval`, planned
 //! - NUM-FLOAT float mode with an error bound: `num::float_error`, planned
 //!
+//! [`Float`] is the number type of float mode: an `f64` whose tanh is computed in the crate, so
+//! that every platform gets the same bits. Its error bound is NUM-FLOAT's, still planned.
+//!
 //! A [`Rational`] is a numerator and a positive denominator, both `i128`, always reduced. Every
 //! operation is checked: one that would overflow is refused with [`Error::Overflow`], never
 //! wrapped, and one outside its domain, such as a division by zero, with
@@ -236,8 +239,7 @@ impl FromStr for Rational {
     /// `0.1` is `1/10`. Leading zeros are read, and the value is reduced.
     fn from_str(text: &str) -> Result<Self, Error> {
         let refuse = || Error::GrammarError {
-            line: 1,
-            reason: format!("{text:?} is not a rational number"),
+            errors: vec![(1, format!("{text:?} is not a rational number"))],
         };
         let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
         let (negative, body) = match text.strip_prefix('-') {
@@ -308,6 +310,91 @@ impl Scalar for Rational {
     /// tanh of a rational is irrational except at 0, so exact mode refuses it.
     fn tanh(&self) -> Result<Self, Error> {
         Err(Error::InexactRefused { operation: "tanh" })
+    }
+}
+
+/// A number of float mode: an `f64`, with tanh computed in the crate from `+ − × ÷`, so that it
+/// gives the same bits on every platform; the platform's tanh does not (SPEC §6.1).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct Float(pub f64);
+
+const LN2_HI: f64 = 6.931_471_803_691_238e-1;
+const LN2_LO: f64 = 1.908_214_929_270_587_7e-10;
+
+/// e^x − 1 by its Taylor series, summed until a term no longer changes the sum. Used for
+/// |x| ≤ 0.35, where it needs at most 17 terms.
+fn expm1_series(x: f64) -> f64 {
+    let (mut sum, mut term, mut k) = (x, x, 1.0);
+    loop {
+        k += 1.0;
+        term *= x / k;
+        let next = sum + term;
+        if next == sum {
+            return sum;
+        }
+        sum = next;
+    }
+}
+
+/// e^x − 1 for 0 ≤ x ≤ 50: the series near 0, otherwise e^x = 2^k e^r with |r| ≤ ln 2 / 2.
+fn expm1(x: f64) -> f64 {
+    if x <= 0.35 {
+        return expm1_series(x);
+    }
+    let k = (x / (LN2_HI + LN2_LO)).round();
+    let r = (x - k * LN2_HI) - k * LN2_LO;
+    // 2^k for 0 ≤ k ≤ 73, built from its bits: no call into the platform's maths library.
+    let two_k = f64::from_bits(((k as u64) + 1023) << 52);
+    (1.0 + expm1_series(r)) * two_k - 1.0
+}
+
+/// tanh, odd by construction: tanh(−x) is exactly −tanh(x).
+fn tanh(x: f64) -> f64 {
+    if x.is_nan() {
+        return x;
+    }
+    let a = x.abs();
+    // tanh(a) rounds to 1 for a > 19.1.
+    let t = if a > 20.0 {
+        1.0
+    } else {
+        let e = expm1(2.0 * a);
+        e / (e + 2.0)
+    };
+    if x < 0.0 {
+        -t
+    } else {
+        t
+    }
+}
+
+impl Scalar for Float {
+    fn zero() -> Self {
+        Self(0.0)
+    }
+
+    fn one() -> Self {
+        Self(1.0)
+    }
+
+    fn add(&self, o: &Self) -> Result<Self, Error> {
+        Ok(Self(self.0 + o.0))
+    }
+
+    fn mul(&self, o: &Self) -> Result<Self, Error> {
+        Ok(Self(self.0 * o.0))
+    }
+
+    fn relu(&self) -> Self {
+        if self.0 > 0.0 {
+            *self
+        } else {
+            Self(0.0)
+        }
+    }
+
+    fn tanh(&self) -> Result<Self, Error> {
+        Ok(Self(tanh(self.0)))
     }
 }
 
@@ -409,6 +496,29 @@ mod tests {
             "1/0".parse::<Rational>().unwrap_err().name(),
             "OutsideDomain"
         );
+    }
+
+    #[test]
+    fn the_crates_tanh_is_odd_and_close_to_the_true_value() {
+        // Reference values of tanh, to 17 significant digits.
+        let known = [
+            (0.0, 0.0),
+            (1e-9, 1e-9),
+            (0.1, 0.099_667_994_624_955_82),
+            (0.5, 0.462_117_157_260_009_76),
+            (1.0, 0.761_594_155_955_764_9),
+            (2.0, 0.964_027_580_075_816_9),
+            (5.0, 0.999_909_204_262_595_1),
+            (25.0, 1.0),
+        ];
+        for (x, want) in known {
+            let got = Float(x).tanh().unwrap().0;
+            assert!(
+                (got - want).abs() <= 4.0 * f64::EPSILON * want.abs().max(1e-300),
+                "tanh({x}) = {got}"
+            );
+            assert_eq!(Float(-x).tanh().unwrap().0, -got);
+        }
     }
 
     #[test]

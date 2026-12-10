@@ -13,12 +13,11 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
-    /// A text did not read under the one grammar. One unreadable line refuses the whole text.
+    /// A text did not read under the one grammar. One unreadable line refuses the whole text, and
+    /// every unreadable line is reported.
     GrammarError {
-        /// The line that did not read, counted from 1.
-        line: usize,
-        /// What was wrong with it.
-        reason: String,
+        /// Each line that did not read, counted from 1, with what was wrong with it.
+        errors: Vec<(usize, String)>,
     },
     /// A candidate failed one of the validity gates.
     GateFailed {
@@ -84,7 +83,15 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::GrammarError { line, reason } => write!(f, "line {line} does not read: {reason}"),
+            Self::GrammarError { errors } => match errors.as_slice() {
+                [] => write!(f, "the text does not read"),
+                [(line, reason)] => write!(f, "line {line} does not read: {reason}"),
+                [(line, reason), rest @ ..] => write!(
+                    f,
+                    "line {line} does not read: {reason}; and {} more lines",
+                    rest.len()
+                ),
+            },
             Self::GateFailed { gate, reason } => write!(f, "the {gate} gate refused it: {reason}"),
             Self::BudgetSpent { budget } => {
                 write!(f, "the budget of {budget} evaluations is spent")
@@ -110,8 +117,7 @@ mod tests {
     fn one_of_each() -> Vec<Error> {
         vec![
             Error::GrammarError {
-                line: 1,
-                reason: "nan is not a number".into(),
+                errors: vec![(1, "nan is not a number".into())],
             },
             Error::GateFailed {
                 gate: "shape",

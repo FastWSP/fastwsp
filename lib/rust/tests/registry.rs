@@ -189,7 +189,19 @@ fn exactly_these_capabilities_are_implemented() {
         .filter(|c| c.status == Status::Implemented)
         .map(|c| c.code)
         .collect();
-    assert_eq!(implemented, ["NUM-RATIONAL", "COUNT-PARAMS"]);
+    assert_eq!(
+        implemented,
+        [
+            "NUM-RATIONAL",
+            "NET-VALUE",
+            "NET-FORWARD",
+            "TEXT-GRAMMAR",
+            "TEXT-LENGTH",
+            "EDIT-PROGRAM",
+            "EDIT-DIFF",
+            "COUNT-PARAMS"
+        ]
+    );
 }
 
 #[test]

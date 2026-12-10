@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.4: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.5: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.4.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.5.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.4.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.5.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.4.md              this document
+├── SPEC.COREWSP-LLD-v0.0.5.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -474,6 +474,8 @@ pub trait Scalar: Clone + PartialOrd {
 **`Rational`.**
 - A numerator and a non-zero denominator, both `i128`, always reduced, with a positive denominator.
 - Arithmetic is checked: an overflow is refused, never wrapped. That is L3 applied to integer width.
+- Multiplication cross-reduces before it multiplies, so it refuses with `Overflow` only when the reduced result leaves the 128-bit range: $(2^{126}/3)\cdot(3/2^{126}) = 1$. Division is multiplication by the reciprocal. Addition divides out the common factor of the denominators first. It can still refuse when an intermediate leaves the range although the reduced sum would fit.
+- Its text is `-?\d+(/\d+|\.\d+)?`, read exactly: `-1/2`, `2.50` (= 5/2), `007` (= 7). `+3`, `.5`, `3.`, `1/-2`, `1e9`, `nan` and `inf` are `GrammarError`. A zero denominator is `OutsideDomain`, and a number past the range is `Overflow`.
 - Networks of the notebook's size stay far inside `i128`. An in-crate big integer is an open question (§10).
 
 **`Float`.**
@@ -524,6 +526,17 @@ L3.b[:] = [1, 0]
 - **Rendering.** `render(net, Layout::{Dense, Sparse}, Digits::{Exact, Fixed(d)})`.
 - **Round-trip law.** `parse(render(θ, _, Exact))` gives back θ for every θ.
 - **Lengths.** `text::length` counts characters, which gives the cost tables of NB §10.
+- **Layouts.** `Dense` writes the `arch` line, then two statements a layer, `L<k>.W[:, :] = [...]` and `L<k>.b[:] = [...]`, including a list of zeros. `Sparse` writes the `arch` line, then one statement for each non-zero weight, in the one order (layer by layer, `W` row by row, then `b`). Lines are joined by a newline, with none after the last. The D1 network is 142 characters dense and 145 sparse.
+- **Decimals.** `Digits::Fixed(d)` rounds each weight to the nearest multiple of $10^{-d}$, a half away from zero, and drops trailing zeros. A weight that rounds to zero is written `0`, never `-0`.
+- **Reading.** Spaces between tokens and blank lines are read. Every line is read and every statement is checked against the network it applies to, before any is applied. A `GrammarError` lists each unreadable line as `(line, reason)`, in line order, and nothing is applied. The reasons are NB §10.3's (`there is no layer L9`, `index 7 is outside 0..2`, `3 values for 2 places`, `W takes a row and a column`, `not a number`, `a fraction with denominator 0`, `not a statement`, `range 2:2 is empty`), and also:
+  - `a network text begins with its arch line`;
+  - `an edit has no arch line`;
+  - `b takes a row`;
+  - `range a:b is outside 0..n−1`;
+  - for the `arch` line: `a width of 0 has no units`, `arch needs at least two widths`, `k activations for m layers` and `there is no activation x`.
+- **Edits.** `edit::Edit::parse(text)` reads an edit alone, and its places are checked when it is applied. `edit::apply(net, edit)` takes a text or an `Edit` (`edit::Source`). The statements apply in order, each to the result of the one before, and the edit applies whole or not at all. An arithmetic overflow while applying is `Overflow`.
+- **Difference.** `edit::diff(a, b)` needs one architecture: the same widths, activations and layer names. Otherwise it refuses with `OutsideDomain`. It writes one `=` statement for each weight that differs, in the one order, so `apply(a, diff(a, b)) == b` and its length is $\lVert \Delta \rVert_0$.
+- **Modes.** `net::evaluate(net, x, Mode::{Exact, Float})` evaluates an exact network exactly, or in `f64` on the nearest doubles of its weights and input. Mode `interval` arrives with NUM-INTERVAL.
 
 **Layer names.**
 - A new network names its layers `L1 … Lk`, so the notebook's texts read unchanged.
@@ -783,7 +796,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **The carrier contract.**
 
 1. A `#[pyfunction]` body is one call to one `corewsp::` path, plus conversions. It has no branch beyond `?`.
-2. A value crosses as a frozen `#[pyclass]` that mirrors one Rust type and computes nothing. Its only methods are its getters and `__repr__`. Today there are four: `Capability`, `Stratum`, `Band` and `CheckGroup`. `Network`, `Edit`, `RuleList` and the rest will follow as their capabilities ship.
+2. A value crosses as a frozen `#[pyclass]` that mirrors one Rust type and computes nothing of its own. Its methods are its getters, `__repr__`, equality and hashing, and single calls into the crate, such as `Rational`'s arithmetic or a network's `weights`. Today there are eight: `Capability`, `Stratum`, `Band`, `CheckGroup`, `Rational`, `Network`, `Address` and `Edit`. `RuleList` and the rest follow as their capabilities ship.
 3. A flat name in `corewsp._corewsp` is `<module>_<name>` (`registry_capabilities` today, `sym_canonical` later), and a Python file re-exports it as `<name>`.
 4. A Python file contains a docstring, `from corewsp._corewsp import … as …` lines and `__all__`, and nothing else. It exports exactly what it imports.
 5. Exact numbers cross as `fractions.Fraction`, never as `float`. Network and edit texts cross as `str`.
@@ -791,7 +804,16 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 7. A Python programmer is wrapped once, as `PyProgrammer: Programmer`. If it raises an exception, the result is `Answer::Nothing` and the exception's text is recorded in the ledger. **A programmer's crash is a result, not a corewsp error.**
 8. Errors (L13): `corewsp.Refused` is the base class, and there is one subclass for each `Error` variant, with the same name. Each variant's fields cross with the first function that returns it.
 
-**What exists today.** The binary module carries `__version__`; the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`); `error_names`; the four value classes; and `Refused` with its seven subclasses. `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
+**What exists today.** The binary module carries:
+- `__version__`;
+- the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
+- the eight value classes;
+- the functions of the implemented capabilities (`count_params`, `net_forward`, `net_decide`, `text_parse`, `text_render`, `text_length`, `edit_apply`, `edit_diff`);
+- `Refused` with its seven subclasses.
+
+`corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
+
+**Refusals in Python.** An exception carries its variant's fields as attributes: `GrammarError.errors` is the list of `(line, reason)`; `OutsideDomain` has `operation` and `reason`; `Overflow` and `InexactRefused` have `operation`. A conversion that fails on the way in is refused the same way, never as a builtin error. A layer width must be an `int` of at least 1. A `bool`, a `float` or a width below 1 is `OutsideDomain`, and a width past 64 bits is `Overflow`.
 
 **The handle a Python programmer holds.** §6.9 keeps the oracle's separations with Rust types: the programmer only ever holds an `Aim<'h, 'd, S>`, which borrows the host. A Python object cannot hold a borrow, so the binding needs a handle of its own. The proposal:
 - `PyAim` is a frozen `#[pyclass]` that holds a shared reference to the host's state and a generation number.
@@ -949,7 +971,13 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 7. **A second scorer.** CDS is a design tool. Before 1.0.0, a second person should score the 91 capabilities independently, and the bands should be published with the disagreements.
 8. **Typing stubs** (`.pyi`) generated from the Rust signatures, so the Python surface is typed without containing any Python logic.
 9. **The handle a Python programmer holds.** Is the generation-checked handle of §6.10 enough to keep the select and report parts out of a programmer's reach, or does a Python socket need a process boundary?
-10. **The fields of each error.** The seven variants carry provisional fields (`line` and `reason`, `gate`, `budget`, `operation`). The seventh, `OutsideDomain`, refuses an input outside an operation's domain, such as a zero denominator or a network with no layers. Each is settled by the first function that returns it, and crosses to Python with it (L13).
+10. **The fields of each error.** Four are settled by the functions that return them:
+    - `GrammarError { errors }`, every unreadable line as `(line, reason)`;
+    - `OutsideDomain { operation, reason }`, an input outside an operation's domain, such as a zero denominator or a network with no layers;
+    - `Overflow { operation }`;
+    - `InexactRefused { operation }`.
+
+    `GateFailed` (`gate`, `reason`), `BudgetSpent` (`budget`) and `ReportRead` stay provisional until the first function that returns them, and each crosses to Python with it (L13).
 11. **Structured entries.** A registry entry is text today, for example `build::conj, disj, neg, xor` or `oracle::Aim::evaluate (refusals)`. From 0.1.0 it should be a list of paths that the architecture test resolves against the crate's public items.
 
 **LLD-2** will replace *planned* with *measured* once 0.1.0 ships. For each capability it will record: implemented or not, its tests, its CDS re-scored on the implementation, and the conformance count actually green.
@@ -961,7 +989,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.4.md](SPEC.COREWSP-LLD-v0.0.4.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.5.md](SPEC.COREWSP-LLD-v0.0.5.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |
