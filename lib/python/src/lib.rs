@@ -2570,6 +2570,207 @@ impl PyGains {
     }
 }
 
+fn outside(operation: &'static str, reason: impl Into<String>) -> PyErr {
+    refused(corewsp::Error::OutsideDomain {
+        operation,
+        reason: reason.into(),
+    })
+}
+
+/// A success rule fixed before a run: `SuccessRule("P2", budget=50)`. A keyword's underscores are
+/// the rule's hyphens, so `over_placebo` is the value `over-placebo`.
+#[pyclass(
+    frozen,
+    eq,
+    hash,
+    module = "corewsp.measure.stat",
+    name = "SuccessRule"
+)]
+#[derive(PartialEq, Eq, Hash)]
+struct PySuccessRule(stat::SuccessRule);
+
+#[pymethods]
+impl PySuccessRule {
+    #[new]
+    #[pyo3(signature = (problem, **values))]
+    fn new(problem: &str, values: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
+        let mut given: Vec<(String, num::Rational)> = Vec::new();
+        if let Some(values) = values {
+            for (k, v) in values.iter() {
+                let name: String = k.extract()?;
+                given.push((name.replace('_', "-"), v.extract::<Exact>()?.0));
+            }
+        }
+        let given: Vec<(&str, num::Rational)> =
+            given.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+        stat::SuccessRule::new(problem, &given)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    #[getter]
+    fn problem(&self) -> &'static str {
+        self.0.problem()
+    }
+
+    /// The values, in the rule's order, as `(name, Fraction)`.
+    #[getter]
+    fn values<'py>(&self, py: Python<'py>) -> PyResult<Vec<(&'static str, Bound<'py, PyAny>)>> {
+        self.0
+            .values()
+            .iter()
+            .map(|(n, v)| Ok((*n, fraction(py, v)?)))
+            .collect()
+    }
+
+    #[getter]
+    fn text(&self) -> String {
+        self.0.text()
+    }
+
+    #[getter]
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    fn __repr__(&self) -> String {
+        let values: Vec<String> = self
+            .0
+            .values()
+            .iter()
+            .map(|(n, v)| format!("{}={v}", n.replace('-', "_")))
+            .collect();
+        format!("SuccessRule({:?}, {})", self.0.problem(), values.join(", "))
+    }
+}
+
+/// One run's bits, each a `bool` or the `int` 0 or 1.
+fn bits_in(items: Vec<Bound<'_, PyAny>>) -> PyResult<Vec<bool>> {
+    items
+        .iter()
+        .map(|b| {
+            if b.is_instance_of::<PyBool>() {
+                b.extract::<bool>()
+            } else {
+                match b.extract::<i64>() {
+                    Ok(0) => Ok(false),
+                    Ok(1) => Ok(true),
+                    _ => Err(outside("evidence", "a bit is True, False, 0 or 1")),
+                }
+            }
+        })
+        .collect()
+}
+
+/// What a run gives a success rule to judge, built for its problem: `write`, `repair`, `grow`,
+/// `read` or `healthy`.
+#[pyclass(frozen, module = "corewsp.measure.stat", name = "Evidence")]
+struct PyEvidence(stat::Evidence);
+
+#[pymethods]
+impl PyEvidence {
+    /// P1: the agreement on the whole table and the weights used.
+    #[staticmethod]
+    fn write(agreement: Exact, params: Count<u128>) -> Self {
+        Self(stat::Evidence::Write {
+            agreement: agreement.0,
+            params: params.0,
+        })
+    }
+
+    /// P2: per-item bits on the shared report part of `m` items. `arm` and `search` are lists of
+    /// `(bits, calls)`, search run r beside repeat r; `placebo` is a list of bits.
+    #[staticmethod]
+    fn repair(
+        m: Count<usize>,
+        start: Count<usize>,
+        ceiling: Count<usize>,
+        arm: Vec<(Vec<Bound<'_, PyAny>>, Count<u32>)>,
+        search: Vec<(Vec<Bound<'_, PyAny>>, Count<u32>)>,
+        placebo: Vec<Vec<Bound<'_, PyAny>>>,
+    ) -> PyResult<Self> {
+        let runs =
+            |r: Vec<(Vec<Bound<'_, PyAny>>, Count<u32>)>| -> PyResult<Vec<(Vec<bool>, u32)>> {
+                r.into_iter().map(|(b, c)| Ok((bits_in(b)?, c.0))).collect()
+            };
+        Ok(Self(stat::Evidence::Repair {
+            m: m.0,
+            start: start.0,
+            ceiling: ceiling.0,
+            arm: runs(arm)?,
+            search: runs(search)?,
+            placebo: placebo.into_iter().map(bits_in).collect::<PyResult<_>>()?,
+        }))
+    }
+
+    /// P3: the decision at every point of the table, before and after growth.
+    #[staticmethod]
+    fn grow(before: Vec<Count<usize>>, after: Vec<Count<usize>>) -> Self {
+        Self(stat::Evidence::Grow {
+            before: before.into_iter().map(|c| c.0).collect(),
+            after: after.into_iter().map(|c| c.0).collect(),
+        })
+    }
+
+    /// P4: the reading's agreement on the whole table, its size, and whether the symmetric copy
+    /// reads the same.
+    #[staticmethod]
+    fn read(agreement: Exact, size: Count<u128>, same: bool) -> Self {
+        Self(stat::Evidence::Read {
+            agreement: agreement.0,
+            size: size.0,
+            same,
+        })
+    }
+
+    /// P5: for each repeat, whether the final network differs from the start.
+    #[staticmethod]
+    fn healthy(changed: Vec<bool>) -> Self {
+        Self(stat::Evidence::Healthy { changed })
+    }
+}
+
+type Judged<'py> = (
+    &'static str,
+    Vec<(&'static str, String)>,
+    Option<Bound<'py, PyTuple>>,
+);
+
+/// The verdict of `rule` on `evidence`, once its digest equals the one `recorded` before the run:
+/// `(tag, unmet, figures)`, the tag `"success"`, `"partial"` or `"failed"`, the unmet conditions
+/// as `(name, reason)`, and for P2 the figures `(mean recovery, mean placebo recovery, mean paired
+/// difference to random search, variance of that mean)`.
+#[pyfunction]
+fn stat_judge<'py>(
+    py: Python<'py>,
+    rule: &PySuccessRule,
+    evidence: &PyEvidence,
+    recorded: &str,
+) -> PyResult<Judged<'py>> {
+    let v = stat::judge(&rule.0, &evidence.0, recorded).map_err(refused)?;
+    let figures = match v.figures {
+        Some((a, b, c, d)) => Some(PyTuple::new(
+            py,
+            [
+                fraction(py, &a)?,
+                fraction(py, &b)?,
+                fraction(py, &c)?,
+                fraction(py, &d)?,
+            ],
+        )?),
+        None => None,
+    };
+    Ok((v.tag, v.unmet, figures))
+}
+
+/// Whether the paired differences, one for each repeat, are above 0 by `k` standard errors of
+/// their mean, run by run: mean > 0 and mean² > k² V. Equality is not above.
+#[pyfunction]
+fn stat_above(differences: Vec<Exact>, k: Exact) -> PyResult<bool> {
+    let d: Vec<num::Rational> = differences.into_iter().map(|v| v.0).collect();
+    stat::above(&d, &k.0).map_err(refused)
+}
+
 /// The gains of one `Run`, or their means over a list of runs.
 #[pyfunction]
 fn stat_gains(runs: &Bound<'_, PyAny>) -> PyResult<PyGains> {
@@ -3013,7 +3214,11 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stat_depth, m)?)?;
     m.add("oracle_Run", py.get_type::<PyRun>())?;
     m.add("stat_Gains", py.get_type::<PyGains>())?;
+    m.add("stat_SuccessRule", py.get_type::<PySuccessRule>())?;
+    m.add("stat_Evidence", py.get_type::<PyEvidence>())?;
     m.add_function(wrap_pyfunction!(stat_gains, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_judge, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_above, m)?)?;
     m.add_function(wrap_pyfunction!(arm_no_edit, m)?)?;
     m.add_function(wrap_pyfunction!(arm_reference, m)?)?;
     m.add_function(wrap_pyfunction!(arm_placebo, m)?)?;

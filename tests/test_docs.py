@@ -12,7 +12,7 @@ from pathlib import Path
 import corewsp.registry
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCS = ["README.md", "SPEC.COREWSP-LLD-v0.0.26.md", "NOTEBOOK.COREWSP.v0.2.ipynb", "ATTRIBUTIONS.md"]
+DOCS = ["README.md", "SPEC.COREWSP-LLD-v0.0.27.md", "NOTEBOOK.COREWSP.v0.2.ipynb", "ATTRIBUTIONS.md"]
 REPO_URL = "https://github.com/corewsp/corewsp/blob/main/"
 
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")

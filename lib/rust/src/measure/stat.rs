@@ -7,7 +7,7 @@
 //! - STAT-OFFER offer and choice: [`offer`], [`random_pick`], [`random_pick_cases`], implemented
 //! - STAT-WIDTH-DEPTH width against depth: [`width`], [`depth`], implemented
 //! - STAT-GAINS four gains: [`gains`], [`Gains`], implemented
-//! - STAT-PREREGISTERED success rules fixed before a run: `stat::SuccessRule, stat::judge`, planned
+//! - STAT-PREREGISTERED success rules fixed before a run: [`SuccessRule`], [`judge`], [`Evidence`], [`Verdict`], [`above`], implemented
 //!
 //! The laws of NB §8, in exact arithmetic wherever the law is rational. The probabilities of
 //! offer, choice, width and depth are exact, and so are the squares of the standard errors; a
@@ -275,6 +275,461 @@ pub fn gains(runs: &[Run]) -> Result<Gains, Error> {
     })
 }
 
+// ---- Success rules fixed before a run (NB §14.3) -------------------------------------------
+
+/// A rule's value: its name, and its default as a fraction, if it has one.
+type Value = (&'static str, Option<(i128, i128)>);
+
+/// The values each problem's rule takes, in order, with their defaults.
+fn rule_values(problem: &str) -> Option<&'static [Value]> {
+    Some(match problem {
+        "P1" => &[("size-limit", None)],
+        "P2" => &[
+            ("repeats", Some((3, 1))),
+            ("budget", None),
+            ("floor", Some((1, 2))),
+            ("over-placebo", Some((1, 4))),
+            ("over-search", Some((2, 1))),
+        ],
+        "P3" => &[],
+        "P4" => &[("size-factor", None), ("rule-size", None)],
+        "P5" => &[("repeats", Some((3, 1)))],
+        _ => return None,
+    })
+}
+
+/// A success rule (NB §14.3): a problem's conditions, fixed and recorded before any run.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SuccessRule {
+    problem: &'static str,
+    values: Vec<(&'static str, Rational)>,
+}
+
+impl SuccessRule {
+    /// The rule for problem `P1` to `P5` with `given` values; the others take their defaults.
+    /// - P1: `size-limit`.
+    /// - P2: `repeats` 3, `budget`, `floor` 1/2, `over-placebo` 1/4, `over-search` 2.
+    /// - P3: no values.
+    /// - P4: `size-factor`, `rule-size`.
+    /// - P5: `repeats` 3.
+    ///
+    /// Refused: another problem, an unknown or a missing value, `floor` or `over-placebo` outside
+    /// `[0, 1]`, `repeats`, `budget`, `size-limit` or `rule-size` not a whole number of at least 1,
+    /// `size-factor` below 1, `over-search` below 0, and fewer than 2 repeats for P2, whose
+    /// comparison with random search needs a spread.
+    pub fn new(problem: &str, given: &[(&str, Rational)]) -> Result<Self, Error> {
+        const OP: &str = "a success rule";
+        let names = rule_values(problem)
+            .ok_or_else(|| refuse(OP, format!("{problem:?} is not P1 to P5")))?;
+        if let Some((n, _)) = given
+            .iter()
+            .find(|(n, _)| !names.iter().any(|(m, _)| m == n))
+        {
+            return Err(refuse(OP, format!("{problem} has no value {n:?}")));
+        }
+        let mut values = Vec::with_capacity(names.len());
+        for (name, default) in names {
+            let v = match (given.iter().rev().find(|(n, _)| n == name), default) {
+                (Some((_, v)), _) => *v,
+                (None, Some((n, d))) => Rational::new(*n, *d)?,
+                (None, None) => {
+                    return Err(refuse(OP, format!("{problem} needs a value for {name}")))
+                }
+            };
+            let bad = match *name {
+                "floor" | "over-placebo" => v < Rational::ZERO || v > Rational::ONE,
+                "repeats" | "budget" | "size-limit" | "rule-size" => {
+                    !v.is_integer() || v < Rational::ONE
+                }
+                "size-factor" => v < Rational::ONE,
+                _ => v < Rational::ZERO,
+            };
+            if bad || (problem == "P2" && *name == "repeats" && v < Rational::integer(2)) {
+                return Err(refuse(OP, format!("{name} {v} is out of range")));
+            }
+            values.push((*name, v));
+        }
+        let problem = ["P1", "P2", "P3", "P4", "P5"]
+            .into_iter()
+            .find(|p| *p == problem)
+            .unwrap_or("P1");
+        Ok(Self { problem, values })
+    }
+
+    /// The problem, `P1` to `P5`.
+    pub fn problem(&self) -> &'static str {
+        self.problem
+    }
+
+    /// The values, in the rule's order.
+    pub fn values(&self) -> &[(&'static str, Rational)] {
+        &self.values
+    }
+
+    fn get(&self, name: &str) -> Rational {
+        self.values
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or(Rational::ZERO, |(_, v)| *v)
+    }
+
+    /// The rule as text: `rule <P>`, then one `<name> <value>` line for each value, in order, each
+    /// line ending in a newline.
+    pub fn text(&self) -> String {
+        let mut t = format!("rule {}\n", self.problem);
+        for (n, v) in &self.values {
+            t.push_str(&format!("{n} {v}\n"));
+        }
+        t
+    }
+
+    /// The SHA-256 of [`SuccessRule::text`], in hex: what is recorded before the run.
+    pub fn digest(&self) -> String {
+        crate::measure::ledger::hex(&crate::measure::ledger::sha256(self.text().as_bytes()))
+    }
+}
+
+/// One run's bits: for each item of the shared report part, whether it is right.
+pub type Bits = Vec<bool>;
+
+/// What a run gives a rule to judge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Evidence {
+    /// P1: the agreement on the whole table and the weights used.
+    Write {
+        /// The share of the whole table that is right.
+        agreement: Rational,
+        /// The weights used.
+        params: u128,
+    },
+    /// P2: per-item correctness on the shared report part of `m` items.
+    Repair {
+        /// The items of the report part.
+        m: usize,
+        /// The items the faulty network gets right.
+        start: usize,
+        /// The items the reference gets right.
+        ceiling: usize,
+        /// Each repeat of the arm: its bits and the calls it spent.
+        arm: Vec<(Bits, u32)>,
+        /// Random search beside each repeat, in the same order: its bits and its calls.
+        search: Vec<(Bits, u32)>,
+        /// The placebo runs' bits.
+        placebo: Vec<Bits>,
+    },
+    /// P3: the decision at every point of the table, before and after growth.
+    Grow {
+        /// Before.
+        before: Vec<usize>,
+        /// After.
+        after: Vec<usize>,
+    },
+    /// P4: the reading's agreement on the whole table, its size, and whether the symmetric copy
+    /// reads the same.
+    Read {
+        /// Agreement with the network.
+        agreement: Rational,
+        /// The size of the reading.
+        size: u128,
+        /// Whether the symmetric copy gives the same reading.
+        same: bool,
+    },
+    /// P5: for each repeat, whether the final network differs from the start.
+    Healthy {
+        /// One flag for each repeat.
+        changed: Vec<bool>,
+    },
+}
+
+/// A rule's verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    /// `success`, `partial` or `failed`.
+    pub tag: &'static str,
+    /// The conditions not met, each with its reason; none on success.
+    pub unmet: Vec<(&'static str, String)>,
+    /// For P2: the mean arm recovery, the mean placebo recovery, the mean paired difference to
+    /// random search, and the variance of that mean.
+    pub figures: Option<(Rational, Rational, Rational, Rational)>,
+}
+
+/// The mean of `d` and the variance of that mean, `Σ (d_r − d̄)² / (n (n − 1))`. Refused for
+/// fewer than 2 values, which have no spread.
+fn mean_and_variance(d: &[Rational]) -> Result<(Rational, Rational), Error> {
+    if d.len() < 2 {
+        return Err(refuse(
+            "a run-level comparison",
+            "one repeat has no standard error",
+        ));
+    }
+    let m = mean(d)?;
+    let mut ss = Rational::ZERO;
+    for v in d {
+        let e = v.checked_sub(&m)?;
+        ss = ss.checked_add(&e.checked_mul(&e)?)?;
+    }
+    let n = whole(d.len() as u64);
+    Ok((
+        m,
+        ss.checked_div(&n.checked_mul(&n.checked_sub(&Rational::ONE)?)?)?,
+    ))
+}
+
+/// Whether the paired differences `d`, one for each repeat, are above 0 by `k` standard errors of
+/// their mean: `d̄ > 0` and `d̄² > k² V`, with V the variance of the mean. No square root is
+/// taken, and equality is not above. The repeat is the unit: the items of one run succeed or fail
+/// together, so pooling them would understate the variance. Refused for fewer than 2 values or a
+/// negative `k`.
+pub fn above(d: &[Rational], k: &Rational) -> Result<bool, Error> {
+    if *k < Rational::ZERO {
+        return Err(refuse(
+            "a run-level comparison",
+            format!("k {k} is negative"),
+        ));
+    }
+    let (m, v) = mean_and_variance(d)?;
+    Ok(m > Rational::ZERO && m.checked_mul(&m)? > k.checked_mul(k)?.checked_mul(&v)?)
+}
+
+fn verdict(
+    unmet: Vec<(&'static str, String)>,
+    figures: Option<(Rational, Rational, Rational, Rational)>,
+) -> Verdict {
+    let tag = if unmet.is_empty() {
+        "success"
+    } else {
+        "failed"
+    };
+    Verdict {
+        tag,
+        unmet,
+        figures,
+    }
+}
+
+/// Applies `rule` to `evidence`, once the rule's digest is checked against the one `recorded`
+/// before the run. P1 succeeds with agreement 1 within the size limit; P3 when no decision
+/// changed; P4 with agreement 1, a size within `size-factor × rule-size` and the same reading of
+/// the symmetric copy; P5 when no repeat changed the network, with at least the rule's repeats.
+/// P2 succeeds when every repeat recovers fully; otherwise it is `partial` when the mean recovery
+/// meets `floor`, exceeds the placebo's by `over-placebo`, and is [`above`] random search by
+/// `over-search` standard errors, run by run, and `failed` with the unmet conditions named.
+/// Refused: a digest that differs, evidence for another problem, and P2 evidence with no room
+/// (the reference no better than the start), fewer repeats than the rule's, a search run for
+/// each repeat missing, a run not of `m` items, a search run not spending the budget, an arm run
+/// over it, or no placebo.
+pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<Verdict, Error> {
+    const OP: &str = "a judgement";
+    if rule.digest() != recorded {
+        return Err(refuse(
+            OP,
+            "the rule is not the one recorded before the run",
+        ));
+    }
+    let one = Rational::ONE;
+    match (rule.problem, evidence) {
+        ("P1", Evidence::Write { agreement, params }) => {
+            let mut unmet = Vec::new();
+            if *agreement != one {
+                unmet.push(("agreement", format!("agreement {agreement}, not 1")));
+            }
+            let limit = rule.get("size-limit");
+            if Rational::integer(i128::try_from(*params).unwrap_or(i128::MAX)) > limit {
+                unmet.push((
+                    "size-limit",
+                    format!("{params} weights over the limit {limit}"),
+                ));
+            }
+            Ok(verdict(unmet, None))
+        }
+        ("P3", Evidence::Grow { before, after }) => {
+            if before.len() != after.len() {
+                return Err(refuse(
+                    OP,
+                    "the decisions before and after cover different points",
+                ));
+            }
+            let changed = before.iter().zip(after).filter(|(a, b)| a != b).count();
+            let unmet = if changed == 0 {
+                vec![]
+            } else {
+                vec![(
+                    "unchanged",
+                    format!("{changed} of {} decisions changed", before.len()),
+                )]
+            };
+            Ok(verdict(unmet, None))
+        }
+        (
+            "P4",
+            Evidence::Read {
+                agreement,
+                size,
+                same,
+            },
+        ) => {
+            let mut unmet = Vec::new();
+            if *agreement != one {
+                unmet.push(("agreement", format!("agreement {agreement}, not 1")));
+            }
+            let most = rule
+                .get("size-factor")
+                .checked_mul(&rule.get("rule-size"))?;
+            if Rational::integer(i128::try_from(*size).unwrap_or(i128::MAX)) > most {
+                unmet.push(("size", format!("size {size} over {most}")));
+            }
+            if !same {
+                unmet.push(("copy", "the symmetric copy reads differently".to_string()));
+            }
+            Ok(verdict(unmet, None))
+        }
+        ("P5", Evidence::Healthy { changed }) => {
+            if whole(changed.len() as u64) < rule.get("repeats") {
+                return Err(refuse(
+                    OP,
+                    format!(
+                        "{} repeats, fewer than the rule's {}",
+                        changed.len(),
+                        rule.get("repeats")
+                    ),
+                ));
+            }
+            let moved = changed.iter().filter(|c| **c).count();
+            let unmet = if moved == 0 {
+                vec![]
+            } else {
+                vec![(
+                    "unchanged",
+                    format!("{moved} of {} repeats changed the network", changed.len()),
+                )]
+            };
+            Ok(verdict(unmet, None))
+        }
+        (
+            "P2",
+            Evidence::Repair {
+                m,
+                start,
+                ceiling,
+                arm,
+                search,
+                placebo,
+            },
+        ) => {
+            if ceiling <= start || ceiling > m {
+                return Err(refuse(OP, "the reference is no better than the start: there is no room to repair, judge it as P5"));
+            }
+            if whole(arm.len() as u64) < rule.get("repeats") {
+                return Err(refuse(
+                    OP,
+                    format!(
+                        "{} repeats, fewer than the rule's {}",
+                        arm.len(),
+                        rule.get("repeats")
+                    ),
+                ));
+            }
+            if search.len() != arm.len() {
+                return Err(refuse(
+                    OP,
+                    format!("{} search runs for {} repeats", search.len(), arm.len()),
+                ));
+            }
+            if placebo.is_empty() {
+                return Err(refuse(OP, "there is no placebo"));
+            }
+            let budget = rule.get("budget");
+            let runs = arm
+                .iter()
+                .map(|(b, _)| b)
+                .chain(search.iter().map(|(b, _)| b))
+                .chain(placebo);
+            if runs.into_iter().any(|b| b.len() != *m) {
+                return Err(refuse(OP, format!("a run is not of {m} items")));
+            }
+            if let Some((_, c)) = search
+                .iter()
+                .find(|(_, c)| Rational::integer(i128::from(*c)) != budget)
+            {
+                return Err(refuse(
+                    OP,
+                    format!("a search run spent {c} calls, not the budget {budget}"),
+                ));
+            }
+            if let Some((_, c)) = arm
+                .iter()
+                .find(|(_, c)| Rational::integer(i128::from(*c)) > budget)
+            {
+                return Err(refuse(
+                    OP,
+                    format!("an arm run spent {c} calls, over the budget {budget}"),
+                ));
+            }
+            let room = whole((ceiling - start) as u64);
+            let recovery = |b: &Bits| -> Result<Rational, Error> {
+                let right = b.iter().filter(|v| **v).count() as i128;
+                Rational::integer(right - *start as i128).checked_div(&room)
+            };
+            let arms: Vec<Rational> = arm
+                .iter()
+                .map(|(b, _)| recovery(b))
+                .collect::<Result<_, _>>()?;
+            let searches: Vec<Rational> = search
+                .iter()
+                .map(|(b, _)| recovery(b))
+                .collect::<Result<_, _>>()?;
+            let placebos: Vec<Rational> = placebo.iter().map(recovery).collect::<Result<_, _>>()?;
+            let d: Vec<Rational> = arms
+                .iter()
+                .zip(&searches)
+                .map(|(a, s)| a.checked_sub(s))
+                .collect::<Result<_, _>>()?;
+            let (mean_arm, mean_placebo) = (mean(&arms)?, mean(&placebos)?);
+            let (mean_d, v) = mean_and_variance(&d)?;
+            let figures = Some((mean_arm, mean_placebo, mean_d, v));
+            if arms.iter().all(|r| *r == one) {
+                return Ok(Verdict {
+                    tag: "success",
+                    unmet: vec![],
+                    figures,
+                });
+            }
+            let mut unmet = Vec::new();
+            let floor = rule.get("floor");
+            if mean_arm < floor {
+                unmet.push(("floor", format!("mean recovery {mean_arm} under {floor}")));
+            }
+            let margin = rule.get("over-placebo");
+            if mean_arm < mean_placebo.checked_add(&margin)? {
+                unmet.push((
+                    "over-placebo",
+                    format!(
+                        "mean recovery {mean_arm} not {margin} above the placebo's {mean_placebo}"
+                    ),
+                ));
+            }
+            let k = rule.get("over-search");
+            if !above(&d, &k)? {
+                unmet.push((
+                    "over-search",
+                    format!("mean paired difference {mean_d}, variance of the mean {v}, not above by {k} standard errors"),
+                ));
+            }
+            let tag = if unmet.is_empty() {
+                "partial"
+            } else {
+                "failed"
+            };
+            Ok(Verdict {
+                tag,
+                unmet,
+                figures,
+            })
+        }
+        (p, _) => Err(refuse(OP, format!("the evidence is not for {p}"))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,5 +938,245 @@ mod tests {
         assert!(outside(selection_gain(0, &q(1, 2), 4, 4, Seed(0))));
         assert!(outside(selection_gain(2, &q(1, 2), 4, 0, Seed(0))));
         assert!(outside(depth(&q(1, 5), &q(7, 5), 2)));
+    }
+
+    fn r(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn bits(v: [u8; 4]) -> Bits {
+        v.iter().map(|b| *b == 1).collect()
+    }
+
+    fn p2(budget: i128) -> (SuccessRule, String) {
+        let rule = SuccessRule::new("P2", &[("budget", Rational::integer(budget))]).unwrap();
+        let d = rule.digest();
+        (rule, d)
+    }
+
+    fn repair(start: usize, arm: &[[u8; 4]], search: &[[u8; 4]], placebo: &[[u8; 4]]) -> Evidence {
+        Evidence::Repair {
+            m: 4,
+            start,
+            ceiling: 4,
+            arm: arm.iter().map(|b| (bits(*b), 5)).collect(),
+            search: search.iter().map(|b| (bits(*b), 5)).collect(),
+            placebo: placebo.iter().map(|b| bits(*b)).collect(),
+        }
+    }
+
+    #[test]
+    fn a_rule_is_fixed_as_text_and_digest() {
+        let (rule, digest) = p2(50);
+        assert_eq!(
+            rule.text(),
+            "rule P2\nrepeats 3\nbudget 50\nfloor 1/2\nover-placebo 1/4\nover-search 2\n"
+        );
+        assert_eq!(
+            digest,
+            "9b16213dabb259d49a3349ea1734a64a51221f645c557f61b00ec4ae751d9fcc"
+        );
+        let p1 = SuccessRule::new("P1", &[("size-limit", Rational::integer(57))]).unwrap();
+        assert_eq!(p1.text(), "rule P1\nsize-limit 57\n");
+        let bad = |p: &str, v: &[(&str, Rational)]| SuccessRule::new(p, v).is_err();
+        assert!(bad("P6", &[]));
+        assert!(bad("P1", &[]));
+        assert!(bad("P3", &[("budget", Rational::ONE)]));
+        assert!(bad(
+            "P2",
+            &[("budget", Rational::integer(5)), ("floor", r(3, 2))]
+        ));
+        assert!(bad("P2", &[("budget", r(5, 2))]));
+        assert!(bad(
+            "P2",
+            &[("budget", Rational::integer(5)), ("repeats", Rational::ONE)]
+        ));
+        assert!(bad(
+            "P2",
+            &[("budget", Rational::integer(5)), ("over-search", r(-1, 1))]
+        ));
+        assert!(bad(
+            "P4",
+            &[
+                ("size-factor", r(1, 2)),
+                ("rule-size", Rational::integer(6))
+            ]
+        ));
+        assert!(judge(
+            &rule,
+            &repair(1, &[[1; 4]; 3], &[[1, 1, 0, 0]; 3], &[[1, 0, 0, 0]]),
+            "0"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn repair_is_judged_run_by_run() {
+        let (rule, d) = p2(5);
+        let placebo = [[1, 0, 0, 0], [0, 1, 0, 0]];
+        let search = [[1, 1, 0, 0]; 3];
+        let v = |e: &Evidence| judge(&rule, e, &d).unwrap();
+        let names = |v: &Verdict| v.unmet.iter().map(|(n, _)| *n).collect::<Vec<_>>();
+        let full = v(&repair(1, &[[1; 4]; 3], &search, &placebo));
+        assert_eq!((full.tag, full.unmet.len()), ("success", 0));
+        assert_eq!(
+            full.figures,
+            Some((Rational::ONE, Rational::ZERO, r(2, 3), Rational::ZERO))
+        );
+        let two = v(&repair(
+            1,
+            &[[1; 4], [1, 1, 1, 0], [1, 1, 1, 0]],
+            &search,
+            &placebo,
+        ));
+        assert_eq!(two.tag, "partial");
+        assert_eq!(
+            two.figures,
+            Some((r(7, 9), Rational::ZERO, r(4, 9), r(1, 81)))
+        );
+        let three = v(&repair(
+            1,
+            &[[1, 1, 1, 0], [1, 1, 0, 0], [1, 1, 0, 0]],
+            &search,
+            &placebo,
+        ));
+        assert_eq!(
+            (three.tag, names(&three)),
+            ("failed", vec!["floor", "over-search"])
+        );
+        assert_eq!(three.unmet[0].1, "mean recovery 4/9 under 1/2");
+        assert_eq!(
+            three.unmet[1].1,
+            "mean paired difference 1/9, variance of the mean 1/81, not above by 2 standard errors"
+        );
+        let half = [[1, 1, 0, 0]; 3];
+        let none = [[0, 0, 0, 0]; 3];
+        let four = v(&repair(0, &half, &none, &[[0, 0, 0, 0]]));
+        assert_eq!(
+            (four.tag, four.figures),
+            (
+                "partial",
+                Some((r(1, 2), Rational::ZERO, r(1, 2), Rational::ZERO))
+            )
+        );
+        assert_eq!(v(&repair(0, &half, &none, &[[1, 0, 0, 0]])).tag, "partial");
+        let six = v(&repair(0, &half, &none, &[[1, 1, 0, 0]]));
+        assert_eq!((six.tag, names(&six)), ("failed", vec!["over-placebo"]));
+        // Refusals.
+        let refused = |e: Evidence| judge(&rule, &e, &d).is_err();
+        assert!(refused(Evidence::Repair {
+            m: 4,
+            start: 4,
+            ceiling: 4,
+            arm: vec![],
+            search: vec![],
+            placebo: vec![]
+        }));
+        assert!(refused(repair(
+            1,
+            &[[1; 4]; 2],
+            &[[1, 1, 0, 0]; 2],
+            &placebo
+        )));
+        assert!(refused(repair(
+            1,
+            &[[1; 4]; 3],
+            &[[1, 1, 0, 0]; 2],
+            &placebo
+        )));
+        assert!(refused(repair(1, &[[1; 4]; 3], &search, &[])));
+        let with = |f: &dyn Fn(&mut Evidence)| {
+            let mut e = repair(1, &[[1; 4]; 3], &search, &placebo);
+            f(&mut e);
+            refused(e)
+        };
+        assert!(with(&|e| if let Evidence::Repair { arm, .. } = e {
+            arm[0].0.pop();
+        }));
+        assert!(with(&|e| if let Evidence::Repair { search, .. } = e {
+            search[0].1 = 4;
+        }));
+        assert!(with(&|e| if let Evidence::Repair { arm, .. } = e {
+            arm[0].1 = 6;
+        }));
+    }
+
+    #[test]
+    fn above_is_run_level_and_strict() {
+        let tenths = |v: &[i128]| v.iter().map(|x| r(*x, 10)).collect::<Vec<_>>();
+        let two = Rational::integer(2);
+        assert!(!above(&tenths(&[3, 1]), &two).unwrap());
+        assert!(!above(&tenths(&[3, 3, 3, 3, -2]), &two).unwrap());
+        assert!(above(&tenths(&[3, 3, 3, 3, -1]), &two).unwrap());
+        assert!(above(&tenths(&[1, -0]), &Rational::ZERO).unwrap());
+        assert!(!above(&tenths(&[-1, -1]), &Rational::ZERO).unwrap());
+        assert!(above(&tenths(&[1]), &two).is_err());
+    }
+
+    #[test]
+    fn the_other_problems_name_what_they_miss() {
+        let rule = |p: &str, v: &[(&str, Rational)]| {
+            let rule = SuccessRule::new(p, v).unwrap();
+            let d = rule.digest();
+            (rule, d)
+        };
+        let names = |v: Verdict| (v.tag, v.unmet.iter().map(|(n, _)| *n).collect::<Vec<_>>());
+        let (p1, d1) = rule("P1", &[("size-limit", Rational::integer(57))]);
+        let w =
+            |agreement, params| judge(&p1, &Evidence::Write { agreement, params }, &d1).unwrap();
+        assert_eq!(names(w(Rational::ONE, 57)), ("success", vec![]));
+        assert_eq!(
+            names(w(r(63, 64), 60)),
+            ("failed", vec!["agreement", "size-limit"])
+        );
+        let (p3, d3) = rule("P3", &[]);
+        let g = judge(
+            &p3,
+            &Evidence::Grow {
+                before: vec![0, 1, 2, 0],
+                after: vec![0, 2, 1, 0],
+            },
+            &d3,
+        )
+        .unwrap();
+        assert_eq!(names(g), ("failed", vec!["unchanged"]));
+        let (p4, d4) = rule(
+            "P4",
+            &[
+                ("size-factor", Rational::integer(2)),
+                ("rule-size", Rational::integer(6)),
+            ],
+        );
+        let rd = |size, same| {
+            judge(
+                &p4,
+                &Evidence::Read {
+                    agreement: Rational::ONE,
+                    size,
+                    same,
+                },
+                &d4,
+            )
+            .unwrap()
+        };
+        assert_eq!(names(rd(12, true)), ("success", vec![]));
+        assert_eq!(names(rd(13, false)), ("failed", vec!["size", "copy"]));
+        let (p5, d5) = rule("P5", &[]);
+        let h = |changed: Vec<bool>| judge(&p5, &Evidence::Healthy { changed }, &d5);
+        assert_eq!(
+            names(h(vec![false, true, false]).unwrap()),
+            ("failed", vec!["unchanged"])
+        );
+        assert_eq!(names(h(vec![false; 3]).unwrap()), ("success", vec![]));
+        assert!(h(vec![false; 2]).is_err());
+        assert!(judge(
+            &p5,
+            &Evidence::Grow {
+                before: vec![],
+                after: vec![]
+            },
+            &d5
+        )
+        .is_err());
     }
 }

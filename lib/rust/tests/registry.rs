@@ -260,6 +260,7 @@ fn exactly_these_capabilities_are_implemented() {
             "STAT-OFFER",
             "STAT-WIDTH-DEPTH",
             "STAT-GAINS",
+            "STAT-PREREGISTERED",
             "LEDGER-HASH-CHAIN",
             "LEDGER-REPLAY",
             "ARM-NO-EDIT",

@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.26: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.27: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.26.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.27.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.26.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.27.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.26.md              this document
+├── SPEC.COREWSP-LLD-v0.0.27.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -1039,7 +1039,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the twenty-two value classes, among them `data_Table`, `data_Split`, `data_Draws`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `stat_Gains`, `ledger_Ledger` and `ledger_Session`;
+- the twenty-four value classes, among them `data_Table`, `data_Split`, `data_Draws`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `ledger_Ledger` and `ledger_Session`;
 - the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
@@ -1278,6 +1278,81 @@ NB P6 gives k candidates for one problem and asks for one of them. NB §8.3 scor
 - Between `not a network` and `arch 3-2 linear`, nothing is kept.
 - The host's calls stay at 0.
 
+### 6.16 Success rules fixed before a run (STAT-PREREGISTERED)
+
+NB §14.3 fixes each problem's success rule before any run. In corewsp the rule is a value, and so is the evidence; `judge` applies one to the other. Everything is exact.
+
+**The rule.** `SuccessRule(problem, values)` takes these values, in this order, with these defaults:
+
+| Problem | Values |
+|---|---|
+| P1 | `size-limit` |
+| P2 | `repeats` 3, `budget`, `floor` 1/2, `over-placebo` 1/4, `over-search` 2 |
+| P3 | none |
+| P4 | `size-factor`, `rule-size` |
+| P5 | `repeats` 3 |
+
+In Python a keyword's underscores stand for the hyphens: `over_placebo`.
+- **Refusals.** It refuses, as `OutsideDomain`: another problem, an unknown or a missing value, `floor` or `over-placebo` outside $[0, 1]$, a `repeats`, `budget`, `size-limit` or `rule-size` that is not a whole number of at least 1, a `size-factor` below 1, an `over-search` below 0, and fewer than 2 repeats for P2. A float is refused as `InexactRefused`.
+- **Its text** is `rule <P>`, then one `<name> <value>` line for each value, in order, each ending in a newline. Values are written as in the ledger.
+- **Its digest** is the SHA-256 of the text. The digest is recorded before the run, and `judge(rule, evidence, recorded)` refuses a rule whose digest differs.
+- P2 with budget 50 is `rule P2\nrepeats 3\nbudget 50\nfloor 1/2\nover-placebo 1/4\nover-search 2\n`, with digest `9b16213dabb259d49a3349ea1734a64a51221f645c557f61b00ec4ae751d9fcc`.
+
+**P2's evidence** is per-item correctness on the shared report part of m items:
+- `start` and `ceiling` are the items the faulty network and the reference get right;
+- `arm` holds `(bits, calls)` for each repeat;
+- `search` holds `(bits, calls)` beside each repeat, search run r beside repeat r;
+- `placebo` holds the bits of each placebo run.
+
+The recovery of a run is $(\sum \text{bits} - \text{start}) / (\text{ceiling} - \text{start})$. The evidence is refused when:
+- the ceiling is not above the start (there is no room: judge it as P5);
+- there are fewer repeats than the rule's;
+- there is not one search run for each repeat;
+- a run is not of m items;
+- a search run spends other than the budget, or an arm run spends more;
+- there is no placebo.
+
+**P2's verdict.**
+- **Success.** The verdict is `success` when every repeat recovers 1.
+- **Partial.** Otherwise it is `partial` when all three conditions hold:
+  - `floor`: the mean recovery is at least `floor`;
+  - `over-placebo`: the mean recovery is at least the mean placebo recovery plus `over-placebo`;
+  - `over-search`: `above(d, over-search)`.
+- **Failed.** Otherwise it is `failed`, with each unmet condition named and given a reason.
+
+The figures returned are the mean recovery, the mean placebo recovery, the mean paired difference, and its variance.
+
+**Above random search, run by run.** Let $d_r$ be the recovery of repeat r minus that of search run r, each pair on the same items. Let $V = \sum_r (d_r - \bar d)^2 / (n(n-1))$. `above(d, k)` holds when $\bar d > 0$ and $\bar d^2 > k^2 V$.
+- No square root is taken, and equality is not above.
+- One repeat has no spread, and is refused.
+
+The repeat is the unit because the items of one run succeed or fail together. Pooling the items of all repeats into NB §8.1's paired standard error understates the variance. On D5's output bias at budget 50, random search with seeds 0 to 23, against random search with seeds 24 to 47, wins 510 items and loses 409 of 3120. Pooled, that is above by 2 standard errors: random search would beat itself. Run by run, the mean difference is 0.0533 and V is 0.0036, and the comparison is refused. NB §8.1's paired standard error stays right for one comparison of two networks on a shared batch.
+
+**The other problems.**
+- P1 succeeds with agreement 1 on the whole table within `size-limit` weights.
+- P3 succeeds when no decision changed at any point of the table.
+- P4 succeeds with agreement 1, a size within `size-factor × rule-size`, and the same reading of the symmetric copy.
+- P5 succeeds when no repeat changed the network. It needs at least the rule's repeats.
+
+Each unmet condition is named.
+
+**Vectors.** P2 has budget 5, m = 4, start 1, ceiling 4, placebo bits [1,0,0,0] and [0,1,0,0], and search bits [1,1,0,0] beside every repeat.
+- Three full repeats give `success`, with figures (1, 0, 2/3, 0).
+- Recoveries 1, 2/3, 2/3 give d = 2/3, 1/3, 1/3, with mean 4/9 and V = 1/81. The verdict is `partial`, with figures (7/9, 0, 4/9, 1/81).
+- Recoveries 2/3, 1/3, 1/3 fail on `floor` ("mean recovery 4/9 under 1/2") and on `over-search` ("mean paired difference 1/9, variance of the mean 1/81, not above by 2 standard errors").
+- With start 0, arm bits [1,1,0,0] in each repeat and search bits [0,0,0,0]:
+  - against placebo [0,0,0,0], the mean 1/2 meets the floor at equality, and the verdict is `partial`;
+  - against placebo [1,0,0,0], the arm is exactly 1/4 above, and the verdict is `partial`;
+  - against placebo [1,1,0,0], it fails on `over-placebo` alone.
+- `above`:
+  - (3/10, 1/10) is not above at k = 2;
+  - (3, 3, 3, 3, −2)/10 is equality, so it is not above, and with −1/10 last it is above;
+  - at k = 0, above means a positive mean, and a negative mean with no spread is never above.
+- P1 with `size-limit` 57 has the text `rule P1\nsize-limit 57\n`. Agreement 1 at 57 weights succeeds, and 63/64 at 60 fails on both conditions.
+- P3 fails when 2 of 4 decisions change.
+- P4 with factor 2 and rule size 6 succeeds at size 12. At size 13, with a copy that reads differently, it fails on both conditions.
+- P5 fails when one of 3 repeats moved the network. Two repeats are refused.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to corewsp
@@ -1395,7 +1470,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
 | `test_index.py` | COREWSP-DETERMINISM-SCORE-INDEX-1.csv is what `tools/cds.py --csv` renders from the crate. |
 | `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; no check waits for a release later than its group's (§8). |
-| `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found. |
+| `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, and a float value is refused. |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
 
@@ -1447,7 +1522,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.26.md](SPEC.COREWSP-LLD-v0.0.26.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.27.md](SPEC.COREWSP-LLD-v0.0.27.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

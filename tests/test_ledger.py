@@ -2,9 +2,11 @@
 
 corewsp implements SHA-256 in the crate, so every platform chains the same bytes. This test holds it to a second
 implementation, the standard library's, at every length from 0 to 200 bytes: both padding edges, 55/56 and 119/120,
-fall inside. It also records a short oracle session through the carrier and replays it, whole and tampered.
+fall inside. It also records a short oracle session through the carrier and replays it, whole and tampered, and fixes a success
+rule by its digest before judging a repair with it.
 """
 import hashlib
+from fractions import Fraction as F
 import unittest
 
 import corewsp
@@ -13,6 +15,7 @@ from corewsp.ground.text import render
 from corewsp.make.data import from_rule
 from corewsp.measure.ledger import Ledger, Session, first_break, replay, sha256
 from corewsp.measure.oracle import Batch, Budget
+from corewsp.measure.stat import Evidence, SuccessRule, above, judge
 
 
 class Ledgers(unittest.TestCase):
@@ -49,6 +52,25 @@ class Ledgers(unittest.TestCase):
         self.assertEqual((first_break(changed), replay(changed)), (2, (1, "out.score")))
         with self.assertRaises(corewsp.OutsideDomain):
             session.finish()
+
+
+    def test_a_success_rule_is_fixed_by_its_digest_before_it_judges(self):
+        rule = SuccessRule("P2", budget=50)
+        self.assertEqual(rule.text, "rule P2\nrepeats 3\nbudget 50\nfloor 1/2\nover-placebo 1/4\nover-search 2\n")
+        self.assertEqual(rule.digest, hashlib.sha256(rule.text.encode()).hexdigest())
+        self.assertEqual(rule.digest, "9b16213dabb259d49a3349ea1734a64a51221f645c557f61b00ec4ae751d9fcc")
+        rule = SuccessRule("P2", budget=5)
+        search = [([1, 1, 0, 0], 5)] * 3
+        evidence = Evidence.repair(4, 1, 4, [([1, 1, 1, 1], 5), ([1, 1, 1, 0], 4), ([1, 1, 1, 0], 5)], search,
+                                   [[1, 0, 0, 0], [0, 1, 0, 0]])
+        self.assertEqual(judge(rule, evidence, rule.digest), ("partial", [], (F(7, 9), F(0), F(4, 9), F(1, 81))))
+        with self.assertRaises(corewsp.OutsideDomain):
+            judge(rule, evidence, SuccessRule("P2", budget=50).digest)
+        with self.assertRaises(corewsp.OutsideDomain):
+            SuccessRule("P2", budget=5, over_placebo=F(3, 2))
+        with self.assertRaises(corewsp.InexactRefused):
+            SuccessRule("P2", budget=5, floor=0.5)
+        self.assertFalse(above([F(3, 10), F(1, 10)], 2))
 
 
 if __name__ == "__main__":
