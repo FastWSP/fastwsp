@@ -2365,7 +2365,7 @@ fn task_score<'py>(py: Python<'py>, task: &PyTask, answer: Answer) -> PyResult<B
 #[derive(PartialEq)]
 struct PyProtocolRecord(protocol::Record);
 
-type CallTuple = (usize, usize, u64, String, String, String);
+type CallTuple = (usize, usize, u64, String, String, String, u32);
 
 #[pymethods]
 impl PyProtocolRecord {
@@ -2401,6 +2401,7 @@ impl PyProtocolRecord {
                     c.arm.clone(),
                     c.view.clone(),
                     c.answer.clone(),
+                    c.spent,
                 )
             })
             .collect()
@@ -2441,7 +2442,7 @@ impl PyProtocolRecord {
 }
 
 /// A Python programmer, boxed for a run.
-type Boxed<'a> = Box<dyn FnMut(&[u8]) -> task::Reply + 'a>;
+type Boxed<'a> = Box<dyn FnMut(&[u8], &mut dyn socket::Oracle) -> socket::Answer + 'a>;
 
 /// The arms' order in each repeat: a cyclic Latin square drawn on the stream `protocol.order`.
 #[pyfunction]
@@ -2453,11 +2454,14 @@ fn protocol_order(
     protocol::order(seed::Seed(seed.0), k.0, repeats.0).map_err(refused)
 }
 
-/// A protocol run. `arms` is a list of `(name, programmer)`; a programmer is called with the
-/// view's bytes and returns an answer. A programmer that raises gives nothing for that call.
+/// A protocol run. `arms` is a list of `(name, programmer)`; a programmer is called as
+/// `programmer(view, aim)`, with the view's bytes and the `Aim` of the call's own host, at the
+/// task's budget, and returns an answer. A programmer that raises gives nothing for that call.
 #[pyfunction]
 #[pyo3(signature = (task, rule, recorded, arms, repeats, seed, before = Count(0)))]
+#[allow(clippy::too_many_arguments)]
 fn protocol_run(
+    py: Python<'_>,
     task: &PyTask,
     rule: &PySuccessRule,
     recorded: &str,
@@ -2466,30 +2470,43 @@ fn protocol_run(
     seed: Count<u64>,
     before: Count<u64>,
 ) -> PyResult<PyProtocolRecord> {
+    let kind = task.0.kind();
+    let current: std::cell::RefCell<Option<Py<PyHost>>> = std::cell::RefCell::new(None);
+    let mut bench = |h: oracle::Host| -> Result<Box<dyn socket::Oracle>, corewsp::Error> {
+        let host = Py::new(py, PyHost(std::sync::Mutex::new(h))).map_err(|e| {
+            corewsp::Error::OutsideDomain {
+                operation: "a protocol run",
+                reason: e.to_string(),
+            }
+        })?;
+        *current.borrow_mut() = Some(host.clone_ref(py));
+        Ok(Box::new(HostOracle(host)))
+    };
     let mut calls: Vec<Boxed<'_>> = arms
         .iter()
         .map(|(_, f)| {
-            Box::new(move |view: &[u8]| {
-                f.call1((PyBytes::new(f.py(), view),))
-                    .and_then(|a| a.extract::<Answer>())
-                    .map_or(task::Reply::Nothing, |a| a.0)
+            let current = &current;
+            Box::new(move |view: &[u8], _: &mut dyn socket::Oracle| {
+                let py = f.py();
+                let Some(host) = current.borrow().as_ref().map(|h| h.clone_ref(py)) else {
+                    return socket::Answer::Nothing;
+                };
+                f.call1((PyBytes::new(py, view), PyAim::of(host.bind(py))))
+                    .map_or(socket::Answer::Nothing, |a| socket_answer(kind, &a))
             }) as Boxed<'_>
         })
         .collect();
     let mut programmers: Vec<(&str, protocol::Programmer<'_>)> = arms
         .iter()
         .map(|(n, _)| n.as_str())
-        .zip(
-            calls
-                .iter_mut()
-                .map(|f| &mut **f as protocol::Programmer<'_>),
-        )
+        .zip(calls.iter_mut().map(|f| f as protocol::Programmer<'_>))
         .collect();
     protocol::run(
         &task.0,
         &rule.0,
         recorded,
         &mut programmers,
+        &mut bench,
         repeats.0,
         seed::Seed(seed.0),
         before.0,
@@ -2553,26 +2570,26 @@ fn build_realize(recipe: &PyRecipe) -> PyResult<PyNetwork> {
 
 /// The Python host as a socket's oracle: each call locks it for that call only, so the
 /// programmer's `Aim` on the same host counts the same calls.
-struct HostOracle<'a>(&'a PyHost);
+struct HostOracle(Py<PyHost>);
 
-impl socket::Oracle for HostOracle<'_> {
+impl socket::Oracle for HostOracle {
     fn evaluate(
         &mut self,
         candidate: &gate::Candidate,
     ) -> Result<(Option<num::Rational>, Vec<gate::Gate>), corewsp::Error> {
-        self.0.host().aim().evaluate(candidate)
+        self.0.get().host().aim().evaluate(candidate)
     }
 
     fn calls(&self) -> u32 {
-        self.0.host().calls()
+        self.0.get().host().calls()
     }
 
     fn remaining(&self) -> u32 {
-        self.0.host().remaining()
+        self.0.get().host().remaining()
     }
 
     fn expire(&mut self) {
-        self.0.host().expire();
+        self.0.get().host().expire();
     }
 }
 
@@ -2615,7 +2632,7 @@ fn socket_pose(
             ))
             .map_or(socket::Answer::Nothing, |a| socket_answer(kind, &a))
     };
-    setting(&task.0, &mut p, &mut HostOracle(host.get()))
+    setting(&task.0, &mut p, &mut HostOracle(host.clone().unbind()))
         .map(PySocketOutcome)
         .map_err(refused)
 }

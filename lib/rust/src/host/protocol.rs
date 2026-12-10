@@ -15,10 +15,11 @@ use crate::ground::edit::apply;
 use crate::ground::net::{decide, Network};
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
+use crate::host::socket::{self, Oracle};
 use crate::host::task::{Kind, Reply, Task, Verdict as Score};
 use crate::law::count::{edit_size, params};
 use crate::law::table::{tabulate, Point};
-use crate::make::data::Points;
+use crate::make::data::{split, Points, MINIMUM};
 use crate::measure::ledger::{field, hex, sha256};
 use crate::measure::oracle::{Budget, Host};
 use crate::measure::stat::{judge, Bits, Evidence, SuccessRule, Verdict};
@@ -34,8 +35,19 @@ fn refuse(reason: impl Into<String>) -> Error {
     }
 }
 
-/// A programmer as a run calls it: the view's bytes in, an answer out.
-pub type Programmer<'a> = &'a mut dyn FnMut(&[u8]) -> Reply;
+/// A programmer as a run calls it: a socket's programmer, given the view's bytes and the call's
+/// own oracle.
+pub type Programmer<'a> = &'a mut dyn socket::Programmer;
+
+/// How a run hands out each call's host: as the oracle its programmer calls. In Rust, [`own`];
+/// a binding wraps the host in a handle of its own.
+pub type Bench<'a> = &'a mut dyn FnMut(Host) -> Result<Box<dyn Oracle>, Error>;
+
+/// The bench of a run in Rust: each call's oracle is its own host, reached only through
+/// [`Oracle`].
+pub fn own(host: Host) -> Result<Box<dyn Oracle>, Error> {
+    Ok(Box::new(host))
+}
 
 /// One call: where it sat, which arm made it, and the digests of what it saw and gave.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +66,8 @@ pub struct Call {
     /// The digest of the answer: SHA-256 of the field `text` or `index` with its value, or `-`
     /// for nothing.
     pub answer: String,
+    /// The scored calls the answer spent on its own host.
+    pub spent: u32,
 }
 
 /// How an arm's repeats were judged.
@@ -160,7 +174,16 @@ fn tally(per_repeat: Vec<Result<Verdict, String>>) -> Judgement {
 }
 
 /// The run (NB §14.1–§14.3). Each repeat calls every arm once, in [`order`]'s order, with the
-/// task's view; a call's position is `before` plus its index in the run. Then one report pass
+/// task's view; a call's position is `before` plus its index in the run.
+///
+/// Every call is posed through a socket on a fresh host of its own, at the task's budget `B`:
+/// [`socket::once`] for `B = 0`, [`socket::budgeted`] otherwise, so a repeat is a replicate and
+/// no call's oracle informs another's. The host holds the task's split, or for a task without
+/// one the split `make::data::split(table, seed, 16)`, the same for every call; its size gate is
+/// the task's architecture for write and grow, and the reference's otherwise. `bench` turns the
+/// host into the oracle the programmer calls, and the call records the calls it `spent`.
+///
+/// Then one report pass
 /// scores every answer and judges each arm by `rule`, on its own repeats:
 /// - **P1** and **P3**, each repeat alone ([`Judgement::Tally`]). P3 compares the outputs at
 ///   every point of the table.
@@ -168,17 +191,19 @@ fn tally(per_repeat: Vec<Result<Verdict, String>>) -> Judgement {
 /// - **P2**, the repeats together, against controls the run makes itself: in repeat `r`, one
 ///   placebo and one random search at the rule's budget, both at the size of the arm's own
 ///   edit in `r` (at least 1), on the seed drawn `r`-th below 2³² from `protocol.controls`. An
-///   answer that does not read is no edit.
+///   answer that does not read is no edit. The arm's calls are those its call spent.
 ///
 /// Refused before any call: a rule that is not the recorded one, a rule for another problem, a
 /// read task (its paired call on the symmetric copy is not in this version) or a choose task
 /// (P6 has no rule yet), fewer repeats than the rule's, no arms or a name twice, repeats that
 /// are not a whole multiple of the arms, and for P2 a task budget that is not the rule's.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     task: &Task,
     rule: &SuccessRule,
     recorded: &str,
     arms: &mut [(&str, Programmer<'_>)],
+    bench: Bench<'_>,
     repeats: usize,
     seed: Seed,
     before: u64,
@@ -238,17 +263,44 @@ pub fn run(
         }
     }
     let order = order(seed, arms.len(), repeats)?;
-    let (view, digest) = (task.bytes()?, task.digest()?);
+    let digest = task.digest()?;
+    let table = task.table();
+    let parts = match task.split() {
+        Some(s) => s.clone(),
+        None => split(table, seed, MINIMUM)?,
+    };
+    let gate = match task.arch() {
+        Some(arch) => Some(params(
+            &arch.widths().iter().map(|&w| w as u64).collect::<Vec<_>>(),
+        )?),
+        None => None,
+    };
+    let allowed = task.budget().unwrap_or(0);
     // The calls.
     let mut calls = Vec::with_capacity(repeats * arms.len());
-    let mut answers: Vec<Vec<Reply>> = vec![Vec::with_capacity(repeats); arms.len()];
+    let mut answers: Vec<Vec<(Reply, u32)>> = vec![Vec::with_capacity(repeats); arms.len()];
     for (r, row) in order.iter().enumerate() {
         for (slot, &a) in row.iter().enumerate() {
             let position = before
                 .checked_add(calls.len() as u64)
                 .ok_or(Error::Overflow { operation: OP })?;
             let (name, programmer) = &mut arms[a];
-            let answer = programmer(&view);
+            let host = Host::new(
+                table,
+                parts.clone(),
+                Budget(allowed),
+                None,
+                crate::ground::net::Mode::Exact,
+                None,
+                gate,
+            )?;
+            let mut oracle = bench(host)?;
+            let outcome = if allowed == 0 {
+                socket::once(task, &mut **programmer, &mut *oracle)?
+            } else {
+                socket::budgeted(task, &mut **programmer, &mut *oracle)?
+            };
+            let answer = outcome.answer.reply();
             calls.push(Call {
                 repeat: r,
                 slot,
@@ -256,8 +308,9 @@ pub fn run(
                 arm: (*name).to_string(),
                 view: digest.clone(),
                 answer: answer_digest(&answer),
+                spent: outcome.calls,
             });
-            answers[a].push(answer);
+            answers[a].push((answer, outcome.calls));
         }
     }
     // The one report pass.
@@ -266,7 +319,7 @@ pub fn run(
         let judged = match kind {
             Kind::Write => {
                 let mut per = Vec::with_capacity(repeats);
-                for answer in &answers[a] {
+                for (answer, _) in &answers[a] {
                     per.push(match (task.score(answer)?, answer) {
                         (Score::Write { right, .. }, Reply::Text(t)) => {
                             let net = crate::ground::text::parse(t)?;
@@ -288,7 +341,7 @@ pub fn run(
                 let domain = &task.table().domain;
                 let before_outputs = outputs(given, domain)?;
                 let mut per = Vec::with_capacity(repeats);
-                for answer in &answers[a] {
+                for (answer, _) in &answers[a] {
                     per.push(match (task.score(answer)?, answer) {
                         (Score::Grow { .. }, Reply::Text(t)) => {
                             let grown = crate::ground::text::parse(t)?;
@@ -308,7 +361,7 @@ pub fn run(
                 let net = task.network().ok_or_else(|| refuse("no network"))?;
                 let changed = answers[a]
                     .iter()
-                    .map(|answer| match answer {
+                    .map(|(answer, _)| match answer {
                         Reply::Text(t) => apply(net, t.as_str()).is_ok_and(|after| after != *net),
                         _ => false,
                     })
@@ -326,7 +379,7 @@ pub fn run(
                 let budget = task.budget().unwrap_or(0);
                 let mut controls = Seed(seed.0).stream("protocol.controls");
                 let (mut arm, mut search, mut placebos) = (vec![], vec![], vec![]);
-                for answer in &answers[a] {
+                for (answer, spent) in &answers[a] {
                     let after = match answer {
                         Reply::Text(t) => {
                             apply(faulty, t.as_str()).unwrap_or_else(|_| faulty.clone())
@@ -348,7 +401,7 @@ pub fn run(
                     };
                     let p = placebo(&mut host()?, faulty, size, s)?;
                     let q = random_search(&mut host()?, faulty, size, s)?;
-                    arm.push((bits(&after, report)?, 0));
+                    arm.push((bits(&after, report)?, *spent));
                     search.push((bits(&q.r#final, report)?, q.calls));
                     placebos.push(bits(&p.r#final, report)?);
                 }
@@ -423,8 +476,10 @@ pub fn replay(a: &Record, b: &Record) -> Replay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ground::gate::Candidate;
     use crate::ground::text::{render, Digits, Layout};
-    use crate::make::data::{from_rule, split, Split, Table, MINIMUM};
+    use crate::host::socket::Answer;
+    use crate::make::data::{from_rule, Split, Table};
     use crate::make::fault::{plant, Fault};
     use crate::make::grow::add_silent_unit;
     use std::cell::Cell;
@@ -432,7 +487,7 @@ mod tests {
     const SEED: Seed = Seed(20_261_204);
     const ARCH: &str = "arch 3-6-3-3 relu relu linear";
 
-    type Boxed<'a> = Box<dyn FnMut(&[u8]) -> Reply + 'a>;
+    type Boxed<'a> = Box<dyn FnMut(&[u8], &mut dyn Oracle) -> Answer + 'a>;
     type Judged = (
         &'static str,
         Vec<String>,
@@ -474,10 +529,10 @@ mod tests {
 
     /// A served programmer whose answer depends on the calls its server answered: right on
     /// every `period`-th call, counted from 0, and the zero network otherwise.
-    fn served(count: &Cell<u64>, period: u64, right: &str) -> Reply {
+    fn served(count: &Cell<u64>, period: u64, right: &str) -> Answer {
         let c = count.get();
         count.set(c + 1);
-        Reply::Text(if c.is_multiple_of(period) {
+        Answer::Network(if c.is_multiple_of(period) {
             right.to_string()
         } else {
             ARCH.to_string()
@@ -492,14 +547,16 @@ mod tests {
         let count = Cell::new(before);
         let mut fs: Vec<Boxed<'_>> = names
             .iter()
-            .map(|_| Box::new(|_: &[u8]| served(&count, period, &right)) as Boxed<'_>)
+            .map(|_| {
+                Box::new(|_: &[u8], _: &mut dyn Oracle| served(&count, period, &right)) as Boxed<'_>
+            })
             .collect();
         let mut arms: Vec<(&str, Programmer<'_>)> = names
             .iter()
             .copied()
-            .zip(fs.iter_mut().map(|f| &mut **f as Programmer<'_>))
+            .zip(fs.iter_mut().map(|f| f as Programmer<'_>))
             .collect();
-        run(&task, &p1, &d1, &mut arms, repeats, seed, before).unwrap()
+        run(&task, &p1, &d1, &mut arms, &mut own, repeats, seed, before).unwrap()
     }
 
     fn successes(r: &Record) -> Vec<usize> {
@@ -542,10 +599,10 @@ mod tests {
         let task = write_task(&t);
         let (p1, d1) = rule("rule P1\nsize-limit 57\n");
         let right = text(&t.reference);
-        let mut r = |_: &[u8]| Reply::Text(right.clone());
-        let mut z = |_: &[u8]| Reply::Text(ARCH.to_string());
+        let mut r = |_: &[u8], _: &mut dyn Oracle| Answer::Network(right.clone());
+        let mut z = |_: &[u8], _: &mut dyn Oracle| Answer::Network(ARCH.to_string());
         let mut arms: Vec<(&str, Programmer<'_>)> = vec![("right", &mut r), ("zero", &mut z)];
-        let rec = run(&task, &p1, &d1, &mut arms, 2, SEED, 0).unwrap();
+        let rec = run(&task, &p1, &d1, &mut arms, &mut own, 2, SEED, 0).unwrap();
         let sat: Vec<(usize, usize, u64, &str)> = rec
             .calls
             .iter()
@@ -577,7 +634,7 @@ mod tests {
         // P1 counts the arch's parameters, not the nonzero ones.
         let (p30, d30) = rule("rule P1\nsize-limit 30\n");
         let mut arms: Vec<(&str, Programmer<'_>)> = vec![("right", &mut r)];
-        let rec = run(&task, &p30, &d30, &mut arms, 1, SEED, 0).unwrap();
+        let rec = run(&task, &p30, &d30, &mut arms, &mut own, 1, SEED, 0).unwrap();
         assert_eq!(
             rec.judgements[0].1,
             tally(0, 1, Some("57 weights over the limit 30"))
@@ -590,11 +647,11 @@ mod tests {
         let task = write_task(&t);
         let (p1, d1) = rule("rule P1\nsize-limit 57\n");
         let calls = Cell::new(0);
-        let mut f = |_: &[u8]| {
+        let mut f = |_: &[u8], _: &mut dyn Oracle| {
             calls.set(calls.get() + 1);
-            Reply::Nothing
+            Answer::Nothing
         };
-        let mut g = |_: &[u8]| Reply::Nothing;
+        let mut g = |_: &[u8], _: &mut dyn Oracle| Answer::Nothing;
         let (p5, d5r) = rule("rule P5\nrepeats 3\n");
         let healthy = Task::healthy(&t, &t.reference, 0).unwrap();
         let hot = plant(&t.reference, Fault::HotUnit { unit: 3 }).unwrap();
@@ -608,7 +665,7 @@ mod tests {
                 if two {
                     arms.push(("f", &mut g));
                 }
-                run(task, rule, rec, &mut arms, repeats, SEED, 0)
+                run(task, rule, rec, &mut arms, &mut own, repeats, SEED, 0)
                     .unwrap_err()
                     .name()
             };
@@ -620,7 +677,7 @@ mod tests {
         assert_eq!(refused(&task, &p1, &d1, 2, true), "OutsideDomain");
         assert_eq!(calls.get(), 0);
         let mut none: Vec<(&str, Programmer<'_>)> = vec![];
-        assert!(run(&task, &p1, &d1, &mut none, 2, SEED, 0).is_err());
+        assert!(run(&task, &p1, &d1, &mut none, &mut own, 2, SEED, 0).is_err());
     }
 
     fn one_arm(
@@ -630,9 +687,9 @@ mod tests {
         answer: &str,
         repeats: usize,
     ) -> Judgement {
-        let mut f = |_: &[u8]| Reply::Text(answer.to_string());
+        let mut f = |_: &[u8], _: &mut dyn Oracle| Answer::Network(answer.to_string());
         let mut arms: Vec<(&str, Programmer<'_>)> = vec![("arm", &mut f)];
-        let rec = run(task, rule, recorded, &mut arms, repeats, SEED, 0).unwrap();
+        let rec = run(task, rule, recorded, &mut arms, &mut own, repeats, SEED, 0).unwrap();
         rec.judgements[0].1.clone()
     }
 
@@ -712,6 +769,54 @@ mod tests {
         assert_eq!(
             (tag, unmet.len(), figures),
             ("failed", 3, Some((Rational::ZERO, q(-7, 69), q(-7, 69), v)))
+        );
+    }
+
+    #[test]
+    fn each_call_spends_its_own_host() {
+        let (t, parts) = d5();
+        let hot = plant(&t.reference, Fault::HotUnit { unit: 3 }).unwrap();
+        let (p2, d2) =
+            rule("rule P2\nrepeats 3\nbudget 2\nfloor 1/2\nover-placebo 1/4\nover-search 2\n");
+        let repair = Task::repair(&t, &hot, 2, &parts).unwrap();
+        let hot_text = text(&hot);
+        // Every call starts with the whole budget: no call's host is another's.
+        let mut search = |_: &[u8], o: &mut dyn Oracle| {
+            assert_eq!(o.remaining(), 2);
+            o.evaluate(&Candidate::read(&hot_text)).unwrap();
+            o.evaluate(&Candidate::read(&hot_text)).unwrap();
+            Answer::Edit("L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20".into())
+        };
+        let mut arms: Vec<(&str, Programmer<'_>)> = vec![("search", &mut search)];
+        let rec = run(&repair, &p2, &d2, &mut arms, &mut own, 3, SEED, 0).unwrap();
+        assert_eq!(
+            rec.calls.iter().map(|c| c.spent).collect::<Vec<_>>(),
+            [2, 2, 2]
+        );
+        assert_eq!(
+            verdict(rec.judgements[0].1.clone()),
+            (
+                "success",
+                vec![],
+                Some((Rational::ONE, q(-10, 69), q(62, 69), q(49, 4761)))
+            )
+        );
+        // A grown candidate passes the size gate of the task's architecture.
+        let grown =
+            add_silent_unit(&t.reference, "L1", &[q(1, 1), q(-2, 1), q(3, 1)], &q(-3, 1)).unwrap();
+        let grown_text = text(&grown);
+        let grow = Task::grow(&t, &t.reference, "arch 3-7-3-3 relu relu linear", 1).unwrap();
+        let mut g = |_: &[u8], o: &mut dyn Oracle| {
+            let (score, failed) = o.evaluate(&Candidate::read(&grown_text)).unwrap();
+            assert_eq!((score.is_some(), failed), (true, vec![]));
+            Answer::Network(grown_text.clone())
+        };
+        let mut arms: Vec<(&str, Programmer<'_>)> = vec![("g", &mut g)];
+        let (p3, d3) = rule("rule P3\n");
+        let rec = run(&grow, &p3, &d3, &mut arms, &mut own, 2, SEED, 0).unwrap();
+        assert_eq!(
+            (rec.calls[0].spent, rec.judgements[0].1.clone()),
+            (1, tally(2, 2, None))
         );
     }
 

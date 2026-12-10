@@ -109,7 +109,7 @@ class Protocol(unittest.TestCase):
     def served(self, names, before, repeats=4, seed=SEED):
         count = [before]
 
-        def server(view):
+        def server(view, aim):
             count[0] += 1
             return self.right if (count[0] - 1) % 2 == 0 else ARCH
 
@@ -124,13 +124,37 @@ class Protocol(unittest.TestCase):
             order(SEED, 3, 4)
 
     def test_each_call_and_each_judgement_is_recorded(self):
-        arms = [("right", lambda view: self.right), ("zero", lambda view: ARCH), ("raises", lambda view: 1 / 0)]
+        arms = [("right", lambda view, aim: self.right), ("zero", lambda view, aim: ARCH),
+                ("raises", lambda view, aim: 1 / 0)]
         r = run(self.task, self.rule, self.rule.digest, arms, 3, SEED)
         self.assertEqual([c[:4] for c in r.calls][:3], [(0, 0, 0, "zero"), (0, 1, 1, "raises"), (0, 2, 2, "right")])
         self.assertEqual(r.judgements[0], ("right", (3, 3, None)))
         self.assertEqual(r.judgements[1], ("zero", (0, 3, "agreement 3/32, not 1")))
         self.assertEqual(r.judgements[2], ("raises", (0, 3, "does not read")))
         self.assertEqual({c[5] for c in r.calls if c[3] == "raises"}, {"-"})
+        self.assertEqual({c[6] for c in r.calls}, {0})
+
+    def test_each_call_spends_a_host_of_its_own(self):
+        table = self.table
+        parts = split(table, SEED, 16)
+        hot = plant(table.reference, "hot_unit", unit=3)
+        task = Task.repair(table, hot, 2, parts)
+        rule = SuccessRule("P2", repeats=3, budget=2, floor=F(1, 2), over_placebo=F(1, 4), over_search=2)
+        kept, seen = [], []
+
+        def search(view, aim):
+            seen.append(aim.remaining)
+            if kept:
+                with self.assertRaises(corewsp.OutsideDomain):
+                    kept[0].evaluate(hot)
+            aim.evaluate(hot)
+            aim.evaluate(hot)
+            kept.append(aim)
+            return "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"
+
+        r = run(task, rule, rule.digest, [("search", search)], 3, SEED)
+        self.assertEqual((seen, [c[6] for c in r.calls]), ([2, 2, 2], [2, 2, 2]))
+        self.assertEqual(r.judgements[0][1][0], "success")
 
     def test_a_replay_names_the_first_difference(self):
         a = self.served(["A", "B"], 0)
@@ -141,7 +165,7 @@ class Protocol(unittest.TestCase):
     def test_a_refused_run_calls_no_one(self):
         called = []
         with self.assertRaises(corewsp.OutsideDomain):
-            run(self.task, self.rule, "0" * 64, [("a", lambda view: called.append(1))], 2, SEED)
+            run(self.task, self.rule, "0" * 64, [("a", lambda view, aim: called.append(1))], 2, SEED)
         with self.assertRaises(corewsp.OutsideDomain):
             run(self.task, self.rule, self.rule.digest, [("a", len), ("a", len)], 2, SEED)
         self.assertEqual(called, [])

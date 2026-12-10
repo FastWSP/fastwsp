@@ -23,7 +23,7 @@ use crate::know::read::{general, RuleList};
 use crate::law::sym::symmetric_copy;
 use crate::make::build::{realize, Recipe};
 use crate::make::data::{move_rows, relabel_twin};
-use crate::measure::oracle::Aim;
+use crate::measure::oracle::{Aim, Host};
 use crate::Error;
 
 const OP: &str = "a socket";
@@ -35,7 +35,8 @@ fn refuse(reason: impl Into<String>) -> Error {
     }
 }
 
-/// What the programmer may call: the oracle on the aim part, and its count. [`Aim`] is one;
+/// What the programmer may call: the oracle on the aim part, and its count. [`Aim`] is one, and
+/// so is a [`Host`] owned by a protocol run, through which nothing else of the host is reached;
 /// a binding may give another over the same host.
 pub trait Oracle {
     /// Scores a candidate on the aim part, as [`Aim::evaluate`] does.
@@ -47,6 +48,24 @@ pub trait Oracle {
     /// Ends the programmer's handles: a socket calls it when the answer returns, so no call
     /// after the answer counts or scores ([`crate::measure::oracle::Host::expire`]).
     fn expire(&mut self);
+}
+
+impl Oracle for Host {
+    fn evaluate(&mut self, candidate: &Candidate) -> Result<(Option<Rational>, Vec<Gate>), Error> {
+        self.aim().evaluate(candidate)
+    }
+
+    fn calls(&self) -> u32 {
+        Host::calls(self)
+    }
+
+    fn remaining(&self) -> u32 {
+        Host::remaining(self)
+    }
+
+    fn expire(&mut self) {
+        Host::expire(self);
+    }
 }
 
 impl Oracle for Aim<'_> {

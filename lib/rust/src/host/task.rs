@@ -474,6 +474,13 @@ impl Task {
     }
 
     /// The split a repair task is scored on.
+    pub(crate) const fn arch(&self) -> Option<&Network<Rational>> {
+        match &self.given {
+            Given::Write { arch, .. } | Given::Grow { arch, .. } => Some(arch),
+            _ => None,
+        }
+    }
+
     pub(crate) const fn split(&self) -> Option<&Split> {
         match &self.given {
             Given::Repair { split, .. } => Some(split),
