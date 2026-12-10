@@ -910,7 +910,7 @@ mod tests {
 
     #[test]
     fn a_view_and_the_calls_before_are_fixed_in_the_header() {
-        let view = "514c7dc8870cb68caefdc339c1da5aabe4d28fb90a9652ed7be262cb1d4346a2";
+        let view = "6ed8073d6ed6c3ec4b70089686a530a8553df11e5129e783f3739dc3d1e32e32";
         let declared = Declared {
             rule: Some(SuccessRule::new("P1", &[("size-limit", Rational::integer(57))]).unwrap()),
             view: Some(view.to_string()),

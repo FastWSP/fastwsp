@@ -6,6 +6,7 @@ three controls).
 The vectors are D5's: the hot unit (unit 3), the output bias (row 0), and the silent unit grown on L1. The repair
 task is scored on the report part of the split drawn with seed 20261204.
 """
+import re
 import unittest
 from fractions import Fraction as F
 
@@ -60,14 +61,26 @@ class Problems(unittest.TestCase):
 
     def test_each_view_has_its_digest(self):
         digests = {k: t.digest() for k, t in self.tasks.items()}
-        self.assertEqual(digests["write"], "76bcc23f187cc4c9cab4744d098bc5e716eff21a82c6e0ae97997401920306ef")
+        self.assertEqual(digests["write"], "6de5195276116a9b5d0ecd6672d7a7a44df068f0267b584c7ba4033b946ae42e")
         self.assertEqual(digests["repair"], "7cd1382f940625c56d3048fa67a822ec667e30eb7197501b6652c8ab541f5cb5")
         self.assertEqual(digests["choose"], "06e0f21d63e8301e43301e725ffad9865fd2f831a9d0f2e3f9b3cd286262e12b")
         write = self.tasks["write"]
-        self.assertTrue(write.bytes().startswith(b"task 5\nwrite\ninputs 31\nfuel 0..7, load 0..7, dist 0..7\n"))
+        self.assertTrue(write.bytes().startswith(b"task 5\nwrite\ninputs 46\nx0 = fuel 0..7, x1 = load 0..7, x2 = dist 0..7\noutputs 33\n0 = wait, 1 = refuel, 2 = deliver\n"))
         self.assertEqual([n for n, _ in view(self.tasks["healthy"])],
                          ["task", "network", "unchanged-allowed", "budget", "allowed", "forbidden"])
         self.assertEqual((write.kind, write.problem), ("write", "P1"))
+
+    def test_a_write_view_names_each_input_and_class_its_rule_uses(self):
+        # Named x1 and x2, D6's inputs are x0 and x1 in its rule; D1's one input is named x.
+        cases = [("D6", (["x1", "x2"], ["no", "yes"]), "arch 2-6-1-2 relu relu linear",
+                  "x0 = x1 0..15, x1 = x2 0..15", "if x0 >= 4 and x1 >= 3 and x0 + 2*x1 < 32: 1\nelse: 0"),
+                 ("D1", (["x"], ["no", "yes"]), "arch 1-2-1-2 relu relu linear",
+                  "x0 = x 0..15", "if x0 >= 10: 1\nelse: 0")]
+        for name, names, arch, inputs, rule in cases:
+            fields = dict(view(Task.write(from_rule(name, 1), names, arch, 29, 3)))
+            self.assertEqual((fields["inputs"], fields["outputs"], fields["rule"]), (inputs, "0 = no, 1 = yes", rule))
+            for word in re.findall(r"x\d+", fields["rule"]):
+                self.assertIn(word + " = ", fields["inputs"])
 
     def test_each_kind_scores_its_answers(self):
         t, ref = self.tasks, render(self.table.reference)
@@ -252,7 +265,7 @@ class Sockets(unittest.TestCase):
 
         out = once(task, programmer, self.host(0))
         self.assertEqual((out.form, out.verdict, out.calls, tried), ("network", (1, 26, True), 0, [0]))
-        self.assertEqual(out.view, "514c7dc8870cb68caefdc339c1da5aabe4d28fb90a9652ed7be262cb1d4346a2")
+        self.assertEqual(out.view, "6ed8073d6ed6c3ec4b70089686a530a8553df11e5129e783f3739dc3d1e32e32")
         recipe = Recipe('compile_rules("if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0", '
                         '3, [[0, 7], [0, 7], [0, 7]])')
         by_recipe = once(task, lambda view, aim: recipe, self.host(0))

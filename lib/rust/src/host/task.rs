@@ -277,7 +277,8 @@ impl Task {
     }
 
     /// P1: write a network at `arch` (an arch line) for the table's rule, using at most `limit`
-    /// weights. `names` are the inputs' and the outputs' names, shown with the rule.
+    /// weights. `names` are the inputs' and the outputs' names. The view shows each with the
+    /// position the rule calls it by: `x0 = fuel 0..7` for an input, `0 = wait` for a class.
     /// Refused: a table with no rule list, names that do not match the table or hold a comma
     /// or a line break, an arch that does not fit the table, and a limit under 1.
     pub fn write(
@@ -521,14 +522,19 @@ impl Task {
                 limit,
                 budget,
             } => {
+                // The rule names inputs x0, x1, … and classes 0, 1, …; these two lines say which
+                // name each of them is.
                 let mut ranges = Vec::new();
-                for (name, values) in inputs.iter().zip(&self.table.domain) {
+                for (i, (name, values)) in inputs.iter().zip(&self.table.domain).enumerate() {
                     let lo = values.iter().min().copied().unwrap_or(Rational::ZERO);
                     let hi = values.iter().max().copied().unwrap_or(Rational::ZERO);
-                    ranges.push(format!("{name} {lo}..{hi}"));
+                    ranges.push(format!("x{i} = {name} {lo}..{hi}"));
                 }
                 put("inputs", ranges.join(", "));
-                put("outputs", outputs.join(", "));
+                let classes: Vec<String> = (outputs.iter().enumerate())
+                    .map(|(i, name)| format!("{i} = {name}"))
+                    .collect();
+                put("outputs", classes.join(", "));
                 let rule = RuleList::from_rules(
                     &self.table.rules,
                     self.table.default.unwrap_or(0),
@@ -772,7 +778,7 @@ mod tests {
         assert_eq!(
             digests,
             [
-                "76bcc23f187cc4c9cab4744d098bc5e716eff21a82c6e0ae97997401920306ef",
+                "6de5195276116a9b5d0ecd6672d7a7a44df068f0267b584c7ba4033b946ae42e",
                 "7cd1382f940625c56d3048fa67a822ec667e30eb7197501b6652c8ab541f5cb5",
                 "7736c17fe7833a956b7d3da16c0a54aedc299ca59eb9e7f9a5d2a0be9cb28b82",
                 "64a09adf3b9ff043a5cb192c4bea096970003be0e348f87fe00de7ead4ab44a6",
@@ -780,6 +786,29 @@ mod tests {
                 "06e0f21d63e8301e43301e725ffad9865fd2f831a9d0f2e3f9b3cd286262e12b",
             ]
         );
+    }
+
+    #[test]
+    fn a_write_view_names_each_input_and_class_its_rule_uses() {
+        // Named x1 and x2, D6's inputs are x0 and x1 in its rule: the view says which is which.
+        let t = from_rule("D6", Some(Seed(1))).unwrap();
+        let s = |v: &[&str]| v.iter().map(|n| (*n).to_string()).collect::<Vec<_>>();
+        let (inputs, outputs) = (s(&["x1", "x2"]), s(&["no", "yes"]));
+        let arch = "arch 2-6-1-2 relu relu linear";
+        let task = Task::write(&t, (inputs.as_slice(), outputs.as_slice()), arch, 29, 3).unwrap();
+        let view = task.view().unwrap();
+        let get = |n: &str| view.iter().find(|(k, _)| k == n).unwrap().1.clone();
+        assert_eq!(get("inputs"), "x0 = x1 0..15, x1 = x2 0..15");
+        assert_eq!(get("outputs"), "0 = no, 1 = yes");
+        let rule = get("rule");
+        assert_eq!(
+            rule,
+            "if x0 >= 4 and x1 >= 3 and x0 + 2*x1 < 32: 1\nelse: 0"
+        );
+        let words = rule.split(|c: char| !c.is_ascii_alphanumeric());
+        for word in words.filter(|w| w.starts_with('x')) {
+            assert!(get("inputs").contains(&format!("{word} = ")), "{word}");
+        }
     }
 
     #[test]
@@ -808,7 +837,7 @@ mod tests {
         assert_eq!(
             spaced,
             [
-                "76bcc23f187cc4c9cab4744d098bc5e716eff21a82c6e0ae97997401920306ef",
+                "6de5195276116a9b5d0ecd6672d7a7a44df068f0267b584c7ba4033b946ae42e",
                 "9d87d9b631e102ceba3263ed62a985091ac782132df285e0298755c89dae942f",
                 "7736c17fe7833a956b7d3da16c0a54aedc299ca59eb9e7f9a5d2a0be9cb28b82",
                 "64a09adf3b9ff043a5cb192c4bea096970003be0e348f87fe00de7ead4ab44a6",
