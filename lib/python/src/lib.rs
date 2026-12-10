@@ -231,7 +231,9 @@ impl<'py> FromPyObject<'_, 'py> for Exact {
             return Ok(Exact(r.get().0));
         }
         if ob.is_instance_of::<PyFloat>() {
-            return Err(refused(fastwsp::Error::InexactRefused { operation: OP }));
+            return Err(refused(fastwsp::Error::InexactRefused {
+                operation: "a float where an exact number is expected (give an int or a Fraction)",
+            }));
         }
         let (Ok(n), Ok(d)) = (ob.getattr("numerator"), ob.getattr("denominator")) else {
             return Err(refused(fastwsp::Error::OutsideDomain {
@@ -3541,6 +3543,7 @@ fn stat_gains(runs: &Bound<'_, PyAny>) -> PyResult<PyGains> {
 }
 
 /// The arm that leaves the network as it is.
+/// Returns a `Run`, whose `final` is the network the host left in place.
 #[pyfunction]
 fn arm_no_edit(host: &PyHost, net: &PyNetwork) -> PyResult<PyRun> {
     let run = arm::no_edit(&mut host.host(), &net.0);
@@ -3548,6 +3551,7 @@ fn arm_no_edit(host: &PyHost, net: &PyNetwork) -> PyResult<PyRun> {
 }
 
 /// The reference repair: the healthy network, left in place.
+/// Returns a `Run`, whose `final` is the network the host left in place.
 #[pyfunction]
 fn arm_reference(host: &PyHost, net: &PyNetwork, healthy: &PyNetwork) -> PyResult<PyRun> {
     let run = arm::reference(&mut host.host(), &net.0, &healthy.0);
@@ -3555,6 +3559,7 @@ fn arm_reference(host: &PyHost, net: &PyNetwork, healthy: &PyNetwork) -> PyResul
 }
 
 /// The placebo: one random edit of `size` weights, from the stream `arm.placebo` of `seed`.
+/// Returns a `Run`, whose `final` is the network the host left in place.
 #[pyfunction]
 #[pyo3(signature = (host, net, size, seed))]
 fn arm_placebo(
@@ -3569,6 +3574,7 @@ fn arm_placebo(
 
 /// Random search under the host's budget: random edits of `size` weights of `net`, from the
 /// stream `arm.search` of `seed`; the best proposed, and kept if the select part does not object.
+/// Returns a `Run`, whose `final` is the network the host left in place.
 #[pyfunction]
 #[pyo3(signature = (host, net, size, seed))]
 fn arm_random_search(
@@ -3582,6 +3588,7 @@ fn arm_random_search(
 }
 
 /// The majority floor: the network that answers the aim part's commonest class everywhere.
+/// Returns a `Run`, whose `final` is the network the host left in place.
 #[pyfunction]
 fn arm_majority(host: &PyHost, net: &PyNetwork) -> PyResult<PyRun> {
     let run = arm::majority(&mut host.host(), &net.0);
@@ -3590,7 +3597,9 @@ fn arm_majority(host: &PyHost, net: &PyNetwork) -> PyResult<PyRun> {
 
 /// The trained arm: the start's architecture fitted by `steps` full-batch steps of size `rate` on
 /// `labels` points of the aim part, drawn from the stream `arm.trained` of `seed`, the weights
-/// rounded to 4 decimals. It spends no call; its price is in labels.
+/// rounded to 4 decimals. It spends no call; its price is in labels. `rate` is exact in either
+/// mode, an `int` or a `Fraction`; a `float` is refused with `InexactRefused`.
+/// Returns a `Run`, whose `final` is the network the host left in place.
 #[pyfunction]
 fn arm_trained(
     host: &PyHost,

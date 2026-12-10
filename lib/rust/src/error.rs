@@ -33,8 +33,8 @@ pub enum Error {
     },
     /// The report part was asked for a second time. It can be read once.
     ReportRead,
-    /// Exact mode was asked for something it cannot compute exactly. It never approximates in
-    /// silence.
+    /// Something was asked for that has no exact value, such as tanh of a rational or, in Python,
+    /// a float where an exact number is expected. It is refused, never approximated.
     InexactRefused {
         /// The operation that has no exact result.
         operation: &'static str,
@@ -98,7 +98,10 @@ impl fmt::Display for Error {
             }
             Self::ReportRead => write!(f, "the report part has already been read"),
             Self::InexactRefused { operation } => {
-                write!(f, "{operation} has no exact result; exact mode refuses it")
+                write!(
+                    f,
+                    "{operation} has no exact result; it is refused, never approximated"
+                )
             }
             Self::Overflow { operation } => write!(f, "{operation} would overflow"),
             Self::OutsideDomain { operation, reason } => {

@@ -2,7 +2,8 @@
 
 The candidates are the dispatch reference and two of its faults. The host ranks them on its select part, which costs
 no call, and a candidate that does not read or fails a free gate is never kept. The trained arm fits the reference's
-architecture on labels of the aim part: it spends no call, and the same seed gives the same network.
+architecture on labels of the aim part: it spends no call, the same seed gives the same network, and its rate is exact
+in either mode.
 """
 import unittest
 from fractions import Fraction as F
@@ -39,6 +40,14 @@ class Search(unittest.TestCase):
     def test_the_trained_arm_pays_in_labels_not_calls(self):
         run = trained(self.host, self.table.reference, 64, 300, F(1, 10), 0)
         self.assertEqual((run.reported, run.calls), (F(107, 130), 0))
+        self.assertEqual(render(run.final).splitlines()[0], self.d5.splitlines()[0])
+        for mode in ("exact", "float"):
+            host = Host(self.table, split(self.table, seed=20261204), budget=Budget(0), mode=mode)
+            with self.assertRaises(fastwsp.InexactRefused) as refusal:
+                trained(host, self.table.reference, 8, 10, 0.1, 0)
+            self.assertNotIn("exact mode", str(refusal.exception))
+            self.assertIn("give an int or a Fraction", str(refusal.exception))
+            self.assertEqual(trained(host, self.table.reference, 8, 10, F(1, 10), 0).calls, 0)
         with self.assertRaises(fastwsp.OutsideDomain):
             trained(self.host, self.table.reference, 0, 300, F(1, 10), 0)
 
