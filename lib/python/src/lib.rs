@@ -12,6 +12,7 @@ use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
 use corewsp::measure::{oracle, stat};
 use corewsp::registry;
+use corewsp::search::arm;
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
@@ -2165,6 +2166,197 @@ fn stat_depth<'py>(
     fraction(py, &stat::depth(&q.0, &rho.0, k.0).map_err(refused)?)
 }
 
+/// The host's record of a run: `start`, `best` and `final`, the `calls` spent, `seen` (the first
+/// and the best score seen, or `None`), `aim` and `held_out` (the scores of `start` and `best` on
+/// the aim and the report part), `reported` (the final network on the report part) and `ceiling`
+/// (the reference on the report part). Scores are `Fraction`s.
+#[pyclass(frozen, module = "corewsp.measure.oracle", name = "Run")]
+struct PyRun(oracle::Run);
+
+type Scores<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>);
+
+fn pair<'py>(py: Python<'py>, p: &(num::Rational, num::Rational)) -> PyResult<Scores<'py>> {
+    Ok((fraction(py, &p.0)?, fraction(py, &p.1)?))
+}
+
+#[pymethods]
+impl PyRun {
+    #[getter]
+    fn start(&self) -> PyNetwork {
+        PyNetwork(self.0.start.clone())
+    }
+
+    #[getter]
+    fn best(&self) -> PyNetwork {
+        PyNetwork(self.0.best.clone())
+    }
+
+    #[getter]
+    fn r#final(&self) -> PyNetwork {
+        PyNetwork(self.0.r#final.clone())
+    }
+
+    #[getter]
+    fn calls(&self) -> u32 {
+        self.0.calls
+    }
+
+    #[getter]
+    fn seen<'py>(&self, py: Python<'py>) -> PyResult<Option<Scores<'py>>> {
+        self.0.seen.as_ref().map(|p| pair(py, p)).transpose()
+    }
+
+    #[getter]
+    fn aim<'py>(&self, py: Python<'py>) -> PyResult<Scores<'py>> {
+        pair(py, &self.0.aim)
+    }
+
+    #[getter]
+    fn held_out<'py>(&self, py: Python<'py>) -> PyResult<Scores<'py>> {
+        pair(py, &self.0.held_out)
+    }
+
+    #[getter]
+    fn reported<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.reported)
+    }
+
+    #[getter]
+    fn ceiling<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.ceiling)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Run(calls={}, reported={}, ceiling={})",
+            self.0.calls, self.0.reported, self.0.ceiling
+        )
+    }
+}
+
+/// The four gains and the recovery of a run, or their means over runs, as `Fraction`s: `seen`,
+/// `true`, `held_out`, `in_place` and `recovery` (`seen` and `recovery` may be `None`), with
+/// `full`, the number of full repairs, and `runs`.
+#[pyclass(frozen, module = "corewsp.measure.stat", name = "Gains")]
+struct PyGains(stat::Gains);
+
+#[pymethods]
+impl PyGains {
+    #[getter]
+    fn seen<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0.seen.as_ref().map(|r| fraction(py, r)).transpose()
+    }
+
+    #[getter]
+    fn r#true<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.r#true)
+    }
+
+    #[getter]
+    fn held_out<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.held_out)
+    }
+
+    #[getter]
+    fn in_place<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.in_place)
+    }
+
+    #[getter]
+    fn recovery<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0
+            .recovery
+            .as_ref()
+            .map(|r| fraction(py, r))
+            .transpose()
+    }
+
+    #[getter]
+    fn full(&self) -> usize {
+        self.0.full
+    }
+
+    #[getter]
+    fn runs(&self) -> usize {
+        self.0.runs
+    }
+
+    fn __repr__(&self) -> String {
+        let opt = |r: &Option<num::Rational>| r.map_or("None".to_string(), |r| r.to_string());
+        format!(
+            "Gains(seen={}, true={}, held_out={}, in_place={}, recovery={}, full={}, runs={})",
+            opt(&self.0.seen),
+            self.0.r#true,
+            self.0.held_out,
+            self.0.in_place,
+            opt(&self.0.recovery),
+            self.0.full,
+            self.0.runs
+        )
+    }
+}
+
+/// The gains of one `Run`, or their means over a list of runs.
+#[pyfunction]
+fn stat_gains(runs: &Bound<'_, PyAny>) -> PyResult<PyGains> {
+    let runs: Vec<oracle::Run> = match runs.cast::<PyRun>() {
+        Ok(one) => vec![one.get().0.clone()],
+        Err(_) => runs
+            .try_iter()?
+            .map(|r| Ok(r?.cast::<PyRun>()?.get().0.clone()))
+            .collect::<PyResult<_>>()?,
+    };
+    stat::gains(&runs).map(PyGains).map_err(refused)
+}
+
+/// The arm that leaves the network as it is.
+#[pyfunction]
+fn arm_no_edit(host: &PyHost, net: &PyNetwork) -> PyResult<PyRun> {
+    let run = arm::no_edit(&mut host.host(), &net.0);
+    run.map(PyRun).map_err(refused)
+}
+
+/// The reference repair: the healthy network, left in place.
+#[pyfunction]
+fn arm_reference(host: &PyHost, net: &PyNetwork, healthy: &PyNetwork) -> PyResult<PyRun> {
+    let run = arm::reference(&mut host.host(), &net.0, &healthy.0);
+    run.map(PyRun).map_err(refused)
+}
+
+/// The placebo: one random edit of `size` weights, from the stream `arm.placebo` of `seed`.
+#[pyfunction]
+#[pyo3(signature = (host, net, size, seed))]
+fn arm_placebo(
+    host: &PyHost,
+    net: &PyNetwork,
+    size: Count<usize>,
+    seed: Count<u64>,
+) -> PyResult<PyRun> {
+    let run = arm::placebo(&mut host.host(), &net.0, size.0, seed::Seed(seed.0));
+    run.map(PyRun).map_err(refused)
+}
+
+/// Random search under the host's budget: random edits of `size` weights of `net`, from the
+/// stream `arm.search` of `seed`; the best proposed, and kept if the select part does not object.
+#[pyfunction]
+#[pyo3(signature = (host, net, size, seed))]
+fn arm_random_search(
+    host: &PyHost,
+    net: &PyNetwork,
+    size: Count<usize>,
+    seed: Count<u64>,
+) -> PyResult<PyRun> {
+    let run = arm::random_search(&mut host.host(), &net.0, size.0, seed::Seed(seed.0));
+    run.map(PyRun).map_err(refused)
+}
+
+/// The majority floor: the network that answers the aim part's commonest class everywhere.
+#[pyfunction]
+fn arm_majority(host: &PyHost, net: &PyNetwork) -> PyResult<PyRun> {
+    let run = arm::majority(&mut host.host(), &net.0);
+    run.map(PyRun).map_err(refused)
+}
+
 /// The name of every `corewsp::Error` variant: one Python exception each.
 #[pyfunction]
 fn error_names() -> Vec<&'static str> {
@@ -2250,6 +2442,14 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stat_random_pick_cases, m)?)?;
     m.add_function(wrap_pyfunction!(stat_width, m)?)?;
     m.add_function(wrap_pyfunction!(stat_depth, m)?)?;
+    m.add("oracle_Run", py.get_type::<PyRun>())?;
+    m.add("stat_Gains", py.get_type::<PyGains>())?;
+    m.add_function(wrap_pyfunction!(stat_gains, m)?)?;
+    m.add_function(wrap_pyfunction!(arm_no_edit, m)?)?;
+    m.add_function(wrap_pyfunction!(arm_reference, m)?)?;
+    m.add_function(wrap_pyfunction!(arm_placebo, m)?)?;
+    m.add_function(wrap_pyfunction!(arm_random_search, m)?)?;
+    m.add_function(wrap_pyfunction!(arm_majority, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;

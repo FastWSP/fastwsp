@@ -4,7 +4,7 @@
 //!
 //! - ORACLE-BUDGET budget: [`Budget`], implemented
 //! - ORACLE-FREE-GATES free gates: [`Aim::evaluate`] (refusals), implemented
-//! - ORACLE-HOST evaluate, keeps, report: [`Aim::evaluate`], [`Host::keeps`], [`Host::report`], implemented
+//! - ORACLE-HOST evaluate, keeps, report: [`Aim::evaluate`], [`Host::keeps`], [`Host::report`], [`Host::record`], implemented
 //! - ORACLE-BATCH fresh batches with replacement: [`Batch`], implemented
 //! - ORACLE-RESCORE two modes, exact re-score: [`rescore_exact`], implemented
 //!
@@ -88,6 +88,7 @@ pub struct Host {
     report_read: bool,
     mode: Mode,
     batch: Option<(usize, Stream)>,
+    reference: Network<Rational>,
 }
 
 impl Host {
@@ -137,6 +138,7 @@ impl Host {
             report_read: false,
             mode,
             batch,
+            reference: table.reference.clone(),
         })
     }
 
@@ -182,6 +184,78 @@ impl Host {
         self.report_read = true;
         Ok(s)
     }
+
+    /// The experimenter's record of a run (NB §12.2): the networks it `start`ed from, found
+    /// `best` and left in place `final`, the calls spent and the `seen` scores, with the scores the
+    /// gains need. It is the host's one reading of the report part, so it is refused with
+    /// `ReportRead` once the report part has been read, and the report part cannot be read after.
+    pub fn record(
+        &mut self,
+        start: &Network<Rational>,
+        best: &Network<Rational>,
+        r#final: &Network<Rational>,
+        seen: Option<(Rational, Rational)>,
+    ) -> Result<Run, Error> {
+        if self.report_read {
+            return Err(Error::ReportRead);
+        }
+        let (aim, report, mode) = (&self.parts.aim, &self.parts.report, self.mode);
+        let run = Run {
+            start: start.clone(),
+            best: best.clone(),
+            r#final: r#final.clone(),
+            calls: self.calls,
+            seen,
+            aim: (share(start, aim, mode)?, share(best, aim, mode)?),
+            held_out: (share(start, report, mode)?, share(best, report, mode)?),
+            reported: share(r#final, report, mode)?,
+            ceiling: share(&self.reference, report, mode)?,
+        };
+        self.report_read = true;
+        Ok(run)
+    }
+
+    /// The commonest class of the aim part, the lowest on a tie; `None` for a curve. For the
+    /// majority arm: nothing outside the crate reads the aim part's labels.
+    pub(crate) fn commonest(&self) -> Option<usize> {
+        let Points::Classes(points) = &self.parts.aim else {
+            return None;
+        };
+        let mut counts = vec![0usize; self.outputs];
+        for (_, c) in points {
+            if let Some(n) = counts.get_mut(*c) {
+                *n += 1;
+            }
+        }
+        let most = *counts.iter().max()?;
+        counts.iter().position(|&n| n == most)
+    }
+}
+
+/// What an arm leaves (NB §12.2): the network it started from, the best it saw and the one the
+/// host left in place, the calls spent, and the scores the gains are made of, each taken in the
+/// host's mode.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    /// The network the arm started from.
+    pub start: Network<Rational>,
+    /// The best network seen.
+    pub best: Network<Rational>,
+    /// The network the host left in place.
+    pub r#final: Network<Rational>,
+    /// The host's scored calls when the run ended.
+    pub calls: u32,
+    /// The first and the best score seen on the aim part or its batches; `None` when the arm
+    /// scored nothing.
+    pub seen: Option<(Rational, Rational)>,
+    /// The scores of `start` and of `best` on the whole aim part.
+    pub aim: (Rational, Rational),
+    /// The scores of `start` and of `best` on the report part.
+    pub held_out: (Rational, Rational),
+    /// The score of `final` on the report part.
+    pub reported: Rational,
+    /// The score of the table's reference network on the report part: the ceiling of a repair.
+    pub ceiling: Rational,
 }
 
 /// The programmer's only handle on a [`Host`]: it borrows the host, scores on the aim part, and

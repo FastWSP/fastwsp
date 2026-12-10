@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.18: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.19: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.18.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.19.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.18.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.19.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.18.md              this document
+├── SPEC.COREWSP-LLD-v0.0.19.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -384,14 +384,14 @@ The same index, with every column, is [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](CO
 |---|---|---|:-:|:-:|--:|---|---|
 | ORACLE-BUDGET | budget | `oracle::Budget` | E | 40·25·20·15 | **100** | §11.1 |  |
 | ORACLE-FREE-GATES | free gates | `oracle::Aim::evaluate (refusals)` | E | 40·25·20·15 | **100** | §11.1, §7.3 | Gross 2026 |
-| ORACLE-HOST | evaluate, keeps, report | `oracle::Aim::evaluate, Host::keeps, Host::report` | E | 40·25·20·15 | **100** | §11.2 |  |
+| ORACLE-HOST | evaluate, keeps, report | `oracle::Aim::evaluate, Host::keeps, Host::report, Host::record` | E | 40·25·20·15 | **100** | §11.2 |  |
 | ORACLE-BATCH | fresh batches with replacement | `oracle::Batch` | E | 40·25·20·15 | **100** | §11.1, §11.2 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | ORACLE-RESCORE | two modes, exact re-score | `oracle::rescore_exact` | B | 24·25·20·15 | **84** | §11.3 |  |
 | STAT-STANDARD-ERROR | standard error and paired SE | `stat::se, stat::se_paired, stat::se_variance, stat::se_paired_variance` | E | 40·10·20·15 | **85** | §8.1 |  |
 | STAT-OPTIMIZERS-CURSE | false gain from choosing | `stat::selection_gain` | E | 40·10·20·15 | **85** | §8.2 | Smith & Winkler 2006 |
 | STAT-OFFER | offer and choice | `stat::offer, stat::random_pick, stat::random_pick_cases` | E | 40·10·20·15 | **85** | §8.3 |  |
 | STAT-WIDTH-DEPTH | width against depth | `stat::width, stat::depth` | E | 40·10·20·15 | **85** | §8.4 |  |
-| STAT-GAINS | four gains | `stat::gains` | E | 40·25·20·15 | **100** | §12.2 |  |
+| STAT-GAINS | four gains | `stat::gains, stat::Gains` | E | 40·25·20·15 | **100** | §12.2 |  |
 | STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule, stat::judge` | E | 40·25·20·15 | **100** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
 | LEDGER-REPLAY | replay to identical bytes | `ledger::replay` | E | 40·25·20·15 | **100** | §15.2 |  |
@@ -412,6 +412,7 @@ The same index, with every column, is [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](CO
 | REPAIR-BY-READING | repair guided by a reading | `repair::from_reading` | B | 24·18·15·5 | **62** | ext of §15.1 |  |
 | CHOOSE-BEST-OF-K | choose among k candidates | `choose::pick` | B | 24·10·20·15 | **69** | P6, §8.3 |  |
 
+=== §5.7 host
 ### 5.7 host: 8 capabilities, mean CDS 54.4
 
 | Code | Capability | Rust entry (`corewsp::host::`…) | Class | G·K·C·S | CDS | NB | Credit |
@@ -826,6 +827,8 @@ impl Host {
     pub fn aim(&mut self) -> Aim<'_>;
     pub fn keeps(&self, candidate: &Network<Rational>, incumbent: &Network<Rational>) -> Result<bool, Error>;
     pub fn report(&mut self, net: &Network<Rational>) -> Result<Rational, Error>;  // once; then Err(ReportRead)
+    pub fn record(&mut self, start: &Network<Rational>, best: &Network<Rational>, r#final: &Network<Rational>,
+                  seen: Option<(Rational, Rational)>) -> Result<Run, Error>;      // the one reading, for a run
 }
 impl Aim<'_> {
     pub fn evaluate(&mut self, candidate: &Candidate) -> Result<(Option<Rational>, Vec<Gate>), Error>;
@@ -841,6 +844,7 @@ pub fn rescore_exact(net: &Network<Rational>, points: &[Point]) -> Result<Ration
 - **A batch needs a seed**; without one the host is refused. Without a batch, every call scores on the whole aim part.
 - **`keeps`** is true when the candidate's score on the select part is at least the incumbent's. It costs nothing and changes no count, and its answer never reaches the programmer.
 - **`report`** scores the report part. It costs no call and may be read after the budget is spent, but only once: the second reading is refused with `ReportRead`, whatever the network.
+- **`record`** is the same one reading, made for a run (§6.14): it takes every report-part score the gains need at once, and after it the report part cannot be read again.
 
 **What `evaluate` does, in order:**
 1. **Gates.** The candidate is a network, layers as written, or text, which is read under the grammar (L6) and is unreadable when it does not parse. The four gates run first. A candidate that fails them is answered `(None, gates)` and does not change the call count (NB §11.1, item 2; NB §7.3). The gates answer even after the budget is spent.
@@ -941,8 +945,8 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the eighteen value classes, among them `data_Table`, `data_Split`, `data_Draws`, `read_RuleList`, `oracle_Host` and `oracle_Aim`;
-- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se` and `stat_selection_gain`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
+- the twenty value classes, among them `data_Table`, `data_Split`, `data_Draws`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run` and `stat_Gains`;
+- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains` and `arm_random_search`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
@@ -1099,6 +1103,53 @@ Refused with one `GrammarError` that lists every bad line:
 - `depth(q, q, k) = width(q, k) = offer(q, k)`, and `depth(q, rho, 1) = q`.
 
 The exact example of NB §8.1 is 102 and 107 items right of 128: the gain of 5 items is 3.9 points, with 4.8 points of standard error across two batches and 2.3 on one batch with 7 won and 2 lost, of which `se_paired_variance` is exactly 1127/2097152.
+
+### 6.14 The arms and the four gains (ARM-NO-EDIT, ARM-REFERENCE, ARM-PLACEBO, ARM-RANDOM-SEARCH, ARM-MAJORITY, STAT-GAINS)
+
+**A run.** Each arm takes the host and the network it starts from, and returns the host's `Run`, made by `Host::record`, the host's one reading of the report part. A run holds:
+- `start`, `best` and `final`: the network it started from, the best network seen, and the network the host left in place;
+- `calls`, the host's scored calls when it ended;
+- `seen`, the first and the best score seen, or `None` when the arm scored nothing;
+- `aim`, the scores of `start` and `best` on the whole aim part;
+- `held_out`, the scores of `start` and `best` on the report part;
+- `reported`, the score of `final` on the report part;
+- `ceiling`, the score of the table's reference network on the report part.
+
+Every score is taken in the host's mode.
+
+**The arms (NB §12.1).**
+
+| Arm | Start → final | Calls |
+| --- | --- | --: |
+| `no_edit(host, start)` | `start` | 0 |
+| `reference(host, start, healthy)` | `healthy`, the difference applied (NB §10.4); a healthy network of another shape is refused | 0 |
+| `placebo(host, start, size, seed)` | one random edit of `size` weights, from the stream `arm.placebo`, left in place whatever it scores | 0 |
+| `random_search(host, start, size, seed)` | the start is scored once. Each call left scores a random edit of the start, from the stream `arm.search`, and an edit replaces the best only when it scores strictly higher. The best is proposed, and the host keeps it when `keeps(best, start)` | the budget |
+| `majority(host, start)` | all weights zero but the output bias of the aim part's commonest class (the lowest on a tie), which is 1 | 0 |
+
+- **A random edit of size $k$** picks $k$ distinct weights and sets each to another value that already occurs in the network. It therefore changes exactly $k$ weights, and uses only the network's own numbers.
+  - Weight by weight, it first draws the position: step $j$ of a Fisher–Yates shuffle from the front, over the weights in the one order, `j + below(P − j)`.
+  - Then it draws the value: `below(|V| − 1)` among the network's distinct values $V$ in ascending order, without the current one.
+  - A size of 0 or above the number of weights is refused, and so is a network with one value.
+- **In random search,** an edit that fails the gates costs nothing, and another is drawn; after 1000 such edits in a row the search is refused. A start that fails the gates is refused. With no calls left, the run is `no_edit`'s.
+- **The majority arm** reads the aim part's labels through a crate-private method of the host. No public handle reaches them.
+
+**The four gains (NB §12.2).** `gains(runs)` gives, for one run or as exact means over several:
+- seen: the best score seen minus the first;
+- true: `aim.1 − aim.0`;
+- held-out: `held_out.1 − held_out.0`;
+- in place: `reported − held_out.0`;
+- recovery $R$ = `(reported − held_out.0) / (ceiling − held_out.0)` (NB §5, P2).
+
+`full` counts the runs whose recovery is 1, a full repair as NB §14.3 defines it. A mean of `seen` or of the recovery is `None` when any run's is: a run that scored nothing has no seen gain, and a run that starts at the ceiling has no recovery.
+
+**Vectors.** These use D5, split with seed 20261204, and the hot unit 3.
+- The placebo of size 2 with seed 0, on a host of budget 0, sets `L1.b[2] = -20` and `L2.W[0, 4] = 4`. It reports 22/65, a recovery of −17/69.
+- Random search with budget 10, batches of 64 in float mode, and seeds 0 for both the host and the arm:
+  - it sees 31/64 and then 1/2;
+  - it scores 109/255 and then 9/17 on the aim part, and 61/130 and then 31/65 on the report part;
+  - it leaves its best in place: seen gain 1/64, true gain 26/255, recovery 1/69.
+- The majority arm answers the commonest class everywhere. It reports 7/13, and scores 137/255 on the aim part.
 
 ## 7. Coverage
 
@@ -1266,7 +1317,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.18.md](SPEC.COREWSP-LLD-v0.0.18.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.19.md](SPEC.COREWSP-LLD-v0.0.19.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

@@ -250,6 +250,12 @@ fn exactly_these_capabilities_are_implemented() {
             "STAT-OPTIMIZERS-CURSE",
             "STAT-OFFER",
             "STAT-WIDTH-DEPTH",
+            "STAT-GAINS",
+            "ARM-NO-EDIT",
+            "ARM-REFERENCE",
+            "ARM-PLACEBO",
+            "ARM-RANDOM-SEARCH",
+            "ARM-MAJORITY",
         ]
     );
 }

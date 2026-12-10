@@ -6,16 +6,18 @@
 //! - STAT-OPTIMIZERS-CURSE false gain from choosing: [`selection_gain`], implemented
 //! - STAT-OFFER offer and choice: [`offer`], [`random_pick`], [`random_pick_cases`], implemented
 //! - STAT-WIDTH-DEPTH width against depth: [`width`], [`depth`], implemented
-//! - STAT-GAINS four gains: `stat::gains`, planned
+//! - STAT-GAINS four gains: [`gains`], [`Gains`], implemented
 //! - STAT-PREREGISTERED success rules fixed before a run: `stat::SuccessRule, stat::judge`, planned
 //!
 //! The laws of NB §8, in exact arithmetic wherever the law is rational. The probabilities of
 //! offer, choice, width and depth are exact, and so are the squares of the standard errors; a
 //! standard error itself is a square root, and is a float. The false gain from choosing is
-//! measured by simulation on the stream `stat.selection`, and the gain it measures is exact.
+//! measured by simulation on the stream `stat.selection`, and the gain it measures is exact. The
+//! four gains of a run are read from the host's record of it, and are exact.
 
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
+use crate::measure::oracle::Run;
 use crate::Error;
 
 fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
@@ -196,6 +198,81 @@ pub fn selection_gain(
     let gain = Rational::new(over(kept)?, total)?.checked_sub(p)?;
     let bound = (2.0 * (k as f64).ln()).sqrt() * se(p, m)?;
     Ok((gain, bound))
+}
+
+/// The four gains of a run and its recovery (NB §12.2), or their means over runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gains {
+    /// Gain seen: the best score seen minus the first; `None` when a run scored nothing.
+    pub seen: Option<Rational>,
+    /// True gain: the gain of the best network on the whole aim part, which the batches are drawn
+    /// from.
+    pub r#true: Rational,
+    /// Held-out gain: the gain of the best network on the report part.
+    pub held_out: Rational,
+    /// Gain in place: the gain, on the report part, of the network the host left in place.
+    pub in_place: Rational,
+    /// Recovery `R = (s(final) − s(start)) / (s(reference) − s(start))` on the report part (NB §5,
+    /// P2); `None` when a run starts at the reference's score, where `R` is not defined.
+    pub recovery: Option<Rational>,
+    /// The number of full repairs: runs whose recovery is 1 (NB §14.3).
+    pub full: usize,
+    /// The number of runs.
+    pub runs: usize,
+}
+
+fn mean(values: &[Rational]) -> Result<Rational, Error> {
+    let mut sum = Rational::ZERO;
+    for v in values {
+        sum = sum.checked_add(v)?;
+    }
+    sum.checked_div(&whole(values.len() as u64))
+}
+
+fn mean_of_all(values: &[Option<Rational>]) -> Result<Option<Rational>, Error> {
+    values
+        .iter()
+        .copied()
+        .collect::<Option<Vec<_>>>()
+        .map(|v| mean(&v))
+        .transpose()
+}
+
+/// The gains of one run, or their exact means over several, with the count of full repairs.
+/// A mean of `seen` or `recovery` is `None` when any run's is. Refused with `OutsideDomain`
+/// when there are no runs.
+pub fn gains(runs: &[Run]) -> Result<Gains, Error> {
+    if runs.is_empty() {
+        return Err(refuse("the gains", "there are no runs"));
+    }
+    let (mut seen, mut truth, mut held, mut place, mut rec) =
+        (vec![], vec![], vec![], vec![], vec![]);
+    for r in runs {
+        seen.push(
+            r.seen
+                .map(|(first, best)| best.checked_sub(&first))
+                .transpose()?,
+        );
+        truth.push(r.aim.1.checked_sub(&r.aim.0)?);
+        held.push(r.held_out.1.checked_sub(&r.held_out.0)?);
+        let gained = r.reported.checked_sub(&r.held_out.0)?;
+        let room = r.ceiling.checked_sub(&r.held_out.0)?;
+        rec.push(if room == Rational::ZERO {
+            None
+        } else {
+            Some(gained.checked_div(&room)?)
+        });
+        place.push(gained);
+    }
+    Ok(Gains {
+        seen: mean_of_all(&seen)?,
+        r#true: mean(&truth)?,
+        held_out: mean(&held)?,
+        in_place: mean(&place)?,
+        recovery: mean_of_all(&rec)?,
+        full: rec.iter().filter(|r| **r == Some(Rational::ONE)).count(),
+        runs: runs.len(),
+    })
 }
 
 #[cfg(test)]
