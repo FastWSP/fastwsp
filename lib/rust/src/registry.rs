@@ -560,8 +560,8 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("STAT-WIDTH-DEPTH", Measure, "width against depth", G::Exact, K::Statistical, C::Linear, S::Core, "8.4", "stat::width, stat::depth", ""),
         implemented("STAT-GAINS", Measure, "four gains", G::Exact, K::Independent, C::Linear, S::Core, "12.2", "stat::gains, stat::Gains", ""),
         planned("STAT-PREREGISTERED", Measure, "success rules fixed before a run", G::Exact, K::Independent, C::Linear, S::Core, "14.3", "stat::SuccessRule, stat::judge", "Varam, Aminosharieh Najafi & Atienza 2026"),
-        planned("LEDGER-HASH-CHAIN", Measure, "append-only chained record", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::Ledger::append", "Haber & Stornetta 1991"),
-        planned("LEDGER-REPLAY", Measure, "replay to identical bytes", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::replay", ""),
+        implemented("LEDGER-HASH-CHAIN", Measure, "append-only chained record", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::Ledger::append, ledger::Record, ledger::sha256, ledger::first_break", "Haber & Stornetta 1991"),
+        implemented("LEDGER-REPLAY", Measure, "replay to identical bytes", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::replay, ledger::Session", ""),
         // search
         implemented("ARM-NO-EDIT", Search, "no edit", G::Exact, K::Independent, C::Linear, S::Core, "12.1", "arm::no_edit", ""),
         implemented("ARM-REFERENCE", Search, "reference repair", G::Exact, K::Independent, C::Linear, S::Core, "12.1", "arm::reference", ""),

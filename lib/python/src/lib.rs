@@ -10,14 +10,14 @@ use corewsp::ground::{edit, gate, net, num, seed, text};
 use corewsp::know::read;
 use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
-use corewsp::measure::{oracle, stat};
+use corewsp::measure::{ledger, oracle, stat};
 use corewsp::registry;
 use corewsp::search::{arm, repair};
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyInt, PyList, PyString, PyTuple};
+use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyList, PyString, PyTuple};
 
 create_exception!(
     corewsp,
@@ -2430,6 +2430,181 @@ fn repair_from_reading<'py>(
     repaired(py, r)
 }
 
+/// SHA-256 of `data`, in lowercase hex: the hash the ledger chains with, implemented in the crate.
+#[pyfunction]
+fn ledger_sha256(data: &[u8]) -> String {
+    ledger::hex(&ledger::sha256(data))
+}
+
+/// An append-only chain of records: `append(kind, fields, streams="-")`, `end()`, `records`
+/// (a list of `bytes`), `head` and `bytes()`.
+#[pyclass(frozen, module = "corewsp.measure.ledger", name = "Ledger")]
+struct PyLedger(std::sync::Mutex<ledger::Ledger>);
+
+impl PyLedger {
+    fn of(l: ledger::Ledger) -> Self {
+        Self(std::sync::Mutex::new(l))
+    }
+
+    fn get(&self) -> std::sync::MutexGuard<'_, ledger::Ledger> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[pymethods]
+impl PyLedger {
+    #[new]
+    fn new() -> Self {
+        Self::of(ledger::Ledger::new())
+    }
+
+    /// Appends a record of `kind` with `fields`, a list of `(name, value)` strings, chained to
+    /// the record before.
+    #[pyo3(signature = (kind, fields, streams = "-"))]
+    fn append(&self, kind: &str, fields: Vec<(String, String)>, streams: &str) -> PyResult<()> {
+        let record = ledger::Record {
+            kind: kind.into(),
+            streams: streams.into(),
+            fields,
+        };
+        let appended = self.get().append(&record);
+        appended.map_err(refused)
+    }
+
+    /// Ends the ledger with the record `end`.
+    fn end(&self) -> PyResult<()> {
+        let ended = self.get().end();
+        ended.map_err(refused)
+    }
+
+    #[getter]
+    fn records<'py>(&self, py: Python<'py>) -> Vec<Bound<'py, PyBytes>> {
+        self.get()
+            .records()
+            .iter()
+            .map(|r| PyBytes::new(py, r))
+            .collect()
+    }
+
+    #[getter]
+    fn head(&self) -> String {
+        self.get().head()
+    }
+
+    /// Every record's bytes, one after another.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.get().bytes())
+    }
+
+    fn __len__(&self) -> usize {
+        self.get().records().len()
+    }
+
+    fn __repr__(&self) -> String {
+        let l = self.get();
+        format!("Ledger({} records, head {})", l.records().len(), l.head())
+    }
+}
+
+/// An oracle session that records itself in a ledger: `evaluate(answer)` and `report(answer)` as
+/// the oracle answers them, `ledger` so far, and `finish()`, which ends and returns the ledger.
+#[pyclass(frozen, module = "corewsp.measure.ledger", name = "Session")]
+struct PySession(std::sync::Mutex<Option<ledger::Session>>);
+
+impl PySession {
+    fn with<T>(&self, f: impl FnOnce(&mut ledger::Session) -> T) -> PyResult<T> {
+        let mut guard = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match guard.as_mut() {
+            Some(s) => Ok(f(s)),
+            None => Err(refused(corewsp::Error::OutsideDomain {
+                operation: "a session",
+                reason: "the session has finished".into(),
+            })),
+        }
+    }
+}
+
+#[pymethods]
+impl PySession {
+    #[new]
+    #[pyo3(signature = (task, seed, budget, batch = None, mode = "exact"))]
+    fn new(
+        task: &str,
+        seed: Count<u64>,
+        budget: &PyBudget,
+        batch: Option<&PyBatch>,
+        mode: &str,
+    ) -> PyResult<Self> {
+        let mode: net::Mode = mode.parse().map_err(refused)?;
+        ledger::Session::new(task, seed::Seed(seed.0), budget.0, batch.map(|b| b.0), mode)
+            .map(|s| Self(std::sync::Mutex::new(Some(s))))
+            .map_err(refused)
+    }
+
+    /// Scores the answer (a text) on the aim part and records it: `(score, failed)` as
+    /// `Aim.evaluate` gives it, or its refusal, raised after it is recorded.
+    fn evaluate<'py>(
+        &self,
+        py: Python<'py>,
+        answer: &str,
+    ) -> PyResult<(Option<Bound<'py, PyAny>>, Vec<&'static str>)> {
+        let (score, failed) = self.with(|s| s.evaluate(answer))?.map_err(refused)?;
+        let score = score.map(|s| fraction(py, &s)).transpose()?;
+        Ok((score, failed.into_iter().map(gate::Gate::name).collect()))
+    }
+
+    /// Reads the report part for the answer (a text) and records it.
+    fn report<'py>(&self, py: Python<'py>, answer: &str) -> PyResult<Bound<'py, PyAny>> {
+        let score = self.with(|s| s.report(answer))?.map_err(refused)?;
+        fraction(py, &score)
+    }
+
+    /// The ledger so far, as a copy.
+    #[getter]
+    fn ledger(&self) -> PyResult<PyLedger> {
+        self.with(|s| PyLedger::of(s.ledger().clone()))
+    }
+
+    /// Ends the session and returns its ledger. The session cannot be used after.
+    fn finish(&self) -> PyResult<PyLedger> {
+        let mut guard = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .take()
+            .map(|s| PyLedger::of(s.finish()))
+            .ok_or_else(|| {
+                refused(corewsp::Error::OutsideDomain {
+                    operation: "a session",
+                    reason: "the session has finished".into(),
+                })
+            })
+    }
+}
+
+/// Replays a session's records (a list of `bytes`): `None` when every byte is reproduced, else
+/// `(record, field)` for the first field that differs, or `("end", None)` when there is no end.
+#[pyfunction]
+fn ledger_replay(py: Python<'_>, records: Vec<Vec<u8>>) -> PyResult<Option<Bound<'_, PyTuple>>> {
+    Ok(match ledger::replay(&records) {
+        None => None,
+        Some(ledger::Divergence::At { record, field }) => Some((record, field).into_pyobject(py)?),
+        Some(ledger::Divergence::NoEnd) => Some(("end", py.None()).into_pyobject(py)?),
+    })
+}
+
+/// The first record whose `prev` is not the hash of the record before it, or `None`.
+#[pyfunction]
+fn ledger_first_break(records: Vec<Vec<u8>>) -> Option<usize> {
+    ledger::first_break(&records)
+}
+
 /// The name of every `corewsp::Error` variant: one Python exception each.
 #[pyfunction]
 fn error_names() -> Vec<&'static str> {
@@ -2527,6 +2702,11 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;
     m.add_function(wrap_pyfunction!(repair_from_reading, m)?)?;
+    m.add_function(wrap_pyfunction!(ledger_sha256, m)?)?;
+    m.add_function(wrap_pyfunction!(ledger_replay, m)?)?;
+    m.add_function(wrap_pyfunction!(ledger_first_break, m)?)?;
+    m.add("ledger_Ledger", py.get_type::<PyLedger>())?;
+    m.add("ledger_Session", py.get_type::<PySession>())?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;

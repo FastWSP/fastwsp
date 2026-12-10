@@ -70,8 +70,8 @@ STAT-OFFER,measure,stat,offer and choice,"stat::offer, stat::random_pick, stat::
 STAT-WIDTH-DEPTH,measure,stat,width against depth,"stat::width, stat::depth",E,40,10,20,15,85,Proof,8.4,implemented,
 STAT-GAINS,measure,stat,four gains,"stat::gains, stat::Gains",E,40,25,20,15,100,Law,12.2,implemented,
 STAT-PREREGISTERED,measure,stat,success rules fixed before a run,"stat::SuccessRule, stat::judge",E,40,25,20,15,100,Law,14.3,planned,"Varam, Aminosharieh Najafi & Atienza 2026"
-LEDGER-HASH-CHAIN,measure,ledger,append-only chained record,ledger::Ledger::append,E,40,25,20,15,100,Law,15.2,planned,Haber & Stornetta 1991
-LEDGER-REPLAY,measure,ledger,replay to identical bytes,ledger::replay,E,40,25,20,15,100,Law,15.2,planned,
+LEDGER-HASH-CHAIN,measure,ledger,append-only chained record,"ledger::Ledger::append, ledger::Record, ledger::sha256, ledger::first_break",E,40,25,20,15,100,Law,15.2,implemented,Haber & Stornetta 1991
+LEDGER-REPLAY,measure,ledger,replay to identical bytes,"ledger::replay, ledger::Session",E,40,25,20,15,100,Law,15.2,implemented,
 ARM-NO-EDIT,search,arm,no edit,arm::no_edit,E,40,25,20,15,100,Law,12.1,implemented,
 ARM-REFERENCE,search,arm,reference repair,arm::reference,E,40,25,20,15,100,Law,12.1,implemented,
 ARM-PLACEBO,search,arm,placebo,arm::placebo,S,12,10,20,15,57,Trial,"12.1, 8.5",implemented,"Varam, Aminosharieh Najafi & Atienza 2026"

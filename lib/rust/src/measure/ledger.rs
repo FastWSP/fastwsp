@@ -1,8 +1,781 @@
 //! `ledger`: append-only chained record; replay to identical bytes.
 //!
-//! Planned capabilities, indexed in [`crate::registry::CAPABILITIES`]:
+//! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - LEDGER-HASH-CHAIN append-only chained record: `ledger::Ledger::append`
-//! - LEDGER-REPLAY replay to identical bytes: `ledger::replay`
+//! - LEDGER-HASH-CHAIN append-only chained record: [`Ledger::append`], [`Record`], [`sha256`], [`first_break`], implemented
+//! - LEDGER-REPLAY replay to identical bytes: [`replay`], [`Session`], implemented
 //!
-//! Nothing here is implemented yet.
+//! **Bytes.** A record is its fields in a fixed order, each written `<name> SP <byte length> LF
+//! <value> LF`, so a value may hold any bytes, newlines included. The order is `kind`, `prev`,
+//! `streams`, then the kind's `in.*` and `out.*` fields in the order the kind declares them.
+//! `prev` is the lowercase hex [`sha256`] of the record before, and 64 zeros for the first; the
+//! head is the hash of the last record. A ledger ends with a record of kind `end` whose
+//! `out.records` counts the records before it, so a cut ledger is not a valid one.
+//!
+//! **Values.** A whole number in decimal; a fraction `p/q` in lowest terms, the sign on `p`; a
+//! network as its grammar text; gate names joined by commas; an absent value or an empty list
+//! as `-`; an answer verbatim; streams as `name@before..after` for each stream drawn, joined by
+//! commas, or `-`.
+//!
+//! **A session** records an oracle session (NB §11) and [`replay`] recomputes it from the
+//! header's seed and settings and the recorded answers: every byte but the answers is derived
+//! again, and the first field that differs is reported.
+
+use crate::ground::gate::{Candidate, Gate};
+use crate::ground::net::Mode;
+use crate::ground::num::Rational;
+use crate::ground::seed::Seed;
+use crate::make::data::{from_rule, split, MINIMUM};
+use crate::measure::oracle::{Batch, Budget, Host};
+use crate::Error;
+
+const K: [u32; 64] = [
+    0x428a_2f98,
+    0x7137_4491,
+    0xb5c0_fbcf,
+    0xe9b5_dba5,
+    0x3956_c25b,
+    0x59f1_11f1,
+    0x923f_82a4,
+    0xab1c_5ed5,
+    0xd807_aa98,
+    0x1283_5b01,
+    0x2431_85be,
+    0x550c_7dc3,
+    0x72be_5d74,
+    0x80de_b1fe,
+    0x9bdc_06a7,
+    0xc19b_f174,
+    0xe49b_69c1,
+    0xefbe_4786,
+    0x0fc1_9dc6,
+    0x240c_a1cc,
+    0x2de9_2c6f,
+    0x4a74_84aa,
+    0x5cb0_a9dc,
+    0x76f9_88da,
+    0x983e_5152,
+    0xa831_c66d,
+    0xb003_27c8,
+    0xbf59_7fc7,
+    0xc6e0_0bf3,
+    0xd5a7_9147,
+    0x06ca_6351,
+    0x1429_2967,
+    0x27b7_0a85,
+    0x2e1b_2138,
+    0x4d2c_6dfc,
+    0x5338_0d13,
+    0x650a_7354,
+    0x766a_0abb,
+    0x81c2_c92e,
+    0x9272_2c85,
+    0xa2bf_e8a1,
+    0xa81a_664b,
+    0xc24b_8b70,
+    0xc76c_51a3,
+    0xd192_e819,
+    0xd699_0624,
+    0xf40e_3585,
+    0x106a_a070,
+    0x19a4_c116,
+    0x1e37_6c08,
+    0x2748_774c,
+    0x34b0_bcb5,
+    0x391c_0cb3,
+    0x4ed8_aa4a,
+    0x5b9c_ca4f,
+    0x682e_6ff3,
+    0x748f_82ee,
+    0x78a5_636f,
+    0x84c8_7814,
+    0x8cc7_0208,
+    0x90be_fffa,
+    0xa450_6ceb,
+    0xbef9_a3f7,
+    0xc671_78f2,
+];
+
+/// SHA-256 (FIPS 180-4), implemented in the crate.
+pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+    let mut h: [u32; 8] = [
+        0x6a09_e667,
+        0xbb67_ae85,
+        0x3c6e_f372,
+        0xa54f_f53a,
+        0x510e_527f,
+        0x9b05_688c,
+        0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+    let mut message = bytes.to_vec();
+    let bits = (bytes.len() as u64).wrapping_mul(8);
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
+    }
+    message.extend_from_slice(&bits.to_be_bytes());
+    for chunk in message.chunks(64) {
+        let mut w = [0u32; 64];
+        for (i, word) in chunk.chunks(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for (k, wi) in K.iter().zip(w) {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ (!e & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(*k)
+                .wrapping_add(wi);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let t2 = s0.wrapping_add((a & b) ^ (a & c) ^ (b & c));
+            (hh, g, f, e, d, c, b, a) = (g, f, e, d.wrapping_add(t1), c, b, a, t1.wrapping_add(t2));
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[4 * i..4 * i + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+/// A digest in lowercase hex.
+pub fn hex(digest: &[u8; 32]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The `prev` of the first record: 64 zeros.
+pub const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+/// One field's bytes: `<name> SP <byte length> LF <value> LF`.
+pub fn field(name: &str, value: &str) -> Vec<u8> {
+    let mut out = format!("{name} {}\n", value.len()).into_bytes();
+    out.extend_from_slice(value.as_bytes());
+    out.push(b'\n');
+    out
+}
+
+/// A record before it is chained: its kind, the streams its step drew, and its `in.*` and
+/// `out.*` fields in the kind's order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    /// The kind, such as `evaluate`.
+    pub kind: String,
+    /// `name@before..after` for each stream drawn, joined by commas, or `-`.
+    pub streams: String,
+    /// The fields after `kind`, `prev` and `streams`.
+    pub fields: Vec<(String, String)>,
+}
+
+impl Record {
+    /// A record of `kind` with its fields.
+    pub fn new(kind: &str, streams: &str, fields: &[(&str, String)]) -> Self {
+        Self {
+            kind: kind.into(),
+            streams: streams.into(),
+            fields: fields
+                .iter()
+                .map(|(n, v)| ((*n).to_string(), v.clone()))
+                .collect(),
+        }
+    }
+
+    /// Every field in order, `kind`, `prev` and `streams` first.
+    pub fn all(&self, prev: &str) -> Vec<(String, String)> {
+        let mut out = vec![
+            ("kind".to_string(), self.kind.clone()),
+            ("prev".to_string(), prev.to_string()),
+            ("streams".to_string(), self.streams.clone()),
+        ];
+        out.extend(self.fields.iter().cloned());
+        out
+    }
+
+    /// The canonical bytes after `prev`.
+    pub fn bytes(&self, prev: &str) -> Vec<u8> {
+        self.all(prev)
+            .iter()
+            .flat_map(|(n, v)| field(n, v))
+            .collect()
+    }
+}
+
+/// The fields of a record's bytes, or `None` when they do not read.
+pub fn fields(bytes: &[u8]) -> Option<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let space = at + bytes[at..].iter().position(|&b| b == b' ')?;
+        let lf = space + bytes[space..].iter().position(|&b| b == b'\n')?;
+        let name = std::str::from_utf8(&bytes[at..space]).ok()?;
+        let digits = std::str::from_utf8(&bytes[space + 1..lf]).ok()?;
+        if name.is_empty() || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n: usize = digits.parse().ok()?;
+        let end = lf.checked_add(1)?.checked_add(n)?;
+        if bytes.get(end) != Some(&b'\n') {
+            return None;
+        }
+        let value = std::str::from_utf8(&bytes[lf + 1..end]).ok()?;
+        out.push((name.to_string(), value.to_string()));
+        at = end + 1;
+    }
+    Some(out)
+}
+
+/// An append-only chain of records.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ledger {
+    records: Vec<Vec<u8>>,
+    ended: bool,
+}
+
+impl Ledger {
+    /// An empty ledger.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Appends a record, chained to the one before. Refused with `OutsideDomain` once the ledger
+    /// has ended, for the kind `end` (see [`Ledger::end`]), and for a kind or a field name that is
+    /// empty or holds a space or a line break.
+    pub fn append(&mut self, record: &Record) -> Result<(), Error> {
+        let refuse = |reason: String| Error::OutsideDomain {
+            operation: "a ledger record",
+            reason,
+        };
+        if self.ended {
+            return Err(refuse("the ledger has ended".into()));
+        }
+        if record.kind == "end" {
+            return Err(refuse("a ledger is ended by Ledger::end".into()));
+        }
+        let bad = |s: &str| s.is_empty() || s.contains([' ', '\n']);
+        if bad(&record.kind) || record.fields.iter().any(|(n, _)| bad(n)) {
+            return Err(refuse(
+                "a kind or a field name is empty or holds a space or a line break".into(),
+            ));
+        }
+        self.push(record);
+        Ok(())
+    }
+
+    fn push(&mut self, record: &Record) {
+        let prev = self.head();
+        self.records.push(record.bytes(&prev));
+    }
+
+    /// Ends the ledger with the record `end`, whose `out.records` counts the records before it.
+    /// Ending twice is refused.
+    pub fn end(&mut self) -> Result<(), Error> {
+        if self.ended {
+            return Err(Error::OutsideDomain {
+                operation: "a ledger record",
+                reason: "the ledger has ended".into(),
+            });
+        }
+        let n = self.records.len().to_string();
+        self.push(&Record::new("end", "-", &[("out.records", n)]));
+        self.ended = true;
+        Ok(())
+    }
+
+    /// The records' bytes, in order.
+    pub fn records(&self) -> &[Vec<u8>] {
+        &self.records
+    }
+
+    /// The hash of the last record, or [`ZERO`] for an empty ledger.
+    pub fn head(&self) -> String {
+        self.records
+            .last()
+            .map_or_else(|| ZERO.to_string(), |r| hex(&sha256(r)))
+    }
+
+    /// All the records' bytes, one after another.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.records.concat()
+    }
+}
+
+/// The first record whose `prev` is not the hash of the record before it, or `None` when the
+/// chain holds.
+pub fn first_break(records: &[Vec<u8>]) -> Option<usize> {
+    records.iter().enumerate().position(|(i, r)| {
+        let want = if i == 0 {
+            ZERO.to_string()
+        } else {
+            hex(&sha256(&records[i - 1]))
+        };
+        fields(r).and_then(|f| f.get(1).cloned()) != Some(("prev".to_string(), want))
+    })
+}
+
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Float => "float",
+        _ => "exact",
+    }
+}
+
+fn header(
+    task: &str,
+    seed: Seed,
+    budget: Budget,
+    batch: Option<Batch>,
+    mode: Mode,
+) -> Result<(Record, Host), Error> {
+    let table = from_rule(task, Some(seed))?;
+    let parts = split(&table, seed, MINIMUM)?;
+    let host = Host::new(&table, parts, budget, batch, mode, Some(seed), None)?;
+    let mut streams = Vec::new();
+    if from_rule(task, None).is_err() {
+        streams.push(format!("data.{task}"));
+    }
+    streams.push("data.split".to_string());
+    if batch.is_some() {
+        streams.push("oracle.batch".to_string());
+    }
+    let record = Record::new(
+        "header",
+        "-",
+        &[
+            ("in.seed", seed.0.to_string()),
+            ("in.task", task.to_string()),
+            ("in.budget", budget.0.to_string()),
+            (
+                "in.batch",
+                batch.map_or("-".into(), |b| b.size().to_string()),
+            ),
+            ("in.mode", mode_name(mode).into()),
+            ("in.streams", streams.join(",")),
+        ],
+    );
+    Ok((record, host))
+}
+
+fn streams(host: &Host, before: Option<u64>) -> String {
+    match (before, host.draws()) {
+        (Some(b), Some(a)) if a > b => format!("oracle.batch@{b}..{a}"),
+        _ => "-".into(),
+    }
+}
+
+type Evaluated = Result<(Option<Rational>, Vec<Gate>), Error>;
+
+fn evaluate_step(host: &mut Host, answer: &str) -> (Record, Evaluated) {
+    let before = host.draws();
+    let result = host.aim().evaluate(&Candidate::read(answer));
+    let dash = || "-".to_string();
+    let (score, failed, refused) = match &result {
+        Ok((s, g)) => {
+            let names: Vec<&str> = g.iter().map(|g| g.name()).collect();
+            let failed = if names.is_empty() {
+                dash()
+            } else {
+                names.join(",")
+            };
+            (s.map_or_else(dash, |s| s.to_string()), failed, dash())
+        }
+        Err(e) => (dash(), dash(), e.name().to_string()),
+    };
+    let record = Record::new(
+        "evaluate",
+        &streams(host, before),
+        &[
+            ("in.candidate", answer.to_string()),
+            ("out.score", score),
+            ("out.failed", failed),
+            ("out.refused", refused),
+            ("out.calls", host.calls().to_string()),
+        ],
+    );
+    (record, result)
+}
+
+fn report_step(host: &mut Host, answer: &str) -> (Record, Result<Rational, Error>) {
+    let result = Candidate::read(answer)
+        .network()
+        .and_then(|n| host.report(&n));
+    let (score, refused) = match &result {
+        Ok(s) => (s.to_string(), "-".to_string()),
+        Err(e) => ("-".to_string(), e.name().to_string()),
+    };
+    let record = Record::new(
+        "report",
+        "-",
+        &[
+            ("in.network", answer.to_string()),
+            ("out.score", score),
+            ("out.refused", refused),
+        ],
+    );
+    (record, result)
+}
+
+/// An oracle session that records itself: a header with the seed, the task and the settings;
+/// one record for each call, the answer verbatim, whatever the oracle answers, refusals
+/// included; and an end. The one seed fixes the table's draws, the split and the batches.
+#[derive(Debug)]
+pub struct Session {
+    host: Host,
+    ledger: Ledger,
+}
+
+impl Session {
+    /// A session on the table `task` (`D1` to `D8`), with its parts split from `seed`, and a host
+    /// with `budget`, `batch` and `mode` whose batches are drawn from `seed`.
+    pub fn new(
+        task: &str,
+        seed: Seed,
+        budget: Budget,
+        batch: Option<Batch>,
+        mode: Mode,
+    ) -> Result<Self, Error> {
+        let (record, host) = header(task, seed, budget, batch, mode)?;
+        let mut ledger = Ledger::new();
+        ledger.push(&record);
+        Ok(Self { host, ledger })
+    }
+
+    /// Scores an answer on the aim part, as the oracle does, and records it.
+    pub fn evaluate(&mut self, answer: &str) -> Evaluated {
+        let (record, result) = evaluate_step(&mut self.host, answer);
+        self.ledger.push(&record);
+        result
+    }
+
+    /// Reads the report part for an answer, as the oracle does, and records it.
+    pub fn report(&mut self, answer: &str) -> Result<Rational, Error> {
+        let (record, result) = report_step(&mut self.host, answer);
+        self.ledger.push(&record);
+        result
+    }
+
+    /// The ledger so far.
+    pub fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    /// Ends the session, and gives its ledger.
+    pub fn finish(mut self) -> Ledger {
+        // A session's ledger has not ended before this.
+        let _ = self.ledger.end();
+        self.ledger
+    }
+}
+
+/// Where a replay first differs from the ledger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Divergence {
+    /// The first field, of the record at this index, whose bytes differ.
+    At {
+        /// The record's index, the header being 0.
+        record: usize,
+        /// The field's name, or `bytes` when the record does not read.
+        field: String,
+    },
+    /// The ledger has no `end` record.
+    NoEnd,
+}
+
+fn at(record: usize, field: &str) -> Divergence {
+    Divergence::At {
+        record,
+        field: field.to_string(),
+    }
+}
+
+fn first_difference(
+    i: usize,
+    want: &[(String, String)],
+    got: &[(String, String)],
+) -> Option<Divergence> {
+    (0..want.len().max(got.len())).find_map(|k| match (want.get(k), got.get(k)) {
+        (Some(w), Some(g)) if w == g => None,
+        (Some(w), _) => Some(at(i, &w.0)),
+        (None, Some(g)) => Some(at(i, &g.0)),
+        (None, None) => None,
+    })
+}
+
+/// Replays a session's ledger (LEDGER-REPLAY's law: byte for byte). It reads the seed, the task
+/// and the settings from the header and the answers from the records, derives every other byte
+/// again, and gives the first [`Divergence`], or `None` when every byte is reproduced.
+pub fn replay(records: &[Vec<u8>]) -> Option<Divergence> {
+    let Some(first) = records.first() else {
+        return Some(Divergence::NoEnd);
+    };
+    let Some(got) = fields(first) else {
+        return Some(at(0, "bytes"));
+    };
+    let get = |f: &[(String, String)], name: &str| {
+        f.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone())
+    };
+    let value = |name: &str| get(&got, name).ok_or_else(|| at(0, name));
+    let settings = (|| -> Result<(Record, Host), Divergence> {
+        let seed = Seed(value("in.seed")?.parse().map_err(|_| at(0, "in.seed"))?);
+        let task = value("in.task")?;
+        let budget = Budget(
+            value("in.budget")?
+                .parse()
+                .map_err(|_| at(0, "in.budget"))?,
+        );
+        let batch = match value("in.batch")?.as_str() {
+            "-" => None,
+            n => Some(
+                n.parse()
+                    .ok()
+                    .and_then(|n| Batch::new(n).ok())
+                    .ok_or_else(|| at(0, "in.batch"))?,
+            ),
+        };
+        let mode = match value("in.mode")?.as_str() {
+            "exact" => Mode::Exact,
+            "float" => Mode::Float,
+            _ => return Err(at(0, "in.mode")),
+        };
+        header(&task, seed, budget, batch, mode).map_err(|_| at(0, "in.task"))
+    })();
+    let (record, mut host) = match settings {
+        Ok(s) => s,
+        Err(d) => return Some(d),
+    };
+    if let Some(d) = first_difference(0, &record.all(ZERO), &got) {
+        return Some(d);
+    }
+    for (i, bytes) in records.iter().enumerate().skip(1) {
+        let Some(got) = fields(bytes) else {
+            return Some(at(i, "bytes"));
+        };
+        let prev = hex(&sha256(&records[i - 1]));
+        let answer = |name: &str| get(&got, name).ok_or_else(|| at(i, name));
+        let want = match get(&got, "kind").as_deref() {
+            Some("evaluate") => match answer("in.candidate") {
+                Ok(a) => evaluate_step(&mut host, &a).0,
+                Err(d) => return Some(d),
+            },
+            Some("report") => match answer("in.network") {
+                Ok(a) => report_step(&mut host, &a).0,
+                Err(d) => return Some(d),
+            },
+            Some("end") => Record::new("end", "-", &[("out.records", i.to_string())]),
+            _ => return Some(at(i, "kind")),
+        };
+        if let Some(d) = first_difference(i, &want.all(&prev), &got) {
+            return Some(d);
+        }
+        if want.kind == "end" {
+            return (i + 1 < records.len()).then(|| at(i + 1, "kind"));
+        }
+    }
+    Some(Divergence::NoEnd)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ground::edit::apply;
+    use crate::ground::text::{render, Digits, Layout};
+    use crate::make::fault::{plant, Fault};
+
+    #[test]
+    fn sha256_gives_the_published_vectors() {
+        let h = |b: &[u8]| hex(&sha256(b));
+        assert_eq!(
+            h(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            h(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            h(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+            "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+        );
+        assert_eq!(
+            h(&vec![b'a'; 1_000_000]),
+            "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
+        );
+    }
+
+    #[test]
+    fn fields_count_bytes_and_records_chain() {
+        assert_eq!(field("in.candidate", "a\nb"), b"in.candidate 3\na\nb\n");
+        assert_eq!(
+            field("in.candidate", "½ x"),
+            b"in.candidate 4\n\xc2\xbd x\n"
+        );
+        let q = |n, d| Rational::new(n, d).unwrap().to_string();
+        assert_eq!([q(3, 4), q(-3, 4), q(4, 2)], ["3/4", "-3/4", "2"]);
+        let r = Record::new(
+            "evaluate",
+            "oracle.batch@0..8",
+            &[("in.candidate", "x".into()), ("out.score", q(5, 8))],
+        );
+        let mut want = b"kind 8\nevaluate\nprev 64\n".to_vec();
+        want.extend_from_slice(ZERO.as_bytes());
+        want.extend_from_slice(
+            b"\nstreams 17\noracle.batch@0..8\nin.candidate 1\nx\nout.score 3\n5/8\n",
+        );
+        assert_eq!(r.bytes(ZERO), want);
+        assert_eq!(
+            fields(&want).unwrap()[3],
+            ("in.candidate".to_string(), "x".to_string())
+        );
+        let mut l = Ledger::new();
+        l.append(&r).unwrap();
+        l.append(&r).unwrap();
+        l.end().unwrap();
+        assert!(l.append(&r).is_err() && l.end().is_err());
+        assert_eq!(first_break(l.records()), None);
+        assert_eq!(
+            fields(&l.records()[2]).unwrap()[3],
+            ("out.records".to_string(), "2".to_string())
+        );
+        assert!(Ledger::new().append(&Record::new("a b", "-", &[])).is_err());
+    }
+
+    fn session() -> (Ledger, Vec<String>) {
+        let t = from_rule("D5", None).unwrap();
+        let d5 = &t.reference;
+        let text =
+            |n: &crate::ground::net::Network<Rational>| render(n, Layout::Dense, Digits::Exact);
+        let hot = text(&plant(d5, Fault::HotUnit { unit: 3 }).unwrap());
+        let bound = text(&apply(d5, "L1.W[0, 0] = 10000000").unwrap());
+        let answers = vec![
+            text(d5),
+            hot.clone(),
+            bound,
+            "not a network".to_string(),
+            hot,
+        ];
+        let mut s = Session::new(
+            "D5",
+            Seed(20_261_204),
+            Budget(2),
+            Some(Batch::new(8).unwrap()),
+            Mode::Exact,
+        )
+        .unwrap();
+        for a in &answers {
+            let _ = s.evaluate(a);
+        }
+        s.report(&text(d5)).unwrap();
+        (s.finish(), answers)
+    }
+
+    fn rechain(records: &[Vec<u8>]) -> Vec<Vec<u8>> {
+        let mut out: Vec<Vec<u8>> = Vec::new();
+        for r in records {
+            let mut f = fields(r).unwrap();
+            f[1].1 = out
+                .last()
+                .map_or_else(|| ZERO.to_string(), |p| hex(&sha256(p)));
+            out.push(f.iter().flat_map(|(n, v)| field(n, v)).collect());
+        }
+        out
+    }
+
+    fn with(records: &[Vec<u8>], i: usize, name: &str, value: &str) -> Vec<Vec<u8>> {
+        let mut out = records.to_vec();
+        let mut f = fields(&out[i]).unwrap();
+        f.iter_mut().find(|(n, _)| n == name).unwrap().1 = value.to_string();
+        out[i] = f.iter().flat_map(|(n, v)| field(n, v)).collect();
+        out
+    }
+
+    #[test]
+    fn a_session_replays_byte_for_byte() {
+        let (ledger, _) = session();
+        let r = ledger.records();
+        assert_eq!(r.len(), 8);
+        let get = |i: usize, name: &str| {
+            fields(&r[i])
+                .unwrap()
+                .into_iter()
+                .find(|(n, _)| n == name)
+                .unwrap()
+                .1
+        };
+        let rows: Vec<[String; 5]> = (1..6)
+            .map(|i| {
+                [
+                    "out.score",
+                    "out.failed",
+                    "out.refused",
+                    "out.calls",
+                    "streams",
+                ]
+                .map(|n| get(i, n))
+            })
+            .collect();
+        let s = |v: [&str; 5]| v.map(String::from);
+        assert_eq!(
+            rows,
+            [
+                s(["1", "-", "-", "1", "oracle.batch@0..8"]),
+                s(["1/2", "-", "-", "2", "oracle.batch@8..16"]),
+                s(["-", "bound", "-", "2", "-"]),
+                s(["-", "shape", "-", "2", "-"]),
+                s(["-", "-", "BudgetSpent", "2", "-"]),
+            ]
+        );
+        assert_eq!(
+            (get(6, "out.score"), get(7, "out.records")),
+            ("1".to_string(), "7".to_string())
+        );
+        assert_eq!(get(0, "in.streams"), "data.split,oracle.batch");
+        assert_eq!(first_break(r), None);
+        assert_eq!(replay(r), None);
+        assert_eq!(session().0.head(), ledger.head());
+    }
+
+    #[test]
+    fn tampering_is_found() {
+        let (ledger, _) = session();
+        let r = ledger.records();
+        let changed = with(r, 2, "out.score", "3/4");
+        assert_eq!(first_break(&changed), Some(3));
+        assert_eq!(replay(&changed), Some(at(2, "out.score")));
+        let rechained = rechain(&changed);
+        assert_eq!(first_break(&rechained), None);
+        assert_eq!(replay(&rechained), Some(at(2, "out.score")));
+        let answer = get_answer(r, 3).replace("10000000", "10000001");
+        assert_eq!(replay(&rechain(&with(r, 3, "in.candidate", &answer))), None);
+        assert_eq!(replay(&r[..6]), Some(Divergence::NoEnd));
+        let mut cut = r.to_vec();
+        cut.remove(4);
+        assert_eq!(replay(&rechain(&cut)), Some(at(6, "out.records")));
+        let seeded = with(r, 0, "in.seed", "20261205");
+        assert_eq!(replay(&seeded), Some(at(1, "prev")));
+        assert_eq!(replay(&rechain(&seeded)), Some(at(2, "out.score")));
+        let mut extra = r.to_vec();
+        extra.push(r[1].clone());
+        assert_eq!(replay(&extra), Some(at(8, "kind")));
+    }
+
+    fn get_answer(r: &[Vec<u8>], i: usize) -> String {
+        fields(&r[i])
+            .unwrap()
+            .into_iter()
+            .find(|(n, _)| n == "in.candidate")
+            .unwrap()
+            .1
+    }
+}

@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.20: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.21: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.20.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.21.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.20.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.21.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.20.md              this document
+├── SPEC.COREWSP-LLD-v0.0.21.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -204,7 +204,7 @@ corewsp/                               the repository; no Cargo workspace
 │           ├── …
 │           └── host/socket.py         re-export lines only (L1)
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py  test_index.py
+│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py  test_index.py  test_ledger.py
 └── tools/
     ├── cds.py                         renders the index and its CDS from the crate; writes the CSV; checks the README,
     │                                  this document and the CSV
@@ -393,8 +393,8 @@ The same index, with every column, is [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](CO
 | STAT-WIDTH-DEPTH | width against depth | `stat::width, stat::depth` | E | 40·10·20·15 | **85** | §8.4 |  |
 | STAT-GAINS | four gains | `stat::gains, stat::Gains` | E | 40·25·20·15 | **100** | §12.2 |  |
 | STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule, stat::judge` | E | 40·25·20·15 | **100** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
-| LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
-| LEDGER-REPLAY | replay to identical bytes | `ledger::replay` | E | 40·25·20·15 | **100** | §15.2 |  |
+| LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append, ledger::Record, ledger::sha256, ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
+| LEDGER-REPLAY | replay to identical bytes | `ledger::replay, ledger::Session` | E | 40·25·20·15 | **100** | §15.2 |  |
 
 === §5.6 search
 ### 5.6 search: 10 capabilities, mean CDS 73.2
@@ -891,13 +891,43 @@ On D5, split with seed 20261204, the hot unit 3 scores 109/255 on the aim part, 
 - Stream names are part of the API and are written into the ledger header: `data.D1.threshold`, `data.split`, `oracle.batch`, `arm.placebo`, and so on.
 
 **The ledger.**
-- **Records.** It is an append-only sequence of records. Each record holds canonical bytes:
-  - its kind;
-  - the streams it drew from;
-  - its inputs and outputs, as grammar text and exact `p/q` numbers;
-  - the hash of the record before it, a 256-bit hash implemented in the crate and checked against its published test vectors.
-- **The programmer's answers** are recorded verbatim.
-- **Replay (LEDGER-REPLAY)** recomputes every deterministic step from the seed and the recorded answers. **It must reproduce the ledger byte for byte.** A Frontier run can therefore be audited: the open part is recorded, and everything else is derived again.
+- **Records.** A ledger is an append-only sequence of records. A record's canonical bytes are its fields in a fixed order, each written `<name> SP <byte length> LF <value> LF`. The length is in bytes, so a value may hold any text, line breaks included. The order is:
+  - `kind`;
+  - `prev`, the lowercase hex SHA-256 of the record before, and 64 zeros for the first;
+  - `streams`, each stream the step drew as `name@before..after`, joined by commas, or `-`;
+  - the kind's `in.*` fields and its `out.*` fields, in the order the kind declares them.
+- **Values.**
+  - A whole number is written in decimal.
+  - A fraction is `p/q` in lowest terms, with the sign on `p`.
+  - A network is its grammar text.
+  - Gate names are joined by commas.
+  - An absent value or an empty list is `-`.
+  - An answer is recorded verbatim.
+- **The hash.** SHA-256 (FIPS 180-4) is implemented in the crate. It gives the four published vectors (`""`, `"abc"`, the 448-bit message, a million `a`), and it equals the standard library's at every length from 0 to 200 bytes (`tests/test_ledger.py`).
+- **The end.** `Ledger::end` appends `{kind end, streams -, out.records n}`, where n counts the records before it. Without an end, a cut ledger would be a valid prefix of itself. Appending after the end, ending twice, and appending the kind `end` by hand are refused. `first_break` gives the first record whose `prev` is wrong.
+- **A session** (`Session::new(task, seed, budget, batch, mode)`) records an oracle session.
+  - The header is `{kind header, streams -, in.seed, in.task, in.budget, in.batch, in.mode, in.streams}`, where `in.batch` is `-` without a batch.
+  - The one seed fixes the table's draws, the split and the batches: `from_rule(task, seed)`, `split(table, seed)`, and the host's batches.
+  - `in.streams` names the session's streams in the order they are used: `data.<task>` when the table draws, then `data.split`, then `oracle.batch` with a batch.
+  - `evaluate(answer)` records `{in.candidate, out.score, out.failed, out.refused, out.calls}`, whatever the oracle answers. `report(answer)` records `{in.network, out.score, out.refused}`. A refusal is a result, so it is recorded, and the call draws nothing.
+  - `finish()` ends the ledger.
+- **Replay (LEDGER-REPLAY)** reads the seed, the task and the settings from the header and the answers from the records. It derives every other byte again, and gives the first `(record, field)` that differs, or `NoEnd`. **A ledger that replays is reproduced byte for byte.** A Frontier run can therefore be audited: the open part is recorded, and everything else is derived again. The chain alone does not stop someone who rewrites the whole ledger; replay does. An answer is the open part, so a ledger whose answers were changed and rechained replays without a difference.
+
+**Vectors.** The session is D5 with seed 20261204, `Budget(2)` and `Batch(8)`, in exact mode.
+- Its answers are the dense texts of D5, of the hot unit 3, and of D5 with `L1.W[0, 0] = 10000000`, then `not a network`, then the hot unit again. The report reads D5.
+- The five evaluates record, as `(score, failed, refused, calls, streams)`:
+  - `(1, -, -, 1, oracle.batch@0..8)`;
+  - `(1/2, -, -, 2, oracle.batch@8..16)`;
+  - `(-, bound, -, 2, -)`;
+  - `(-, shape, -, 2, -)`;
+  - `(-, -, BudgetSpent, 2, -)`.
+- The report records 1, and the end records 7.
+- The records are 212, 481, 486, 475, 194, 477, 431 and 112 bytes. The header hashes to `aae85bd6…23baf7` and the head is `42282de2…ac9dc0`.
+- **Tampering.**
+  - Changing record 2's score breaks the chain at record 3, and replays to `(2, out.score)`. Rechained, the chain holds, and the replay still gives `(2, out.score)`.
+  - Cutting the last two records gives `NoEnd`.
+  - Removing the free evaluate and rechaining gives `(6, out.records)`.
+  - Changing the header's seed gives `(1, prev)`, and rechained it gives `(2, out.score)`.
 
 ### 6.10 The socket and the Python carrier (SOCKET-PROGRAMMER, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-READER, SOCKET-HEALTHY)
 
@@ -968,8 +998,8 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the twenty value classes, among them `data_Table`, `data_Split`, `data_Draws`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run` and `stat_Gains`;
-- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains` and `arm_random_search`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
+- the twenty-two value classes, among them `data_Table`, `data_Split`, `data_Draws`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `stat_Gains`, `ledger_Ledger` and `ledger_Session`;
+- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
@@ -1291,6 +1321,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
 | `test_index.py` | COREWSP-DETERMINISM-SCORE-INDEX-1.csv is what `tools/cds.py --csv` renders from the crate. |
 | `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; no check waits for a release later than its group's (§8). |
+| `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found. |
 
 ### 9.3 CI
 
@@ -1340,7 +1371,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.20.md](SPEC.COREWSP-LLD-v0.0.20.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.21.md](SPEC.COREWSP-LLD-v0.0.21.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |
