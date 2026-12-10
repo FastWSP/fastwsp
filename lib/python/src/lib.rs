@@ -6,8 +6,8 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
-use corewsp::ground::{edit, net, num, text};
-use corewsp::law::{count, table};
+use corewsp::ground::{edit, net, num, seed, text};
+use corewsp::law::{count, sym, table};
 use corewsp::registry;
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
@@ -151,6 +151,27 @@ where
 
     fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
         whole(ob, 0, "a count").map(Count)
+    }
+}
+
+/// A signed integer: an `int` (not a `bool`) that fits in 128 bits.
+struct Signed(i128);
+
+impl<'py> FromPyObject<'_, 'py> for Signed {
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if ob.is_instance_of::<PyBool>() || !ob.is_instance_of::<PyInt>() {
+            return Err(refused(corewsp::Error::OutsideDomain {
+                operation: "an integer",
+                reason: format!("{} is not a whole number", ob.repr()?),
+            }));
+        }
+        ob.extract::<i128>().map(Signed).map_err(|_| {
+            refused(corewsp::Error::Overflow {
+                operation: "an integer",
+            })
+        })
     }
 }
 
@@ -369,6 +390,96 @@ fn table_tabulate<'py>(
         .collect()
 }
 
+/// The share of the points `(x, label)` the network decides right, as an exact `Fraction`.
+#[pyfunction]
+#[pyo3(signature = (net, points, mode = "exact"))]
+fn table_agreement<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    points: Vec<(Vec<Exact>, Count<usize>)>,
+    mode: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    let a = table::agreement(&net.0, &labelled(points), mode.parse().map_err(refused)?);
+    fraction(py, &a.map_err(refused)?)
+}
+
+/// The share of the commonest label among the points `(x, label)`, as an exact `Fraction`.
+#[pyfunction]
+fn table_majority_floor<'py>(
+    py: Python<'py>,
+    points: Vec<(Vec<Exact>, Count<usize>)>,
+) -> PyResult<Bound<'py, PyAny>> {
+    fraction(
+        py,
+        &table::majority_floor(&labelled(points)).map_err(refused)?,
+    )
+}
+
+fn labelled(points: Vec<(Vec<Exact>, Count<usize>)>) -> Vec<table::Point> {
+    points
+        .into_iter()
+        .map(|(x, y)| (x.into_iter().map(|v| v.0).collect(), y.0))
+        .collect()
+}
+
+/// Reorders the units of a hidden layer: new unit r is old unit `order[r]`.
+#[pyfunction]
+fn sym_permute(net: &PyNetwork, layer: &str, order: Vec<Count<usize>>) -> PyResult<PyNetwork> {
+    let order: Vec<usize> = order.into_iter().map(|o| o.0).collect();
+    sym::permute(&net.0, layer, &order)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// Scales one unit in by `c` and out by `1/c`; refused where it is no symmetry.
+#[pyfunction]
+fn sym_rescale(net: &PyNetwork, layer: &str, unit: Count<usize>, c: Exact) -> PyResult<PyNetwork> {
+    sym::rescale(&net.0, layer, unit.0, &c.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// Negates one unit in and out; refused on relu.
+#[pyfunction]
+fn sym_flip(net: &PyNetwork, layer: &str, unit: Count<usize>) -> PyResult<PyNetwork> {
+    sym::flip(&net.0, layer, unit.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// The canonical form under the symmetries each layer's activation admits.
+#[pyfunction]
+fn sym_canonical(net: &PyNetwork) -> PyResult<PyNetwork> {
+    sym::canonical(&net.0).map(PyNetwork).map_err(refused)
+}
+
+/// The size of a compiled rule list, before compiling: `layout="weighted"` or `"layered"`.
+#[pyfunction]
+#[pyo3(signature = (d, steps, rules, actions, layout = "weighted"))]
+fn count_compiled_size(
+    d: Width,
+    steps: Width,
+    rules: Width,
+    actions: Width,
+    layout: &str,
+) -> PyResult<u128> {
+    count::compiled_size(
+        d.0,
+        steps.0,
+        rules.0,
+        actions.0,
+        layout.parse().map_err(refused)?,
+    )
+    .map_err(refused)
+}
+
+/// The signature of a network: its exact share of zero weights, and its number of distinct values.
+#[pyfunction]
+fn count_signature<'py>(py: Python<'py>, net: &PyNetwork) -> PyResult<(Bound<'py, PyAny>, usize)> {
+    let (zeros, distinct) = count::signature(&net.0).map_err(refused)?;
+    Ok((fraction(py, &zeros)?, distinct))
+}
+
 /// True when the two networks give exactly the same outputs at every point of the domain.
 #[pyfunction]
 fn table_same_function(a: &PyNetwork, b: &PyNetwork, domain: Vec<Vec<Exact>>) -> PyResult<bool> {
@@ -387,6 +498,40 @@ impl PyNetwork {
     #[staticmethod]
     fn zeros_like(net: &Self) -> Self {
         Self(net.0.zeros_like())
+    }
+
+    /// A random rational network drawn from the stream `net.random` of `seed`. Each weight is
+    /// `n/d` with `n` from `numerators` and `d` from `denominators` (defaults ±1..±4 and 1, 2, 4);
+    /// the units of each layer are pairwise distinct. `acts` defaults to relu, then linear last.
+    #[staticmethod]
+    #[pyo3(signature = (widths, seed, numerators = None, denominators = None, acts = None))]
+    fn random(
+        widths: Vec<Count<usize>>,
+        seed: Count<u64>,
+        numerators: Option<Vec<Signed>>,
+        denominators: Option<Vec<Signed>>,
+        acts: Option<Vec<String>>,
+    ) -> PyResult<Self> {
+        let widths: Vec<usize> = widths.into_iter().map(|w| w.0).collect();
+        let ints = |v: Vec<Signed>| v.into_iter().map(|s| s.0).collect::<Vec<i128>>();
+        let (nums, dens) = (numerators.map(ints), denominators.map(ints));
+        let acts = acts
+            .map(|a| {
+                a.iter()
+                    .map(|s| s.parse::<net::Act>())
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()
+            .map_err(refused)?;
+        net::Network::random(
+            &widths,
+            seed::Seed(seed.0),
+            nums.as_deref(),
+            dens.as_deref(),
+            acts.as_deref(),
+        )
+        .map(Self)
+        .map_err(refused)
     }
 
     /// The widths, input first: `[n_0, n_1, …, n_L]`.
@@ -472,6 +617,33 @@ impl PyAddress {
 
     fn __repr__(&self) -> String {
         format!("Address({})", self.0)
+    }
+}
+
+/// The one seed of a run. `Seed(s).draw(name, k)` is draw k of the stream `name`: a 64-bit
+/// integer fixed by the seed, the name and k alone.
+#[pyclass(frozen, eq, hash, module = "corewsp.ground.seed", name = "Seed")]
+#[derive(PartialEq, Eq, Hash)]
+struct PySeed(seed::Seed);
+
+#[pymethods]
+impl PySeed {
+    #[new]
+    fn new(value: Count<u64>) -> Self {
+        Self(seed::Seed(value.0))
+    }
+
+    #[getter]
+    fn value(&self) -> u64 {
+        self.0 .0
+    }
+
+    fn draw(&self, name: &str, k: Count<u64>) -> u64 {
+        self.0.draw(name, k.0)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Seed({})", self.0 .0)
     }
 }
 
@@ -794,7 +966,16 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(edit_project_out, m)?)?;
     m.add_function(wrap_pyfunction!(table_tabulate, m)?)?;
     m.add_function(wrap_pyfunction!(table_same_function, m)?)?;
+    m.add_function(wrap_pyfunction!(table_agreement, m)?)?;
+    m.add_function(wrap_pyfunction!(table_majority_floor, m)?)?;
+    m.add_function(wrap_pyfunction!(sym_permute, m)?)?;
+    m.add_function(wrap_pyfunction!(sym_rescale, m)?)?;
+    m.add_function(wrap_pyfunction!(sym_flip, m)?)?;
+    m.add_function(wrap_pyfunction!(sym_canonical, m)?)?;
+    m.add_function(wrap_pyfunction!(count_compiled_size, m)?)?;
+    m.add_function(wrap_pyfunction!(count_signature, m)?)?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
+    m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide, m)?)?;

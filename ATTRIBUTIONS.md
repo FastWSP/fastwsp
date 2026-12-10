@@ -7,7 +7,7 @@ numbers (§) refer to the notebook; codes such as `GROW-NET2WIDER` are capabilit
 [index](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **How credit is given in this repository.**
-- Work is credited where it is used: in the notebook, the [design](SPEC.COREWSP-LLD-v0.0.6.md), the README and code comments.
+- Work is credited where it is used: in the notebook, the [design](SPEC.COREWSP-LLD-v0.0.7.md), the README and code comments.
   Each credit names the author, the repository or the publication, and the link sits on descriptive text.
 - Exact wording, even a short distinctive phrase, is put in quotation marks.
 - When an article summarises a study, both are credited.
@@ -102,6 +102,9 @@ In order of publication. The notebook cites each one in the section that uses it
   `READ-DECISION-LIST`, named after the method.
 - Hecht-Nielsen, R. (1990). On the algebraic structure of feedforward network weight spaces. In Advanced Neural
   Computers (pp. 129–135). Elsevier. Credited in `SYM-PERMUTE`.
+- Fowler, G., Noll, L. C., & Vo, P. (1991). [The FNV hash](http://www.isthe.com/chongo/tech/comp/fnv/index.html).
+  Glenn Fowler and Phong Vo sent the idea as reviewer comments to the IEEE POSIX P1003.2 committee in 1991, and
+  Landon Curt Noll improved it. FNV-1a names a stream. Credited in `SEED-STREAMS`.
 - Haber, S., & Stornetta, W. S. (1991). [How to time-stamp a digital document](https://doi.org/10.1007/BF00196791).
   Journal of Cryptology, 3(2), 99–111. Records linked by hashes. Credited in `LEDGER-HASH-CHAIN`.
 - Sussmann, H. J. (1992). [Uniqueness of the weights for minimal feedforward nets with a given input-output
@@ -117,6 +120,12 @@ In order of publication. The notebook cites each one in the section that uses it
 - Smith, J. E., & Winkler, R. L. (2006). [The optimizer's curse: Skepticism and postdecision surprise in decision
   analysis](https://doi.org/10.1287/mnsc.1050.0451). Management Science, 52(3), 311–322. The best-looking of several
   equally good options looks better than it is. Credited in `STAT-OPTIMIZERS-CURSE`, named after the effect.
+- Stafford, D. (2011, September 28). [Better Bit Mixing - Improving on MurmurHash3's 64-bit
+  Finalizer](http://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html). Twiddling the Bits (blog). The
+  Mix13 finalizer. Credited in `SEED-STREAMS`.
+- Steele, G. L., Jr., Lea, D., & Flood, C. H. (2014). [Fast Splittable Pseudorandom Number
+  Generators](https://doi.org/10.1145/2660193.2660195). OOPSLA 2014. SplitMix and its golden gamma, read at a counter.
+  Credited in `SEED-STREAMS`.
 - Neyshabur, B., Salakhutdinov, R., & Srebro, N. (2015). [Path-SGD: Path-Normalized Optimization in Deep Neural
   Networks](https://arxiv.org/abs/1506.02617). NeurIPS 28. Credited in `SYM-RESCALE`.
 - Dinh, L., Pascanu, R., Bengio, S., & Bengio, Y. (2017). [Sharp Minima Can Generalize For Deep

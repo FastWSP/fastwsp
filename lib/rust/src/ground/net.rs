@@ -46,6 +46,18 @@ impl Act {
     }
 }
 
+impl std::str::FromStr for Act {
+    type Err = Error;
+
+    /// `relu`, `tanh` or `linear`.
+    fn from_str(name: &str) -> Result<Self, Error> {
+        Self::from_name(name).ok_or_else(|| Error::OutsideDomain {
+            operation: "an activation",
+            reason: format!("there is no activation {name:?}; they are relu, tanh and linear"),
+        })
+    }
+}
+
 /// One fully connected layer: `rows` units, each reading `cols` inputs.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Layer<S> {
@@ -396,6 +408,106 @@ impl<S: Scalar> Network<S> {
     }
 }
 
+/// The numerators [`Network::random`] draws from when none are given: ±1 … ±4. None is zero.
+pub const RANDOM_NUMERATORS: [i128; 8] = [-4, -3, -2, -1, 1, 2, 3, 4];
+
+/// The denominators [`Network::random`] draws from when none are given: 1, 2 and 4, so a default
+/// draw is dyadic and float mode evaluates it without rounding its weights.
+pub const RANDOM_DENOMINATORS: [i128; 3] = [1, 2, 4];
+
+impl Network<Rational> {
+    /// A random rational network, drawn from the stream `net.random` of `seed` (see [`crate::ground::seed`]).
+    ///
+    /// - Each weight and bias is `n/d`, with `n` drawn uniformly from `numerators` and then `d`
+    ///   from `denominators`, unit by unit: a unit's row of `W`, then its bias.
+    /// - **The units of a layer are pairwise distinct**: a unit whose row and bias equal an earlier
+    ///   unit's in the same layer is drawn again, so a reordering of a layer always changes the
+    ///   weights. A draw that cannot meet this is refused.
+    /// - `acts` defaults to relu for every hidden layer and linear for the output.
+    pub fn random(
+        widths: &[usize],
+        seed: crate::ground::seed::Seed,
+        numerators: Option<&[i128]>,
+        denominators: Option<&[i128]>,
+        acts: Option<&[Act]>,
+    ) -> Result<Self, Error> {
+        let refuse = |reason: String| Error::OutsideDomain {
+            operation: "a random network",
+            reason,
+        };
+        let nums = numerators.unwrap_or(&RANDOM_NUMERATORS);
+        let dens = denominators.unwrap_or(&RANDOM_DENOMINATORS);
+        if nums.is_empty() || dens.is_empty() {
+            return Err(refuse(
+                "it needs at least one numerator and one denominator".into(),
+            ));
+        }
+        if let Some(d) = dens.iter().find(|&&d| d < 1) {
+            return Err(refuse(format!(
+                "a denominator of {d}; denominators are at least 1"
+            )));
+        }
+        let default_acts: Vec<Act>;
+        let acts = match acts {
+            Some(a) => a,
+            None => {
+                let layers = widths.len().saturating_sub(1);
+                default_acts = (0..layers)
+                    .map(|i| {
+                        if i + 1 == layers {
+                            Act::Linear
+                        } else {
+                            Act::Relu
+                        }
+                    })
+                    .collect();
+                &default_acts
+            }
+        };
+        let mut net = Self::zeros(widths, acts)?;
+        let mut values: Vec<Rational> = Vec::new();
+        for &n in nums {
+            for &d in dens {
+                let v = Rational::new(n, d)?;
+                if !values.contains(&v) {
+                    values.push(v);
+                }
+            }
+        }
+        let mut stream = seed.stream("net.random");
+        for l in &mut net.layers {
+            let rows_possible = (values.len() as u128).checked_pow(l.cols as u32 + 1);
+            if rows_possible.is_some_and(|n| n < l.rows as u128) {
+                return Err(refuse(format!(
+                    "{} distinct values cannot give {} distinct units of {} inputs",
+                    values.len(),
+                    l.rows,
+                    l.cols
+                )));
+            }
+            let mut drawn: Vec<Vec<Rational>> = Vec::with_capacity(l.rows);
+            for r in 0..l.rows {
+                let row = loop {
+                    let row = (0..=l.cols)
+                        .map(|_| {
+                            let n = nums[stream.below(nums.len() as u64)? as usize];
+                            let d = dens[stream.below(dens.len() as u64)? as usize];
+                            Rational::new(n, d)
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if !drawn.contains(&row) {
+                        break row;
+                    }
+                };
+                l.w[r * l.cols..(r + 1) * l.cols].copy_from_slice(&row[..l.cols]);
+                l.b[r] = row[l.cols];
+                drawn.push(row);
+            }
+        }
+        Ok(net)
+    }
+}
+
 /// The outputs of the network at input `x`: each layer computes `act(W h + b)`, summing
 /// `W[i, 0] h[0] + … + W[i, n−1] h[n−1]` in that order and then adding `b[i]`.
 ///
@@ -430,6 +542,17 @@ pub fn forward<S: Scalar>(net: &Network<S>, x: &[S]) -> Result<Vec<S>, Error> {
         h = next;
     }
     Ok(h)
+}
+
+/// The decision of an exact network at input `x`, computed in a mode.
+pub fn decide_in(net: &Network<Rational>, x: &[Rational], mode: Mode) -> Result<usize, Error> {
+    match mode {
+        Mode::Exact => decide(net, x),
+        Mode::Float => {
+            let x: Vec<Float> = x.iter().map(|v| Float(v.to_f64())).collect();
+            decide(&to_float(net), &x)
+        }
+    }
 }
 
 /// The decision at input `x`: the index of the largest output, **a tie going to the lowest
@@ -601,5 +724,43 @@ mod tests {
             .weights()
             .iter()
             .all(|v| *v == Rational::ZERO));
+    }
+
+    #[test]
+    fn a_random_network_is_fixed_by_its_seed_and_its_units_are_distinct() {
+        use crate::ground::seed::Seed;
+        let a = Network::random(&[3, 4, 4, 2], Seed(20261204), None, None, None).unwrap();
+        let b = Network::random(&[3, 4, 4, 2], Seed(20261204), None, None, None).unwrap();
+        let c = Network::random(&[3, 4, 4, 2], Seed(20261205), None, None, None).unwrap();
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(a.acts(), [Act::Relu, Act::Relu, Act::Linear]);
+        assert!(a.weights().iter().all(|v| *v != Rational::ZERO));
+        for l in a.layers() {
+            let rows: Vec<Vec<Rational>> = (0..l.rows())
+                .map(|r| {
+                    let mut v = l.w_all()[r * l.cols()..(r + 1) * l.cols()].to_vec();
+                    v.push(*l.b(r));
+                    v
+                })
+                .collect();
+            for i in 0..rows.len() {
+                assert!(!rows[..i].contains(&rows[i]));
+            }
+        }
+        // Two values give at most 2^2 = 4 distinct rows of one input: five units are refused.
+        let one = [1i128];
+        let two = [1i128, 2];
+        let e = Network::random(&[1, 5], Seed(1), Some(&two), Some(&one), None).unwrap_err();
+        assert_eq!(e.name(), "OutsideDomain");
+        let sevenths = Network::random(
+            &[3, 4, 2],
+            Seed(20261204),
+            Some(&[-6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6]),
+            Some(&[7]),
+            None,
+        )
+        .unwrap();
+        assert!(sevenths.weights().iter().all(|v| v.denominator() == 7));
     }
 }

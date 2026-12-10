@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.6: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.7: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.6.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.7.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.6.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.7.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.6.md              this document
+├── SPEC.COREWSP-LLD-v0.0.7.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -301,7 +301,7 @@ The same index, with every column, is [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](CO
 | NUM-RATIONAL | exact rationals | `num::Rational` | E | 40·25·15·15 | **95** | §11.3, §15.2 |  |
 | NUM-INTERVAL | outward-rounded intervals | `num::Interval` | C | 32·25·20·15 | **92** | ext of §9.4 | Young 1931; Sunaga 1958; Moore 1966 |
 | NUM-FLOAT | float mode with an error bound | `num::float_error` | B | 24·25·20·15 | **84** | §9.4, §11.3 |  |
-| SEED-STREAMS | one seed, named substreams | `seed::Seed::stream` | E | 40·25·20·15 | **100** | §15.2 |  |
+| SEED-STREAMS | one seed, named substreams | `seed::Seed::stream` | E | 40·25·20·15 | **100** | §15.2 | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
 | NET-VALUE | network value, architecture, addresses | `net::Network, net::Address` | E | 40·25·20·15 | **100** | §1.1, §2.4 |  |
 | NET-FORWARD | forward pass and decision | `net::forward, net::decide` | E | 40·25·20·10 | **95** | §1.1 |  |
 | TEXT-GRAMMAR | one strict grammar: parse and render | `text::parse, text::render` | E | 40·25·20·15 | **100** | §10.2, §10.3 | Reini 2026 |
@@ -560,6 +560,15 @@ with ‖d‖ = 1 (NB §7.1).
 - `edit_size(a, b)` counts the weights that differ between two networks of one architecture, and refuses two architectures with `OutsideDomain`.
 - `edit_share(changed, total)` is the exact `changed / total`. It needs `total ≥ 1` and `changed ≤ total`. In Python, `params` takes a list of widths or a network, whose widths it reads.
 
+**Agreement (TABLE-AGREEMENT).** A point is `(x, label)`, with the label a class index.
+- `agreement(net, points, mode)` is the exact share of points where `decide(net, x)` equals the label. In `Mode::Float` the decisions are taken in `f64`.
+- `majority_floor(points)` is the share of the commonest label.
+- Both refuse an empty list of points with `OutsideDomain`.
+
+**Compiled size and signature (COUNT-COMPILED, COUNT-SIGNATURE).**
+- `compiled_size(d, λ, r, a, layout)` is `params([d, 2λ, r, a])` for `Weighted` and `params([d, 2λ, r, r, a])` for `Layered`, the law of §6.4.
+- `signature(net)` is the exact share of weights and biases that are zero, and the number of distinct values among them. For D1 it is (3/11, 6).
+
 **Tables (TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION).**
 - A domain gives each input a finite, non-empty list of exact values.
 - `tabulate(net, domain)` evaluates every point exactly, first input slowest, as `itertools.product` orders them. It returns `(point, outputs)` pairs. In Python a point's integers cross as `int` and its other values as `Fraction`, so a point reads as the domain gave it.
@@ -571,19 +580,33 @@ with ‖d‖ = 1 (NB §7.1).
 - Decide exactly whether two networks are "the same up to the three symmetry families" of NB §2.
 - Give every reader one representative to read. NB §13.4's structure reader takes this as its first step, but only for scale; this capability generalizes it.
 
-**Algorithm.** For layers ℓ = 1 … L−1, front to back:
+**Algorithm.** For layers ℓ = 1 … L−1, front to back. **Each hidden layer's activation decides which steps apply**, because a step that is no symmetry of the activation changes the function: relu admits only a positive scale, and tanh only a sign. A unit whose incoming row is zero is never normalized.
 
-1. **Scale (ReLU).**
+1. **Scale (relu).**
    - For each unit i with a non-zero incoming row $(w_i, b_i)$, choose $c_i > 0$ that makes $c_i (w_i, b_i)$ whole numbers with no common factor: $c_i$ is the least common multiple of the denominators divided by the greatest common divisor of the numerators.
    - Multiply column i of $W_{\ell+1}$ by $1/c_i$.
-   - $c_i$ is always positive, because a negative factor changes the function (NB §2, takeaway 2).
+   - There is no sign step: the first entry may stay negative.
 2. **Sign (tanh).**
    - Multiply $(w_i, b_i)$ and column i of $W_{\ell+1}$ by −1 when the first non-zero entry of $(w_i, b_i)$ is negative.
-3. **Order.**
-   - Sort the units by $(w_i, b_i)$, compared lexicographically as exact rationals.
+   - There is no scale step.
+3. **Both (linear).** Make the row coprime whole numbers whose first non-zero entry is positive, so $c_i$ may be negative.
+4. **Order.**
+   - Sort the units by $(w_i, b_i)$, then by their outgoing columns, both compared lexicographically as exact rationals.
    - Apply the same permutation to the columns of $W_{\ell+1}$.
-   - Units whose incoming rows are identical are duplicates. They are ordered by their outgoing columns, and SHRINK-MERGE merges them.
-4. **Next layer.** Layer ℓ+1's rows now carry the pushed scales, and the procedure repeats.
+   - Units whose incoming rows are identical are duplicates; SHRINK-MERGE merges them.
+5. **Next layer.** Layer ℓ+1's rows now carry the pushed scales, and the procedure repeats.
+
+An earlier wording applied both the scale and the sign step to every hidden layer. A measured counterexample showed it changes the function: on N0, a 3-4-4-2 relu network, the output at $(-2,-2,-2)$ moved from $(-9/8, 15/8)$ to $(-35/16, 97/32)$. The rule above holds the laws on 150 random group elements each for a relu and a tanh network, in two independent implementations.
+
+**The moves and their refusals.** `permute(net, layer, order)`, where new unit r is old unit `order[r]`, `rescale(net, layer, unit, c)` and `flip(net, layer, unit)` act on one hidden layer. A move that is no symmetry of the layer's activation is refused with `OutsideDomain`, never applied quietly:
+
+| activation | `rescale` by c | `flip` |
+|---|---|---|
+| relu | c > 0 | refused |
+| tanh | refused | allowed |
+| linear | c ≠ 0 | allowed |
+
+Moving an output unit, or giving an order that is not a permutation, is also refused.
 
 **Laws tested.**
 - `canonical(g·θ) = canonical(θ)` for every g generated by NB §2.1–§2.3.
@@ -739,8 +762,15 @@ impl<'d, S: Scalar> Host<'d, S> {
 3. **Score** on the whole aim part, or on a fresh batch drawn **with replacement** from the stream `"oracle.batch"` (NB §11.2), so that the noise law of NB §8.1 applies as written.
 
 **The seed.**
-- `Seed(u64)`. Each stream is keyed by the seed together with the stream's name.
-- The generator is built into the crate and is counter-based, so the k-th draw of a stream needs none of the k−1 draws before it.
+- `Seed(u64)`. Each stream is keyed by the seed together with the stream's name: $K = \operatorname{mix}(\text{seed} \oplus \operatorname{fnv1a}(\text{name}))$, with `fnv1a` the 64-bit FNV-1a hash of the name's UTF-8 bytes (Fowler, Noll and Vo, 1991).
+- The generator is built into the crate and is counter-based, so the k-th draw of a stream needs none of the k−1 draws before it. Draw k is $\operatorname{mix}(K + (k+1)\,\gamma \bmod 2^{64})$ with $\gamma$ = `0x9e3779b97f4a7c15`, SplitMix's golden gamma (Steele, Lea and Flood, 2014), and `mix` is Stafford's Mix13 finalizer (2011).
+- A uniform integer in `0..n` rejects a draw $x \ge \lfloor 2^{64}/n \rfloor\, n$ and takes the next counter, and is otherwise $x \bmod n$. A uniform float in $[0, 1)$ is $(x \gg 11) \cdot 2^{-53}$.
+- The arithmetic is integer only, so every wheel platform draws the same bits. A second implementation reproduces the test vectors: for seed 20261204 the stream `data.D1.threshold` has key `0x5297749bed14b61d` and first draw `0xefce3f2eccc6cf7a`.
+- **The random network.** `Network::random(widths, seed, numerators, denominators, acts)` draws from the stream `net.random`. Unit by unit, it draws each weight of the unit's row and then its bias as `n/d`, with `n` drawn uniformly from the numerators and then `d` from the denominators.
+  - The defaults are ±1…±4 and 1, 2, 4, so a default draw is dyadic and has no zero.
+  - A unit whose row and bias equal an earlier unit's in the same layer is drawn again, so the units of a layer are pairwise distinct and a reordering always changes the weights.
+  - A draw that cannot meet this is refused.
+  - `acts` defaults to relu for the hidden layers and linear for the output.
 - Stream names are part of the API and are written into the ledger header: `data.D1.threshold`, `data.split`, `oracle.batch`, `arm.placebo`, and so on.
 
 **The ledger.**
@@ -810,7 +840,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **The carrier contract.**
 
 1. A `#[pyfunction]` body is one call to one `corewsp::` path, plus conversions. It has no branch beyond `?`.
-2. A value crosses as a frozen `#[pyclass]` that mirrors one Rust type and computes nothing of its own. Its methods are its getters, `__repr__`, equality and hashing, and single calls into the crate, such as `Rational`'s arithmetic or a network's `weights`. Today there are eight: `Capability`, `Stratum`, `Band`, `CheckGroup`, `Rational`, `Network`, `Address` and `Edit`. `RuleList` and the rest follow as their capabilities ship.
+2. A value crosses as a frozen `#[pyclass]` that mirrors one Rust type and computes nothing of its own. Its methods are its getters, `__repr__`, equality and hashing, and single calls into the crate, such as `Rational`'s arithmetic or a network's `weights`. Today there are nine: `Capability`, `Stratum`, `Band`, `CheckGroup`, `Rational`, `Seed`, `Network`, `Address` and `Edit`. `RuleList` and the rest follow as their capabilities ship.
 3. A flat name in `corewsp._corewsp` is `<module>_<name>` (`registry_capabilities` today, `sym_canonical` later), and a Python file re-exports it as `<name>`.
 4. A Python file contains a docstring, `from corewsp._corewsp import … as …` lines and `__all__`, and nothing else. It exports exactly what it imports.
 5. Exact numbers cross as `fractions.Fraction`, never as `float`. Network and edit texts cross as `str`.
@@ -821,8 +851,8 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the eight value classes;
-- the functions of the implemented capabilities (`count_params`, `count_edit_size`, `count_edit_share`, `net_forward`, `net_decide`, `text_parse`, `text_render`, `text_length`, `edit_apply`, `edit_diff`, `edit_project_out`, `table_tabulate`, `table_same_function`);
+- the nine value classes;
+- the functions of the implemented capabilities, among them `count_params`, `net_forward`, `text_parse`, `edit_apply`, `sym_canonical` and `table_agreement`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
@@ -1003,7 +1033,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.6.md](SPEC.COREWSP-LLD-v0.0.6.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.7.md](SPEC.COREWSP-LLD-v0.0.7.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

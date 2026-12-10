@@ -2,7 +2,7 @@ code,stratum,module,name,entry,class,G,K,C,S,CDS,band,anchor,status,credit
 NUM-RATIONAL,ground,num,exact rationals,num::Rational,E,40,25,15,15,95,Law,"11.3, 15.2",implemented,
 NUM-INTERVAL,ground,num,outward-rounded intervals,num::Interval,C,32,25,20,15,92,Proof,ext 9.4,planned,Young 1931; Sunaga 1958; Moore 1966
 NUM-FLOAT,ground,num,float mode with an error bound,num::float_error,B,24,25,20,15,84,Proof,"9.4, 11.3",planned,
-SEED-STREAMS,ground,seed,"one seed, named substreams",seed::Seed::stream,E,40,25,20,15,100,Law,15.2,planned,
+SEED-STREAMS,ground,seed,"one seed, named substreams",seed::Seed::stream,E,40,25,20,15,100,Law,15.2,implemented,"Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014"
 NET-VALUE,ground,net,"network value, architecture, addresses","net::Network, net::Address",E,40,25,20,15,100,Law,"1.1, 2.4",implemented,
 NET-FORWARD,ground,net,forward pass and decision,"net::forward, net::decide",E,40,25,20,10,95,Law,1.1,implemented,
 TEXT-GRAMMAR,ground,text,one strict grammar: parse and render,"text::parse, text::render",E,40,25,20,15,100,Law,"10.2, 10.3",implemented,Reini 2026
@@ -14,17 +14,17 @@ GATE-VALIDITY,ground,gate,"four validity gates, total",gate::check,E,40,25,20,15
 GATE-SPOT-CHECK,ground,gate,stated-output spot check,gate::spot_check,E,40,25,20,15,100,Law,7.2,planned,Gross 2026
 COUNT-PARAMS,law,count,parameter-count law,count::params,E,40,25,20,15,100,Law,1.2,implemented,
 COUNT-EDIT,law,count,edit size and share,"count::edit_size, count::edit_share",E,40,25,20,15,100,Law,1.4,implemented,
-COUNT-COMPILED,law,count,compiled-size law,count::compiled_size,E,40,25,20,15,100,Law,3.5,planned,
-COUNT-SIGNATURE,law,count,written-network signature,count::signature,E,40,25,20,15,100,Law,9.3,planned,Lindholz et al. 2026
+COUNT-COMPILED,law,count,compiled-size law,count::compiled_size,E,40,25,20,15,100,Law,3.5,implemented,
+COUNT-SIGNATURE,law,count,written-network signature,count::signature,E,40,25,20,15,100,Law,9.3,implemented,Lindholz et al. 2026
 COUNT-ROUNDING,law,count,rounding law,count::rounding_shift,C,32,25,20,15,92,Proof,9.4,planned,
-SYM-PERMUTE,law,sym,unit permutation,sym::permute,E,40,25,20,15,100,Law,2.1,planned,"Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993"
-SYM-RESCALE,law,sym,positive rescaling (ReLU),sym::rescale,E,40,25,20,10,95,Law,2.2,planned,"Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017"
-SYM-SIGN-FLIP,law,sym,sign flip (tanh),sym::flip,E,40,25,20,10,95,Law,2.3,planned,"Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993"
-SYM-CANONICAL,law,sym,canonical form under the symmetries,sym::canonical,E,40,25,15,10,90,Proof,"2, 13.4",planned,"Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997"
+SYM-PERMUTE,law,sym,unit permutation,sym::permute,E,40,25,20,15,100,Law,2.1,implemented,"Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993"
+SYM-RESCALE,law,sym,positive rescaling (ReLU),sym::rescale,E,40,25,20,10,95,Law,2.2,implemented,"Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017"
+SYM-SIGN-FLIP,law,sym,sign flip (tanh),sym::flip,E,40,25,20,10,95,Law,2.3,implemented,"Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993"
+SYM-CANONICAL,law,sym,canonical form under the symmetries,sym::canonical,E,40,25,15,10,90,Proof,"2, 13.4",implemented,"Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997"
 SYM-COPY,law,sym,symmetric copy,sym::symmetric_copy,E,40,25,20,15,100,Law,"2.4, 14.2",planned,
 TABLE-EXHAUSTIVE,law,table,exhaustive table,table::tabulate,E,40,25,8,10,83,Proof,4.1,implemented,
 TABLE-SAME-FUNCTION,law,table,functional equality on a domain,table::same_function,E,40,25,8,10,83,Proof,"P3, 14.3",implemented,
-TABLE-AGREEMENT,law,table,"agreement, score, majority floor","table::agreement, table::majority_floor",E,40,25,8,10,83,Proof,"P1, 14.1",planned,
+TABLE-AGREEMENT,law,table,"agreement, score, majority floor","table::agreement, table::majority_floor",E,40,25,8,10,83,Proof,"P1, 14.1",implemented,
 BUILD-STEP,make,build,step on an integer form,build::step,E,40,25,20,15,100,Law,3.1,planned,Gross 2026
 BUILD-MCCULLOCH-PITTS,make,build,"AND, OR, NOT, XOR","build::conj, disj, neg, xor",E,40,25,20,15,100,Law,3.2,planned,McCulloch & Pitts 1943; Minsky & Papert 1969
 BUILD-PARITY,make,build,parity with n units,build::parity,E,40,25,20,15,100,Law,3.3,planned,"Rumelhart, Hinton & Williams 1986"

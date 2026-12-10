@@ -193,6 +193,7 @@ fn exactly_these_capabilities_are_implemented() {
         implemented,
         [
             "NUM-RATIONAL",
+            "SEED-STREAMS",
             "NET-VALUE",
             "NET-FORWARD",
             "TEXT-GRAMMAR",
@@ -202,8 +203,15 @@ fn exactly_these_capabilities_are_implemented() {
             "EDIT-PROJECT",
             "COUNT-PARAMS",
             "COUNT-EDIT",
+            "COUNT-COMPILED",
+            "COUNT-SIGNATURE",
+            "SYM-PERMUTE",
+            "SYM-RESCALE",
+            "SYM-SIGN-FLIP",
+            "SYM-CANONICAL",
             "TABLE-EXHAUSTIVE",
-            "TABLE-SAME-FUNCTION"
+            "TABLE-SAME-FUNCTION",
+            "TABLE-AGREEMENT"
         ]
     );
 }

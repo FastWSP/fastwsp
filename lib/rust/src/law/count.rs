@@ -4,8 +4,8 @@
 //!
 //! - COUNT-PARAMS parameter-count law: [`params`], implemented
 //! - COUNT-EDIT edit size and share: [`edit_size`], [`edit_share`], implemented
-//! - COUNT-COMPILED compiled-size law: `count::compiled_size`, planned
-//! - COUNT-SIGNATURE written-network signature: `count::signature`, planned
+//! - COUNT-COMPILED compiled-size law: [`compiled_size`], implemented
+//! - COUNT-SIGNATURE written-network signature: [`signature`], implemented
 //! - COUNT-ROUNDING rounding law: `count::rounding_shift`, planned
 
 use crate::ground::net::Network;
@@ -96,6 +96,67 @@ pub fn edit_share(changed: u128, total: u128) -> Result<Rational, Error> {
     Rational::new(changed, total)
 }
 
+/// How a compiled rule list ends (NB §3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Layout {
+    /// Priority weights `2^(r−i+1)` straight into the outputs.
+    Weighted,
+    /// A priority layer of `r` units, then outputs with weights in {−1, 0, 1}.
+    Layered,
+}
+
+impl std::str::FromStr for Layout {
+    type Err = Error;
+
+    /// `weighted` or `layered`.
+    fn from_str(name: &str) -> Result<Self, Error> {
+        match name {
+            "weighted" => Ok(Self::Weighted),
+            "layered" => Ok(Self::Layered),
+            _ => Err(Error::OutsideDomain {
+                operation: "the compiled size",
+                reason: format!(
+                    "there is no layout {name:?}; the layouts are \"weighted\" and \"layered\""
+                ),
+            }),
+        }
+    }
+}
+
+/// The size of the network that compiles `r` rules over `d` inputs with `λ` distinct comparisons
+/// and `a` actions, computed before compiling (NB §3.5):
+///
+/// $$P = (d+1)\,2\lambda + (2\lambda+1)\,r + (r+1)\,a$$
+///
+/// which is `params([d, 2λ, r, a])`; `Layered` adds `(r+1)\,r`, giving `params([d, 2λ, r, r, a])`.
+/// Every count must be at least 1.
+pub fn compiled_size(d: u64, lambda: u64, r: u64, a: u64, layout: Layout) -> Result<u128, Error> {
+    let steps = lambda.checked_mul(2).ok_or(Error::Overflow {
+        operation: "the compiled size",
+    })?;
+    match layout {
+        Layout::Weighted => params(&[d, steps, r, a]),
+        Layout::Layered => params(&[d, steps, r, r, a]),
+    }
+}
+
+/// The signature of a written network (NB §9.3): the share of its weights and biases that are
+/// exactly zero, and the number of distinct values among them.
+pub fn signature(net: &Network<Rational>) -> Result<(Rational, usize), Error> {
+    let weights = net.weights();
+    let zeros = weights.iter().filter(|v| **v == Rational::ZERO).count();
+    let distinct: std::collections::BTreeSet<&Rational> = weights.iter().collect();
+    let to = |v: usize| {
+        i128::try_from(v).map_err(|_| Error::Overflow {
+            operation: "the signature",
+        })
+    };
+    Ok((
+        Rational::new(to(zeros)?, to(weights.len())?)?,
+        distinct.len(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +170,52 @@ mod tests {
         assert_eq!(edit_size(&a, &a).unwrap(), 0);
         let c = parse("arch 2-2 relu").unwrap();
         assert_eq!(edit_size(&a, &c).unwrap_err().name(), "OutsideDomain");
+    }
+
+    #[test]
+    fn the_compiled_size_law() {
+        let shapes = [
+            (1, 1, 1, 2),
+            (1, 2, 1, 2),
+            (2, 2, 1, 2),
+            (3, 3, 3, 3),
+            (2, 3, 1, 2),
+            (2, 2, 2, 3),
+        ];
+        let size = |l| -> Vec<u128> {
+            shapes
+                .iter()
+                .map(|&(d, x, r, a)| compiled_size(d, x, r, a, l).unwrap())
+                .collect()
+        };
+        assert_eq!(size(Layout::Weighted), [11, 17, 21, 57, 29, 31]);
+        assert_eq!(size(Layout::Layered), [13, 19, 23, 69, 31, 37]);
+        assert_eq!(
+            compiled_size(0, 1, 1, 1, Layout::Weighted)
+                .unwrap_err()
+                .name(),
+            "OutsideDomain"
+        );
+    }
+
+    #[test]
+    fn the_signatures_of_d1_and_n0() {
+        let d1 = parse(
+            "arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n\
+                        L2.W[:, :] = [1, -1]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]",
+        )
+        .unwrap();
+        assert_eq!(signature(&d1).unwrap(), (Rational::new(3, 11).unwrap(), 6));
+        let n0 = parse(
+            "arch 3-4-4-2 relu relu linear\n\
+             L1.W[:, :] = [1, -1/2, 3/4, -3/2, 1, 1/4, 1/2, 2, -1, -1/4, -3/4, 3/2]\n\
+             L1.b[:] = [1/2, -1, 1/4, 0]\n\
+             L2.W[:, :] = [3/4, -1, 1/2, 1, -1/2, 3/2, -3/4, 1/4, 1, 1/4, -2, -1/2, -1, 1/2, 1, -3/2]\n\
+             L2.b[:] = [-1/4, 1/2, 0, 3/4]\n\
+             L3.W[:, :] = [1, -3/4, 1/2, -1, -1/2, 1, -1/4, 3/2]\nL3.b[:] = [0, 1/4]",
+        )
+        .unwrap();
+        assert_eq!(signature(&n0).unwrap(), (Rational::new(3, 46).unwrap(), 13));
     }
 
     #[test]

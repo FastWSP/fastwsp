@@ -1,6 +1,8 @@
 """corewsp.ground.seed: one seed, named substreams.
 
-Planned: SEED-STREAMS. Nothing is exported yet.
+Implemented: SEED-STREAMS, as Seed.
 """
 
-__all__ = []
+from corewsp._corewsp import seed_Seed as Seed
+
+__all__ = ["Seed"]

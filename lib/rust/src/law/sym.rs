@@ -1,11 +1,395 @@
 //! `sym`: unit permutation; positive rescaling (ReLU); sign flip (tanh); canonical form under the symmetries; symmetric copy.
 //!
-//! Planned capabilities, indexed in [`crate::registry::CAPABILITIES`]:
+//! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - SYM-PERMUTE unit permutation: `sym::permute`
-//! - SYM-RESCALE positive rescaling (ReLU): `sym::rescale`
-//! - SYM-SIGN-FLIP sign flip (tanh): `sym::flip`
-//! - SYM-CANONICAL canonical form under the symmetries: `sym::canonical`
-//! - SYM-COPY symmetric copy: `sym::symmetric_copy`
+//! - SYM-PERMUTE unit permutation: [`permute`], implemented
+//! - SYM-RESCALE positive rescaling (ReLU): [`rescale`], implemented
+//! - SYM-SIGN-FLIP sign flip (tanh): [`flip`], implemented
+//! - SYM-CANONICAL canonical form under the symmetries: [`canonical`], implemented
+//! - SYM-COPY symmetric copy: `sym::symmetric_copy`, planned
 //!
-//! Nothing here is implemented yet.
+//! Each move acts on one hidden layer and leaves the function unchanged (NB §2). **A move that is
+//! not a symmetry of the layer's activation is refused**, never applied quietly:
+//!
+//! | activation | rescale by c | flip |
+//! |---|---|---|
+//! | relu | c > 0 | refused |
+//! | tanh | refused | allowed |
+//! | linear | c ≠ 0 | allowed |
+//!
+//! The output layer is never moved: reordering, scaling or negating an output changes the
+//! function.
+
+use crate::ground::net::{Act, Layer, Network};
+use crate::ground::num::Rational;
+use crate::Error;
+use std::cmp::Ordering;
+
+/// One hidden layer and the layer after it, as plain vectors, to be changed and put back.
+struct Pair {
+    i: usize,
+    rows: usize,
+    cols: usize,
+    act: Act,
+    w: Vec<Rational>,
+    b: Vec<Rational>,
+    /// The next layer's `W`, `rows` columns wide.
+    out: Vec<Rational>,
+}
+
+impl Pair {
+    fn take(net: &Network<Rational>, layer: &str, operation: &'static str) -> Result<Self, Error> {
+        let refuse = |reason: String| Error::OutsideDomain { operation, reason };
+        let i = net
+            .layer_index(layer)
+            .ok_or_else(|| refuse(format!("there is no layer {layer}")))?;
+        if i + 1 == net.layers().len() {
+            return Err(refuse(format!(
+                "{layer} is the output layer, and moving an output changes the function"
+            )));
+        }
+        let (l, next) = (&net.layers()[i], &net.layers()[i + 1]);
+        Ok(Self {
+            i,
+            rows: l.rows(),
+            cols: l.cols(),
+            act: l.act(),
+            w: l.w_all().to_vec(),
+            b: l.b_all().to_vec(),
+            out: next.w_all().to_vec(),
+        })
+    }
+
+    fn unit(&self, unit: usize, operation: &'static str) -> Result<(), Error> {
+        if unit < self.rows {
+            Ok(())
+        } else {
+            Err(Error::OutsideDomain {
+                operation,
+                reason: format!("unit {unit} is outside 0..{}", self.rows - 1),
+            })
+        }
+    }
+
+    /// Multiplies unit `r`'s incoming row and bias by `c`, and its outgoing column by `1/c`.
+    fn scale(&mut self, r: usize, c: &Rational) -> Result<(), Error> {
+        let inv = Rational::ONE.checked_div(c)?;
+        for v in &mut self.w[r * self.cols..(r + 1) * self.cols] {
+            *v = v.checked_mul(c)?;
+        }
+        self.b[r] = self.b[r].checked_mul(c)?;
+        for k in 0..self.out.len() / self.rows {
+            let v = &mut self.out[k * self.rows + r];
+            *v = v.checked_mul(&inv)?;
+        }
+        Ok(())
+    }
+
+    /// New unit `r` is old unit `order[r]`.
+    fn reorder(&mut self, order: &[usize]) {
+        let (rows, cols) = (self.rows, self.cols);
+        let w = order
+            .iter()
+            .flat_map(|&o| self.w[o * cols..(o + 1) * cols].to_vec())
+            .collect();
+        let b = order.iter().map(|&o| self.b[o]).collect();
+        let next_rows = self.out.len() / rows;
+        let out = (0..next_rows)
+            .flat_map(|k| order.iter().map(move |&o| (k, o)))
+            .map(|(k, o)| self.out[k * rows + o])
+            .collect();
+        (self.w, self.b, self.out) = (w, b, out);
+    }
+
+    /// Unit `r`'s incoming row with its bias.
+    fn row(&self, r: usize) -> Vec<Rational> {
+        let mut v = self.w[r * self.cols..(r + 1) * self.cols].to_vec();
+        v.push(self.b[r]);
+        v
+    }
+
+    /// Unit `r`'s outgoing column.
+    fn column(&self, r: usize) -> Vec<Rational> {
+        (0..self.out.len() / self.rows)
+            .map(|k| self.out[k * self.rows + r])
+            .collect()
+    }
+
+    fn put(self, net: &Network<Rational>) -> Result<Network<Rational>, Error> {
+        let mut layers = net.layers().to_vec();
+        let (l, next) = (&net.layers()[self.i], &net.layers()[self.i + 1]);
+        layers[self.i] = Layer::new(l.name(), self.rows, self.cols, self.w, self.b, self.act)?;
+        layers[self.i + 1] = Layer::new(
+            next.name(),
+            next.rows(),
+            next.cols(),
+            self.out,
+            next.b_all().to_vec(),
+            next.act(),
+        )?;
+        Network::new(layers)
+    }
+}
+
+/// Reorders the units of a hidden layer: new unit `r` is old unit `order[r]`, and the next layer's
+/// columns move with them. The function is unchanged (NB §2.1).
+///
+/// `order` must be a permutation of `0..rows`.
+pub fn permute(
+    net: &Network<Rational>,
+    layer: &str,
+    order: &[usize],
+) -> Result<Network<Rational>, Error> {
+    let mut p = Pair::take(net, layer, "a permutation")?;
+    let mut seen = vec![false; p.rows];
+    let ok = order.len() == p.rows
+        && order
+            .iter()
+            .all(|&o| o < p.rows && !std::mem::replace(&mut seen[o], true));
+    if !ok {
+        return Err(Error::OutsideDomain {
+            operation: "a permutation",
+            reason: format!(
+                "{order:?} is not an order of the {} units of {layer}",
+                p.rows
+            ),
+        });
+    }
+    p.reorder(order);
+    p.put(net)
+}
+
+/// Multiplies one unit's incoming row and bias by `c` and its outgoing column by `1/c`
+/// (NB §2.2). On relu this keeps the function for `c > 0` only; on linear for any `c ≠ 0`; on
+/// tanh it is no symmetry. Anything else is refused.
+pub fn rescale(
+    net: &Network<Rational>,
+    layer: &str,
+    unit: usize,
+    c: &Rational,
+) -> Result<Network<Rational>, Error> {
+    let op = "a rescaling";
+    let mut p = Pair::take(net, layer, op)?;
+    p.unit(unit, op)?;
+    let allowed = match p.act {
+        Act::Relu => *c > Rational::ZERO,
+        Act::Linear => *c != Rational::ZERO,
+        Act::Tanh => false,
+    };
+    if !allowed {
+        return Err(Error::OutsideDomain {
+            operation: op,
+            reason: format!(
+                "scaling a {} unit by {c} changes the function",
+                p.act.name()
+            ),
+        });
+    }
+    p.scale(unit, c)?;
+    p.put(net)
+}
+
+/// Negates one unit's incoming row, bias and outgoing column (NB §2.3). It keeps the function on
+/// an odd activation, tanh or linear, and is refused on relu.
+pub fn flip(net: &Network<Rational>, layer: &str, unit: usize) -> Result<Network<Rational>, Error> {
+    let op = "a sign flip";
+    let mut p = Pair::take(net, layer, op)?;
+    p.unit(unit, op)?;
+    if p.act == Act::Relu {
+        return Err(Error::OutsideDomain {
+            operation: op,
+            reason: "relu is not odd, so negating a relu unit changes the function".into(),
+        });
+    }
+    p.scale(unit, &Rational::integer(-1))?;
+    p.put(net)
+}
+
+fn gcd(mut a: i128, mut b: i128) -> i128 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a.abs()
+}
+
+/// The factor that makes a non-zero row whole numbers with no common factor: the least common
+/// multiple of its denominators over the greatest common divisor of its numerators. Positive.
+fn integer_factor(row: &[Rational]) -> Result<Rational, Error> {
+    let overflow = || Error::Overflow {
+        operation: "the canonical form",
+    };
+    let mut l: i128 = 1;
+    let mut g: i128 = 0;
+    for v in row {
+        let d = v.denominator();
+        l = (l / gcd(l, d)).checked_mul(d).ok_or_else(overflow)?;
+        g = gcd(g, v.numerator());
+    }
+    Rational::new(l, g)
+}
+
+fn compare(a: &[Rational], b: &[Rational]) -> Ordering {
+    a.iter().cmp(b.iter())
+}
+
+/// The canonical form of a network under the symmetries its activations admit (NB §2, §13.4).
+///
+/// For each hidden layer, front to back:
+/// 1. **Normalize each unit** whose incoming row `(w_i, b_i)` is not zero, by the activation:
+///    - relu: scale by `c > 0` so the row is whole numbers with no common factor;
+///    - tanh: negate the unit when the first non-zero entry of its row is negative;
+///    - linear: both, so the row is coprime whole numbers whose first non-zero entry is positive.
+///
+///    The inverse factor goes into the unit's outgoing column.
+/// 2. **Order the units** by their row, then by their outgoing column, both compared
+///    lexicographically as exact rationals, and move the next layer's columns with them.
+///
+/// `canonical(g·θ) = canonical(θ)` for every move `g` that [`permute`], [`rescale`] and [`flip`]
+/// allow, and `canonical(θ)` computes the same function as θ. Two networks with the same function
+/// need not have the same canonical form: a split or a dead unit is another writing of it.
+pub fn canonical(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
+    let mut net = net.clone();
+    for i in 0..net.layers().len() - 1 {
+        let name = net.layers()[i].name().to_string();
+        let mut p = Pair::take(&net, &name, "the canonical form")?;
+        for r in 0..p.rows {
+            let row = p.row(r);
+            let Some(first) = row.iter().find(|v| **v != Rational::ZERO) else {
+                continue;
+            };
+            let negative = *first < Rational::ZERO;
+            let c = match p.act {
+                Act::Relu => integer_factor(&row)?,
+                Act::Tanh if negative => Rational::integer(-1),
+                Act::Tanh => continue,
+                Act::Linear if negative => integer_factor(&row)?.checked_neg()?,
+                Act::Linear => integer_factor(&row)?,
+            };
+            if c != Rational::ONE {
+                p.scale(r, &c)?;
+            }
+        }
+        let mut order: Vec<usize> = (0..p.rows).collect();
+        order.sort_by(|&a, &b| {
+            compare(&p.row(a), &p.row(b)).then_with(|| compare(&p.column(a), &p.column(b)))
+        });
+        p.reorder(&order);
+        net = p.put(&net)?;
+    }
+    Ok(net)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ground::net::forward;
+    use crate::ground::text::{parse, render, Digits, Layout};
+    use crate::law::table::same_function;
+
+    const N0: &str = "arch 3-4-4-2 relu relu linear\n\
+        L1.W[:, :] = [1, -1/2, 3/4, -3/2, 1, 1/4, 1/2, 2, -1, -1/4, -3/4, 3/2]\n\
+        L1.b[:] = [1/2, -1, 1/4, 0]\n\
+        L2.W[:, :] = [3/4, -1, 1/2, 1, -1/2, 3/2, -3/4, 1/4, 1, 1/4, -2, -1/2, -1, 1/2, 1, -3/2]\n\
+        L2.b[:] = [-1/4, 1/2, 0, 3/4]\n\
+        L3.W[:, :] = [1, -3/4, 1/2, -1, -1/2, 1, -1/4, 3/2]\n\
+        L3.b[:] = [0, 1/4]";
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn cube() -> Vec<Vec<Rational>> {
+        vec![(-2..=2).map(Rational::integer).collect(); 3]
+    }
+
+    #[test]
+    fn the_moves_keep_the_function_and_change_the_weights() {
+        let n0 = parse(N0).unwrap();
+        let moved = permute(&n0, "L1", &[2, 0, 3, 1]).unwrap();
+        assert!(moved != n0 && same_function(&moved, &n0, &cube()).unwrap());
+        let scaled = rescale(&n0, "L2", 0, &q(7, 3)).unwrap();
+        assert!(scaled != n0 && same_function(&scaled, &n0, &cube()).unwrap());
+        let swapped = permute(&n0, "L1", &[1, 0, 2, 3]).unwrap();
+        assert_eq!(crate::law::count::edit_size(&n0, &swapped).unwrap(), 16);
+    }
+
+    #[test]
+    fn a_move_that_is_no_symmetry_is_refused() {
+        let n0 = parse(N0).unwrap();
+        for c in [q(-7, 3), q(0, 1)] {
+            assert_eq!(
+                rescale(&n0, "L2", 0, &c).unwrap_err().name(),
+                "OutsideDomain"
+            );
+        }
+        assert_eq!(flip(&n0, "L1", 0).unwrap_err().name(), "OutsideDomain");
+        assert_eq!(
+            permute(&n0, "L3", &[1, 0]).unwrap_err().name(),
+            "OutsideDomain"
+        );
+        assert_eq!(
+            permute(&n0, "L1", &[0, 0, 1, 2]).unwrap_err().name(),
+            "OutsideDomain"
+        );
+        assert_eq!(
+            rescale(&n0, "L1", 4, &q(2, 1)).unwrap_err().name(),
+            "OutsideDomain"
+        );
+        let t = parse("arch 1-3-1 tanh linear\nL1.W[:, :] = [7/10, -11/10, 3/10]").unwrap();
+        assert_eq!(
+            rescale(&t, "L1", 0, &q(2, 1)).unwrap_err().name(),
+            "OutsideDomain"
+        );
+        assert!(flip(&t, "L1", 1).unwrap() != t);
+        // A negative factor on relu changes the function (NB §2, takeaway 2).
+        let negated = crate::ground::edit::apply(
+            &n0,
+            "L2.W[0, :] *= -7/3\nL2.b[0] *= -7/3\nL3.W[:, 0] *= -3/7",
+        )
+        .unwrap();
+        assert!(!same_function(&negated, &n0, &cube()).unwrap());
+        let x = [-2, -2, -2].map(Rational::integer);
+        assert_eq!(forward(&negated, &x).unwrap(), [q(-11, 8), q(2, 1)]);
+        assert_eq!(forward(&n0, &x).unwrap(), [q(-9, 8), q(15, 8)]);
+    }
+
+    #[test]
+    fn the_canonical_form_of_n0() {
+        let n0 = parse(N0).unwrap();
+        let c = canonical(&n0).unwrap();
+        let want = "arch 3-4-4-2 relu relu linear\n\
+            L1.W[:, :] = [-6, 4, 1, -1, -3, 6, 2, 8, -4, 4, -2, 3]\n\
+            L1.b[:] = [-4, 0, 1, 2]\n\
+            L2.W[:, :] = [-4, 4, 2, 3, 1, -3, 2, -2, 1, -2, -8, 4, 6, 1, -3, -2]\n\
+            L2.b[:] = [-4, 6, 0, 8]\n\
+            L3.W[:, :] = [1/16, -1/8, 1/32, -3/64, -1/32, 3/16, -1/64, 1/16]\n\
+            L3.b[:] = [0, 1/4]";
+        assert_eq!(render(&c, Layout::Dense, Digits::Exact), want);
+        assert!(same_function(&c, &n0, &cube()).unwrap());
+        // Invariance under the group.
+        let g = rescale(
+            &permute(&n0, "L2", &[3, 1, 0, 2]).unwrap(),
+            "L1",
+            2,
+            &q(5, 9),
+        )
+        .unwrap();
+        assert_eq!(canonical(&g).unwrap(), c);
+    }
+
+    #[test]
+    fn the_canonical_form_of_t0() {
+        let t0 = parse(&N0.replace("relu relu", "tanh tanh")).unwrap();
+        let c = canonical(&t0).unwrap();
+        let want = "arch 3-4-4-2 tanh tanh linear\n\
+            L1.W[:, :] = [1/4, 3/4, -3/2, 1/2, 2, -1, 1, -1/2, 3/4, 3/2, -1, -1/4]\n\
+            L1.b[:] = [0, 1/4, 1/2, 1]\n\
+            L2.W[:, :] = [1/4, 3/4, 1/2, 3/2, 1/2, -2, 1, -1/4, 1, -1/2, -3/4, -1, 3/2, 1, -1, -1/2]\n\
+            L2.b[:] = [-1/2, 0, 1/4, 3/4]\n\
+            L3.W[:, :] = [3/4, 1/2, -1, -1, -1, -1/4, 1/2, 3/2]\n\
+            L3.b[:] = [0, 1/4]";
+        assert_eq!(render(&c, Layout::Dense, Digits::Exact), want);
+        let g = flip(&permute(&t0, "L1", &[3, 2, 1, 0]).unwrap(), "L2", 1).unwrap();
+        assert_eq!(canonical(&g).unwrap(), c);
+    }
+}

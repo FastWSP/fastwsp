@@ -4,13 +4,14 @@
 //!
 //! - TABLE-EXHAUSTIVE exhaustive table: [`tabulate`], implemented
 //! - TABLE-SAME-FUNCTION functional equality on a domain: [`same_function`], implemented
-//! - TABLE-AGREEMENT agreement, score, majority floor: `table::agreement, table::majority_floor`, planned
+//! - TABLE-AGREEMENT agreement, score, majority floor: [`agreement`], [`majority_floor`], implemented
 //!
 //! A domain gives each input a finite list of values. Its points are every combination, in
 //! lexicographic order: the first input changes slowest, as in Python's `itertools.product`. Every
 //! point is evaluated exactly, so a table has no sampling error (NB §4.1).
 
-use crate::ground::net::{forward, Network};
+use crate::ground::net::{decide, forward, to_float, Mode, Network};
+use crate::ground::num::Float;
 use crate::ground::num::Rational;
 use crate::Error;
 
@@ -106,6 +107,56 @@ pub fn same_function(
     Ok(true)
 }
 
+/// A labelled point: an input and the class it should be decided as.
+pub type Point = (Vec<Rational>, usize);
+
+fn no_points(operation: &'static str) -> Error {
+    Error::OutsideDomain {
+        operation,
+        reason: "there are no points".into(),
+    }
+}
+
+/// The share of the points the network decides right: `#{(x, y) : decide(net, x) = y} / n`,
+/// exactly (NB P1, §14.1). In `Mode::Float` the decisions are taken in `f64`.
+pub fn agreement(net: &Network<Rational>, points: &[Point], mode: Mode) -> Result<Rational, Error> {
+    if points.is_empty() {
+        return Err(no_points("agreement"));
+    }
+    let right = match mode {
+        Mode::Exact => points.iter().try_fold(0usize, |n, (x, y)| {
+            Ok::<_, Error>(n + usize::from(decide(net, x)? == *y))
+        })?,
+        Mode::Float => {
+            let f = to_float(net);
+            points.iter().try_fold(0usize, |n, (x, y)| {
+                let x: Vec<Float> = x.iter().map(|v| Float(v.to_f64())).collect();
+                Ok::<_, Error>(n + usize::from(decide(&f, &x)? == *y))
+            })?
+        }
+    };
+    share(right, points.len(), "agreement")
+}
+
+/// The majority floor: the share of the commonest label among the points, the score of always
+/// answering it (NB P1, §14.1).
+pub fn majority_floor(points: &[Point]) -> Result<Rational, Error> {
+    if points.is_empty() {
+        return Err(no_points("the majority floor"));
+    }
+    let mut counts: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+    for (_, y) in points {
+        *counts.entry(*y).or_default() += 1;
+    }
+    let most = counts.values().copied().max().unwrap_or(0);
+    share(most, points.len(), "the majority floor")
+}
+
+fn share(k: usize, n: usize, operation: &'static str) -> Result<Rational, Error> {
+    let to = |v: usize| i128::try_from(v).map_err(|_| Error::Overflow { operation });
+    Rational::new(to(k)?, to(n)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +164,44 @@ mod tests {
 
     fn ints(v: &[i128]) -> Vec<Rational> {
         v.iter().map(|&n| Rational::integer(n)).collect()
+    }
+
+    const N0: &str = "arch 3-4-4-2 relu relu linear\n\
+        L1.W[:, :] = [1, -1/2, 3/4, -3/2, 1, 1/4, 1/2, 2, -1, -1/4, -3/4, 3/2]\n\
+        L1.b[:] = [1/2, -1, 1/4, 0]\n\
+        L2.W[:, :] = [3/4, -1, 1/2, 1, -1/2, 3/2, -3/4, 1/4, 1, 1/4, -2, -1/2, -1, 1/2, 1, -3/2]\n\
+        L2.b[:] = [-1/4, 1/2, 0, 3/4]\n\
+        L3.W[:, :] = [1, -3/4, 1/2, -1, -1/2, 1, -1/4, 3/2]\n\
+        L3.b[:] = [0, 1/4]";
+
+    #[test]
+    fn the_n0_table_and_its_agreement() {
+        let n0 = parse(N0).unwrap();
+        let cube = vec![ints(&[-2, -1, 0, 1, 2]); 3];
+        let t = tabulate(&n0, &cube).unwrap();
+        assert_eq!(t.len(), 125);
+        let q = |n, d| Rational::new(n, d).unwrap();
+        assert_eq!(t[0], (ints(&[-2, -2, -2]), vec![q(-9, 8), q(15, 8)]));
+        assert_eq!(t[1], (ints(&[-2, -2, -1]), vec![q(-7, 32), q(3, 4)]));
+        let points: Vec<Point> = t
+            .iter()
+            .map(|(x, _)| (x.clone(), decide(&n0, x).unwrap()))
+            .collect();
+        assert_eq!(agreement(&n0, &points, Mode::Exact).unwrap(), Rational::ONE);
+        assert_eq!(agreement(&n0, &points, Mode::Float).unwrap(), Rational::ONE);
+        assert_eq!(majority_floor(&points).unwrap(), q(3, 5));
+        let flipped: Vec<Point> = points
+            .iter()
+            .enumerate()
+            .map(|(i, (x, y))| (x.clone(), if i % 5 == 0 { 1 - y } else { *y }))
+            .collect();
+        assert_eq!(agreement(&n0, &flipped, Mode::Exact).unwrap(), q(4, 5));
+        assert_eq!(majority_floor(&flipped).unwrap(), q(69, 125));
+        assert_eq!(
+            agreement(&n0, &[], Mode::Exact).unwrap_err().name(),
+            "OutsideDomain"
+        );
+        assert_eq!(majority_floor(&[]).unwrap_err().name(), "OutsideDomain");
     }
 
     #[test]
