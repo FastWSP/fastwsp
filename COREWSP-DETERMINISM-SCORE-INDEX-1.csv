@@ -1,5 +1,5 @@
 code,stratum,module,name,entry,class,G,K,C,S,CDS,band,anchor,status,credit
-NUM-RATIONAL,ground,num,exact rationals,num::Rational,E,40,25,15,15,95,Law,"11.3, 15.2",planned,
+NUM-RATIONAL,ground,num,exact rationals,num::Rational,E,40,25,15,15,95,Law,"11.3, 15.2",implemented,
 NUM-INTERVAL,ground,num,outward-rounded intervals,num::Interval,C,32,25,20,15,92,Proof,ext 9.4,planned,Young 1931; Sunaga 1958; Moore 1966
 NUM-FLOAT,ground,num,float mode with an error bound,num::float_error,B,24,25,20,15,84,Proof,"9.4, 11.3",planned,
 SEED-STREAMS,ground,seed,"one seed, named substreams",seed::Seed::stream,E,40,25,20,15,100,Law,15.2,planned,
@@ -12,7 +12,7 @@ EDIT-DIFF,ground,edit,difference of two networks,edit::diff,E,40,25,20,15,100,La
 EDIT-PROJECT,ground,edit,projection edit,edit::project_out,E,40,25,15,15,95,Law,7.1,planned,"Takehi, Teoh, Zhang & Khattab 2026"
 GATE-VALIDITY,ground,gate,"four validity gates, total",gate::check,E,40,25,20,15,100,Law,7.2,planned,Gross 2026; Reini 2026
 GATE-SPOT-CHECK,ground,gate,stated-output spot check,gate::spot_check,E,40,25,20,15,100,Law,7.2,planned,Gross 2026
-COUNT-PARAMS,law,count,parameter-count law,count::params,E,40,25,20,15,100,Law,1.2,planned,
+COUNT-PARAMS,law,count,parameter-count law,count::params,E,40,25,20,15,100,Law,1.2,implemented,
 COUNT-EDIT,law,count,edit size and share,"count::edit_size, count::edit_share",E,40,25,20,15,100,Law,1.4,planned,
 COUNT-COMPILED,law,count,compiled-size law,count::compiled_size,E,40,25,20,15,100,Law,3.5,planned,
 COUNT-SIGNATURE,law,count,written-network signature,count::signature,E,40,25,20,15,100,Law,9.3,planned,Lindholz et al. 2026

@@ -457,6 +457,27 @@ const fn planned(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+const fn implemented(
+    code: &'static str,
+    stratum: Stratum,
+    name: &'static str,
+    guarantee: Guarantee,
+    check: Check,
+    cost: Cost,
+    scope: Scope,
+    anchor: &'static str,
+    entry: &'static str,
+    credit: &'static str,
+) -> Capability {
+    Capability {
+        status: Status::Implemented,
+        ..planned(
+            code, stratum, name, guarantee, check, cost, scope, anchor, entry, credit,
+        )
+    }
+}
+
 /// The index: every capability, grouped by stratum, in a fixed order.
 #[rustfmt::skip]
 pub static CAPABILITIES: &[Capability] = {
@@ -464,7 +485,7 @@ pub static CAPABILITIES: &[Capability] = {
     use {Check as K, Cost as C, Guarantee as G, Scope as S};
     &[
         // ground
-        planned("NUM-RATIONAL", Ground, "exact rationals", G::Exact, K::Independent, C::Polynomial, S::Core, "11.3, 15.2", "num::Rational", ""),
+        implemented("NUM-RATIONAL", Ground, "exact rationals", G::Exact, K::Independent, C::Polynomial, S::Core, "11.3, 15.2", "num::Rational", ""),
         planned("NUM-INTERVAL", Ground, "outward-rounded intervals", G::Certified, K::Independent, C::Linear, S::Core, "ext 9.4", "num::Interval", "Young 1931; Sunaga 1958; Moore 1966"),
         planned("NUM-FLOAT", Ground, "float mode with an error bound", G::Bounded, K::Independent, C::Linear, S::Core, "9.4, 11.3", "num::float_error", ""),
         planned("SEED-STREAMS", Ground, "one seed, named substreams", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "seed::Seed::stream", ""),
@@ -478,7 +499,7 @@ pub static CAPABILITIES: &[Capability] = {
         planned("GATE-VALIDITY", Ground, "four validity gates, total", G::Exact, K::Independent, C::Linear, S::Core, "7.2", "gate::check", "Gross 2026; Reini 2026"),
         planned("GATE-SPOT-CHECK", Ground, "stated-output spot check", G::Exact, K::Independent, C::Linear, S::Core, "7.2", "gate::spot_check", "Gross 2026"),
         // law
-        planned("COUNT-PARAMS", Law, "parameter-count law", G::Exact, K::Independent, C::Linear, S::Core, "1.2", "count::params", ""),
+        implemented("COUNT-PARAMS", Law, "parameter-count law", G::Exact, K::Independent, C::Linear, S::Core, "1.2", "count::params", ""),
         planned("COUNT-EDIT", Law, "edit size and share", G::Exact, K::Independent, C::Linear, S::Core, "1.4", "count::edit_size, count::edit_share", ""),
         planned("COUNT-COMPILED", Law, "compiled-size law", G::Exact, K::Independent, C::Linear, S::Core, "3.5", "count::compiled_size", ""),
         planned("COUNT-SIGNATURE", Law, "written-network signature", G::Exact, K::Independent, C::Linear, S::Core, "9.3", "count::signature", "Lindholz et al. 2026"),

@@ -2,8 +2,8 @@
 //!
 //! corewsp is meant to make small feed-forward networks programmable by construction: written,
 //! read, grown, repaired and measured with exact arithmetic, every refusal typed and every run
-//! replayable. It is at an early stage. Today the crate holds its structure and its plan, the
-//! [`registry`]; no capability is implemented yet.
+//! replayable. It is at an early stage. The crate holds its structure and its plan, the
+//! [`registry`], and its first capabilities; the registry's status field says which.
 //!
 //! The crate is organised in seven strata. Each answers one question and may use only the
 //! strata before it:

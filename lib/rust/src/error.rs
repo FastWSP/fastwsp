@@ -45,17 +45,26 @@ pub enum Error {
         /// The operation that would overflow.
         operation: &'static str,
     },
+    /// An input lies outside the domain of the operation: a zero denominator, a non-positive
+    /// scale, a network with no layers.
+    OutsideDomain {
+        /// The operation that refused it.
+        operation: &'static str,
+        /// What lies outside the domain.
+        reason: String,
+    },
 }
 
 impl Error {
     /// The name of every variant, in declaration order. Python has one exception per name.
-    pub const NAMES: [&'static str; 6] = [
+    pub const NAMES: [&'static str; 7] = [
         "GrammarError",
         "GateFailed",
         "BudgetSpent",
         "ReportRead",
         "InexactRefused",
         "Overflow",
+        "OutsideDomain",
     ];
 
     /// The name of this error's variant.
@@ -67,6 +76,7 @@ impl Error {
             Self::ReportRead => "ReportRead",
             Self::InexactRefused { .. } => "InexactRefused",
             Self::Overflow { .. } => "Overflow",
+            Self::OutsideDomain { .. } => "OutsideDomain",
         }
     }
 }
@@ -84,6 +94,9 @@ impl fmt::Display for Error {
                 write!(f, "{operation} has no exact result; exact mode refuses it")
             }
             Self::Overflow { operation } => write!(f, "{operation} would overflow"),
+            Self::OutsideDomain { operation, reason } => {
+                write!(f, "{operation} is not defined here: {reason}")
+            }
         }
     }
 }
@@ -109,6 +122,10 @@ mod tests {
             Error::InexactRefused { operation: "tanh" },
             Error::Overflow {
                 operation: "multiplication",
+            },
+            Error::OutsideDomain {
+                operation: "rational division",
+                reason: "division by zero".into(),
             },
         ]
     }

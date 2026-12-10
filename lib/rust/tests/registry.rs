@@ -182,9 +182,14 @@ fn the_figures_are_the_ones_the_design_publishes() {
 }
 
 #[test]
-fn nothing_is_implemented_yet_and_nothing_claims_to_be() {
-    // Flip this test as capabilities land: it keeps the index honest about where it stands.
-    assert_eq!(count(|c| c.status == Status::Implemented), 0);
+fn exactly_these_capabilities_are_implemented() {
+    // Change this list by hand as capabilities land: it keeps the index honest about where it stands.
+    let implemented: Vec<&str> = CAPABILITIES
+        .iter()
+        .filter(|c| c.status == Status::Implemented)
+        .map(|c| c.code)
+        .collect();
+    assert_eq!(implemented, ["NUM-RATIONAL", "COUNT-PARAMS"]);
 }
 
 #[test]

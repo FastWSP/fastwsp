@@ -1,6 +1,8 @@
 """corewsp.ground.num: exact rationals; outward-rounded intervals; float mode with an error bound.
 
-Planned: NUM-RATIONAL, NUM-INTERVAL, NUM-FLOAT. Nothing is exported yet.
+Implemented: NUM-RATIONAL, as Rational. Planned: NUM-INTERVAL, NUM-FLOAT.
 """
 
-__all__ = []
+from corewsp._corewsp import num_Rational as Rational
+
+__all__ = ["Rational"]

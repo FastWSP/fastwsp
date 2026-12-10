@@ -6,7 +6,10 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
+use corewsp::ground::num;
+use corewsp::law::count;
 use corewsp::registry;
+use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
 use pyo3::prelude::*;
@@ -53,6 +56,155 @@ create_exception!(
     Refused,
     "An exact integer operation would overflow."
 );
+create_exception!(
+    corewsp,
+    OutsideDomain,
+    Refused,
+    "An input lies outside the domain of the operation."
+);
+
+/// A `corewsp::Error` as the Python exception of the same name.
+fn refused(e: corewsp::Error) -> PyErr {
+    let message = e.to_string();
+    match e.name() {
+        "GrammarError" => GrammarError::new_err(message),
+        "GateFailed" => GateFailed::new_err(message),
+        "BudgetSpent" => BudgetSpent::new_err(message),
+        "ReportRead" => ReportRead::new_err(message),
+        "InexactRefused" => InexactRefused::new_err(message),
+        "Overflow" => Overflow::new_err(message),
+        "OutsideDomain" => OutsideDomain::new_err(message),
+        _ => Refused::new_err(message),
+    }
+}
+
+/// A Python number read as an exact rational: a `Rational`, an `int`, or any object with integer
+/// `numerator` and `denominator`, such as `fractions.Fraction`.
+struct Exact(num::Rational);
+
+impl<'py> FromPyObject<'_, 'py> for Exact {
+    type Error = PyErr;
+
+    fn extract(ob: pyo3::Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        if let Ok(r) = ob.cast::<PyRational>() {
+            return Ok(Exact(r.get().0));
+        }
+        let n: i128 = ob.getattr("numerator")?.extract()?;
+        let d: i128 = ob.getattr("denominator")?.extract()?;
+        num::Rational::new(n, d).map(Exact).map_err(refused)
+    }
+}
+
+/// An exact rational: a numerator and a positive denominator, always reduced. Arithmetic is exact;
+/// overflow and division by zero are refused, never approximated.
+#[pyclass(frozen, module = "corewsp.ground.num", name = "Rational")]
+struct PyRational(num::Rational);
+
+#[pymethods]
+impl PyRational {
+    #[new]
+    #[pyo3(signature = (numerator, denominator = 1))]
+    fn new(numerator: i128, denominator: i128) -> PyResult<Self> {
+        num::Rational::new(numerator, denominator)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// Reads `p`, `p/q` or a decimal such as `-2.5`, exactly.
+    #[staticmethod]
+    fn parse(text: &str) -> PyResult<Self> {
+        text.parse::<num::Rational>().map(Self).map_err(refused)
+    }
+
+    #[getter]
+    fn numerator(&self) -> i128 {
+        self.0.numerator()
+    }
+
+    #[getter]
+    fn denominator(&self) -> i128 {
+        self.0.denominator()
+    }
+
+    fn __add__(&self, o: Exact) -> PyResult<Self> {
+        self.0.checked_add(&o.0).map(Self).map_err(refused)
+    }
+
+    fn __radd__(&self, o: Exact) -> PyResult<Self> {
+        o.0.checked_add(&self.0).map(Self).map_err(refused)
+    }
+
+    fn __sub__(&self, o: Exact) -> PyResult<Self> {
+        self.0.checked_sub(&o.0).map(Self).map_err(refused)
+    }
+
+    fn __rsub__(&self, o: Exact) -> PyResult<Self> {
+        o.0.checked_sub(&self.0).map(Self).map_err(refused)
+    }
+
+    fn __mul__(&self, o: Exact) -> PyResult<Self> {
+        self.0.checked_mul(&o.0).map(Self).map_err(refused)
+    }
+
+    fn __rmul__(&self, o: Exact) -> PyResult<Self> {
+        o.0.checked_mul(&self.0).map(Self).map_err(refused)
+    }
+
+    fn __truediv__(&self, o: Exact) -> PyResult<Self> {
+        self.0.checked_div(&o.0).map(Self).map_err(refused)
+    }
+
+    fn __rtruediv__(&self, o: Exact) -> PyResult<Self> {
+        o.0.checked_div(&self.0).map(Self).map_err(refused)
+    }
+
+    fn __neg__(&self) -> PyResult<Self> {
+        self.0.checked_neg().map(Self).map_err(refused)
+    }
+
+    fn __abs__(&self) -> PyResult<Self> {
+        self.0.checked_abs().map(Self).map_err(refused)
+    }
+
+    fn __richcmp__(&self, o: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<Py<PyAny>> {
+        let py = o.py();
+        match o.extract::<Exact>() {
+            Ok(o) => Ok(op
+                .matches(self.0.cmp(&o.0))
+                .into_pyobject(py)?
+                .to_owned()
+                .into_any()
+                .unbind()),
+            Err(_) => Ok(py.NotImplemented()),
+        }
+    }
+
+    /// The hash of the equal `fractions.Fraction`, so equal numbers hash alike.
+    fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
+        py.import("fractions")?
+            .getattr("Fraction")?
+            .call1((self.0.numerator(), self.0.denominator()))?
+            .hash()
+    }
+
+    fn __float__(&self) -> f64 {
+        self.0.to_f64()
+    }
+
+    fn __str__(&self) -> String {
+        self.0.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Rational({}, {})", self.0.numerator(), self.0.denominator())
+    }
+}
+
+/// The number of weights and biases of a fully connected network with these widths, input first.
+#[pyfunction]
+fn count_params(widths: Vec<u64>) -> PyResult<u128> {
+    count::params(&widths).map_err(refused)
+}
 
 /// One capability of corewsp, as the crate's registry holds it.
 #[pyclass(frozen, get_all, module = "corewsp.registry", name = "Capability")]
@@ -243,6 +395,9 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ReportRead", py.get_type::<ReportRead>())?;
     m.add("InexactRefused", py.get_type::<InexactRefused>())?;
     m.add("Overflow", py.get_type::<Overflow>())?;
+    m.add("OutsideDomain", py.get_type::<OutsideDomain>())?;
+    m.add("num_Rational", py.get_type::<PyRational>())?;
+    m.add_function(wrap_pyfunction!(count_params, m)?)?;
     m.add_class::<PyCapability>()?;
     m.add_class::<PyStratum>()?;
     m.add_class::<PyBand>()?;

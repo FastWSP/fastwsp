@@ -1,10 +1,14 @@
-"""tools/bump.py: set both crates, and both lockfiles, to one version.
+"""tools/bump.py: set both crates, both lockfiles and the design document to one version.
 
     python tools/bump.py 0.1.0
 
 lib/rust and lib/python are separate crates with separate lockfiles. A release tag v<version> must equal both
 versions, and release.yml builds with --locked, so all four files have to move together. This does that, then
-reads the versions back through cargo. It does not commit and it does not tag.
+reads the versions back through cargo.
+
+The design document carries the same version in its name, SPEC.COREWSP-LLD-v<version>.md. This renames it with
+git mv, sets its version line, and rewrites every reference to its old name in the tracked files. It does not
+commit and it does not tag.
 """
 import json
 import re
@@ -15,6 +19,37 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = [("lib/rust", "corewsp"), ("lib/python", "corewsp-py")]  # the core first: the bindings depend on it
 PACKAGE_VERSION = re.compile(r'(?m)^(\[package\]$(?:\n(?!\[).*)*?\nversion = )"[^"]*"')
+SPEC_GLOB = "SPEC.COREWSP-LLD-*.md"
+SPEC_VERSION_LINE = re.compile(r"(?m)^\*\*Version [^*]*\*\*")
+
+
+def rename_spec(version):
+    """Give the design document the release's version: its name, its title, its version line, every reference."""
+    specs = sorted(ROOT.glob(SPEC_GLOB))
+    if len(specs) != 1:
+        raise SystemExit(f"bump: expected one {SPEC_GLOB}, found {[p.name for p in specs]}")
+    old = specs[0].stem
+    new = f"SPEC.COREWSP-LLD-v{version}"
+    if old != new:
+        subprocess.run(["git", "mv", f"{old}.md", f"{new}.md"], cwd=ROOT, check=True)
+        tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, check=True, capture_output=True,
+                                 text=True).stdout.split("\n")
+        for name in tracked:
+            path = ROOT / name
+            if not name or name.startswith("_WIP/") or not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            if old in text:
+                path.write_text(text.replace(old, new), encoding="utf-8")
+    spec = ROOT / f"{new}.md"
+    text, n = SPEC_VERSION_LINE.subn(f"**Version {version}.**", spec.read_text(encoding="utf-8"), count=1)
+    if n != 1:
+        raise SystemExit(f"bump: no version line in {spec.name}")
+    spec.write_text(text, encoding="utf-8")
+    print(f"the design document is {spec.name}")
 
 
 def cargo_version(crate_dir, name):
@@ -45,6 +80,7 @@ def main(argv):
             print(f"bump: {name} reads {got}, not {version}", file=sys.stderr)
             return 1
         print(f"{name} ({directory}) is at {version}, lockfile current")
+    rename_spec(version)
     print(f"next: commit, then tag v{version} on main to release")
     return 0
 
