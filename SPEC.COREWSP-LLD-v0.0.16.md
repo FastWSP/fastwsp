@@ -1,8 +1,8 @@
-# SPEC.COREWSP-LLD-v0.0.15: the low-level design of corewsp
+# SPEC.COREWSP-LLD-v0.0.16: the low-level design of corewsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.15.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Version 0.0.16.** This is corewsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **its first capabilities are implemented**; the rest are planned. The registry's status field says which, and so does the status column of [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv).
 
 **Source.** One source, [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb), corewsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
@@ -10,7 +10,7 @@
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.15.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --check SPEC.COREWSP-LLD-v0.0.16.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
 - `python tools/cds.py --csv COREWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
@@ -171,7 +171,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 corewsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.COREWSP-LLD-v0.0.15.md              this document
+├── SPEC.COREWSP-LLD-v0.0.16.md              this document
 ├── NOTEBOOK.COREWSP.v0.2.ipynb        the mathematics, proven through corewsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── COREWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
@@ -721,7 +721,7 @@ $$P = (d+1)\,2\lambda + (2\lambda+1)\,r + (r+1)\,a$$
 
 **Laws tested.**
 - `decide(compile(R), x) = R(x)` for every x of the declared integer domain.
-- `by_structure(compile(R)) = normal_form(R)`: the read–compile round trip (NB §13, takeaway 3).
+- `by_structure(compile(R)) = normal_form(R)`: the read–compile round trip (NB §13, takeaway 3). It holds for every R the compiler accepts, a comparison with a common factor such as `2*x0 >= 4` included, because the structure reader takes each step's scale from its threshold gap (§6.12).
 
 **Symmetric functions (BUILD-SYMMETRIC).** Any $f:\{0,1\}^n \to \mathbb{Z}$ that depends only on $s = \sum z_i$ is a hinge curve through the integers. Write $\Delta_k = f(k+1) - f(k)$ and $\Delta_{-1} = 0$:
 
@@ -923,8 +923,8 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the thirteen value classes, among them `data_Table`, `data_Split` and `data_Draws`;
-- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split` and `fault_plant`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
+- the fourteen value classes, among them `data_Table`, `data_Split`, `data_Draws` and `read_RuleList`;
+- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade` and `read_by_structure`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 `corewsp.capabilities()` and the module `corewsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
@@ -995,6 +995,55 @@ Any other name is refused. D8 draws too, but it is a curve, with no classes to c
 - Refused: an unknown kind, a unit, row or column outside the network, and two equal indices.
 - On D5 the four faults give agreements 7/16, 11/32, 3/32 and 55/256, and edit sizes 2, 1, 6 and 8.
 - The hot unit, unit by unit, gives 1, 297/512, 253/512, 7/16, 477/512 and 365/512, so unit 3 does the most damage.
+
+### 6.12 Readings, the grader and the two readers (READ-DECISION-LIST, READ-GRADE, READ-STRUCTURE, READ-POSITION)
+
+**The form (READ-DECISION-LIST).** `RuleList(text, inputs, outputs)` reads NB §13.2's text; `RuleList.from_rules(rules, default, inputs, outputs)` takes rules as the compiler does; `RuleList.lookup(points, default, inputs, outputs)` is the lookup table.
+- Lines are `if …: k`, then `elif …: k`, then `else: k`. `else: k` alone is a reading of size 0, the shortest program of NB §13.3.
+- A condition is comparisons joined by `and`. A comparison is a sum of terms, one of `>=`, `<`, `<=`, `>`, `==`, and a whole number. A term is `xi`, `-xi` or `k*xi` with `k` a whole number of at least 2.
+- Blank lines and the spaces between tokens are free, as in the network grammar (§6.2).
+- A reading **stores only the two basic comparisons**. `x <= c` is read as `x < c + 1`, `x > c` as `x >= c + 1`, and `x == c` as `x >= c` and `x < c + 1`, in place and in order. `str()` writes the stored form, terms in input order, zero coefficients left out: `x0 - x2`, `-x0 + x2`, `2*x0 - 3*x1 + x2`.
+- The **size** is the number of stored comparisons. So D7's lookup table has 90 rules of 4, size 360, and D5's has 464 rules of 6, size 2784.
+- Two readings are **equal when their normal forms are**: the same inputs, outputs and default, the same rules in order, and within each rule the same comparisons, sorted, repeats dropped.
+
+Refused with one `GrammarError` that lists every bad line:
+- an empty text;
+- no `else`, an `elif` first, a second `if`, an `else` before the last line;
+- an action outside the outputs, an input outside the inputs, a number that is not whole;
+- a product of inputs, `or`, a call or any other word;
+- an input written twice in one comparison, a factor of 0 or 1, a comparison of no input.
+
+`from_rules` and `lookup` refuse the same things with `OutsideDomain`, as the compiler does.
+
+**The grader (READ-GRADE).** `grade(reading, net, domain)` is `(agreement, size)`. The agreement is the exact share of the domain's points where the reading's answer is the network's exact decision. Inputs or outputs that differ from the network's are `OutsideDomain`.
+
+**The two readers.** Both read only the compiler's weighted kind, relu, relu, linear, and return `None` for any other network.
+
+- **The position reader (READ-POSITION)**, the control, trusts every position and scale the compiler writes:
+  - units `2k` and `2k + 1` have equal whole rows and biases one apart;
+  - each AND unit's weights are `(1, −1)`, `(−1, 1)` or `(0, 0)` on each step, with bias `negated − (m − 1)`;
+  - rule `i` has the one output weight `2^(r−i+1)`, and one output bias is 1.
+
+  So it reads the references and no symmetric copy.
+- **The structure reader (READ-STRUCTURE)** reads what the units are, not where they sit. Every permutation and positive rescaling of the hidden units reads the same.
+  1. Each layer-1 unit is `s · relu(d · x − t)`, with `d` its whole direction with no common factor and `s > 0`. The effective layer-2 weight on a unit is its weight times `s`.
+  2. A step is a pair `(A, B)` of one direction, with `t_B − t_A = 1/g` for a whole `g ≥ 1` and opposite effective weights in every layer-2 row. It reads `(g · d) · x ≥ g · t_B`. The scale comes from the gap, so `2*x0 >= 4` reads back as written.
+  3. Every perfect matching of the units into steps is tried, up to 4096 ways. More is refused with `OutsideDomain`. All matchings must give one reading in normal form, or there is none. D7 needs the matchings: its two comparisons share the direction `x0 − x1`, and only the layer-2 weights pair its units. A literal written twice gives two matchings and one reading.
+  4. An AND unit's scale `s₂ = |e| / g` is the same for each step it uses, and its bias over `s₂` is `negated − (m − 1)`.
+  5. Each output column times `s₂` has one positive entry, and these, sorted, are `2^r, …, 2`. The rules are ordered by them, and one output bias is 1.
+
+  Comparisons are written in the order of their step's lowest unit.
+
+**Laws tested.**
+- On D1, D2, D3, D5, D6 and D7:
+  - each reading comes back from its text;
+  - the grades are (1, 1), (1, 2), (1, 2), (1, 4), (1, 3), (1, 2);
+  - both readers read each reference;
+  - the structure reader reads each symmetric copy and each relabelled twin.
+- The faults on D5:
+  - the visible ones read as `None`;
+  - the invisible ones read as NB §13.4's table, and each reading grades (1, 4) against its faulty network.
+- Twenty random 3-6-3-3 networks have no reading.
 
 ---
 
@@ -1164,7 +1213,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what corewsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.COREWSP-LLD-v0.0.15.md](SPEC.COREWSP-LLD-v0.0.15.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [SPEC.COREWSP-LLD-v0.0.16.md](SPEC.COREWSP-LLD-v0.0.16.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.COREWSP.v0.2.ipynb](NOTEBOOK.COREWSP.v0.2.ipynb) | The mathematics, proven through corewsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [COREWSP-DETERMINISM-SCORE-INDEX-1.csv](COREWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |

@@ -1,6 +1,11 @@
 """corewsp.know.read: the form of a reading; grader: agreement and size; structure reader; position reader (the control); general reader.
 
-Planned: READ-DECISION-LIST, READ-GRADE, READ-STRUCTURE, READ-POSITION, READ-GENERAL. Nothing is exported yet.
+Implemented: READ-DECISION-LIST, as RuleList; READ-GRADE, as grade; READ-STRUCTURE, as by_structure; READ-POSITION, as by_position. Planned: READ-GENERAL.
 """
 
-__all__ = []
+from corewsp._corewsp import read_RuleList as RuleList
+from corewsp._corewsp import read_by_position as by_position
+from corewsp._corewsp import read_by_structure as by_structure
+from corewsp._corewsp import read_grade as grade
+
+__all__ = ["RuleList", "by_position", "by_structure", "grade"]

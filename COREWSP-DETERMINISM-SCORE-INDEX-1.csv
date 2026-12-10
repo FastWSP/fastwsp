@@ -50,10 +50,10 @@ BOUND-LINEAR-RELAXATION,know,bound,"linear relaxation, back-substituted",bound::
 BOUND-BRANCH-AND-BOUND,know,bound,complete bound by branch and bound,bound::complete,E,40,25,8,10,83,Proof,ext 4.1,planned,Land & Doig 1960; Bunel et al. 2018
 BOUND-SAFE-DECISION,know,bound,decision safety under rounding,bound::decision_safe,C,32,25,20,15,92,Proof,9.4,planned,Ahmed 2026
 BOUND-UNIT-STATUS,know,bound,"unit status: dead, active, unstable",bound::unit_status,C,32,25,20,10,87,Proof,ext 6.1,planned,"Katz et al. 2017; Tjeng, Xiao & Tedrake 2019"
-READ-DECISION-LIST,know,read,the form of a reading,read::RuleList,E,40,25,20,15,100,Law,13.2,planned,Rivest 1987
-READ-GRADE,know,read,grader: agreement and size,read::grade,E,40,25,8,10,83,Proof,13.3,planned,
-READ-STRUCTURE,know,read,structure reader,read::by_structure,E,40,25,15,5,85,Proof,13.4,planned,
-READ-POSITION,know,read,position reader (the control),read::by_position,E,40,25,20,0,85,Proof,13.4,planned,
+READ-DECISION-LIST,know,read,the form of a reading,read::RuleList,E,40,25,20,15,100,Law,13.2,implemented,Rivest 1987
+READ-GRADE,know,read,grader: agreement and size,read::grade,E,40,25,8,10,83,Proof,13.3,implemented,
+READ-STRUCTURE,know,read,structure reader,read::by_structure,E,40,25,15,5,85,Proof,13.4,implemented,
+READ-POSITION,know,read,position reader (the control),read::by_position,E,40,25,20,0,85,Proof,13.4,implemented,
 READ-GENERAL,know,read,general reader,read::general,B,24,25,8,10,67,Bound,ext P4,planned,
 SHRINK-DEAD,know,shrink,remove dead units,shrink::drop_dead,C,32,25,15,10,82,Proof,ext 6.1,planned,
 SHRINK-MERGE,know,shrink,merge proportional duplicates,shrink::merge_duplicates,E,40,25,15,10,90,Proof,"ext 6.2, 2.2",planned,"Chen, Goodfellow & Shlens 2015, run backwards"

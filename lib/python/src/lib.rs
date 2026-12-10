@@ -7,6 +7,7 @@
 //! - every `corewsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
 use corewsp::ground::{edit, gate, net, num, seed, text};
+use corewsp::know::read;
 use corewsp::law::{count, sym, table};
 use corewsp::make::{build, data, fault, grow};
 use corewsp::registry;
@@ -1739,6 +1740,132 @@ fn fault_is_invisible(faulty: &PyNetwork, healthy: &PyNetwork) -> bool {
     fault::is_invisible(&faulty.0, &healthy.0)
 }
 
+/// A reading: a first-match rule list over `inputs` inputs and `outputs` outputs, read from its
+/// text, `RuleList(text, inputs, outputs)`. Two readings are equal when their normal forms are.
+#[pyclass(frozen, eq, module = "corewsp.know.read", name = "RuleList")]
+#[derive(PartialEq)]
+struct PyRuleList(read::RuleList);
+
+#[pymethods]
+impl PyRuleList {
+    #[new]
+    fn new(text: &str, inputs: Count<usize>, outputs: Count<usize>) -> PyResult<Self> {
+        read::RuleList::parse(text, inputs.0, outputs.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// A reading from rules as `compile_rules` takes them, `(comparisons, action)`; `<=`, `>`
+    /// and `==` are read as the two basic comparisons.
+    #[staticmethod]
+    fn from_rules(
+        rules: Vec<PyRule>,
+        default: Count<usize>,
+        inputs: Count<usize>,
+        outputs: Count<usize>,
+    ) -> PyResult<Self> {
+        let rules = rules.into_iter().map(rule).collect::<PyResult<Vec<_>>>()?;
+        read::RuleList::from_rules(&rules, default.0, inputs.0, outputs.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The lookup table of the points `(x, label)`: one rule for each point whose label is not
+    /// `default`.
+    #[staticmethod]
+    fn lookup(
+        points: Vec<(Vec<Exact>, Count<usize>)>,
+        default: Count<usize>,
+        inputs: Count<usize>,
+        outputs: Count<usize>,
+    ) -> PyResult<Self> {
+        read::RuleList::lookup(&labelled(points), default.0, inputs.0, outputs.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The rules as `(comparisons, action)`, each comparison `(coefficients, op, rhs)` with `op`
+    /// `">="` or `"<"`, as written.
+    #[getter]
+    fn rules<'py>(&self, py: Python<'py>) -> PyResult<Vec<PlainRule<'py>>> {
+        self.0.rules().iter().map(|r| py_rule(py, r)).collect()
+    }
+
+    #[getter]
+    fn default(&self) -> usize {
+        self.0.default()
+    }
+
+    #[getter]
+    fn inputs(&self) -> usize {
+        self.0.inputs()
+    }
+
+    #[getter]
+    fn outputs(&self) -> usize {
+        self.0.outputs()
+    }
+
+    /// The number of comparisons.
+    #[getter]
+    fn size(&self) -> usize {
+        self.0.size()
+    }
+
+    /// The normal form: each rule's comparisons sorted and without repeats.
+    fn normal_form(&self) -> Self {
+        Self(self.0.normal_form())
+    }
+
+    /// The answer at `x`.
+    fn decide(&self, x: Vec<Exact>) -> PyResult<usize> {
+        let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
+        self.0.decide(&x).map_err(refused)
+    }
+
+    fn __str__(&self) -> String {
+        self.0.to_string()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "RuleList({:?}, {}, {})",
+            self.0.to_string(),
+            self.0.inputs(),
+            self.0.outputs()
+        )
+    }
+}
+
+/// The grade of a reading of a network on a domain: `(agreement, size)`, the agreement an exact
+/// `Fraction`.
+#[pyfunction]
+fn read_grade<'py>(
+    py: Python<'py>,
+    reading: &PyRuleList,
+    net: &PyNetwork,
+    domain: Vec<Vec<Exact>>,
+) -> PyResult<(Bound<'py, PyAny>, usize)> {
+    let (a, size) = read::grade(&reading.0, &net.0, &self::domain(domain)).map_err(refused)?;
+    Ok((fraction(py, &a)?, size))
+}
+
+/// The structure reader: the reading of a network of the compiler's kind, the same for every
+/// permutation and positive rescaling of its hidden units, or `None`.
+#[pyfunction]
+fn read_by_structure(net: &PyNetwork) -> PyResult<Option<PyRuleList>> {
+    read::by_structure(&net.0)
+        .map(|r| r.map(PyRuleList))
+        .map_err(refused)
+}
+
+/// The position reader, the control: the reading of a network exactly as the compiler lays it
+/// out, or `None`.
+#[pyfunction]
+fn read_by_position(net: &PyNetwork) -> Option<PyRuleList> {
+    read::by_position(&net.0).map(PyRuleList)
+}
+
 /// The name of every `corewsp::Error` variant: one Python exception each.
 #[pyfunction]
 fn error_names() -> Vec<&'static str> {
@@ -1805,6 +1932,10 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("data_Table", py.get_type::<PyTable>())?;
     m.add("data_Split", py.get_type::<PySplit>())?;
     m.add("data_Draws", py.get_type::<PyDraws>())?;
+    m.add_function(wrap_pyfunction!(read_grade, m)?)?;
+    m.add_function(wrap_pyfunction!(read_by_structure, m)?)?;
+    m.add_function(wrap_pyfunction!(read_by_position, m)?)?;
+    m.add("read_RuleList", py.get_type::<PyRuleList>())?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;

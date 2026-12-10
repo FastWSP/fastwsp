@@ -237,6 +237,10 @@ fn exactly_these_capabilities_are_implemented() {
             "DATA-SPLIT",
             "FAULT-VARAM",
             "FAULT-INVISIBLE",
+            "READ-DECISION-LIST",
+            "READ-GRADE",
+            "READ-STRUCTURE",
+            "READ-POSITION",
         ]
     );
 }
