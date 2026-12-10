@@ -2227,7 +2227,10 @@ impl PyTask {
             .map_err(refused)
     }
 
-    /// P2: repair `faulty`, scored on the report part of `split`.
+    /// P2: repair `faulty`, scored on the report part of `split`. As NB §5 poses P2, the view
+    /// gives the faulty network, that one fault exists and the healthy network's aim score, and
+    /// never the rule, the inputs' and outputs' names, or the fault's kind or place: what the
+    /// network should do is learned only through the oracle.
     #[staticmethod]
     fn repair(
         table: &PyTable,

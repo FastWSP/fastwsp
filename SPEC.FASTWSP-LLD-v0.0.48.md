@@ -1510,7 +1510,7 @@ In Python: `Task.write(table, names, arch, limit, budget)`, and likewise for the
 | healthy | `network`, `unchanged-allowed` (yes), `budget` | the same as write |
 | choose | `candidate-0` … `candidate-(k−1)`, `budget` | the same as write |
 
-- **What a view never holds:** the table's points, the report part, a fault's kind or place, or the reference, except where the reference is itself the given (grow, read, healthy, and choose when it is a candidate).
+- **What a view never holds:** the table's points, the report part, a fault's kind or place, or the reference, except where the reference is itself the given (grow, read, healthy, and choose when it is a candidate). A repair view holds no rule and no names either: as NB §5 poses P2, the programmer is told that one fault exists, not which or where, and learns what the network should do only through the oracle.
 - **The forbidden set is shown, not enforced.** The host enforces what the types can: the oracle hands out an `Aim`, never the report part.
 
 **The score** runs on the host and is exact. An answer that cannot be scored is `Verdict::Refused(reasons)`, a result and never an error. There are three reasons: `"arch"`, `"does not read"` and `"no such candidate"`.
