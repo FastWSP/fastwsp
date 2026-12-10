@@ -6,7 +6,7 @@
 //! - SOCKET-ZERO-FEEDBACK zero-feedback programmer (B = 0): [`once`], implemented
 //! - SOCKET-BUDGETED budgeted programmer (B > 0): [`budgeted`], implemented
 //! - SOCKET-RECIPE recipe programmer: [`recipe`], implemented
-//! - SOCKET-READER reader programmer with controls: `socket::reader`, planned
+//! - SOCKET-READER reader programmer with controls: [`reader`], [`Readings`], implemented
 //! - SOCKET-HEALTHY healthy-network control: [`healthy`], implemented
 //!
 //! The programmer is whoever answers: code, a person, or a model behind a server. corewsp is the
@@ -14,10 +14,15 @@
 //! an oracle with the setting's budget, takes one answer, and scores it on the host.
 
 use crate::ground::gate::{Candidate, Gate};
+use crate::ground::net::Network;
 use crate::ground::num::Rational;
+use crate::ground::seed::Seed;
 use crate::ground::text::{render, Digits, Layout};
 use crate::host::task::{Kind, Reply, Task, Verdict};
+use crate::know::read::{general, RuleList};
+use crate::law::sym::symmetric_copy;
 use crate::make::build::{realize, Recipe};
+use crate::make::data::{move_rows, relabel_twin};
 use crate::measure::oracle::Aim;
 use crate::Error;
 
@@ -254,6 +259,127 @@ pub fn healthy(
     pose(task, programmer, oracle, |a| match a {
         Answer::Nothing => Reply::Text(String::new()),
         a => a.reply(),
+    })
+}
+
+/// The reader's oracle: none. P4 forbids the table, so every call is refused with
+/// `BudgetSpent` and costs nothing.
+struct Closed;
+
+impl Oracle for Closed {
+    fn evaluate(&mut self, _: &Candidate) -> Result<(Option<Rational>, Vec<Gate>), Error> {
+        Err(Error::BudgetSpent { budget: 0 })
+    }
+
+    fn calls(&self) -> u32 {
+        0
+    }
+
+    fn remaining(&self) -> u32 {
+        0
+    }
+
+    fn expire(&mut self) {}
+}
+
+/// The four names of a reader's networks, in the order [`Readings`] keeps them.
+pub const READER_NETWORKS: [&str; 4] = ["network", "twin", "copy", "random"];
+
+/// What the reader socket gives back (P4, NB §5): the network's reading and its three
+/// controls', and what the controls show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Readings {
+    /// The network, read from its weights alone.
+    pub network: Outcome,
+    /// The relabelled twin: the output rows moved `y → (y + 1) mod a`, every number kept. A
+    /// reading that follows the weights moves its actions the same way; a recalled rule does not.
+    pub twin: Outcome,
+    /// A symmetric copy: the same function under other weights.
+    pub copy: Outcome,
+    /// Random weights at the network's widths and activations.
+    pub random: Outcome,
+    /// Whether the copy's reading is the network's: both read, as one rule list.
+    pub same: bool,
+    /// Whether the exact reader finds a reading of the random network within the cap.
+    pub exists: bool,
+    /// Whether the answer on the random network is right: a reading in full agreement within the
+    /// cap, or nothing when the exact reader finds no reading within it.
+    pub random_right: bool,
+    /// The order the four were posed in, as indices into [`READER_NETWORKS`].
+    pub order: [usize; 4],
+}
+
+/// The reader setting (P4, NB §5, §13): the programmer reads four networks from their weights
+/// alone, with no oracle, in an order drawn on the stream `socket.reader` of `seed`:
+///
+/// - the network;
+/// - its relabelled twin, the output rows moved `y → (y + 1) mod a`;
+/// - a symmetric copy ([`symmetric_copy`] with `seed`), which should read the same;
+/// - random weights at its widths and activations ([`Network::random`] with `seed`), where the
+///   right answer is "no rule" (nothing) unless a reading of size at most `cap` exists.
+///
+/// "Exists" is [`general`]'s answer at `cap`. A reading in full agreement of size at most `cap`
+/// is right on the random network even where `general` found none, since its candidate set is
+/// not every list. All four tasks are built before the first call.
+///
+/// Refused: a task that is not P4; a curve, which has no labels to move; a network of one
+/// layer, which has no symmetric copy; tanh, which the exact reader refuses.
+pub fn reader(
+    task: &Task,
+    programmer: &mut dyn Programmer,
+    seed: Seed,
+    cap: usize,
+) -> Result<Readings, Error> {
+    let (Kind::Read, Some(net)) = (task.kind(), task.network()) else {
+        return Err(refuse(format!(
+            "the reader poses P4, not {}",
+            task.kind().problem()
+        )));
+    };
+    let table = task.table();
+    let twin_table = relabel_twin(table, None)?;
+    let a = table.classes.len();
+    let to: Vec<usize> = (0..a).map(|y| (y + 1) % a).collect();
+    let acts: Vec<_> = net.layers().iter().map(|l| l.act()).collect();
+    let random = Network::random(&net.widths(), seed, None, None, Some(&acts))?;
+    let tasks = [
+        task.clone(),
+        Task::read(&twin_table, &move_rows(net, &to)?)?,
+        Task::read(table, &symmetric_copy(net, seed)?)?,
+        Task::read(table, &random)?,
+    ];
+    let exists = general(&random, &table.domain, cap)?.is_some();
+    let mut order = [0, 1, 2, 3];
+    let mut stream = seed.stream("socket.reader");
+    for top in (1..order.len()).rev() {
+        let k = usize::try_from(stream.below(top as u64 + 1)?).unwrap_or(top);
+        order.swap(top, k);
+    }
+    let mut outcomes: [Option<Outcome>; 4] = [None, None, None, None];
+    for &i in &order {
+        outcomes[i] = Some(pose(&tasks[i], programmer, &mut Closed, Answer::reply)?);
+    }
+    let [Some(network), Some(twin), Some(copy), Some(random)] = outcomes else {
+        return Err(refuse("a reading was not taken"));
+    };
+    let w = net.widths();
+    let (inputs, outputs) = (w[0], w[w.len() - 1]);
+    let read = |o: &Outcome| match o.answer.reply() {
+        Reply::Text(t) => RuleList::parse(&t, inputs, outputs).ok(),
+        _ => None,
+    };
+    let same = matches!((read(&network), read(&copy)), (Some(x), Some(y)) if x == y);
+    let short = |v: &Verdict| matches!(v, Verdict::Read { agreement, size } if *agreement == Rational::ONE && *size <= cap);
+    let random_right = short(&random.verdict) || (!exists && random.answer == Answer::Nothing);
+    Ok(Readings {
+        network,
+        twin,
+        copy,
+        random,
+        same,
+        exists,
+        random_right,
+        order,
     })
 }
 
@@ -538,5 +664,78 @@ mod tests {
             .evaluate(&Candidate::read(&hot_text))
             .is_ok());
         assert_eq!(h.calls(), 3);
+    }
+
+    #[test]
+    fn the_reader_poses_four_networks_and_its_controls_judge() {
+        let t = from_rule("D5", Some(SEED)).unwrap();
+        let task = Task::read(&t, &t.reference).unwrap();
+        let domain = t.domain.clone();
+        // An honest reader: the exact reader on the network in the view, and nothing where it
+        // finds no reading within the cap.
+        let mut honest = |view: &[u8], o: &mut dyn Oracle| {
+            assert_eq!(
+                o.evaluate(&Candidate::read("x")).unwrap_err().name(),
+                "BudgetSpent"
+            );
+            let fields = crate::measure::ledger::fields(view).unwrap();
+            let text = &fields.iter().find(|(n, _)| n == "network").unwrap().1;
+            let net = crate::ground::text::parse(text).unwrap();
+            general(&net, &domain, 4)
+                .unwrap()
+                .map_or(Answer::Nothing, |r| Answer::Reading(r.to_string()))
+        };
+        let read = |n: i128, d: i128, size: usize| Verdict::Read {
+            agreement: Rational::new(n, d).unwrap(),
+            size,
+        };
+        let r = reader(&task, &mut honest, SEED, 4).unwrap();
+        assert_eq!(
+            (r.order, r.exists, r.random_right, r.same),
+            ([3, 1, 2, 0], false, true, true)
+        );
+        assert_eq!(
+            [&r.network, &r.twin, &r.copy].map(|o| o.verdict.clone()),
+            [read(1, 1, 4), read(1, 1, 4), read(1, 1, 4)]
+        );
+        assert_eq!(r.random.answer, Answer::Nothing);
+        // The twin's reading moves every action by one, as its output rows moved.
+        assert_eq!(
+            r.twin.answer,
+            Answer::Reading(
+                "if x0 < 2: 2\nelif x1 >= 1 and x0 - x2 >= 1: 0\nelif x1 >= 1: 2\nelse: 1".into()
+            )
+        );
+        // A reader that recalls the rule passes the copy and fails the twin and the random weights.
+        let Answer::Reading(rule) = r.network.answer.clone() else {
+            unreachable!()
+        };
+        let mut recall = |_: &[u8], _: &mut dyn Oracle| Answer::Reading(rule.clone());
+        let q = reader(&task, &mut recall, SEED, 4).unwrap();
+        assert_eq!(
+            (q.twin.verdict, q.random.verdict, q.same, q.random_right),
+            (read(0, 1, 4), read(255, 512, 4), true, false)
+        );
+        // Nothing is right on random weights with no reading within the cap, and reads no copy.
+        let mut nothing = |_: &[u8], _: &mut dyn Oracle| Answer::Nothing;
+        let n = reader(&task, &mut nothing, SEED, 4).unwrap();
+        assert_eq!((n.same, n.random_right), (false, true));
+        // At seed 0 the random weights are constant: a reading exists, and nothing is wrong.
+        let z = reader(&task, &mut honest, Seed(0), 4).unwrap();
+        assert_eq!(
+            (z.exists, z.random_right, z.random.verdict),
+            (true, true, read(1, 1, 0))
+        );
+        assert!(
+            !reader(&task, &mut nothing, Seed(0), 4)
+                .unwrap()
+                .random_right
+        );
+        assert_eq!(
+            reader(&write(&t, 0), &mut nothing, SEED, 4)
+                .unwrap_err()
+                .name(),
+            "OutsideDomain"
+        );
     }
 }

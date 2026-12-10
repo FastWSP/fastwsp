@@ -88,5 +88,5 @@ SOCKET-PROGRAMMER,host,socket,the programmer interface,socket::Programmer,O,0,10
 SOCKET-ZERO-FEEDBACK,host,socket,zero-feedback programmer (B = 0),socket::once,O,0,18,20,15,53,Trial,"1.5, 14.1",implemented,"Takehi, Teoh, Zhang & Khattab 2026"
 SOCKET-BUDGETED,host,socket,budgeted programmer (B > 0),socket::budgeted,O,0,10,0,15,25,Frontier,14.1,implemented,
 SOCKET-RECIPE,host,socket,recipe programmer,socket::recipe,O,0,18,20,15,53,Trial,"9.2, 14.5",implemented,"Takehi, Teoh, Zhang & Khattab 2026"
-SOCKET-READER,host,socket,reader programmer with controls,socket::reader,O,0,18,8,15,41,Trial,"P4, 13",planned,Ahmed 2026
+SOCKET-READER,host,socket,reader programmer with controls,socket::reader,O,0,18,8,15,41,Trial,"P4, 13",implemented,Ahmed 2026
 SOCKET-HEALTHY,host,socket,healthy-network control,socket::healthy,O,0,18,20,15,53,Trial,"P5, 12.3",implemented,"Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026"

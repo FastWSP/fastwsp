@@ -742,10 +742,15 @@ impl Reader {
         };
         self.expect('(', &format!("{name} takes its arguments in parentheses"))?;
         let mut args = Vec::new();
+        let mut first = self.line();
         if self.peek() == Some(')') {
             self.at += 1;
         } else {
             loop {
+                if args.is_empty() {
+                    self.blank();
+                    first = self.line();
+                }
                 args.push(self.arg(depth, 0)?);
                 match self.peek() {
                     Some(',') => self.at += 1,
@@ -757,6 +762,9 @@ impl Reader {
                     Some(c) => return Err(self.bad(format!("{c:?} where , or ) was expected"))),
                 }
             }
+        }
+        if *name == "compile_rules" {
+            rule_text(&args, first)?;
         }
         Ok(Recipe { name, args })
     }
@@ -960,6 +968,30 @@ fn number_arg(a: &Arg, what: &str) -> Result<Rational, Error> {
     match a {
         Arg::Number(n) => Ok(*n),
         _ => Err(recipe_refuse(format!("{what} is a number, not {a}"))),
+    }
+}
+
+/// `compile_rules`' rule text, read where the recipe is read, so that a grammar error in it names
+/// the recipe's line: the line of the text, which a text never leaves, with the rule text's own
+/// line in the reason. Arguments of another shape are left to [`realize`] to refuse.
+fn rule_text(args: &[Arg], line: usize) -> Result<(), Error> {
+    let [Arg::Text(text), actions, Arg::List(ranges), ..] = args else {
+        return Ok(());
+    };
+    let Ok(actions) = count_arg(actions, "actions") else {
+        return Ok(());
+    };
+    if ranges.is_empty() || actions == 0 {
+        return Ok(());
+    }
+    match parse_rules(text, ranges.len(), actions) {
+        Err(Error::GrammarError { errors }) => Err(Error::GrammarError {
+            errors: errors
+                .into_iter()
+                .map(|(k, reason)| (line, format!("rule line {k}: {reason}")))
+                .collect(),
+        }),
+        _ => Ok(()),
     }
 }
 
@@ -1489,9 +1521,13 @@ fn comparison(t: &[Tok], inputs: usize) -> Result<Comparison, String> {
             ));
         }
         if var >= inputs {
-            let s = if inputs == 1 { "" } else { "s" };
+            let (are, s) = if inputs == 1 {
+                ("is", "")
+            } else {
+                ("are", "s")
+            };
             return Err(format!(
-                "x{var} is not an input: there are {inputs} input{s}"
+                "x{var} is not an input: there {are} {inputs} input{s}"
             ));
         }
         if std::mem::replace(&mut set[var], true) {
@@ -2286,12 +2322,30 @@ mod tests {
                 "{t}"
             );
         }
+        // A rule text's grammar error is found where the recipe is read, and names the recipe's
+        // line, with the rule text's own line in the reason.
+        let Err(Error::GrammarError { errors }) = Recipe::parse(
+            "then(xor(),\n\n compile_rules(\"if x0 < 1: 0\\nif x9 < 2: 1\\nelse: 0\", 2, [[0, 3]]))",
+        ) else {
+            panic!("a rule text's grammar error is a GrammarError")
+        };
         assert_eq!(
-            realize(&recipe(
-                "compile_rules(\"if x0 >> 2: 1\\nelse: 0\", 2, [[0, 3]])"
-            ))
-            .unwrap_err()
-            .name(),
+            errors,
+            [
+                (
+                    3,
+                    "rule line 2: if comes only first; a later rule is elif".into()
+                ),
+                (
+                    3,
+                    "rule line 2: x9 is not an input: there is 1 input".into()
+                )
+            ]
+        );
+        assert_eq!(
+            Recipe::parse("compile_rules(\"if x0 >> 2: 1\\nelse: 0\", 2, [[0, 3]])")
+                .unwrap_err()
+                .name(),
             "GrammarError"
         );
         assert_eq!(

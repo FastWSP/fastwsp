@@ -28,6 +28,11 @@ class Recipes(unittest.TestCase):
         for text in ["step([1.5], 2)", "xor() xor()", "xor(", "1", "xor();"]:
             with self.assertRaises(corewsp.GrammarError):
                 Recipe(text)
+        # A rule text's grammar error names the recipe's line, and the rule text's line in its reason.
+        with self.assertRaises(corewsp.GrammarError) as caught:
+            Recipe('then(xor(),\n\n compile_rules("if x0 < 1: 0\\nif x9 < 2: 1\\nelse: 0", 2, [[0, 3]]))')
+        self.assertEqual(caught.exception.errors, [(3, "rule line 2: if comes only first; a later rule is elif"),
+                                                   (3, "rule line 2: x9 is not an input: there is 1 input")])
 
     def test_the_leaves_and_compositions_build_exactly(self):
         table = from_rule("D5")

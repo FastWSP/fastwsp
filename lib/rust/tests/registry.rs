@@ -281,6 +281,7 @@ fn exactly_these_capabilities_are_implemented() {
             "SOCKET-ZERO-FEEDBACK",
             "SOCKET-BUDGETED",
             "SOCKET-RECIPE",
+            "SOCKET-READER",
             "SOCKET-HEALTHY",
         ]
     );

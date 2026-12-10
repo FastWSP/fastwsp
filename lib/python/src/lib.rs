@@ -2719,6 +2719,97 @@ fn socket_healthy(
     socket_pose(task, programmer, host, socket::healthy)
 }
 
+/// What the reader socket gives back: the four outcomes (`network`, `twin`, `copy`, `random`),
+/// whether the copy reads the same, whether the random network has a reading within the cap,
+/// whether the answer on it is right, and the order they were posed in.
+#[pyclass(frozen, eq, module = "corewsp.host.socket", name = "Readings")]
+#[derive(PartialEq)]
+struct PyReadings(socket::Readings);
+
+#[pymethods]
+impl PyReadings {
+    /// The network's outcome.
+    #[getter]
+    fn network(&self) -> PySocketOutcome {
+        PySocketOutcome(self.0.network.clone())
+    }
+
+    /// The relabelled twin's outcome.
+    #[getter]
+    fn twin(&self) -> PySocketOutcome {
+        PySocketOutcome(self.0.twin.clone())
+    }
+
+    /// The symmetric copy's outcome.
+    #[getter]
+    fn copy(&self) -> PySocketOutcome {
+        PySocketOutcome(self.0.copy.clone())
+    }
+
+    /// The random network's outcome.
+    #[getter]
+    fn random(&self) -> PySocketOutcome {
+        PySocketOutcome(self.0.random.clone())
+    }
+
+    /// Whether the copy's reading is the network's.
+    #[getter]
+    fn same(&self) -> bool {
+        self.0.same
+    }
+
+    /// Whether the exact reader finds a reading of the random network within the cap.
+    #[getter]
+    fn exists(&self) -> bool {
+        self.0.exists
+    }
+
+    /// Whether the answer on the random network is right.
+    #[getter]
+    fn random_right(&self) -> bool {
+        self.0.random_right
+    }
+
+    /// The names of the four, in the order they were posed.
+    #[getter]
+    fn order(&self) -> Vec<&'static str> {
+        self.0
+            .order
+            .iter()
+            .map(|&i| socket::READER_NETWORKS[i])
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Readings(same={}, exists={}, random_right={})",
+            self.0.same, self.0.exists, self.0.random_right
+        )
+    }
+}
+
+/// The reader setting, P4: `programmer(view, None)` reads the network, its relabelled twin, a
+/// symmetric copy and random weights, in an order drawn from `seed`, with no oracle. A
+/// programmer that raises gives nothing.
+#[pyfunction]
+#[pyo3(signature = (task, programmer, seed, cap = read::GENERAL_CAP))]
+fn socket_reader(
+    task: &PyTask,
+    programmer: &Bound<'_, PyAny>,
+    seed: Count<u64>,
+    cap: usize,
+) -> PyResult<PyReadings> {
+    let kind = task.0.kind();
+    let mut p = |view: &[u8], _: &mut dyn socket::Oracle| {
+        programmer
+            .call1((PyBytes::new(programmer.py(), view), programmer.py().None()))
+            .map_or(socket::Answer::Nothing, |a| socket_answer(kind, &a))
+    };
+    socket::reader(&task.0, &mut p, seed::Seed(seed.0), cap)
+        .map(PyReadings)
+        .map_err(refused)
+}
+
 /// The budget: at most `calls` scored calls. `Budget(0)` is the zero-feedback setting.
 #[pyclass(frozen, eq, hash, module = "corewsp.measure.oracle", name = "Budget")]
 #[derive(PartialEq, Eq, Hash)]
@@ -3822,6 +3913,8 @@ fn _corewsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(socket_budgeted, m)?)?;
     m.add_function(wrap_pyfunction!(socket_recipe, m)?)?;
     m.add_function(wrap_pyfunction!(socket_healthy, m)?)?;
+    m.add("socket_Readings", py.get_type::<PyReadings>())?;
+    m.add_function(wrap_pyfunction!(socket_reader, m)?)?;
     m.add_function(wrap_pyfunction!(repair_visible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;

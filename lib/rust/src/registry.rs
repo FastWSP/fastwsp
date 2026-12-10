@@ -580,7 +580,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("SOCKET-ZERO-FEEDBACK", Host, "zero-feedback programmer (B = 0)", G::Open, K::Exhaustive, C::Linear, S::Core, "1.5, 14.1", "socket::once", "Takehi, Teoh, Zhang & Khattab 2026"),
         implemented("SOCKET-BUDGETED", Host, "budgeted programmer (B > 0)", G::Open, K::Statistical, C::Open, S::Core, "14.1", "socket::budgeted", ""),
         implemented("SOCKET-RECIPE", Host, "recipe programmer", G::Open, K::Exhaustive, C::Linear, S::Core, "9.2, 14.5", "socket::recipe", "Takehi, Teoh, Zhang & Khattab 2026"),
-        planned("SOCKET-READER", Host, "reader programmer with controls", G::Open, K::Exhaustive, C::Exponential, S::Core, "P4, 13", "socket::reader", "Ahmed 2026"),
+        implemented("SOCKET-READER", Host, "reader programmer with controls", G::Open, K::Exhaustive, C::Exponential, S::Core, "P4, 13", "socket::reader", "Ahmed 2026"),
         implemented("SOCKET-HEALTHY", Host, "healthy-network control", G::Open, K::Exhaustive, C::Linear, S::Core, "P5, 12.3", "socket::healthy", "Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026"),
     ]
 };

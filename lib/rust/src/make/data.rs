@@ -451,7 +451,7 @@ pub fn check_every_draw(name: &str) -> Result<Draws, Error> {
 }
 
 /// The network with the rows of its last layer moved: new row `to[y]` is old row `y`.
-fn move_rows(net: &Network<Rational>, to: &[usize]) -> Result<Network<Rational>, Error> {
+pub(crate) fn move_rows(net: &Network<Rational>, to: &[usize]) -> Result<Network<Rational>, Error> {
     let mut layers = net.layers().to_vec();
     let last = layers.len() - 1;
     let l = &layers[last];

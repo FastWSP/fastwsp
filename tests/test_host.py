@@ -1,6 +1,7 @@
 """The host from Python: the six problems (each view's digest, each kind's scores, refusals that are results), the
 protocol (a counterbalanced order, each call's position, the report pass, and replay), and the sockets (one answer
-with no score, a budget the programmer spends, a recipe or nothing, a healthy network left as it is, and a handle that expires with its answer).
+with no score, a budget the programmer spends, a recipe or nothing, a healthy network left as it is, a handle that expires with its answer, and a reader judged by its
+three controls).
 
 The vectors are D5's: the hot unit (unit 3), the output bias (row 0), and the silent unit grown on L1. The repair
 task is scored on the report part of the split drawn with seed 20261204.
@@ -10,10 +11,11 @@ from fractions import Fraction as F
 
 import corewsp
 from corewsp.ground.edit import apply
-from corewsp.ground.text import render
+from corewsp.ground.text import parse, render
 from corewsp.host.protocol import order, replay, run
-from corewsp.host.socket import budgeted, healthy, once, recipe
+from corewsp.host.socket import budgeted, healthy, once, reader, recipe
 from corewsp.host.task import Task, score, view
+from corewsp.know.read import general
 from corewsp.make.build import Recipe
 from corewsp.make.data import from_rule, split
 from corewsp.make.fault import plant
@@ -24,6 +26,18 @@ from corewsp.measure.stat import SuccessRule
 SEED = 20261204
 ARCH = "arch 3-6-3-3 relu relu linear"
 NAMES = (["fuel", "load", "dist"], ["wait", "refuel", "deliver"])
+
+
+def field(view, name):
+    """One field of a view: each is `<name> <byte length>`, a line feed, the value, a line feed."""
+    at = 0
+    while at < len(view):
+        end = view.index(b"\n", at)
+        key, n = view[at:end].decode().rsplit(" ", 1)
+        if key == name:
+            return view[end + 1:end + 1 + int(n)].decode()
+        at = end + 1 + int(n) + 1
+    raise KeyError(name)
 
 
 class Problems(unittest.TestCase):
@@ -197,6 +211,27 @@ class Sockets(unittest.TestCase):
         self.assertEqual((host.calls, kept[0].calls, kept[0].remaining), (2, 2, 3))
         self.assertIsNotNone(host.aim.evaluate(self.hot)[0])
         self.assertEqual(host.calls, 3)
+
+    def test_the_reader_poses_four_networks_and_its_controls_judge(self):
+        task, domain = Task.read(self.table, self.table.reference), self.table.domain
+
+        def honest(view, aim):
+            self.assertIsNone(aim)
+            reading = general(parse(field(view, "network")), domain, 4)
+            return None if reading is None else str(reading)
+
+        r = reader(task, honest, SEED, 4)
+        self.assertEqual((r.order, r.exists, r.random_right, r.same),
+                         (["random", "twin", "copy", "network"], False, True, True))
+        self.assertEqual([o.verdict for o in (r.network, r.twin, r.copy)], [(1, 4)] * 3)
+        rule = r.network.answer
+        q = reader(task, lambda view, aim: rule, SEED, 4)
+        self.assertEqual((q.twin.verdict, q.random.verdict, q.same, q.random_right),
+                         ((0, 4), (F(255, 512), 4), True, False))
+        raises = reader(task, lambda view, aim: aim.evaluate(rule), SEED, 4)
+        self.assertEqual((raises.network.form, raises.same, raises.random_right), ("nothing", False, True))
+        with self.assertRaises(corewsp.OutsideDomain):
+            reader(Task.write(self.table, NAMES, ARCH, 57, 0), honest, SEED, 4)
 
     def test_recipe_takes_only_a_recipe(self):
         task = Task.write(self.table, NAMES, ARCH, 57, 0)
