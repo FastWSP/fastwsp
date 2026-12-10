@@ -39,6 +39,9 @@ pub trait Oracle {
     fn calls(&self) -> u32;
     /// The scored calls left.
     fn remaining(&self) -> u32;
+    /// Ends the programmer's handles: a socket calls it when the answer returns, so no call
+    /// after the answer counts or scores ([`crate::measure::oracle::Host::expire`]).
+    fn expire(&mut self);
 }
 
 impl Oracle for Aim<'_> {
@@ -52,6 +55,10 @@ impl Oracle for Aim<'_> {
 
     fn remaining(&self) -> u32 {
         Aim::remaining(self)
+    }
+
+    fn expire(&mut self) {
+        Aim::expire(self);
     }
 }
 
@@ -162,6 +169,7 @@ fn pose(
     let (view, digest) = (task.bytes()?, task.digest()?);
     let before = oracle.calls();
     let answer = programmer.answer(&view, oracle);
+    oracle.expire();
     let calls = oracle.calls().saturating_sub(before);
     let verdict = task.score(&reply(&answer))?;
     Ok(Outcome {
@@ -498,5 +506,37 @@ mod tests {
                 "OutsideDomain"
             );
         }
+    }
+
+    #[test]
+    fn a_handle_expires_when_its_answer_returns() {
+        let t = from_rule("D5", Some(SEED)).unwrap();
+        let parts = split(&t, SEED, MINIMUM).unwrap();
+        let hot = plant(&t.reference, Fault::HotUnit { unit: 3 }).unwrap();
+        let task = Task::repair(&t, &hot, 5, &parts).unwrap();
+        let mut h = host(&t, 5);
+        let hot_text = render(&hot, Layout::Dense, Digits::Exact);
+        let made = h.generation();
+        let mut p = |_: &[u8], o: &mut dyn Oracle| {
+            o.evaluate(&Candidate::read(&hot_text)).unwrap();
+            o.evaluate(&Candidate::read(&hot_text)).unwrap();
+            Answer::Nothing
+        };
+        assert_eq!(budgeted(&task, &mut p, &mut h.aim()).unwrap().calls, 2);
+        // A handle of the generation the answer was made under is refused, costs nothing and
+        // counts for nothing; the current generation's handle still scores.
+        assert!(h
+            .aim_at(made)
+            .unwrap_err()
+            .to_string()
+            .contains("the handle expired"));
+        assert_eq!((h.calls(), h.generation()), (2, made + 1));
+        let now = h.generation();
+        assert!(h
+            .aim_at(now)
+            .unwrap()
+            .evaluate(&Candidate::read(&hot_text))
+            .is_ok());
+        assert_eq!(h.calls(), 3);
     }
 }

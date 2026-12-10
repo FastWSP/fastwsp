@@ -1,6 +1,6 @@
 """The host from Python: the six problems (each view's digest, each kind's scores, refusals that are results), the
 protocol (a counterbalanced order, each call's position, the report pass, and replay), and the sockets (one answer
-with no score, a budget the programmer spends, a recipe or nothing, and a healthy network left as it is).
+with no score, a budget the programmer spends, a recipe or nothing, a healthy network left as it is, and a handle that expires with its answer).
 
 The vectors are D5's: the hot unit (unit 3), the output bias (row 0), and the silent unit grown on L1. The repair
 task is scored on the report part of the split drawn with seed 20261204.
@@ -180,6 +180,23 @@ class Sockets(unittest.TestCase):
         self.assertEqual(host.remaining, 3)
         with self.assertRaises(corewsp.OutsideDomain):
             budgeted(task, programmer, self.host(0))
+
+    def test_a_handle_expires_when_its_answer_returns(self):
+        task, kept = Task.repair(self.table, self.hot, 5, self.parts), []
+
+        def programmer(view, aim):
+            aim.evaluate(self.hot)
+            aim.evaluate(self.hot)
+            kept.append(aim)
+
+        host = self.host(5)
+        self.assertEqual(budgeted(task, programmer, host).calls, 2)
+        for candidate in (self.hot, "not a network"):
+            with self.assertRaises(corewsp.OutsideDomain):
+                kept[0].evaluate(candidate)
+        self.assertEqual((host.calls, kept[0].calls, kept[0].remaining), (2, 2, 3))
+        self.assertIsNotNone(host.aim.evaluate(self.hot)[0])
+        self.assertEqual(host.calls, 3)
 
     def test_recipe_takes_only_a_recipe(self):
         task = Task.write(self.table, NAMES, ARCH, 57, 0)

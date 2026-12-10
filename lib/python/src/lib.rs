@@ -2570,6 +2570,10 @@ impl socket::Oracle for HostOracle<'_> {
     fn remaining(&self) -> u32 {
         self.0.host().remaining()
     }
+
+    fn expire(&mut self) {
+        self.0.host().expire();
+    }
 }
 
 /// A programmer's answer as Python hands it: a `Recipe`; a `str`, read as the task's kind asks;
@@ -2602,7 +2606,7 @@ fn socket_pose(
     ) -> Result<socket::Outcome, corewsp::Error>,
 ) -> PyResult<PySocketOutcome> {
     let kind = task.0.kind();
-    let aim = Py::new(programmer.py(), PyAim(host.clone().unbind()))?;
+    let aim = Py::new(programmer.py(), PyAim::of(host))?;
     let mut p = |view: &[u8], _: &mut dyn socket::Oracle| {
         programmer
             .call1((
@@ -2803,10 +2807,11 @@ impl PyHost {
         .map_err(refused)
     }
 
-    /// The programmer's only handle: it scores on the aim part and reaches nothing else.
+    /// The programmer's only handle: it scores on the aim part and reaches nothing else. It is
+    /// of the host's current generation, and expires when a socket's answer returns.
     #[getter]
     fn aim(slf: &Bound<'_, Self>) -> PyAim {
-        PyAim(slf.clone().unbind())
+        PyAim::of(slf)
     }
 
     /// The scored calls made so far.
@@ -2841,21 +2846,30 @@ impl PyHost {
     }
 }
 
-/// The programmer's view of a host: `evaluate`, `calls` and `remaining`, and nothing else.
+/// The programmer's view of a host: `evaluate`, `calls` and `remaining`, and nothing else. It
+/// carries the generation it was made under, so it scores only until the host expires it.
 #[pyclass(frozen, module = "corewsp.measure.oracle", name = "Aim")]
-struct PyAim(Py<PyHost>);
+struct PyAim(Py<PyHost>, u64);
+
+impl PyAim {
+    fn of(host: &Bound<'_, PyHost>) -> Self {
+        Self(host.clone().unbind(), host.get().host().generation())
+    }
+}
 
 #[pymethods]
 impl PyAim {
     /// Scores a candidate (a `Network`, a text, or plain layers) on the aim part: `(score, [])`
     /// with `score` a `Fraction`, or `(None, failed)` naming the gates it fails, which costs no
-    /// call. The call after the last raises `BudgetSpent`.
+    /// call. The call after the last raises `BudgetSpent`; a call on an expired handle raises
+    /// `OutsideDomain`, and costs and counts nothing.
     fn evaluate<'py>(
         &self,
         py: Python<'py>,
         candidate: Candidate,
     ) -> PyResult<(Option<Bound<'py, PyAny>>, Vec<&'static str>)> {
-        let answer = self.0.get().host().aim().evaluate(&candidate.0);
+        let answer =
+            (self.0.get().host().aim_at(self.1)).and_then(|mut a| a.evaluate(&candidate.0));
         let (score, failed) = answer.map_err(refused)?;
         let score = score.map(|s| fraction(py, &s)).transpose()?;
         Ok((score, failed.into_iter().map(gate::Gate::name).collect()))
