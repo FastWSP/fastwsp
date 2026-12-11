@@ -1668,7 +1668,7 @@ impl From<registry::Band> for PyBand {
     }
 }
 
-/// One group of the notebook's checks, to be ported as one conformance test file.
+/// One group of the notebook's checks, ported one for one as one Rust test file.
 #[pyclass(frozen, get_all, module = "fastwsp.registry", name = "CheckGroup")]
 struct PyCheckGroup {
     chapter: u8,

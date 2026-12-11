@@ -75,11 +75,13 @@ impl fmt::Display for Error {
             Self::GrammarError { errors } => match errors.as_slice() {
                 [] => write!(f, "the text does not read"),
                 [(line, reason)] => write!(f, "line {line} does not read: {reason}"),
-                [(line, reason), rest @ ..] => write!(
-                    f,
-                    "line {line} does not read: {reason}; and {} more lines",
-                    rest.len()
-                ),
+                [(line, reason), rest @ ..] => {
+                    let (more, s) = (rest.len(), if rest.len() == 1 { "" } else { "s" });
+                    write!(
+                        f,
+                        "line {line} does not read: {reason}; and {more} more line{s}"
+                    )
+                }
             },
             Self::BudgetSpent { budget } => {
                 write!(f, "the budget of {budget} evaluations is spent")
@@ -127,6 +129,24 @@ mod tests {
     fn names_list_every_variant_once_in_order() {
         let names: Vec<&str> = one_of_each().iter().map(Error::name).collect();
         assert_eq!(names, Error::NAMES);
+    }
+
+    #[test]
+    fn a_grammar_error_names_its_first_line_and_counts_the_rest() {
+        let message = |lines: usize| {
+            let errors = (1..=lines).map(|l| (l, "not a number".into())).collect();
+            Error::GrammarError { errors }.to_string()
+        };
+        assert_eq!(message(0), "the text does not read");
+        assert_eq!(message(1), "line 1 does not read: not a number");
+        assert_eq!(
+            message(2),
+            "line 1 does not read: not a number; and 1 more line"
+        );
+        assert_eq!(
+            message(3),
+            "line 1 does not read: not a number; and 2 more lines"
+        );
     }
 
     #[test]

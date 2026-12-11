@@ -1,9 +1,11 @@
 //! The capability index is consistent, and it is the index the design publishes.
 
 use fastwsp::registry::{
-    self, Band, Capability, Guarantee, Status, Stratum, CAPABILITIES, CONFORMANCE, NOTEBOOK_CHECKS,
+    self, Band, Capability, Check, Cost, Guarantee, Scope, Status, Stratum, CAPABILITIES,
+    CONFORMANCE, NOTEBOOK_CHECKS,
 };
 use std::collections::BTreeSet;
+use std::path::Path;
 
 fn count<F: Fn(&Capability) -> bool>(f: F) -> usize {
     CAPABILITIES.iter().filter(|c| f(c)).count()
@@ -300,4 +302,52 @@ fn the_conformance_groups_hold_the_notebooks_checks() {
         NOTEBOOK_CHECKS
     );
     assert_eq!(NOTEBOOK_CHECKS, 125);
+}
+
+#[test]
+fn each_part_of_cds_falls_from_its_best_to_0_and_the_four_bests_make_100() {
+    let parts: [&[u8]; 4] = [
+        &Guarantee::ALL.map(Guarantee::points),
+        &Check::ALL.map(Check::points),
+        &Cost::ALL.map(Cost::points),
+        &Scope::ALL.map(Scope::points),
+    ];
+    for points in parts {
+        assert!(points.windows(2).all(|w| w[0] > w[1]), "{points:?}");
+        assert_eq!(points.last(), Some(&0), "{points:?}");
+    }
+    assert_eq!(parts.iter().map(|p| u32::from(p[0])).sum::<u32>(), 100);
+}
+
+#[test]
+fn the_words_the_tables_print_are_distinct_and_in_their_form() {
+    for g in Guarantee::ALL {
+        assert_eq!(g.letter(), g.word()[..1].to_uppercase(), "{g:?}");
+    }
+    let letters: BTreeSet<&str> = Guarantee::ALL.iter().map(|g| g.letter()).collect();
+    assert_eq!(letters.len(), Guarantee::ALL.len());
+    let bands: BTreeSet<&str> = Band::ALL.iter().map(|b| b.name()).collect();
+    assert_eq!(bands.len(), Band::ALL.len());
+    assert!(bands.iter().all(|b| b[..1] == b[..1].to_uppercase()));
+    assert_eq!(
+        [Status::Planned, Status::Implemented].map(Status::word),
+        ["planned", "implemented"]
+    );
+    let questions: BTreeSet<&str> = Stratum::ALL.iter().map(|s| s.question()).collect();
+    assert_eq!(questions.len(), Stratum::ALL.len());
+    assert!(
+        questions
+            .iter()
+            .all(|q| q.ends_with('?') && q.matches('?').count() == 1),
+        "each stratum asks one question"
+    );
+}
+
+#[test]
+fn each_conformance_group_names_its_rust_port() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for group in CONFORMANCE {
+        let file = format!("{}.rs", group.file());
+        assert!(tests.join(&file).is_file(), "tests/{file} is missing");
+    }
 }

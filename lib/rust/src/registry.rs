@@ -570,7 +570,7 @@ pub static CAPABILITIES: &[Capability] = {
     ]
 };
 
-/// One group of the notebook's checks. Each group is to be ported as one conformance test file,
+/// One group of the notebook's checks, ported one for one as the conformance test file
 /// `tests/nb<chapter>_<name>.rs`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CheckGroup {
@@ -602,7 +602,7 @@ const fn group(chapter: u8, name: &'static str, checks: &'static [u16]) -> Check
     }
 }
 
-/// The notebook's checks, one group per chapter, to be ported one for one as Rust tests.
+/// The notebook's checks, one group per chapter, each ported one for one as a Rust test file.
 #[rustfmt::skip]
 pub static CONFORMANCE: &[CheckGroup] = &[
     group(1, "count", &[10]),
