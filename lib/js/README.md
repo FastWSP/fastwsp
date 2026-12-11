@@ -89,6 +89,20 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 7 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 2 |
 
+### In JavaScript
+
+The npm package carries 27 of the Python package's 130 names. None is left out for a technical reason: the core compiles unchanged to WebAssembly, and [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) brings the rest.
+
+| Stratum | Names in JavaScript | Modules in full | In part | Not yet |
+|---|--:|---|---|---|
+| **ground** | 15 of 17 | `seed` `net` `text` `edit` `gate` | `num` (1 of 3) | — |
+| **law** | 0 of 15 | — | — | `count` `sym` `table` |
+| **make** | 6 of 29 | `fault` | `data` (4 of 8) | `build` `grow` |
+| **know** | 0 of 17 | — | — | `bound` `read` `shrink` |
+| **measure** | 0 of 27 | — | — | `oracle` `stat` `ledger` |
+| **search** | 0 of 11 | — | — | `arm` `repair` `choose` |
+| **host** | 6 of 14 | `task` | `protocol` (3 of 4) | `socket` |
+
 ### The road to 1.0
 
 What remains before 1.0.0, and the test that says when each step is done, is set out in [§8 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10).
@@ -172,8 +186,8 @@ CPython 3.9 and later. Each wheel carries the compiled Rust core, so installing 
 
 From JavaScript, `npm install @fastwsp/fastwsp`. The package is one WebAssembly module that browsers, bundlers and
 Node 18 or later load the same way. Its names are the Python names in camelCase, so `fastwsp.make.data.from_rule`
-is `make.data.fromRule`. It carries `ground`, the named tables and faults, and the six tasks with their views, scores
-and kept runs; the other strata are reached from Rust or Python. An exact number crosses as a text such as `"3/4"`, a
+is `make.data.fromRule`. It carries part of the API, stratum by stratum in
+[In JavaScript](https://github.com/FastWSP/fastwsp#in-javascript). An exact number crosses as a text such as `"3/4"`, a
 safe integer or a `BigInt`, and any other JavaScript number is refused, never approximated.
 
 ```js

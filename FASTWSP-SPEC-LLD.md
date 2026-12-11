@@ -37,7 +37,7 @@
   - The bands are **Law 49 · Proof 26 · Bound 7 · Trial 7 · Frontier 2**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 87 or more.
 - **Conformance.** The notebook's **125 checks** are cells that run through fastwsp, each once the capabilities it names are implemented: 125 of 125 are green. They are to be ported one for one as Rust tests (§8).
-- **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries part of the API (§6.10). What remains before 1.0.0 is set out in §8.
+- **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries part of the API, stratum by stratum in §6.10. What remains before 1.0.0 is set out in §8.
 - **Build pipeline.** A tag `v<version>` on `main` releases all three packages. The gate runs inside each crate; seven wheel platforms are built, and three of them run the cross-library tests against the installed wheel; the npm package is built once and tested from Node. All three registries are published by trusted publishing, with attestations while the repository is public (§9.3).
 
 ---
@@ -1183,7 +1183,19 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 5. Errors (L13): every refusal is an `Error` whose `name` is the variant's name, with the fields Python gives its exception. A count or an index is a whole number of at least 0: anything else is `OutsideDomain`, and one too large for its Rust type `Overflow`. A bad answer to a task is a refused score, as in Python, never an error.
 6. The garbage collector frees the module's objects (weak references), so no `free()` is needed.
 
-What it carries: `ground.edit` (`Edit`, `apply`, `diff`, `projectOut`), `ground.gate` (`check`, `spotCheck`), `ground.net` (`Network`, `Address`, `forward`, `decide`), `ground.num.floatError`, `ground.seed.Seed` and `ground.text` (`parse`, `render`, `length`); `make.data` (`fromRule` for the named tables D1 to D8, `split`, `Table`, `Split`) and `make.fault` (`plant`, `isInvisible`); `host.task` (`Task` with its six problems, `view`, `score`) and `host.protocol` (`Record`, `order`, `replay`). A rule list of one's own, `protocol.run`, the sockets and the other strata are reached from Rust or Python.
+What it carries, stratum by stratum, counted against the Python package's names:
+
+| Stratum | Names in JavaScript | Modules in full | In part | Not yet |
+|---|--:|---|---|---|
+| **ground** | 15 of 17 | `seed` `net` `text` `edit` `gate` | `num` (1 of 3) | — |
+| **law** | 0 of 15 | — | — | `count` `sym` `table` |
+| **make** | 6 of 29 | `fault` | `data` (4 of 8) | `build` `grow` |
+| **know** | 0 of 17 | — | — | `bound` `read` `shrink` |
+| **measure** | 0 of 27 | — | — | `oracle` `stat` `ledger` |
+| **search** | 0 of 11 | — | — | `arm` `repair` `choose` |
+| **host** | 6 of 14 | `task` | `protocol` (3 of 4) | `socket` |
+
+`make.data.fromRule` takes a table's name, D1 to D8; a rule list of one's own is reached from Rust or Python. No name is left out for a technical reason: the core compiles unchanged to WebAssembly, the trained arm included, and 0.4.0 brings the rest (§8).
 
 **One module for browsers and Node.** wasm-pack builds the web target once. `js/web.js`, the default entry, lets the browser or the bundler load `fastwsp_bg.wasm` from beside it; `js/node.js`, the `node` entry of the package's exports, reads the same file from disk. Both finish loading before the import returns, so one import works in both, and a browser runs the bytes the Node tests run.
 
@@ -1851,7 +1863,7 @@ Every capability in the index is implemented and every notebook check is green (
 | `test_carrier.py` | L1: every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports; every name resolves; no public name is a Python keyword or builtin; no stratum star-exports a standard-library name. |
 | `test_refusals.py` | L13: every error variant reaches Python with its fields. A number given where a whole number is meant is read as one, or refused as `OutsideDomain` or `Overflow`; a float given for an exact number is `InexactRefused`. None of them is a builtin error. |
 | `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; each name the JavaScript package places is a Python name of the same module in camelCase, and its types declare the same names; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
-| `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what the crate renders. |
+| `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what `tools/cds.py` renders from the crate and `lib/js/js/api.js`. |
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
 | `test_index.py` | FASTWSP-DETERMINISM-SCORE-INDEX.csv is what `tools/cds.py --csv` renders from the crate. |

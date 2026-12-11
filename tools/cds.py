@@ -1,8 +1,8 @@
 """tools/cds.py: the capability index and its Core Determinism Score (CDS), rendered from the crate.
 
 Every number comes from the installed fastwsp package, whose fastwsp.registry is the Rust crate's
-fastwsp::registry. This file holds only words: what each CDS level and band means, the worked examples,
-and how the tables are laid out.
+fastwsp::registry, and from lib/js/js/api.js, which places the npm package's names. This file holds only
+words: what each CDS level and band means, the worked examples, and how the tables are laid out.
 
     python tools/cds.py                          print every block a coverage document quotes
     python tools/cds.py --check DOC.md           confirm DOC.md quotes each block verbatim and names every code
@@ -14,6 +14,7 @@ and how the tables are laid out.
 Run it with the Python that has fastwsp installed (tools/gate.sh builds it into the local virtualenv).
 """
 import csv
+import importlib
 import io
 import json
 import re
@@ -83,6 +84,7 @@ NOTEBOOK_URL = REPO_URL + NOTEBOOK_NAME
 NOTEBOOK_CHECK = re.compile(r'@check\(\s*"\w+"((?:\s*,\s*"[A-Z0-9-]+")*)')
 SPEC_URL = REPO_URL + "FASTWSP-SPEC-LLD.md"
 CSV_NAME = "FASTWSP-DETERMINISM-SCORE-INDEX.csv"
+JS_API = Path(__file__).resolve().parents[1] / "lib" / "js" / "js" / "api.js"
 CSV_COLUMNS = ["code", "stratum", "module", "name", "entry", "class", "G", "K", "C", "S", "CDS", "band", "anchor",
                "status", "credit"]
 
@@ -187,6 +189,39 @@ def index_table(ix, st, heading, anchor_header="NB", mark=False):
     return "\n".join(t)
 
 
+def js_placed(ix):
+    """The names js/api.js places, by (stratum, module): `name: m.flat` inside `module: { ... }` inside a stratum."""
+    text = JS_API.read_text(encoding="utf-8")
+    placed = {}
+    for stratum, body in re.findall(r"export const (\w+) = frozen\(\{(.*?)\}\);", text, re.S):
+        for module, entries in re.findall(r"(\w+): \{([^}]*)\}", body):
+            assert ix.stratum_of.get(module) == stratum, f"api.js places {stratum}.{module}"
+            placed[(stratum, module)] = re.findall(r"(\w+): m\.", entries)
+    return placed
+
+
+def js_coverage(ix):
+    """Per stratum: the names JavaScript places, the Python package's names, and each module's (placed, Python)."""
+    placed = js_placed(ix)
+    out = []
+    for s in ix.strata:
+        modules = [(m, len(placed.get((s.name, m), [])),
+                    len(importlib.import_module(f"fastwsp.{s.name}.{m}").__all__)) for m in s.modules]
+        out.append((s.name, modules))
+    return out
+
+
+def js_table(ix):
+    t = ["| Stratum | Names in JavaScript | Modules in full | In part | Not yet |", "|---|--:|---|---|---|"]
+    for stratum, modules in js_coverage(ix):
+        full = [f"`{m}`" for m, js, py in modules if js == py]
+        part = [f"`{m}` ({js} of {py})" for m, js, py in modules if 0 < js < py]
+        none = [f"`{m}`" for m, js, py in modules if js == 0]
+        t.append(f"| **{stratum}** | {sum(js for _, js, _ in modules)} of {sum(py for _, _, py in modules)} | "
+                 f"{' '.join(full) or '—'} | {', '.join(part) or '—'} | {' '.join(none) or '—'} |")
+    return "\n".join(t)
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # A coverage document: the blocks it quotes verbatim
 # ---------------------------------------------------------------------------------------------------------------
@@ -241,6 +276,7 @@ def blocks(ix):
         for score in sorted({c.cds for c in members}, reverse=True):
             t.append(f"  - **{score}:** " + ", ".join(c.code for c in members if c.cds == score))
     out.append(("§5.8 order", "\n".join(t)))
+    out.append(("§6.10 javascript", js_table(ix)))
 
     sizes = ", ".join(f"{g.name} {g.checks[0]}" if len(g.checks) == 1 else
                       f"{g.name} {' + '.join(map(str, g.checks))} = {g.total}" for g in ix.groups)
@@ -305,6 +341,8 @@ def readme_section(ix):
     scores = [c.cds for c in ix.caps]
     done = sum(c.status == "implemented" for c in ix.caps)
     credited = sum(bool(c.credit) for c in ix.caps)
+    coverage = [x for _, modules in js_coverage(ix) for x in modules]
+    js, py = sum(x[1] for x in coverage), sum(x[2] for x in coverage)
     return "\n".join([
         README_BEGIN,
         "",
@@ -328,6 +366,14 @@ def readme_section(ix):
         "kind of test a capability needs:",
         "",
         bands_table(ix),
+        "",
+        "### In JavaScript",
+        "",
+        f"The npm package carries {js} of the Python package's {py} names. None is left out for a technical "
+        f"reason: the core compiles unchanged to WebAssembly, and [the road to 1.0]({SPEC_URL}#8-the-road-to-10) "
+        "brings the rest.",
+        "",
+        js_table(ix),
         "",
         "### The road to 1.0",
         "",
