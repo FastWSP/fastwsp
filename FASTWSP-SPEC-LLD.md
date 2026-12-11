@@ -74,6 +74,7 @@ The repository has this shape (§3.3):
   - It builds wheels for seven platforms and an sdist. Three of the wheels are installed and run the cross-library tests.
   - It builds the npm package once, checks that its tarball holds exactly its files, and runs `tests/test_js.mjs` against the package installed from it.
   - It publishes to crates.io, PyPI and npm by trusted publishing, with provenance attestations while the repository is public.
+  - Once all three have published, it makes the tag's GitHub Release: the changes since the previous tag, the three registries' pages, and the wheels, sdist and npm tarball they received.
 
 The structure is in place. What remains to be built is the content: the 91 capabilities.
 
@@ -1883,6 +1884,7 @@ Every capability in the index is implemented, every notebook check is green, and
 2. **Wheels** for seven platforms, and an **sdist**. On Linux x86_64, Windows x64 and macOS arm64 the wheel is installed, the job asserts that `import fastwsp` resolves to the installed wheel, and **the cross-library tests run against it** (§9.2).
 3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files and runs `tests/test_js.mjs` against the package installed from it (`tools/npm.sh`).
 4. **Publish**, once every build has passed: to crates.io, PyPI and npm by trusted publishing. While the repository is public, all three are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them.
+5. **The GitHub Release**, once all three registries serve the version. Its notes are the commit subjects since the previous tag and the registries' pages, and it carries the wheels, the sdist and the npm tarball. A re-run leaves an existing release as it is.
 
 The dependency check is a test, not a workflow step: `architecture.rs` refuses any dependency table in the manifest (L2), inside the existing `cargo test`.
 

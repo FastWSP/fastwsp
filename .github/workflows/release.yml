@@ -1,4 +1,4 @@
-# Release fastwsp to crates.io, PyPI and npm.
+# Release fastwsp to crates.io, PyPI and npm, then record it as the tag's GitHub Release.
 #
 # Runs only when a tag v<version> is pushed and the tagged commit is on main. Merges and branch pushes never publish.
 # lib/rust/, lib/python/ and lib/js/ are standalone crates, each with its own Cargo.toml, Cargo.lock and target/;
@@ -343,3 +343,59 @@ jobs:
       - name: npm publish
         if: steps.exists.outputs.skip == 'false'
         run: npm publish "./dist/fastwsp-fastwsp-$VERSION.tgz"
+
+  # The tag's GitHub Release, made only once all three registries serve the version. Its notes are the commit subjects
+  # since the previous tag, and it carries the wheels, the sdist and the npm tarball: the files the registries
+  # received. A release that already exists for the tag is left as it is, so a re-run changes nothing.
+  github-release:
+    name: GitHub release
+    needs: [gate, crates-io, pypi, npm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      PRIVATE: ${{ github.event.repository.private }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: python-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: dist
+
+      - name: Release
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "$GITHUB_REF_NAME already has a release, leaving it as it is"
+            exit 0
+          fi
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)
+          {
+            echo "fastwsp $VERSION, released from $GITHUB_SHA on main."
+            echo
+            echo "- crates.io: https://crates.io/crates/fastwsp/$VERSION"
+            echo "- PyPI: https://pypi.org/project/fastwsp/$VERSION/"
+            echo "- npm: https://www.npmjs.com/package/@fastwsp/fastwsp/v/$VERSION"
+            if [ "$PRIVATE" != true ]; then
+              echo
+              echo "The files below are the ones the registries received, each with a build provenance attestation:"
+              echo "\`gh attestation verify <file> -R $GITHUB_REPOSITORY\`."
+            fi
+            echo
+            echo "## Changes${prev:+ since $prev}"
+            echo
+            git log --no-merges --format='- %s' "${prev:+$prev..}$GITHUB_SHA" | grep -vxF -- "- $VERSION" || true
+          } > notes.md
+          cat notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "fastwsp $VERSION" --notes-file notes.md
