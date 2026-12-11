@@ -10,6 +10,7 @@
 //! lexicographic order: the first input changes slowest, as in Python's `itertools.product`. Every
 //! point is evaluated exactly, so a table has no sampling error (NB §4.1).
 
+use crate::error::amount;
 use crate::ground::net::{decide, forward, grid, to_float, Mode, Network};
 use crate::ground::num::Float;
 use crate::ground::num::Rational;
@@ -55,7 +56,11 @@ pub fn same_function(
     if wa[0] != wb[0] {
         return Err(Error::OutsideDomain {
             operation: "functional equality",
-            reason: format!("one network reads {} inputs and the other {}", wa[0], wb[0]),
+            reason: format!(
+                "one network reads {} and the other {}",
+                amount(wa[0], "input"),
+                wb[0]
+            ),
         });
     }
     if wa.last() != wb.last() {
@@ -232,5 +237,32 @@ mod tests {
             .collect();
         assert_eq!(score(&abs, &rows).unwrap(), Rational::new(4, 5).unwrap());
         assert_eq!(score(&abs, &[]).unwrap_err().name(), "OutsideDomain");
+    }
+
+    #[test]
+    fn networks_that_read_different_inputs_are_not_compared() {
+        let (one, two) = (
+            parse("arch 1-1 linear").unwrap(),
+            parse("arch 2-1 linear").unwrap(),
+        );
+        match same_function(&one, &two, &[ints(&[0, 1])]) {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, "functional equality");
+                assert_eq!(reason, "one network reads 1 input and the other 2");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn intervals_give_no_agreement() {
+        let net = parse("arch 1-1 linear").unwrap();
+        match agreement(&net, &[(ints(&[0]), 0)], Mode::Interval(Rational::ZERO)) {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, "agreement");
+                assert_eq!(reason, "intervals decide nothing; use exact or float mode");
+            }
+            other => panic!("{other:?}"),
+        }
     }
 }

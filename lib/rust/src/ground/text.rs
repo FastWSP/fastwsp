@@ -885,4 +885,69 @@ mod tests {
         let a = parse("arch 1-1 linear\n\n  L1.W[ 0 , 0 ]=[ 3/2 ]  \nL1.b[0]+= 1\n").unwrap();
         assert_eq!(a.weights(), [q(3, 2), q(1, 1)]);
     }
+
+    #[test]
+    fn a_statement_writes_back_as_it_was_written() {
+        for line in [
+            "L1.W[0:2, :] += [1, -1/2]",
+            "L2.b[1:] *= -7/3",
+            "L1.W[:1, 0] = []",
+        ] {
+            let read = statements(line).unwrap();
+            assert_eq!(read.len(), 1);
+            assert_eq!(read[0].1.to_string(), line);
+        }
+    }
+
+    #[test]
+    fn a_statement_that_does_not_read_is_refused_with_its_reason() {
+        let net = parse(D1).unwrap();
+        for (text, reason) in [
+            ("L1.W[0:9, 0] = 1", "range 0:9 is outside 0..1"),
+            (
+                "L1.W[0, 0] = 1701411834604692317316873037158841057280",
+                "a number too large for 128 bits",
+            ),
+            ("x1.W[0, 0] = 1", "not a statement"),
+            ("L1.c[0] = 1", "not a statement"),
+            ("archer", "not a statement"),
+            ("L1.b[0, 0] = 1", "b takes a row"),
+            ("L1.W[:, 0] = []", "0 values for 2 places"),
+        ] {
+            let refused = apply_text(text, Base::Given(&net)).unwrap_err();
+            assert_eq!(errors(refused), [(1, reason.to_string())], "{text}");
+        }
+    }
+
+    #[test]
+    fn an_arch_line_that_does_not_read_is_refused_with_its_reason() {
+        for (text, line, reason) in [
+            ("arch 1-x-1 relu linear", 1, "\"x\" is not a width"),
+            ("arch 1--1 relu linear", 1, "\"\" is not a width"),
+            (
+                "arch 1-1 linear\narch 1-1 linear",
+                2,
+                "a network has one arch line, first",
+            ),
+        ] {
+            let refused = parse(text).unwrap_err();
+            assert_eq!(errors(refused), [(line, reason.to_string())], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_layout_is_dense_or_sparse_and_digits_are_exact_or_fixed() {
+        assert_eq!("dense".parse::<Layout>(), Ok(Layout::Dense));
+        assert_eq!("sparse".parse::<Layout>(), Ok(Layout::Sparse));
+        let reason = "there is no layout \"tight\"; the layouts are \"dense\" and \"sparse\"";
+        assert_eq!(
+            "tight".parse::<Layout>(),
+            Err(Error::OutsideDomain {
+                operation: "rendering a network",
+                reason: reason.into(),
+            })
+        );
+        assert_eq!(Digits::from(None), Digits::Exact);
+        assert_eq!(Digits::from(Some(3)), Digits::Fixed(3));
+    }
 }
