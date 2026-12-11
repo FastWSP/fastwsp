@@ -1118,4 +1118,38 @@ mod tests {
         assert_eq!(float_error(&triple, &[vec![Rational::integer(2)]]), Ok(0.0));
         assert!(float_error(&triple, &[vec![q(1, 3)]]).unwrap() > 0.0);
     }
+
+    #[test]
+    fn compare_holds_for_fractions_not_in_lowest_terms() {
+        // Each cross product overflows, and the integer parts are equal: the remainders decide.
+        let (b, d) = (1i128 << 100, (1i128 << 100) + 7);
+        assert_eq!(compare(2 * b, b, 2 * d, d), Ordering::Equal);
+        assert_eq!(compare(2 * b, b, 2 * d + 1, d), Ordering::Less);
+        assert_eq!(compare(2 * b + 1, b, 2 * d, d), Ordering::Greater);
+        assert_eq!(compare(2 * b + 1, b, 2 * d + 1, d), Ordering::Greater);
+    }
+
+    #[test]
+    fn every_large_rational_is_enclosed_by_two_adjacent_doubles() {
+        let mut s = crate::ground::seed::Seed(20_261_204).stream("test.enclose");
+        // How often the quotient of two rounded doubles fell below, or above, the enclosure.
+        let (mut below, mut above) = (0, 0);
+        for _ in 0..20_000 {
+            let big = |s: &mut crate::ground::seed::Stream| {
+                let bits = 100 + s.below(26).unwrap();
+                let x = (u128::from(s.next_u64()) << 64) | u128::from(s.next_u64());
+                i128::try_from(x >> (128 - bits)).unwrap() | (1 << (bits - 1))
+            };
+            let (n, d) = (big(&mut s), big(&mut s));
+            let r = Rational::new(if s.below(2).unwrap() == 0 { n } else { -n }, d).unwrap();
+            let (lo, hi) = r.enclose();
+            let exact = |x: f64| Rational::from_f64(x).unwrap();
+            assert!(exact(lo) <= r && r <= exact(hi), "{r:?}");
+            assert!(lo == hi || next_up(lo) == hi, "{r:?}: {lo} {hi}");
+            below += usize::from(r.to_f64() < lo);
+            above += usize::from(r.to_f64() > hi);
+        }
+        // It misses on both sides, so the walk to the enclosure is taken up and down.
+        assert!(below > 0 && above > 0, "{below} below, {above} above");
+    }
 }
