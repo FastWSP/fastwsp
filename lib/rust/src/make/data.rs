@@ -988,4 +988,65 @@ mod tests {
             Err(Error::OutsideDomain { .. })
         ));
     }
+
+    #[test]
+    fn a_rule_list_of_ones_own_holds_every_relation() {
+        let rules = [
+            rule(vec![cmp(&[1], Relation::Le, 3)], 1),
+            rule(vec![cmp(&[1], Relation::Gt, 5)], 2),
+            rule(vec![cmp(&[1], Relation::Eq, 4)], 3),
+        ];
+        let t = from_rules(&rules, 0, 4, &[range(0, 7)]).unwrap();
+        let answers: Vec<usize> = classes(&t).iter().map(|(_, y)| *y).collect();
+        assert_eq!(answers, [1, 1, 1, 1, 3, 0, 2, 2]);
+        assert_eq!(
+            agreement(&t.reference, classes(&t), Mode::Exact).unwrap(),
+            Rational::ONE
+        );
+        assert!(!t.points.is_empty());
+        assert!(Points::Classes(Vec::new()).is_empty());
+        assert!(Points::Values(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn a_curves_feature_twin_keeps_each_value_at_its_exchanged_point() {
+        // A curve of two inputs, y = a + 2b, held by one linear layer.
+        let domain = vec![range(0, 2), range(0, 3)];
+        let plane = |a: &Rational, b: &Rational| a.checked_add(&b.checked_mul(&int(2)).unwrap());
+        let points = grid(&domain, 2)
+            .unwrap()
+            .into_iter()
+            .map(|x| {
+                let y = plane(&x[0], &x[1]).unwrap();
+                (x, y)
+            })
+            .collect();
+        let line = Layer::new("L1", 1, 2, vec![int(1), int(2)], vec![int(0)], Act::Linear);
+        let curve = Table {
+            name: "plane".into(),
+            features: names(&["a", "b"]),
+            classes: Vec::new(),
+            domain,
+            rules: Vec::new(),
+            default: None,
+            points: Points::Values(points),
+            reference: Network::new(vec![line.unwrap()]).unwrap(),
+        };
+        let twin = feature_twin(&curve, 0, 1).unwrap();
+        assert_eq!(twin.features, ["b", "a"]);
+        let Points::Values(p) = &twin.points else {
+            panic!("the twin of a curve is a curve")
+        };
+        assert_eq!(p.len(), 12);
+        // First input slowest: b = 0 with a = 0, 1, 2, then b = 1.
+        assert_eq!(p[1].0, [int(0), int(1)]);
+        assert_eq!(p[3].0, [int(1), int(0)]);
+        for (x, y) in p {
+            assert_eq!(*y, plane(&x[1], &x[0]).unwrap());
+            assert_eq!(
+                crate::ground::net::forward(&twin.reference, x).unwrap(),
+                [*y]
+            );
+        }
+    }
 }

@@ -856,6 +856,8 @@ impl Verify<'_> {
         rows: &mut Vec<Row>,
         path: &str,
     ) -> Result<(), Error> {
+        // The path as a reason shows it: `root` and the side taken at each split, `a` or `i`.
+        let shown = path.trim_end();
         let layers = self.net.layers();
         if k == layers.len() {
             let form = objective_form(self.objective, prev, self.n)?;
@@ -865,11 +867,11 @@ impl Verify<'_> {
                     rows,
                     &form,
                     &self.bound,
-                    &format!("leaf {path}"),
+                    &format!("leaf {shown}"),
                     &mut self.reasons,
                 )?,
                 _ => self.reasons.push(format!(
-                    "at {path}: every unit is decided, so this must be a leaf"
+                    "at {shown}: every unit is decided, so this must be a leaf"
                 )),
             }
             return Ok(());
@@ -890,7 +892,7 @@ impl Verify<'_> {
             cur.push(z);
             return self.walk(node, (k, r + 1), prev, cur, rows, path);
         }
-        let at = format!("{} unit {r} at {path}", layer.name());
+        let at = format!("{} unit {r} at {shown}", layer.name());
         let zero = Rational::ZERO;
         match node {
             Node::Leaf(_) => self
@@ -1382,5 +1384,93 @@ mod tests {
             .unwrap()
             .iter()
             .any(|r| r.contains("fixed active")));
+    }
+
+    #[test]
+    fn a_variable_no_row_holds_has_a_maximum_but_no_point() {
+        // max x0 with 0 <= x0 <= 1 and x1 in no row: the maximum is 1, at no one point.
+        let free = rows(&[(&[1, 0], 1), (&[-1, 0], 0)]);
+        match lp_max(&free, &ints(&[1, 0])) {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(
+                    (operation, reason.as_str()),
+                    ("a bound", "the rows do not fix a point")
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // A box holds every variable, so the same objective is attained at a vertex.
+        let boxed = box_rows(&cube(0, 1, 2)).unwrap();
+        match lp_max(&boxed, &ints(&[1, 0])).unwrap() {
+            Lp::Optimal { value, x, .. } => {
+                assert_eq!(value, Rational::ONE);
+                assert_eq!(x[0], Rational::ONE);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            [Status::Dead, Status::Active, Status::Unstable].map(Status::name),
+            ["dead", "active", "unstable"]
+        );
+    }
+
+    /// The tree with one more fixed unit below each leaf, past the last unit there is.
+    fn deepen(node: &Node) -> Node {
+        match node {
+            Node::Leaf(_) => Node::Inactive(Vec::new(), Box::new(node.clone())),
+            Node::Inactive(u, c) => Node::Inactive(u.clone(), Box::new(deepen(c))),
+            Node::Active(u, c) => Node::Active(u.clone(), Box::new(deepen(c))),
+            Node::Branch(a, i) => Node::Branch(Box::new(deepen(a)), Box::new(deepen(i))),
+        }
+    }
+
+    #[test]
+    fn the_checker_names_each_forgery_of_its_point_and_its_tree() {
+        let n0 = parse(N0).unwrap();
+        let (b, y0) = (cube(-2, 2, 3), objective(&[1, 0]));
+        let cert = complete(&n0, &b, &y0, 4096).unwrap();
+        let (leaves, _, _) = cert.size();
+        let reasons = |c: Certificate| verify(&n0, &b, &y0, &c).unwrap();
+        assert!(reasons(cert.clone()).is_empty());
+        let outside = ["x is not a point of the box"];
+        for x in [ints(&[0, 0]), ints(&[3, 0, 0]), ints(&[0, 0, -3])] {
+            assert_eq!(reasons(Certificate { x, ..cert.clone() }), outside);
+        }
+        // A lowered bound: x does not give it, and the leaf that holds the maximum exceeds it.
+        let lowered = reasons(Certificate {
+            bound: q(8999, 1000),
+            ..cert.clone()
+        });
+        assert_eq!(lowered[0], "x gives 9, not the bound 8999/1000");
+        assert!(lowered.len() > 1);
+        assert!(lowered[1..].iter().all(|r| r.starts_with("leaf root ")
+            && r.ends_with(": the multipliers bound it by 9, above 8999/1000")));
+        // A tree that stops at the root, one that goes past the last unit, and leaves short of
+        // one multiplier, each named at its place.
+        assert_eq!(
+            reasons(Certificate {
+                tree: Node::Leaf(Vec::new()),
+                ..cert.clone()
+            }),
+            ["L1 unit 0 at root: a leaf before every unit is decided"]
+        );
+        let deep = reasons(Certificate {
+            tree: deepen(&cert.tree),
+            ..cert.clone()
+        });
+        assert_eq!(deep.len(), leaves);
+        assert!(deep.iter().all(|r| r.starts_with("at root ")
+            && r.ends_with(": every unit is decided, so this must be a leaf")));
+        let short = reasons(Certificate {
+            tree: map_leaves(&cert.tree, &|u| u[1..].to_vec()),
+            ..cert.clone()
+        });
+        assert_eq!(short.len(), leaves);
+        for r in &short {
+            let (_, counts) = r.split_once(": ").unwrap();
+            let (given, rows) = counts.split_once(" multipliers for ").unwrap();
+            let given: usize = given.parse().unwrap();
+            assert_eq!(rows, format!("{} rows", given + 1));
+        }
     }
 }
