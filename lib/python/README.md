@@ -222,9 +222,8 @@ tools/gate.sh                                              # every crate, the bu
 
 A release is a tag `v<version>` on a commit of `main`. The release workflow checks that every crate version and the
 npm package's equal the tag, runs the gate, builds the wheels, an sdist and the npm package, and publishes to
-crates.io, PyPI and npm by Trusted Publishing, with build provenance attestations while the repository is public. npm
-holds each version staged until a maintainer approves it. `tools/bump.py <version>` moves the crates, their lockfiles
-and the npm package together.
+crates.io, PyPI and npm by Trusted Publishing, with build provenance attestations while the repository is public.
+`tools/bump.py <version>` moves the crates, their lockfiles and the npm package together.
 
 ## Acknowledgments
 

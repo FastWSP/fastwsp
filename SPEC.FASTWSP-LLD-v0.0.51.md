@@ -40,7 +40,7 @@
   - Releases turn them green in this order: **0.1.0 → 17 · 0.2.0 → 89 · 0.3.0 → 101 · 0.4.0 → 115 · 0.5.0 → 125**.
   - 0.6.0 ships the host stratum, and 1.0.0 freezes the API.
 - **Where it stands (0.0.x).** The structure exists and is tested: the seven strata and 25 modules in both languages, the registry, the error type, the Python carrier, the cross-library tests and the tools (§3.3, §9). The registry's status field says which capabilities are implemented, the README's index counts them, and the notebook reports which of its checks are green.
-- **Build pipeline.** A tag `v<version>` on `main` releases all three packages. The gate runs inside each crate; seven wheel platforms are built, and three of them run the cross-library tests against the installed wheel; the npm package is built once and tested from Node. All three registries are published by trusted publishing, with attestations while the repository is public, and npm holds each version staged until a maintainer approves it (§9.3).
+- **Build pipeline.** A tag `v<version>` on `main` releases all three packages. The gate runs inside each crate; seven wheel platforms are built, and three of them run the cross-library tests against the installed wheel; the npm package is built once and tested from Node. All three registries are published by trusted publishing, with attestations while the repository is public (§9.3).
 
 ---
 
@@ -1872,7 +1872,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 1. **Gate**, inside each crate. Every crate version and the npm package's equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature, then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
 2. **Wheels** for seven platforms, and an **sdist**. On Linux x86_64, Windows x64 and macOS arm64 the wheel is installed, the job asserts that `import fastwsp` resolves to the installed wheel, and **the cross-library tests run against it** (§9.2).
 3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files and runs `tests/test_js.mjs` against the package installed from it (`tools/npm.sh`).
-4. **Publish**, once every build has passed: to crates.io and PyPI by trusted publishing, and to npm by `npm stage publish`, where the version waits until a maintainer approves it with 2FA. While the repository is public, all three are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them.
+4. **Publish**, once every build has passed: to crates.io, PyPI and npm by trusted publishing. While the repository is public, all three are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them.
 
 **Planned: cross-platform identity (0.4.0).** Each of the three smoke-tested wheels will run one fixed protocol in exact mode and upload the ledger's digest, and one more job will require the three digests to be equal. No digest is typed into the repository: the platforms are checked against each other. This holds to the notebook's rule that no result is typed in (NB §15.2).
 

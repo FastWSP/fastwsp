@@ -7,14 +7,10 @@
 #
 # Publishing uses Trusted Publishing (OIDC) on all three registries, so no registry token is stored in this repository.
 # Each registry is configured with: GitHub, owner FastWSP, repository fastwsp, workflow release.yml, environment release.
-# npm's allows `npm stage publish` only: each version of @fastwsp/fastwsp waits on npmjs.com under Staged Packages
-# until a maintainer approves it with 2FA.
 #
 # To release: python tools/bump.py <version>, commit to main, then
 #   git tag v<version> && git push origin v<version>
-# Re-running the workflow for the same tag skips a registry that already serves that version. npm cannot be asked
-# whether a version is staged, so a re-run after one was staged fails at its stage step until the staged version is
-# approved or rejected.
+# Re-running the workflow for the same tag skips a registry that already serves that version.
 name: release
 
 on:
@@ -299,7 +295,7 @@ jobs:
           attestations: ${{ !github.event.repository.private }}
 
   npm:
-    name: stage on npm
+    name: publish to npm
     needs: [gate, wheels, sdist, npm-package]
     runs-on: ubuntu-latest
     environment: release
@@ -319,7 +315,7 @@ jobs:
         with:
           node-version: 24
 
-      # npm stage publish needs npm 12; the runner's Node brings an older npm.
+      # Trusted publishing needs npm 11.5.1 or later; npm is pinned rather than taken from the runner's Node.
       - name: npm 12
         run: npm install -g npm@12.2.3
 
@@ -339,8 +335,8 @@ jobs:
         with:
           subject-path: dist/fastwsp-fastwsp-${{ needs.gate.outputs.version }}.tgz
 
-      # Staged, not published: the trusted publisher allows npm stage publish only. npm adds its own provenance.
-      # The path starts with ./ because npm reads dist/<name> as a GitHub repository, dist, and refuses it.
-      - name: npm stage publish
+      # npm adds its own provenance. The path starts with ./ because npm reads dist/<name> as a GitHub repository,
+      # dist, and refuses it.
+      - name: npm publish
         if: steps.exists.outputs.skip == 'false'
-        run: npm stage publish "./dist/fastwsp-fastwsp-$VERSION.tgz"
+        run: npm publish "./dist/fastwsp-fastwsp-$VERSION.tgz"
