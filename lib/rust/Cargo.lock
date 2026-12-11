@@ -4,4 +4,4 @@ version = 4
 
 [[package]]
 name = "fastwsp"
-version = "0.0.51"
+version = "0.1.0"
