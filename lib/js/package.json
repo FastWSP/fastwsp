@@ -1,6 +1,6 @@
 {
   "name": "@fastwsp/fastwsp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Weight-space programming without a training loop: small feed-forward networks written, read, grown, repaired and measured directly in their weights, in exact arithmetic. WebAssembly, for browsers and Node.",
   "keywords": [
     "neural-network",
