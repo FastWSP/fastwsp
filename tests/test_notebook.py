@@ -6,7 +6,9 @@ and is reported as pending until then. This test runs the notebook from the top,
 its check cells as source, so that it can hold the checks to the registry even while they are pending.
 
 Each group's checks are ported to Rust in lib/rust/tests/<group>.rs: one `#[test]` for each check, in the notebook's
-order, under a doc comment that states the check's claim word for word.
+order, under a doc comment that states the check's claim word for word. A check that names SEED-STREAMS is ported as a
+public function of the seed, `<name>_under`, which its test runs; lib/rust/tests/seeds.rs runs each such function under
+seeds 0 … 99.
 """
 import ast
 import importlib.util
@@ -64,12 +66,21 @@ def declared_checks(nb, tool):
 
 
 def rust_ports(path):
-    """Each `#[test]` function of a Rust test file, in order: its name and its doc comment, lines joined by a space.
+    """Each `#[test]` function of a Rust test file, in order: its name, its doc comment with lines joined by a space,
+    and its body.
 
-    The doc comment is the run of `///` lines above the function; attributes may stand between them.
+    The doc comment is the run of `///` lines above the function; attributes may stand between them. The body runs to
+    the first line that closes it at the left margin.
     """
-    ports, doc, test = [], [], False
+    ports, doc, test, body = [], [], False, None
     for line in path.read_text(encoding="utf-8").splitlines():
+        if body is not None:
+            if line == "}":
+                ports[-1] += ("\n".join(body),)
+                body = None
+            else:
+                body.append(line)
+            continue
         text = line.strip()
         if text.startswith("///"):
             doc.append(text[3:].strip())
@@ -81,6 +92,7 @@ def rust_ports(path):
             name = re.match(r"(?:pub(?:\(\w+\))? )?fn (\w+)", text)
             if name and test:
                 ports.append((name.group(1), " ".join(doc)))
+                body = []
             doc, test = [], False
     return ports
 
@@ -118,10 +130,27 @@ class Notebook(unittest.TestCase):
         names = Counter()
         for group, path in files.items():
             ports = rust_ports(path)
-            names.update(name for name, _ in ports)
+            names.update(name for name, _, _ in ports)
             with self.subTest(group=group):
-                self.assertEqual([claim for _, claim in ports], claims[group])
+                self.assertEqual([claim for _, claim, _ in ports], claims[group])
         self.assertEqual([name for name, n in names.items() if n > 1], [], "two ported checks share a name")
+
+    def test_a_check_that_names_seed_streams_is_swept_under_every_seed(self):
+        swept = []
+        for group in sorted(self.groups):
+            path = RUST_TESTS / f"{group}.rs"
+            ports = rust_ports(path)
+            codes = [k["codes"] for k in self.checks if k["group"] == group]
+            seeded = [name for (name, _, _), named in zip(ports, codes) if "SEED-STREAMS" in named]
+            functions = re.findall(r"^pub fn (\w+)_under\(", path.read_text(encoding="utf-8"), re.M)
+            with self.subTest(group=group):
+                self.assertEqual(functions, seeded, "a check is a function of its seed exactly when it names SEED-STREAMS")
+                for name, _, body in ports:
+                    if name in seeded:
+                        self.assertRegex(body, rf"\b{name}_under\(", "the test runs its function of the seed")
+            swept += [f"{group}::{name}_under" for name in seeded]
+        listed = re.findall(r"\b(nb\d\d_\w+::\w+_under)\b", (RUST_TESTS / "seeds.rs").read_text(encoding="utf-8"))
+        self.assertEqual(listed, swept, "seeds.rs sweeps each of them once, in the notebook's order")
 
     def test_a_check_imports_only_the_entries_of_the_capabilities_it_names(self):
         for k in self.checks:

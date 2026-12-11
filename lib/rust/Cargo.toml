@@ -15,5 +15,18 @@ default = []
 # The trained arm, ARM-TRAINED: a few dozen lines of in-crate gradient descent, off by default.
 trained = []
 
+# The seed sweep: every seeded check of the notebook under seeds 0 … 99. It has no test harness, and `cargo test`
+# leaves it out; the gate runs it with `cargo test --profile sweep --all-features --locked --test seeds`.
+[[test]]
+name = "seeds"
+harness = false
+test = false
+
+# The sweep's profile: optimised, with the overflow checks and debug assertions of a test build kept on.
+[profile.sweep]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true
+
 # Its own workspace root, so no Cargo.toml above this folder can ever adopt it.
 [workspace]

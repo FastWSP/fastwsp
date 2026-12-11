@@ -70,7 +70,7 @@ The repository has this shape (§3.3):
 - **A release workflow:**
   - It runs only on a `v*` tag of a commit on `main`.
   - Every crate version, and the npm package's, must equal the tag.
-  - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature, and a publish dry run; for `lib/python`, fmt and clippy; for `lib/js`, fmt and clippy for `wasm32-unknown-unknown`.
+  - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature, the seed sweep and a publish dry run; for `lib/python`, fmt and clippy; for `lib/js`, fmt and clippy for `wasm32-unknown-unknown`.
   - It builds wheels for seven platforms and an sdist. Three of the wheels are installed and run the cross-library tests.
   - It builds the npm package once, checks that its tarball holds exactly its files, and runs `tests/test_js.mjs` against the package installed from it.
   - It publishes to crates.io, PyPI and npm by trusted publishing, with provenance attestations while the repository is public.
@@ -1851,7 +1851,7 @@ Every capability in the index is implemented and every notebook check is green (
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). | in place |
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. | in place |
 | `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | 0.2.0 (§8) |
-| `lib/rust/tests/seeds.rs` | Every seed-dependent claim under seeds 0 … 99. NB §15.2 asks that a seeded claim hold for every seed; this test is that sweep, inside the gate. | 0.2.0 (§8) |
+| `lib/rust/tests/seeds.rs` | Every seed-dependent claim under seeds 0 … 99. NB §15.2 asks that a seeded claim hold for every seed; this test is that sweep, inside the gate. A check that names `SEED-STREAMS` is ported as a function of the seed, which its test runs under the notebook's seed; `seeds.rs` runs each such function under every seed. `cargo test` leaves it out; the gate runs it under the `sweep` profile, optimised, with a test build's overflow checks and debug assertions kept on. | 0.2.0 (§8) |
 | each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). | in place |
 
 ### 9.2 Tests across the libraries
@@ -1879,7 +1879,7 @@ Every capability in the index is implemented and every notebook check is green (
 
 `.github/workflows/release.yml` runs on a `v*` tag of a commit on `main`, and at no other time:
 
-1. **Gate**, inside each crate. Every crate version and the npm package's equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature, then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
+1. **Gate**, inside each crate. Every crate version and the npm package's equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature, then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
 2. **Wheels** for seven platforms, and an **sdist**. On Linux x86_64, Windows x64 and macOS arm64 the wheel is installed, the job asserts that `import fastwsp` resolves to the installed wheel, and **the cross-library tests run against it** (§9.2).
 3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files and runs `tests/test_js.mjs` against the package installed from it (`tools/npm.sh`).
 4. **Publish**, once every build has passed: to crates.io, PyPI and npm by trusted publishing. While the repository is public, all three are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them.
