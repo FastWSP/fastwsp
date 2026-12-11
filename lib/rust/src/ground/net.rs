@@ -10,6 +10,7 @@
 //! `act(W h + b)` (NB §1.1). Its weights are always listed in one order: layer by layer, `W`
 //! row by row, then `b`.
 
+use crate::error::amount;
 use crate::ground::num::{Float, Interval, Rational, Scalar};
 use crate::Error;
 use std::fmt;
@@ -91,15 +92,16 @@ impl<S: Clone> Layer<S> {
         }
         if w.len() != rows * cols {
             return Err(refuse(format!(
-                "{name}.W has {} values for {} places",
-                w.len(),
-                rows * cols
+                "{name}.W has {} for {}",
+                amount(w.len(), "value"),
+                amount(rows * cols, "place")
             )));
         }
         if b.len() != rows {
             return Err(refuse(format!(
-                "{name}.b has {} values for {rows} places",
-                b.len()
+                "{name}.b has {} for {}",
+                amount(b.len(), "value"),
+                amount(rows, "place")
             )));
         }
         Ok(Self {
@@ -233,8 +235,11 @@ impl<S: Clone> Network<S> {
         for (i, pair) in layers.windows(2).enumerate() {
             if pair[1].cols != pair[0].rows {
                 return Err(refuse(format!(
-                    "{} reads {} inputs, but {} has {} units",
-                    pair[1].name, pair[1].cols, pair[0].name, pair[0].rows
+                    "{} reads {}, but {} has {}",
+                    pair[1].name,
+                    amount(pair[1].cols, "input"),
+                    pair[0].name,
+                    amount(pair[0].rows, "unit")
                 )));
             }
             if layers[..=i].iter().any(|l| l.name == pair[1].name) {
@@ -254,7 +259,11 @@ impl<S: Clone> Network<S> {
         if names.len() != self.layers.len() {
             return Err(Error::OutsideDomain {
                 operation: "a network",
-                reason: format!("{} names for {} layers", names.len(), self.layers.len()),
+                reason: format!(
+                    "{} for {}",
+                    amount(names.len(), "name"),
+                    amount(self.layers.len(), "layer")
+                ),
             });
         }
         let mut layers = self.layers.clone();
@@ -420,9 +429,8 @@ impl<S: Scalar> Network<S> {
             return Err(Error::OutsideDomain {
                 operation: "a network",
                 reason: format!(
-                    "{} widths need {} activations, not {}",
-                    widths.len(),
-                    widths.len().saturating_sub(1),
+                    "the widths {widths:?} take {}, not {}",
+                    amount(widths.len().saturating_sub(1), "activation"),
                     acts.len()
                 ),
             });
@@ -523,10 +531,10 @@ impl Network<Rational> {
             let rows_possible = (values.len() as u128).checked_pow(l.cols as u32 + 1);
             if rows_possible.is_some_and(|n| n < l.rows as u128) {
                 return Err(refuse(format!(
-                    "{} distinct values cannot give {} distinct units of {} inputs",
-                    values.len(),
-                    l.rows,
-                    l.cols
+                    "{} cannot give {} of {}",
+                    amount(values.len(), "distinct value"),
+                    amount(l.rows, "distinct unit"),
+                    amount(l.cols, "input")
                 )));
             }
             let mut drawn: Vec<Vec<Rational>> = Vec::with_capacity(l.rows);
@@ -563,8 +571,9 @@ pub fn forward<S: Scalar>(net: &Network<S>, x: &[S]) -> Result<Vec<S>, Error> {
         return Err(Error::OutsideDomain {
             operation: "the forward pass",
             reason: format!(
-                "the network reads {inputs} inputs, and {} were given",
-                x.len()
+                "the network reads {}, and the point holds {}",
+                amount(inputs, "input"),
+                amount(x.len(), "value")
             ),
         });
     }
@@ -715,8 +724,8 @@ pub fn grid(domain: &[Vec<Rational>], inputs: usize) -> Result<Vec<Vec<Rational>
     };
     if domain.len() != inputs {
         return Err(refuse(format!(
-            "the domain gives {} inputs and the network reads {inputs}",
-            domain.len()
+            "the domain gives {} and the network reads {inputs}",
+            amount(domain.len(), "input")
         )));
     }
     if let Some(i) = domain.iter().position(Vec::is_empty) {
@@ -916,5 +925,173 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The reason of an `OutsideDomain` refusal by `operation`; anything else fails the test.
+    fn refused<T: std::fmt::Debug>(result: Result<T, Error>, operation: &str) -> String {
+        match result {
+            Err(Error::OutsideDomain {
+                operation: op,
+                reason,
+            }) if op == operation => reason,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn zero_layer(name: &str, rows: usize, cols: usize) -> Layer<Rational> {
+        let (w, b) = (vec![0; rows * cols], vec![0; rows]);
+        Layer::new(name, rows, cols, ints(&w), ints(&b), Act::Linear).unwrap()
+    }
+
+    #[test]
+    fn an_activation_is_relu_tanh_or_linear() {
+        assert_eq!("tanh".parse::<Act>(), Ok(Act::Tanh));
+        assert_eq!(
+            refused("sigmoid".parse::<Act>(), "an activation"),
+            "there is no activation \"sigmoid\"; they are relu, tanh and linear"
+        );
+    }
+
+    #[test]
+    fn a_layer_is_refused_unless_its_counts_fit_its_shape() {
+        let layer = |rows: usize, cols: usize, w: &[i128], b: &[i128]| {
+            refused(
+                Layer::new("L1", rows, cols, ints(w), ints(b), Act::Relu),
+                "a layer",
+            )
+        };
+        assert_eq!(
+            layer(0, 2, &[], &[]),
+            "L1 is 0×2: a layer needs a unit and an input"
+        );
+        assert_eq!(layer(1, 2, &[1], &[0]), "L1.W has 1 value for 2 places");
+        assert_eq!(layer(2, 1, &[1, 1], &[0]), "L1.b has 1 value for 2 places");
+    }
+
+    #[test]
+    fn a_network_is_refused_unless_its_layers_are_named_once_and_meet() {
+        let network = |layers| refused(Network::new(layers), "a network");
+        assert_eq!(network(vec![]), "it has no layers");
+        assert_eq!(
+            network(vec![zero_layer("x1", 1, 1)]),
+            "\"x1\" is not a layer name: a name is L, a whole number from 1, then lowercase letters"
+        );
+        assert_eq!(
+            network(vec![zero_layer("L1", 1, 1), zero_layer("L2", 1, 2)]),
+            "L2 reads 2 inputs, but L1 has 1 unit"
+        );
+        assert_eq!(
+            network(vec![zero_layer("L1", 1, 1), zero_layer("L1", 1, 1)]),
+            "two layers are named L1"
+        );
+        assert_eq!(
+            refused(d1().renamed(&["L1".into()]), "a network"),
+            "1 name for 3 layers"
+        );
+    }
+
+    #[test]
+    fn a_missing_layer_has_no_weights_and_no_addresses() {
+        let net = d1();
+        assert_eq!(net.weights_of(None).unwrap(), net.weights());
+        assert_eq!(
+            refused(net.weights_of(Some("L9")), "a layer's weights"),
+            "there is no layer L9"
+        );
+        let nowhere = Address {
+            layer: "L9".into(),
+            place: Place::B { row: 0 },
+        };
+        assert_eq!(
+            refused(net.get(&nowhere), "an address"),
+            "there is no layer L9"
+        );
+    }
+
+    #[test]
+    fn zeros_and_random_networks_refuse_what_they_cannot_build() {
+        use crate::ground::seed::Seed;
+        assert_eq!(
+            refused(
+                Network::<Rational>::zeros(&[2, 3, 1], &[Act::Relu]),
+                "a network"
+            ),
+            "the widths [2, 3, 1] take 2 activations, not 1"
+        );
+        let random = |nums: &[i128], dens: &[i128]| {
+            let net = Network::random(&[1, 1], Seed(0), Some(nums), Some(dens), None);
+            refused(net, "a random network")
+        };
+        assert_eq!(
+            random(&[], &[1]),
+            "it needs at least one numerator and one denominator"
+        );
+        assert_eq!(
+            random(&[1], &[0]),
+            "a denominator of 0; denominators are at least 1"
+        );
+    }
+
+    #[test]
+    fn float_decides_as_exact_does_and_intervals_decide_nothing() {
+        let net = d1();
+        let mut seen = Vec::new();
+        for quarter in 36..=48 {
+            let x = [q(quarter, 4)];
+            let exact = decide_in(&net, &x, Mode::Exact).unwrap();
+            assert_eq!(decide_in(&net, &x, Mode::Float).unwrap(), exact, "{}", x[0]);
+            seen.push(exact);
+        }
+        // Output 1 is 2·relu(relu(x − 10) − relu(x − 11)) against output 0's 1: the tie at
+        // x = 10.5 goes to output 0, and output 1 wins above it.
+        assert_eq!(seen, [[0; 7].as_slice(), &[1; 6]].concat());
+        assert_eq!(
+            refused(
+                decide_in(&net, &[Rational::ONE], Mode::Interval(Rational::ZERO)),
+                "a decision"
+            ),
+            "intervals bound the outputs and may overlap, so they decide nothing"
+        );
+    }
+
+    #[test]
+    fn a_mode_is_exact_float_or_interval_and_only_an_interval_has_a_radius() {
+        let half = q(1, 2);
+        assert_eq!(Mode::named("exact", None), Ok(Mode::Exact));
+        assert_eq!("float".parse::<Mode>(), Ok(Mode::Float));
+        assert_eq!(
+            "interval".parse::<Mode>(),
+            Ok(Mode::Interval(Rational::ZERO))
+        );
+        assert_eq!(
+            Mode::named("interval", Some(half)),
+            Ok(Mode::Interval(half))
+        );
+        let named = |name, radius| refused(Mode::named(name, radius), "the forward pass");
+        assert_eq!(
+            named("interval", Some(q(-1, 2))),
+            "a radius of -1/2; a radius is at least 0"
+        );
+        assert_eq!(named("float", Some(half)), "mode \"float\" takes no radius");
+        assert_eq!(
+            named("double", None),
+            "there is no mode \"double\"; the modes are \"exact\", \"float\" and \"interval\""
+        );
+    }
+
+    #[test]
+    fn a_point_holds_one_value_for_each_input() {
+        assert_eq!(
+            refused(forward(&d1(), &ints(&[1, 2])), "the forward pass"),
+            "the network reads 1 input, and the point holds 2 values"
+        );
+        assert_eq!(
+            refused(grid(&[vec![], vec![]], 1), "a table"),
+            "the domain gives 2 inputs and the network reads 1"
+        );
+        assert_eq!(
+            refused(grid(&[vec![], vec![Rational::ONE]], 2), "a table"),
+            "input 0 has no values"
+        );
     }
 }

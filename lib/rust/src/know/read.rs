@@ -21,6 +21,7 @@
 
 use std::fmt;
 
+use crate::error::amount;
 use crate::ground::net::{decide, grid, Act, Layer, Network};
 use crate::ground::num::Rational;
 use crate::law::table::Point;
@@ -152,8 +153,9 @@ impl RuleList {
             for c in &r.comparisons {
                 if c.coefficients.len() != inputs {
                     return Err(refuse(format!(
-                        "rule {n} has {} coefficients for {inputs} inputs",
-                        c.coefficients.len()
+                        "rule {n} has {} for {}",
+                        amount(c.coefficients.len(), "coefficient"),
+                        amount(inputs, "input")
                     )));
                 }
                 if c.coefficients.iter().any(|a| !a.is_integer()) || !c.rhs.is_integer() {
@@ -192,8 +194,9 @@ impl RuleList {
         for (x, y) in points {
             if x.len() != inputs {
                 return Err(refuse(format!(
-                    "a point has {} values for {inputs} inputs",
-                    x.len()
+                    "a point has {} for {}",
+                    amount(x.len(), "value"),
+                    amount(inputs, "input")
                 )));
             }
             if *y == default {
@@ -286,9 +289,9 @@ impl RuleList {
     pub fn decide(&self, x: &[Rational]) -> Result<usize, Error> {
         if x.len() != self.inputs {
             return Err(refuse(format!(
-                "the point has {} values for {} inputs",
-                x.len(),
-                self.inputs
+                "the point has {} for {}",
+                amount(x.len(), "value"),
+                amount(self.inputs, "input")
             )));
         }
         for r in &self.rules {

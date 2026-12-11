@@ -75,13 +75,11 @@ impl fmt::Display for Error {
             Self::GrammarError { errors } => match errors.as_slice() {
                 [] => write!(f, "the text does not read"),
                 [(line, reason)] => write!(f, "line {line} does not read: {reason}"),
-                [(line, reason), rest @ ..] => {
-                    let (more, s) = (rest.len(), if rest.len() == 1 { "" } else { "s" });
-                    write!(
-                        f,
-                        "line {line} does not read: {reason}; and {more} more line{s}"
-                    )
-                }
+                [(line, reason), rest @ ..] => write!(
+                    f,
+                    "line {line} does not read: {reason}; and {}",
+                    amount(rest.len(), "more line")
+                ),
             },
             Self::BudgetSpent { budget } => {
                 write!(f, "the budget of {budget} evaluations is spent")
@@ -102,6 +100,16 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// `n` and a noun in the number `n` takes: `amount(1, "value")` is `1 value`, and
+/// `amount(2, "value")` is `2 values`. The noun is given in the singular and takes an s.
+pub(crate) fn amount(n: usize, noun: &str) -> String {
+    if n == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{n} {noun}s")
+    }
+}
 
 #[cfg(test)]
 mod tests {

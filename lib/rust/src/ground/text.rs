@@ -29,6 +29,7 @@
 //! and every unreadable line is reported with its number and its reason (NB §10.3). The text is
 //! read as data, never run as code.
 
+use crate::error::amount;
 use crate::ground::net::{default_names, is_layer_name, Act, Address, Network, Place};
 use crate::ground::num::Rational;
 use crate::Error;
@@ -238,11 +239,7 @@ impl Statement {
         if let Value::List(vs) = &self.value {
             if vs.len() != places.len() {
                 let (v, p) = (vs.len(), places.len());
-                return Err(format!(
-                    "{v} value{} for {p} place{}",
-                    if v == 1 { "" } else { "s" },
-                    if p == 1 { "" } else { "s" }
-                ));
+                return Err(format!("{} for {}", amount(v, "value"), amount(p, "place")));
             }
         }
         Ok(places)
@@ -324,14 +321,22 @@ fn read_arch(rest: &str) -> Result<Arch, String> {
         .collect::<Result<Vec<Act>, String>>()?;
     let layers = widths.len() - 1;
     if acts.len() != layers {
-        return Err(format!("{} activations for {layers} layers", acts.len()));
+        return Err(format!(
+            "{} for {}",
+            amount(acts.len(), "activation"),
+            amount(layers, "layer")
+        ));
     }
     let named: Vec<String> = words.map(str::to_string).collect();
     let names = if named.is_empty() {
         default_names(layers)
     } else {
         if named.len() != layers {
-            return Err(format!("{} names for {layers} layers", named.len()));
+            return Err(format!(
+                "{} for {}",
+                amount(named.len(), "name"),
+                amount(layers, "layer")
+            ));
         }
         if let Some(n) = named.iter().find(|n| !is_layer_name(n)) {
             return Err(format!(
@@ -733,7 +738,7 @@ mod tests {
         };
         assert_eq!(
             reasons("arch 1-1-1 relu linear layers L1"),
-            [(1, "1 names for 2 layers".to_string())]
+            [(1, "1 name for 2 layers".to_string())]
         );
         assert_eq!(
             reasons("arch 1-1-1 relu linear layers L1 L1"),
@@ -835,7 +840,7 @@ mod tests {
         for (arch, reason) in [
             ("arch 1-0-1 relu linear", "a width of 0 has no units"),
             ("arch 2 linear", "arch needs at least two widths"),
-            ("arch 1-2 relu linear", "2 activations for 1 layers"),
+            ("arch 1-2 relu linear", "2 activations for 1 layer"),
             ("arch 1-2 sigmoid", "there is no activation sigmoid"),
         ] {
             assert_eq!(errors(parse(arch).unwrap_err()), [(1, reason.to_string())]);
