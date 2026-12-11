@@ -1,13 +1,13 @@
 # Attributions
 
 fastwsp builds on other people's work. This file credits all of it: every source that
-[NOTEBOOK.FASTWSP.v0.2.ipynb](NOTEBOOK.FASTWSP.v0.2.ipynb) names, the methods its capabilities rest on, the code fastwsp
+[FASTWSP-NOTEBOOK.ipynb](FASTWSP-NOTEBOOK.ipynb) names, the methods its capabilities rest on, the code fastwsp
 is built with, and the work that started it. Entries are grouped by kind and use one format in each group. Section
 numbers (§) refer to the notebook; codes such as `GROW-NET2WIDER` are capabilities of the
-[index](FASTWSP-DETERMINISM-SCORE-INDEX-1.csv).
+[index](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
 **How credit is given in this repository.**
-- Work is credited where it is used: in the notebook, the [design](SPEC.FASTWSP-LLD-v0.0.51.md), the README and code comments.
+- Work is credited where it is used: in the notebook, the [design](FASTWSP-SPEC-LLD.md), the README and code comments.
   Each credit names the author, the repository or the publication, and the link sits on descriptive text.
 - Exact wording, even a short distinctive phrase, is put in quotation marks.
 - When an article summarises a study, both are credited.

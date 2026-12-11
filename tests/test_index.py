@@ -1,6 +1,6 @@
 """The index as CSV is what the crate's registry renders.
 
-FASTWSP-DETERMINISM-SCORE-INDEX-1.csv holds one row per capability: its code, stratum, module, name, entry, the four
+FASTWSP-DETERMINISM-SCORE-INDEX.csv holds one row per capability: its code, stratum, module, name, entry, the four
 CDS components and their sum, its band, its anchor in the notebook, its status and its credit. tools/cds.py renders
 it from the installed crate, so it cannot drift from the code.
 """

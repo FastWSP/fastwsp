@@ -1,17 +1,17 @@
-# SPEC.FASTWSP-LLD-v0.0.51: the low-level design of fastwsp
+# FASTWSP-SPEC-LLD: the low-level design of fastwsp
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Version 0.0.51.** This is fastwsp's design authority. It describes the repository as it stands, and each release carries it under the release's own version. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [FASTWSP-DETERMINISM-SCORE-INDEX-1.csv](FASTWSP-DETERMINISM-SCORE-INDEX-1.csv).
+**Status.** This is fastwsp's design authority. It describes the repository at the commit that holds it, and each release's tag keeps the copy that release was built from. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-**Source.** One source, [NOTEBOOK.FASTWSP.v0.2.ipynb](NOTEBOOK.FASTWSP.v0.2.ipynb), fastwsp's notebook.
+**Source.** One source, [FASTWSP-NOTEBOOK.ipynb](FASTWSP-NOTEBOOK.ipynb), fastwsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
 - The work the notebook builds on is credited in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
 
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
-- `python tools/cds.py --check SPEC.FASTWSP-LLD-v0.0.51.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
-- `python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX-1.csv` writes the whole index, with each capability's credit, as data: [FASTWSP-DETERMINISM-SCORE-INDEX-1.csv](FASTWSP-DETERMINISM-SCORE-INDEX-1.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
+- `python tools/cds.py --check FASTWSP-SPEC-LLD.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
+- `python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX.csv` writes the whole index, with each capability's credit, as data: [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
 
@@ -174,10 +174,10 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 ```
 fastwsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
-├── SPEC.FASTWSP-LLD-v0.0.51.md              this document
-├── NOTEBOOK.FASTWSP.v0.2.ipynb        the mathematics, proven through fastwsp: its 125 checks are cells
+├── FASTWSP-SPEC-LLD.md              this document
+├── FASTWSP-NOTEBOOK.ipynb        the mathematics, proven through fastwsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
-├── FASTWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
+├── FASTWSP-DETERMINISM-SCORE-INDEX.csv  the index as data, generated (tools/cds.py --csv)
 ├── .github/workflows/release.yml      a tag on main releases to crates.io and PyPI, and stages on npm
 ├── lib/
 │   ├── rust/                          crate `fastwsp`, published to crates.io
@@ -302,7 +302,7 @@ The columns are:
 - **Rust entry**: the path relative to the stratum. Each Python path mirrors it.
 - **Credit**: the work the capability rests on, as authors and year; empty where the method has no attributable origin. Every name and year in it is credited in full in [ATTRIBUTIONS.md](ATTRIBUTIONS.md), and the notebook cites it where the method is used.
 
-The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX-1.csv](FASTWSP-DETERMINISM-SCORE-INDEX-1.csv).
+The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
 ### 5.1 ground: 13 capabilities, mean CDS 97.0
 
@@ -1856,7 +1856,7 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what the crate renders. |
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
-| `test_index.py` | FASTWSP-DETERMINISM-SCORE-INDEX-1.csv is what `tools/cds.py --csv` renders from the crate. |
+| `test_index.py` | FASTWSP-DETERMINISM-SCORE-INDEX.csv is what `tools/cds.py --csv` renders from the crate. |
 | `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; no check waits for a release later than its group's (§8). |
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays.; a session fixes its view and the calls before in its header, and a view that is not a digest or a negative count is refused |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float; the smallest reading of D5 at weight 1 is exact at size 3 and grades (1, 3), at cap 2 it is unresolved with D5's own rule as the best, and weights 0 and 10 are refused, as is a cap or weight that is not a count. |
@@ -1919,14 +1919,14 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | Document | Its job | What keeps it true |
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what fastwsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
-| [SPEC.FASTWSP-LLD-v0.0.51.md](SPEC.FASTWSP-LLD-v0.0.51.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
+| [FASTWSP-SPEC-LLD.md](FASTWSP-SPEC-LLD.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io, PyPI and npm. Its index section is generated. | `tests/test_readme.py` |
-| [NOTEBOOK.FASTWSP.v0.2.ipynb](NOTEBOOK.FASTWSP.v0.2.ipynb) | The mathematics, proven through fastwsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
-| [FASTWSP-DETERMINISM-SCORE-INDEX-1.csv](FASTWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |
+| [FASTWSP-NOTEBOOK.ipynb](FASTWSP-NOTEBOOK.ipynb) | The mathematics, proven through fastwsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
+| [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |
 | [ATTRIBUTIONS.md](ATTRIBUTIONS.md) | Every source the notebook names, and every work a capability's credit names, credited. | `tests/test_docs.py` for the names and years in the credits; review for the rest |
 
 Four rules hold for all of them:
 - No document claims more than the registry's status says.
-- A generated block is never edited by hand. Change the registry, then regenerate the README (`python tools/cds.py --readme README.md lib/rust/README.md lib/python/README.md lib/js/README.md`) and the CSV (`python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX-1.csv`), and update this document until `--check` passes.
+- A generated block is never edited by hand. Change the registry, then regenerate the README (`python tools/cds.py --readme README.md lib/rust/README.md lib/python/README.md lib/js/README.md`) and the CSV (`python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX.csv`), and update this document until `--check` passes.
 - No document refers to a file outside the repository.
 - A change to a law or to the index is recorded in the next version of this document.

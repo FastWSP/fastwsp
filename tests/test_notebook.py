@@ -1,6 +1,6 @@
 """The notebook proves its claims through fastwsp, and holds exactly the registry's checks.
 
-NOTEBOOK.FASTWSP.v0.2.ipynb states the mathematics in its markdown cells. Each of its 125 checks is a function under
+FASTWSP-NOTEBOOK.ipynb states the mathematics in its markdown cells. Each of its 125 checks is a function under
 `@check(group, *codes, claim=...)`, which runs once the installed fastwsp implements every capability the check names,
 and reports the release it waits for until then. This test runs the notebook from the top, as tools/notebook.py does,
 and reads its check cells as source, so that it can hold the checks to the registry even while they are pending.
@@ -14,7 +14,7 @@ from pathlib import Path
 import fastwsp.registry
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTEBOOK = ROOT / "NOTEBOOK.FASTWSP.v0.2.ipynb"
+NOTEBOOK = ROOT / "FASTWSP-NOTEBOOK.ipynb"
 
 
 def load_tool():

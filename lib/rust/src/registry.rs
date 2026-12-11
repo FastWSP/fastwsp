@@ -1,7 +1,7 @@
 //! The capability index: fastwsp's plan, held as data in the crate.
 //!
 //! Each [`Capability`] has a stable code `MODULE-NAME` (never reused), the [`Stratum`] it belongs
-//! to, the entry it is planned to have, an anchor in the notebook (`NOTEBOOK.FASTWSP.v0.2.ipynb`),
+//! to, the entry it is planned to have, an anchor in the notebook (`FASTWSP-NOTEBOOK.ipynb`),
 //! a credit to the work it rests on, and a [`Status`]. An anchor is a section of the notebook
 //! (`"9.4"`), one of its problem statements (`"P2"`), or `"ext 9.4"` for an extension derived from
 //! a section.
