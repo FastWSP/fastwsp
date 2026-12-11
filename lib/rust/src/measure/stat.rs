@@ -15,6 +15,7 @@
 //! measured by simulation on the stream `stat.selection`, and the gain it measures is exact. The
 //! four gains of a run are read from the host's record of it, and are exact.
 
+use crate::error::amount;
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
 use crate::measure::oracle::Run;
@@ -89,7 +90,7 @@ pub fn se_paired_variance(w: u64, l: u64, m: u64) -> Result<Rational, Error> {
     if w.checked_add(l).is_none_or(|n| n > m) {
         return Err(refuse(
             OP,
-            format!("{w} won and {l} lost is more than {m} items"),
+            format!("{w} won and {l} lost is more than {}", amount(m, "item")),
         ));
     }
     let (w, l, m) = (whole(w), whole(l), whole(m));
@@ -577,7 +578,7 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
             if Rational::integer(i128::try_from(*params).unwrap_or(i128::MAX)) > limit {
                 unmet.push((
                     "size-limit",
-                    format!("{params} weights over the limit {limit}"),
+                    format!("{} over the limit {limit}", amount(*params, "weight")),
                 ));
             }
             Ok(verdict(unmet, None))
@@ -595,7 +596,7 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
             } else {
                 vec![(
                     "unchanged",
-                    format!("{changed} of {} points changed", before.len()),
+                    format!("{changed} of {} changed", amount(before.len(), "point")),
                 )]
             };
             Ok(verdict(unmet, None))
@@ -628,8 +629,8 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
                 return Err(refuse(
                     OP,
                     format!(
-                        "{} repeats, fewer than the rule's repeats {}",
-                        changed.len(),
+                        "{}, fewer than the rule's repeats {}",
+                        amount(changed.len(), "repeat"),
                         rule.get("repeats")
                     ),
                 ));
@@ -640,7 +641,10 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
             } else {
                 vec![(
                     "unchanged",
-                    format!("{moved} of {} repeats changed the network", changed.len()),
+                    format!(
+                        "{moved} of {} changed the network",
+                        amount(changed.len(), "repeat")
+                    ),
                 )]
             };
             Ok(verdict(unmet, None))
@@ -663,8 +667,8 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
                 return Err(refuse(
                     OP,
                     format!(
-                        "{} repeats, fewer than the rule's repeats {}",
-                        arm.len(),
+                        "{}, fewer than the rule's repeats {}",
+                        amount(arm.len(), "repeat"),
                         rule.get("repeats")
                     ),
                 ));
@@ -672,7 +676,11 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
             if search.len() != arm.len() {
                 return Err(refuse(
                     OP,
-                    format!("{} search runs for {} repeats", search.len(), arm.len()),
+                    format!(
+                        "{} for {}",
+                        amount(search.len(), "search run"),
+                        amount(arm.len(), "repeat")
+                    ),
                 ));
             }
             if placebo.is_empty() {
@@ -685,7 +693,10 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
                 .chain(search.iter().map(|(b, _)| b))
                 .chain(placebo);
             if runs.into_iter().any(|b| b.len() != *m) {
-                return Err(refuse(OP, format!("a run is not of {m} items")));
+                return Err(refuse(
+                    OP,
+                    format!("a run is not of {}", amount(*m, "item")),
+                ));
             }
             if let Some((_, c)) = search
                 .iter()
@@ -693,7 +704,10 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
             {
                 return Err(refuse(
                     OP,
-                    format!("a search run spent {c} calls, not the budget {budget}"),
+                    format!(
+                        "a search run spent {}, not the budget {budget}",
+                        amount(*c, "call")
+                    ),
                 ));
             }
             if let Some((_, c)) = arm
@@ -702,7 +716,10 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
             {
                 return Err(refuse(
                     OP,
-                    format!("an arm run spent {c} calls, over the budget {budget}"),
+                    format!(
+                        "an arm run spent {}, over the budget {budget}",
+                        amount(*c, "call")
+                    ),
                 ));
             }
             let room = whole((ceiling - start) as u64);
@@ -772,7 +789,8 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
                 return Err(refuse(
                     OP,
                     format!(
-                        "{n} repeats, fewer than the rule's repeats {}",
+                        "{}, fewer than the rule's repeats {}",
+                        amount(n, "repeat"),
                         rule.get("repeats")
                     ),
                 ));
@@ -805,7 +823,8 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
                     vec![(
                         "over-random",
                         format!(
-                            "kept right in {kept} of {n} repeats, not above the random pick's {e}"
+                            "kept right in {kept} of {}, not above the random pick's {e}",
+                            amount(n, "repeat")
                         ),
                     )],
                 )
@@ -1017,17 +1036,184 @@ mod tests {
         assert!(runs[1..].iter().all(|(g, b)| g.to_f64() <= *b));
     }
 
+    /// The operation and the reason of a refusal.
+    fn why<T: std::fmt::Debug>(r: Result<T, Error>) -> (&'static str, String) {
+        match r {
+            Err(Error::OutsideDomain { operation, reason }) => (operation, reason),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+    }
+
     #[test]
-    fn refusals() {
-        assert!(outside(offer(&q(6, 5), 2)));
-        assert!(outside(offer(&q(-1, 5), 2)));
-        assert!(outside(offer(&q(1, 5), 0)));
-        assert!(outside(se(&q(1, 2), 0)));
-        assert!(outside(se(&q(3, 2), 10)));
-        assert!(outside(se_paired(5, 6, 10)));
-        assert!(outside(selection_gain(0, &q(1, 2), 4, 4, Seed(0))));
-        assert!(outside(selection_gain(2, &q(1, 2), 4, 0, Seed(0))));
-        assert!(outside(depth(&q(1, 5), &q(7, 5), 2)));
+    fn each_refusal_names_its_operation_and_its_reason() {
+        let pair = |op: &'static str, reason: &str| (op, reason.to_string());
+        let not_p = |p: &str| format!("{p} is not a probability in [0, 1]");
+        assert_eq!(why(offer(&q(6, 5), 2)), pair("the offer", &not_p("6/5")));
+        assert_eq!(why(offer(&q(-1, 5), 2)), pair("the offer", &not_p("-1/5")));
+        assert_eq!(
+            why(offer(&q(1, 5), 0)),
+            pair("the offer", "the number of candidates must be at least 1")
+        );
+        assert_eq!(why(width(&q(6, 5), 2)), pair("the offer", &not_p("6/5")));
+        assert_eq!(
+            why(se(&q(1, 2), 0)),
+            pair("a standard error", "the number of items must be at least 1")
+        );
+        assert_eq!(
+            why(se(&q(3, 2), 10)),
+            pair("a standard error", &not_p("3/2"))
+        );
+        assert_eq!(
+            why(se_paired(5, 6, 10)),
+            pair(
+                "a paired standard error",
+                "5 won and 6 lost is more than 10 items"
+            )
+        );
+        assert_eq!(
+            why(se_paired(1, 1, 1)),
+            pair(
+                "a paired standard error",
+                "1 won and 1 lost is more than 1 item"
+            )
+        );
+        let gain = "the false gain from choosing";
+        assert_eq!(
+            why(selection_gain(0, &q(1, 2), 4, 4, Seed(0))),
+            pair(gain, "the number of candidates must be at least 1")
+        );
+        assert_eq!(
+            why(selection_gain(2, &q(1, 2), 4, 0, Seed(0))),
+            pair(gain, "the number of trials must be at least 1")
+        );
+        assert_eq!(
+            why(depth(&q(1, 5), &q(7, 5), 2)),
+            pair("depth", &not_p("7/5"))
+        );
+        let cases = "a random pick over cases";
+        assert_eq!(
+            why(random_pick_cases(&[])),
+            pair(cases, "there are no cases")
+        );
+        assert_eq!(
+            why(random_pick_cases(&[(3, 2)])),
+            pair(cases, "3 right of 2 offered")
+        );
+        assert_eq!(why(gains(&[])), pair("the gains", "there are no runs"));
+        let level = "a run-level comparison";
+        let tenth = [q(1, 10), q(1, 10)];
+        assert_eq!(
+            why(above(&tenth, &Rational::integer(-1))),
+            pair(level, "k -1 is negative")
+        );
+        assert_eq!(
+            why(above(&tenth[..1], &Rational::integer(2))),
+            pair(level, "one repeat has no standard error")
+        );
+        let judged = "a judgement";
+        let p3 = SuccessRule::new("P3", &[]).unwrap();
+        let grow = |before: usize, after: usize| Evidence::Grow {
+            before: vec![vec![Rational::ZERO]; before],
+            after: vec![vec![Rational::ZERO]; after],
+        };
+        assert_eq!(
+            why(judge(&p3, &grow(1, 0), &p3.digest())),
+            pair(
+                judged,
+                "the outputs before and after cover different points"
+            )
+        );
+        assert_eq!(
+            why(judge(&p3, &grow(1, 1), "0")),
+            pair(judged, "the rule is not the one recorded before the run")
+        );
+        let p5 = SuccessRule::new("P5", &[]).unwrap();
+        assert_eq!(
+            why(judge(&p5, &grow(0, 0), &p5.digest())),
+            pair(judged, "the evidence is not for P5")
+        );
+        assert_eq!(
+            why(judge(
+                &p5,
+                &Evidence::Healthy {
+                    changed: vec![false]
+                },
+                &p5.digest()
+            )),
+            pair(judged, "1 repeat, fewer than the rule's repeats 3")
+        );
+    }
+
+    fn run(seen: Option<(Rational, Rational)>, scores: [Rational; 6]) -> Run {
+        let net = crate::ground::text::parse("arch 1-1 linear").unwrap();
+        let [a0, a1, h0, h1, reported, ceiling] = scores;
+        Run {
+            start: net.clone(),
+            best: net.clone(),
+            r#final: net,
+            calls: 0,
+            seen,
+            aim: (a0, a1),
+            held_out: (h0, h1),
+            reported,
+            ceiling,
+        }
+    }
+
+    #[test]
+    fn a_run_that_starts_at_the_ceiling_has_no_recovery_and_its_mean_has_none() {
+        let partial = run(
+            Some((q(1, 4), q(3, 4))),
+            [q(1, 4), q(1, 2), q(1, 4), q(1, 2), q(1, 2), Rational::ONE],
+        );
+        let full = run(
+            Some((q(1, 4), Rational::ONE)),
+            [
+                q(1, 4),
+                Rational::ONE,
+                q(1, 4),
+                Rational::ONE,
+                Rational::ONE,
+                Rational::ONE,
+            ],
+        );
+        let at_ceiling = run(
+            None,
+            [
+                q(1, 2),
+                q(1, 2),
+                Rational::ONE,
+                Rational::ONE,
+                Rational::ONE,
+                Rational::ONE,
+            ],
+        );
+        let one = gains(std::slice::from_ref(&partial)).unwrap();
+        assert_eq!(
+            (
+                one.seen,
+                one.r#true,
+                one.held_out,
+                one.in_place,
+                one.recovery,
+                one.full
+            ),
+            (Some(q(1, 2)), q(1, 4), q(1, 4), q(1, 4), Some(q(1, 3)), 0)
+        );
+        let two = gains(&[partial.clone(), full]).unwrap();
+        assert_eq!((two.recovery, two.full, two.runs), (Some(q(2, 3)), 1, 2));
+        let blind = gains(&[partial, at_ceiling]).unwrap();
+        assert_eq!(
+            (
+                blind.seen,
+                blind.r#true,
+                blind.held_out,
+                blind.in_place,
+                blind.recovery
+            ),
+            (None, q(1, 8), q(1, 8), q(1, 8), None)
+        );
+        assert_eq!((blind.full, blind.runs), (0, 2));
     }
 
     fn r(n: i128, d: i128) -> Rational {

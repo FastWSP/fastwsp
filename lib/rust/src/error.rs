@@ -103,8 +103,8 @@ impl std::error::Error for Error {}
 
 /// `n` and a noun in the number `n` takes: `amount(1, "value")` is `1 value`, and
 /// `amount(2, "value")` is `2 values`. The noun is given in the singular and takes an s.
-pub(crate) fn amount(n: usize, noun: &str) -> String {
-    if n == 1 {
+pub(crate) fn amount<N: fmt::Display + PartialEq + From<u8>>(n: N, noun: &str) -> String {
+    if n == N::from(1) {
         format!("1 {noun}")
     } else {
         format!("{n} {noun}s")

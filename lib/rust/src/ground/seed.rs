@@ -205,4 +205,20 @@ mod tests {
         assert_eq!(s.below(1).unwrap(), 0);
         assert_eq!(s.below(0).unwrap_err().name(), "OutsideDomain");
     }
+
+    #[test]
+    fn a_draw_past_the_last_whole_multiple_is_rejected_and_the_stream_moves_on() {
+        let seed = Seed(20_261_204);
+        assert_eq!(seed.draw("half", 5), seed.stream("half").at(5));
+        // From 0..2^63 + 1, one whole multiple fits in 2^64: about half the draws are rejected.
+        let n = (1u64 << 63) + 1;
+        let raw: Vec<u64> = (0..64).map(|k| seed.draw("half", k)).collect();
+        let kept: Vec<u64> = raw.iter().copied().filter(|x| *x < n).take(8).collect();
+        let mut stream = seed.stream("half");
+        let drawn: Vec<u64> = (0..8).map(|_| stream.below(n).unwrap()).collect();
+        assert_eq!(drawn, kept);
+        let used = raw.iter().position(|x| *x == kept[7]).unwrap() + 1;
+        assert!(raw[..used].iter().any(|x| *x >= n), "no draw was rejected");
+        assert_eq!(stream.next_u64(), raw[used]);
+    }
 }

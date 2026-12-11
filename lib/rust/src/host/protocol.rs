@@ -12,6 +12,7 @@
 //! last call comes one report pass, where every answer is scored and judged by the success
 //! rule fixed before the run (`measure::stat::judge`).
 
+use crate::error::amount;
 use crate::ground::edit::apply;
 use crate::ground::net::{decide, Network};
 use crate::ground::num::Rational;
@@ -281,7 +282,8 @@ pub fn run(
     if let Some(least) = value("repeats") {
         if Rational::integer(repeats as i128) < least {
             return Err(refuse(format!(
-                "{repeats} repeats, fewer than the rule's repeats {least}"
+                "{}, fewer than the rule's repeats {least}",
+                amount(repeats, "repeat")
             )));
         }
     }

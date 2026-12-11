@@ -544,11 +544,14 @@ mod tests {
         assert_eq!(
             [
                 Answer::text(Kind::Grow, ""),
+                Answer::text(Kind::Healthy, ""),
+                Answer::Recipe(Recipe::parse("xor()").unwrap()),
                 Answer::text(Kind::Read, ""),
-                Answer::Choice(0)
+                Answer::Choice(0),
+                Answer::text(Kind::Choose, "0"),
             ]
             .map(|a| a.form()),
-            ["network", "reading", "choice"]
+            ["network", "edit", "recipe", "reading", "choice", "nothing"]
         );
     }
 
@@ -697,6 +700,8 @@ mod tests {
                 o.evaluate(&Candidate::read("x")).unwrap_err().name(),
                 "BudgetSpent"
             );
+            // The reader's oracle has no budget, and a refused call is not counted.
+            assert_eq!((o.calls(), o.remaining()), (0, 0));
             let fields = crate::measure::ledger::fields(view).unwrap();
             let text = &fields.iter().find(|(n, _)| n == "network").unwrap().1;
             let net = crate::ground::text::parse(text).unwrap();
