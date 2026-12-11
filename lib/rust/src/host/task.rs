@@ -1023,49 +1023,63 @@ mod tests {
         assert_eq!(choose.score(&text("1")).unwrap(), refused("does not read"));
     }
 
+    /// The task's refusal of `result`, by its reason.
+    fn refused<T: std::fmt::Debug>(result: Result<T, Error>, why: &str) {
+        match result {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!((operation, reason.as_str()), (OP, why));
+            }
+            other => panic!("expected the refusal {why:?}, got {other:?}"),
+        }
+    }
+
     #[test]
-    fn a_task_outside_its_problem_is_refused() {
+    fn a_task_outside_its_problem_is_refused_with_its_reason() {
         let d = d5();
         let t = &d.t;
         let (i, o) = names();
-        let name = |e: Error| e.name();
-        assert_eq!(
-            name(Task::write(t, (&i, &o), ARCH, 0, 10).unwrap_err()),
-            "OutsideDomain"
+        refused(
+            Task::write(t, (&i, &o), ARCH, 0, 10),
+            "the limit must be at least 1",
         );
-        assert_eq!(
-            name(Task::write(t, (&i[..2], &o), ARCH, 5, 10).unwrap_err()),
-            "OutsideDomain"
+        refused(
+            Task::write(t, (&i[..2], &o), ARCH, 5, 10),
+            "2 input names and 3 output names; the table has 3 and 3",
         );
         let comma = vec!["a,b".to_string(), "load".into(), "dist".into()];
-        assert_eq!(
-            name(Task::write(t, (&comma, &o), ARCH, 5, 10).unwrap_err()),
-            "OutsideDomain"
+        refused(
+            Task::write(t, (&comma, &o), ARCH, 5, 10),
+            "the name \"a,b\" is empty or holds a comma or a line break",
         );
-        assert_eq!(
-            name(Task::write(t, (&i, &o), "arch 2-6-3-3 relu relu linear", 5, 10).unwrap_err()),
-            "OutsideDomain"
+        refused(
+            Task::write(t, (&i, &o), "arch 2-6-3-3 relu relu linear", 5, 10),
+            "the network reads 2 inputs and writes 3 outputs; the table has 3 and 3",
         );
-        assert!(Task::write(t, (&i, &o), &text_of(&t.reference), 5, 10).is_err());
-        assert_eq!(
-            name(Task::repair(t, &t.reference, 10, &d.parts).unwrap_err()),
-            "OutsideDomain"
+        refused(
+            Task::write(t, (&i, &o), &text_of(&t.reference), 5, 10),
+            "an arch is one line: `arch` with its widths and activations",
         );
-        assert_eq!(
-            name(Task::healthy(t, &d.hot, 10).unwrap_err()),
-            "OutsideDomain"
+        refused(
+            Task::repair(t, &t.reference, 10, &d.parts),
+            "the network is right on the whole table: that is a healthy task",
         );
-        assert_eq!(name(Task::choose(t, &[], 0).unwrap_err()), "OutsideDomain");
+        refused(
+            Task::healthy(t, &d.hot, 10),
+            "the network is not right on the whole table: that is a repair task",
+        );
+        refused(
+            Task::choose(t, &[], 0),
+            "there are no candidates to choose among",
+        );
         for arch in [
             "arch 3-8-3-3 relu relu linear",
             "arch 3-6-3-3 relu relu relu",
             "arch 3-6-3-3 relu relu linear",
             "arch 3-6-4-4-3 relu relu relu linear",
         ] {
-            assert_eq!(
-                name(Task::grow(t, &t.reference, arch, 10).unwrap_err()),
-                "OutsideDomain",
-                "{arch}"
+            refused(
+                Task::grow(t, &t.reference, arch, 10),
+                &format!("{arch} is not larger than {ARCH} by exactly one unit or one layer"),
             );
         }
         for arch in [
@@ -1075,10 +1089,91 @@ mod tests {
         ] {
             assert!(Task::grow(t, &t.reference, arch, 10).is_ok(), "{arch}");
         }
-        let curve = from_rule("D4", Some(SEED)).unwrap();
-        assert_eq!(
-            name(Task::read(&curve, &t.reference).unwrap_err()),
-            "OutsideDomain"
+        // D4, parity, decides classes but has no rule list, and reads six inputs.
+        let parity = from_rule("D4", Some(SEED)).unwrap();
+        refused(
+            Task::write(&parity, (&i, &o), ARCH, 5, 10),
+            "the table has no rule list to write",
         );
+        refused(
+            Task::read(&parity, &t.reference),
+            "the network reads 3 inputs and writes 3 outputs; the table has 6 and 2",
+        );
+        // D8 is a curve: every kind refuses it, and a rule list given to it does not help.
+        let curve = from_rule("D8", Some(SEED)).unwrap();
+        let is_curve = "the table is a curve; a task decides classes";
+        let on = &curve.reference;
+        refused(Task::read(&curve, on), is_curve);
+        refused(Task::healthy(&curve, on, 10), is_curve);
+        refused(Task::repair(&curve, on, 10, &d.parts), is_curve);
+        refused(Task::choose(&curve, std::slice::from_ref(on), 0), is_curve);
+        let wider = "arch 1-5-1 relu linear";
+        assert_eq!(arch_line(on), "arch 1-4-1 relu linear");
+        refused(Task::grow(&curve, on, wider, 10), is_curve);
+        let x = vec!["x".to_string()];
+        refused(
+            Task::write(&curve, (&x, &[]), &arch_line(on), 5, 10),
+            "the table has no rule list to write",
+        );
+        let listed = Table {
+            default: Some(0),
+            ..curve.clone()
+        };
+        refused(
+            Task::write(&listed, (&x, &[]), &arch_line(on), 5, 10),
+            is_curve,
+        );
+    }
+
+    #[test]
+    fn a_report_part_that_cannot_see_the_fault_has_no_recovery_to_score() {
+        let d = d5();
+        let exact = crate::ground::net::Mode::Exact;
+        let right_at =
+            |p: &Point| agreement(&d.hot, std::slice::from_ref(p), exact).unwrap() == Rational::ONE;
+        let seen: Vec<Point> = points(&d.parts.report)
+            .unwrap()
+            .iter()
+            .filter(|p| right_at(p))
+            .cloned()
+            .collect();
+        assert!(!seen.is_empty());
+        let blind = Split {
+            report: Points::Classes(seen),
+            ..d.parts.clone()
+        };
+        let task = Task::repair(&d.t, &d.hot, 10, &blind).unwrap();
+        // The faulty network is already as right as the healthy one there: no room to recover.
+        let r = |a: &str| task.score(&text(a)).unwrap();
+        assert_eq!(
+            r("L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"),
+            Verdict::Repair {
+                recovery: None,
+                edit: q(2, 57),
+                full: false
+            }
+        );
+        assert_eq!(
+            r(""),
+            Verdict::Repair {
+                recovery: None,
+                edit: Rational::ZERO,
+                full: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_healthy_task_refuses_what_does_not_read_and_only_a_choice_has_odds() {
+        let d = d5();
+        let [write, repair, grow, read, healthy, choose] = six(&d);
+        let unread = Verdict::Refused(vec!["does not read"]);
+        assert_eq!(healthy.score(&text("L9.W[0, 0] = 1")).unwrap(), unread);
+        assert_eq!(healthy.score(&Reply::Nothing).unwrap(), unread);
+        assert_eq!(healthy.score(&Reply::Index(0)).unwrap(), unread);
+        for t in [&write, &repair, &grow, &read, &healthy] {
+            assert_eq!(t.odds().unwrap(), None, "{:?}", t.kind());
+        }
+        assert_eq!(choose.odds().unwrap(), Some((true, q(1, 3))));
     }
 }
