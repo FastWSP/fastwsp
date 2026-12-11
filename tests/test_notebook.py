@@ -4,9 +4,13 @@ FASTWSP-NOTEBOOK.ipynb states the mathematics in its markdown cells. Each of its
 `@check(group, *codes, claim=...)`, which runs once the installed fastwsp implements every capability the check names,
 and is reported as pending until then. This test runs the notebook from the top, as tools/notebook.py does, and reads
 its check cells as source, so that it can hold the checks to the registry even while they are pending.
+
+Each group's checks are ported to Rust in lib/rust/tests/<group>.rs: one `#[test]` for each check, in the notebook's
+order, under a doc comment that states the check's claim word for word.
 """
 import ast
 import importlib.util
+import re
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -15,6 +19,7 @@ import fastwsp.registry
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOK = ROOT / "FASTWSP-NOTEBOOK.ipynb"
+RUST_TESTS = ROOT / "lib" / "rust" / "tests"
 
 
 def load_tool():
@@ -40,7 +45,7 @@ def entry_names(capability):
 
 
 def declared_checks(nb, tool):
-    """Every `@check(...)`-decorated function of the notebook: its group, its codes and the imports in its body."""
+    """Every `@check(...)`-decorated function of the notebook: its group, its codes, its claim and its imports."""
     checks = []
     for index, cell in enumerate(nb["cells"]):
         if cell["cell_type"] != "code":
@@ -51,9 +56,33 @@ def declared_checks(nb, tool):
             for deco in node.decorator_list:
                 if isinstance(deco, ast.Call) and getattr(deco.func, "id", None) == "check":
                     args = [a.value for a in deco.args]
+                    claim = next(k.value.value for k in deco.keywords if k.arg == "claim")
                     imports = [n for n in ast.walk(node) if isinstance(n, (ast.Import, ast.ImportFrom))]
-                    checks.append({"cell": index + 1, "group": args[0], "codes": args[1:], "imports": imports})
+                    checks.append({"cell": index + 1, "group": args[0], "codes": args[1:], "claim": claim,
+                                   "imports": imports})
     return checks
+
+
+def rust_ports(path):
+    """Each `#[test]` function of a Rust test file, in order: its name and its doc comment, lines joined by a space.
+
+    The doc comment is the run of `///` lines above the function; attributes may stand between them.
+    """
+    ports, doc, test = [], [], False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.strip()
+        if text.startswith("///"):
+            doc.append(text[3:].strip())
+        elif text == "#[test]":
+            test = True
+        elif text.startswith("#["):
+            continue
+        else:
+            name = re.match(r"(?:pub(?:\(\w+\))? )?fn (\w+)", text)
+            if name and test:
+                ports.append((name.group(1), " ".join(doc)))
+            doc, test = [], False
+    return ports
 
 
 @unittest.skipUnless(NOTEBOOK.is_file(), "the notebook is not in the repository yet")
@@ -81,6 +110,18 @@ class Notebook(unittest.TestCase):
             ready = all(self.caps[code].status == "implemented" for code in k["codes"])
             with self.subTest(group=k["group"], number=k["number"]):
                 self.assertEqual(k["state"] == "green", ready)
+
+    def test_each_group_ported_to_rust_states_its_claims_in_order_one_test_each(self):
+        claims = {name: [k["claim"] for k in self.checks if k["group"] == name] for name in self.groups}
+        files = {path.stem: path for path in RUST_TESTS.glob("nb*.rs")}
+        self.assertLessEqual(set(files), set(self.groups), "a Rust test file is named after no check group")
+        names = Counter()
+        for group, path in files.items():
+            ports = rust_ports(path)
+            names.update(name for name, _ in ports)
+            with self.subTest(group=group):
+                self.assertEqual([claim for _, claim in ports], claims[group])
+        self.assertEqual([name for name, n in names.items() if n > 1], [], "two ported checks share a name")
 
     def test_a_check_imports_only_the_entries_of_the_capabilities_it_names(self):
         for k in self.checks:
