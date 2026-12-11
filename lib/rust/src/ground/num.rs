@@ -1039,4 +1039,83 @@ mod tests {
             assert!(diff.to_f64().abs() <= bound);
         }
     }
+
+    #[test]
+    fn rationals_whose_cross_products_overflow_still_compare_exactly() {
+        let m = i128::MAX;
+        // 1 − 1/m against 1 − 1/(m − 1): both cross products overflow; the first is larger.
+        let (x, y) = (q(m - 1, m), q(m - 2, m - 1));
+        assert!(x > y && y < x);
+        assert_eq!(x.cmp(&x), Ordering::Equal);
+        // Whole parts that differ decide at once.
+        assert!(q(m, 2) > q(m - 2, 2));
+        // 1 + 1/(m − 1) against 1 + 1/(m − 2): the second part decides, after one turn.
+        assert!(q(m, m - 1) < q(m - 1, m - 2));
+    }
+
+    #[test]
+    fn a_value_too_small_to_read_back_is_enclosed_two_places_wide() {
+        // 1/(2^127 − 1) rounds to the double 2^-127, which no rational over i128 equals.
+        let tiny = q(1, i128::MAX);
+        let f = tiny.to_f64();
+        assert!(matches!(Rational::from_f64(f), Err(Error::Overflow { .. })));
+        // A subnormal double is refused the same way, never rounded to a value it is not.
+        assert!(matches!(
+            Rational::from_f64(5e-324),
+            Err(Error::Overflow { .. })
+        ));
+        assert_eq!(
+            tiny.enclose(),
+            (next_down(next_down(f)), next_up(next_up(f)))
+        );
+    }
+
+    #[test]
+    fn intervals_are_ordered_only_when_they_do_not_overlap() {
+        let i = |lo, hi| Interval::new(lo, hi).unwrap();
+        assert_eq!(i(1.0, 1.0).partial_cmp(&i(1.0, 1.0)), Some(Ordering::Equal));
+        assert_eq!(i(0.0, 1.0).partial_cmp(&i(2.0, 3.0)), Some(Ordering::Less));
+        assert_eq!(
+            i(2.0, 3.0).partial_cmp(&i(0.0, 1.0)),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(i(0.0, 2.0).partial_cmp(&i(1.0, 3.0)), None);
+        assert_eq!(i(0.0, 1.0).partial_cmp(&i(0.0, 1.0)), None);
+        assert_eq!(i(0.5, 2.0).to_string(), "[5e-1, 2e0]");
+    }
+
+    #[test]
+    fn an_interval_past_the_largest_double_is_refused() {
+        let (big, ten) = (
+            Interval::new(1e308, 1e308).unwrap(),
+            Interval::new(10.0, 10.0).unwrap(),
+        );
+        let overflow = |operation| Err(Error::Overflow { operation });
+        assert_eq!(big.mul(&ten), overflow("interval multiplication"));
+        assert_eq!(big.add(&big), overflow("interval addition"));
+    }
+
+    #[test]
+    fn one_is_one_in_every_number_type_and_tanh_keeps_nan() {
+        assert_eq!(q(-7, 3).mul(&Rational::one()), Ok(q(-7, 3)));
+        assert_eq!(Float(2.5).mul(&Float::one()), Ok(Float(2.5)));
+        assert_eq!((Interval::one().lo(), Interval::one().hi()), (1.0, 1.0));
+        assert_eq!(Rational::from(-3i64), Rational::integer(-3));
+        assert!(Float(f64::NAN).tanh().unwrap().0.is_nan());
+    }
+
+    #[test]
+    fn the_float_error_bound_refuses_tanh_and_is_0_only_where_all_is_doubles() {
+        let tanh = crate::ground::text::parse("arch 1-1 tanh").unwrap();
+        assert_eq!(
+            float_error(&tanh, &[vec![Rational::ZERO]]),
+            Err(Error::OutsideDomain {
+                operation: "the float error bound",
+                reason: "the crate's tanh has no proven error bound yet".into(),
+            })
+        );
+        let triple = crate::ground::text::parse("arch 1-1 linear\nL1.W[0, 0] = 3").unwrap();
+        assert_eq!(float_error(&triple, &[vec![Rational::integer(2)]]), Ok(0.0));
+        assert!(float_error(&triple, &[vec![q(1, 3)]]).unwrap() > 0.0);
+    }
 }
