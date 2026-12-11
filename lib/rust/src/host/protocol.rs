@@ -1541,4 +1541,71 @@ mod tests {
             Replay::No("call 0: arm 'B' against 'A'".into())
         );
     }
+
+    #[test]
+    fn a_replay_and_a_reading_name_the_first_field_that_differs() {
+        let a = handles(&["A", "B"], 2, 0, 4, SEED);
+        let n = a.calls.len();
+        let with = |change: &dyn Fn(&mut Call)| {
+            let mut b = a.clone();
+            change(&mut b.calls[3]);
+            replay(&a, &b)
+        };
+        let c = &a.calls[3];
+        let no =
+            |what: &str, p: String, q: &str| Replay::No(format!("call 3: {what} {p} against {q}"));
+        assert_eq!(
+            with(&|c| c.repeat += 1),
+            no("repeat", c.repeat.to_string(), &(c.repeat + 1).to_string())
+        );
+        assert_eq!(
+            with(&|c| c.slot += 1),
+            no("slot", c.slot.to_string(), &(c.slot + 1).to_string())
+        );
+        assert_eq!(
+            with(&|c| c.position += 1),
+            no(
+                "position",
+                c.position.to_string(),
+                &(c.position + 1).to_string()
+            )
+        );
+        assert_eq!(
+            with(&|c| c.view = "x".into()),
+            no("view", c.view.clone(), "x")
+        );
+        // An answer may differ: answers are what a replay measures.
+        assert_ne!(c.answer, "another");
+        assert_eq!(with(&|c| c.answer = "another".into()), Replay::Yes(n - 1));
+        let mut fewer = a.clone();
+        fewer.calls.pop();
+        assert_eq!(
+            replay(&a, &fewer),
+            Replay::No(format!("calls {n} against {}", n - 1))
+        );
+        let refused = |b: &[u8]| match Record::read(b) {
+            Err(Error::OutsideDomain { reason, .. }) => reason,
+            other => panic!("{other:?}"),
+        };
+        let head = |rest: &[Vec<u8>]| {
+            let mut out = field("record", "run");
+            for f in rest {
+                out.extend_from_slice(f);
+            }
+            out
+        };
+        assert_eq!(
+            refused(&head(&[field("before", "0"), field("seed", "1")])),
+            "field 1 is `before` where `seed` belongs"
+        );
+        assert_eq!(
+            refused(&head(&[
+                field("seed", "1"),
+                field("before", "0"),
+                field("judgement", "a"),
+                field("kind", "guess"),
+            ])),
+            "`kind` \"guess\" is not tally, members or verdict"
+        );
+    }
 }
