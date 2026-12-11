@@ -111,10 +111,10 @@ class Notebook(unittest.TestCase):
             with self.subTest(group=k["group"], number=k["number"]):
                 self.assertEqual(k["state"] == "green", ready)
 
-    def test_each_group_ported_to_rust_states_its_claims_in_order_one_test_each(self):
+    def test_every_group_is_ported_to_rust_with_its_claims_in_order_one_test_each(self):
         claims = {name: [k["claim"] for k in self.checks if k["group"] == name] for name in self.groups}
         files = {path.stem: path for path in RUST_TESTS.glob("nb*.rs")}
-        self.assertLessEqual(set(files), set(self.groups), "a Rust test file is named after no check group")
+        self.assertEqual(set(files), set(self.groups), "each check group has one Rust test file, named after it")
         names = Counter()
         for group, path in files.items():
             ports = rust_ports(path)
