@@ -1,6 +1,6 @@
 """fastwsp.registry: the capability index and its Core Determinism Score, read from the crate.
 
-The twin of fastwsp::registry. The index is a plan: each capability's status says whether it exists yet.
+The twin of fastwsp::registry. Each capability's status says whether it is implemented.
 """
 
 from fastwsp._fastwsp import registry_bands as bands

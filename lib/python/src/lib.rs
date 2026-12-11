@@ -1626,7 +1626,6 @@ struct PyStratum {
     rank: u8,
     question: &'static str,
     modules: Vec<&'static str>,
-    release: &'static str,
 }
 
 #[pymethods]
@@ -1643,7 +1642,6 @@ impl From<registry::Stratum> for PyStratum {
             rank: s.rank(),
             question: s.question(),
             modules: s.modules().to_vec(),
-            release: s.release(),
         }
     }
 }
@@ -1679,8 +1677,6 @@ struct PyCheckGroup {
     file: String,
     checks: Vec<u16>,
     total: u16,
-    modules: Vec<&'static str>,
-    stratum: Option<&'static str>,
 }
 
 #[pymethods]
@@ -1698,8 +1694,6 @@ impl From<&'static registry::CheckGroup> for PyCheckGroup {
             file: g.file(),
             checks: g.checks.to_vec(),
             total: g.total(),
-            modules: g.modules.to_vec(),
-            stratum: g.stratum().map(registry::Stratum::name),
         }
     }
 }

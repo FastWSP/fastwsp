@@ -5,7 +5,7 @@
 [![npm](https://img.shields.io/npm/v/@fastwsp/fastwsp.svg?logo=npm)](https://www.npmjs.com/package/@fastwsp/fastwsp)
 [![docs.rs](https://img.shields.io/docsrs/fastwsp?logo=docsdotrs)](https://docs.rs/fastwsp)
 [![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/FastWSP/fastwsp/blob/main/LICENSE)
-[![status: early design](https://img.shields.io/badge/status-early%20design-lightgrey.svg)](https://github.com/FastWSP/fastwsp#release-plan)
+[![status: early design](https://img.shields.io/badge/status-early%20design-lightgrey.svg)](https://github.com/FastWSP/fastwsp#the-road-to-10)
 
 **Weight-space programming without a training loop**, as a Rust library with Python and JavaScript bindings: small
 feed-forward networks written, read, grown, repaired and measured directly in their weights, in exact arithmetic.
@@ -66,15 +66,15 @@ the code.
 
 Each stratum answers one question and may use only the strata before it: `ground` → `law` → `make` → `know` → `measure` → `search` → `host`. The Notebook column names the chapters of [the notebook](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-NOTEBOOK.ipynb) that each stratum implements.
 
-| Stratum | The question it answers | Modules | Capabilities | Mean CDS | Notebook | Ships in |
-|---|---|---|--:|--:|---|---|
-| **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 13 | 97.0 | §1, §2, §7, §9, §10, §11, §15 | 0.1.0 |
-| **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 13 | 93.9 | §1, §2, §3, §4, §9, §13, §14, P1, P3 | 0.1.0 |
-| **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 20 | 94.2 | §3, §4, §6, §9, §13, §15, P2 | 0.2.0 |
-| **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 14 | 87.4 | §2, §4, §6, §9, §13, P4 | 0.3.0 |
-| **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 13 | 94.2 | §7, §8, §11, §12, §14, §15 | 0.4.0 |
-| **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 73.2 | §8, §12, §14, §15, P2, P6 | 0.5.0 |
-| **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 54.4 | §1, §5, §9, §12, §13, §14, P4, P5 | 0.6.0 |
+| Stratum | The question it answers | Modules | Capabilities | Mean CDS | Notebook |
+|---|---|---|--:|--:|---|
+| **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 13 | 97.0 | §1, §2, §7, §9, §10, §11, §15 |
+| **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 13 | 93.9 | §1, §2, §3, §4, §9, §13, §14, P1, P3 |
+| **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 20 | 94.2 | §3, §4, §6, §9, §13, §15, P2 |
+| **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 14 | 87.4 | §2, §4, §6, §9, §13, P4 |
+| **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 13 | 94.2 | §7, §8, §11, §12, §14, §15 |
+| **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 73.2 | §8, §12, §14, §15, P2, P6 |
+| **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 54.4 | §1, §5, §9, §12, §13, §14, P4, P5 |
 
 ### The Core Determinism Score
 
@@ -88,19 +88,9 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 7 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 2 |
 
-### Release plan
+### The road to 1.0
 
-Each release ships whole strata. A group of the notebook's checks turns green in the release that ships the last module it touches.
-
-| Release | Ships | Capabilities (cumulative) | Notebook check groups turned green | Checks green (cumulative) |
-|---|---|--:|---|--:|
-| **0.1.0** | ground + law | 26 | nb01_count (10), nb02_symmetry (7) | **17 / 125** |
-| **0.2.0** | make | 46 | nb03_vocabulary (17), nb04_datasets (21), nb05_faults (5), nb06_growth (7), nb07_gates (9), nb09_cost (4), nb10_text (9) | **89 / 125** |
-| **0.3.0** | know | 60 | nb13_reading (12) | **101 / 125** |
-| **0.4.0** | measure | 73 | nb08_measurement (7), nb11_oracle (7) | **115 / 125** |
-| **0.5.0** | search | 83 | nb12_arms (10) | **125 / 125** |
-| **0.6.0** | host | 91 | (none; the protocol and socket tests are fastwsp's own) | **125 / 125** |
-| **1.0.0** | the API frozen | 91 | all 125 green on every wheel platform and under 100 seeds | **125 / 125** |
+What remains before 1.0.0, and the test that says when each step is done, is set out in [§8 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10).
 
 The full index lists every capability with its code, scores, notebook anchor and credit (44 of 91 rest on work that can be named): [§5 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#5-capability-index), or [as CSV](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 

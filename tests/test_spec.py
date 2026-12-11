@@ -1,7 +1,7 @@
 """The design specification quotes the crate's registry, and cannot drift from it.
 
 FASTWSP-SPEC-LLD.md carries the index as tables: the strata, the scoring components, the bands, the worked
-examples, every capability and the release ladder. tools/cds.py renders each of those blocks from the installed
+examples, every capability and the notebook's check groups. tools/cds.py renders each of those blocks from the installed
 crate; this test confirms that the specification quotes every block verbatim and names every capability code, and no
 code the registry does not hold.
 """

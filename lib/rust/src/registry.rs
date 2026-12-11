@@ -1,12 +1,10 @@
-//! The capability index: fastwsp's plan, held as data in the crate.
+//! The capability index, held as data in the crate.
 //!
 //! Each [`Capability`] has a stable code `MODULE-NAME` (never reused), the [`Stratum`] it belongs
-//! to, the entry it is planned to have, an anchor in the notebook (`FASTWSP-NOTEBOOK.ipynb`),
+//! to, its entry, an anchor in the notebook (`FASTWSP-NOTEBOOK.ipynb`),
 //! a credit to the work it rests on, and a [`Status`]. An anchor is a section of the notebook
 //! (`"9.4"`), one of its problem statements (`"P2"`), or `"ext 9.4"` for an extension derived from
 //! a section.
-//!
-//! Today every capability is [`Status::Planned`]: the index is a plan, not a claim.
 //!
 //! # The Core Determinism Score
 //!
@@ -91,19 +89,6 @@ impl Stratum {
             Self::Measure => &["oracle", "stat", "ledger"],
             Self::Search => &["arm", "repair", "choose"],
             Self::Host => &["task", "protocol", "socket"],
-        }
-    }
-
-    /// The release planned to ship it.
-    pub const fn release(self) -> &'static str {
-        match self {
-            Self::Ground => "0.1.0",
-            Self::Law => "0.1.0",
-            Self::Make => "0.2.0",
-            Self::Know => "0.3.0",
-            Self::Measure => "0.4.0",
-            Self::Search => "0.5.0",
-            Self::Host => "0.6.0",
         }
     }
 
@@ -390,7 +375,7 @@ pub struct Capability {
     /// Where it is stated in the notebook: a section (`3.7`), a problem statement (`P2`), or `ext ` and the
     /// section an extension is derived from.
     pub anchor: &'static str,
-    /// Its planned entry, relative to its stratum: `module::name`.
+    /// Its entry, relative to its stratum: `module::name`.
     pub entry: &'static str,
     /// Whose work it rests on, as authors and year, for example `Chen, Goodfellow & Shlens 2015`; empty when the
     /// method has no attributable origin. Each name is credited in full in `ATTRIBUTIONS.md`.
@@ -595,8 +580,6 @@ pub struct CheckGroup {
     pub name: &'static str,
     /// The number of checks in each of the chapter's checking cells.
     pub checks: &'static [u16],
-    /// The modules its checks touch.
-    pub modules: &'static [&'static str],
 }
 
 impl CheckGroup {
@@ -609,48 +592,32 @@ impl CheckGroup {
     pub fn file(&self) -> String {
         format!("nb{:02}_{}", self.chapter, self.name)
     }
-
-    /// The stratum whose release can turn the group green: the last stratum among the modules
-    /// it touches. `None` if it names a module no stratum holds.
-    pub fn stratum(&self) -> Option<Stratum> {
-        let mut last = None;
-        for module in self.modules {
-            last = last.max(Some(Stratum::of_module(module)?));
-        }
-        last
-    }
 }
 
-const fn group(
-    chapter: u8,
-    name: &'static str,
-    checks: &'static [u16],
-    modules: &'static [&'static str],
-) -> CheckGroup {
+const fn group(chapter: u8, name: &'static str, checks: &'static [u16]) -> CheckGroup {
     CheckGroup {
         chapter,
         name,
         checks,
-        modules,
     }
 }
 
 /// The notebook's checks, one group per chapter, to be ported one for one as Rust tests.
 #[rustfmt::skip]
 pub static CONFORMANCE: &[CheckGroup] = &[
-    group(1, "count", &[10], &["count"]),
-    group(2, "symmetry", &[7], &["seed", "num", "net", "sym", "table"]),
-    group(3, "vocabulary", &[17], &["build", "table"]),
-    group(4, "datasets", &[13, 8], &["data", "build", "table"]),
-    group(5, "faults", &[5], &["fault", "data"]),
-    group(6, "growth", &[7], &["grow", "data", "table"]),
-    group(7, "gates", &[9], &["gate", "edit", "data", "fault", "build"]),
-    group(8, "measurement", &[7], &["stat", "seed"]),
-    group(9, "cost", &[4], &["count", "data", "build"]),
-    group(10, "text", &[9], &["text", "edit", "data", "fault"]),
-    group(11, "oracle", &[7], &["oracle", "data", "fault"]),
-    group(12, "arms", &[10], &["arm", "oracle", "stat"]),
-    group(13, "reading", &[12], &["read", "sym", "data", "fault"]),
+    group(1, "count", &[10]),
+    group(2, "symmetry", &[7]),
+    group(3, "vocabulary", &[17]),
+    group(4, "datasets", &[13, 8]),
+    group(5, "faults", &[5]),
+    group(6, "growth", &[7]),
+    group(7, "gates", &[9]),
+    group(8, "measurement", &[7]),
+    group(9, "cost", &[4]),
+    group(10, "text", &[9]),
+    group(11, "oracle", &[7]),
+    group(12, "arms", &[10]),
+    group(13, "reading", &[12]),
 ];
 
 /// The number of checks in the notebook, as its last cell reports them.

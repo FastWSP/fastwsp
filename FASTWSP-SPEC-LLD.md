@@ -36,10 +36,8 @@
   - The mean is **87.7**.
   - The bands are **Law 49 · Proof 26 · Bound 7 · Trial 7 · Frontier 2**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 87 or more.
-- **Conformance.** The notebook's **125 checks** are cells that run through fastwsp, each once the capabilities it names are implemented. They are also to be ported one for one as Rust tests.
-  - Releases turn them green in this order: **0.1.0 → 17 · 0.2.0 → 89 · 0.3.0 → 101 · 0.4.0 → 115 · 0.5.0 → 125**.
-  - 0.6.0 ships the host stratum, and 1.0.0 freezes the API.
-- **Where it stands (0.0.x).** The structure exists and is tested: the seven strata and 25 modules in both languages, the registry, the error type, the Python carrier, the cross-library tests and the tools (§3.3, §9). The registry's status field says which capabilities are implemented, the README's index counts them, and the notebook reports which of its checks are green.
+- **Conformance.** The notebook's **125 checks** are cells that run through fastwsp, each once the capabilities it names are implemented: 125 of 125 are green. They are to be ported one for one as Rust tests (§8).
+- **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries part of the API (§6.10). What remains before 1.0.0 is set out in §8.
 - **Build pipeline.** A tag `v<version>` on `main` releases all three packages. The gate runs inside each crate; seven wheel platforms are built, and three of them run the cross-library tests against the installed wheel; the npm package is built once and tested from Node. All three registries are published by trusted publishing, with attestations while the repository is public (§9.3).
 
 ---
@@ -104,18 +102,18 @@ These are fourteen rules. Each one is checked, most of them by the test suite (�
 |---|---|---|---|
 | L1 | **Rust is the implementation; Python carries calls.** Every Python name re-exports exactly one Rust function or type. The Python package contains no `def`, no branch and no loop. | the carrier contract (§6.10) | test: `tests/test_carrier.py` (**in place**) |
 | L2 | **Standard library only.** The core crate's `[dependencies]` table is empty. Each binding crate keeps its one binding library: PyO3 for Python, and wasm-bindgen with its `js-sys` for JavaScript. | NB §15.2 | test: `lib/rust/tests/architecture.rs`, no dependency table (**in place**) |
-| L3 | **Exact first.** Functions and scores are compared as exact rationals. Floating point is a declared mode, never an implicit conversion, and a float result that decides anything is re-scored exactly. Exact mode *refuses* what it cannot compute exactly, a tanh layer for example; it never approximates in silence. | NB §11.3, §15.2, "What changed", C3 | tests, from NUM-RATIONAL, NUM-INTERVAL, NUM-FLOAT (0.1.0) |
-| L4 | **Determinism.** One seed fixes every random choice. Each consumer draws from its own named substream, so adding a consumer never moves another's draws. Maps are ordered. There is no clock and no environment read, and the result never depends on thread scheduling. | NB §15.2 | the 100-seed sweep (0.2.0); cross-platform ledger identity (0.4.0) |
-| L5 | **Total gates, no panics.** Every gate gives a verdict on anything it is handed. More generally, no public function panics, and every refusal is a typed error with a reason. | NB §7.2 | tests on malformed inputs; a check that refusal tests cover every error variant (from 0.1.0) |
-| L6 | **One strict grammar** for networks and edits: <ul><li>one unreadable line refuses the whole program;</li><li>a number is an integer, a decimal or a fraction;</li><li>`nan`, `inf` and exponent notation are not numbers;</li><li>a wrong shape is a wrong count, refused while reading.</li></ul> | NB §10.2–§10.3 | nb10 tests (0.2.0) |
+| L3 | **Exact first.** Functions and scores are compared as exact rationals. Floating point is a declared mode, never an implicit conversion, and a float result that decides anything is re-scored exactly. Exact mode *refuses* what it cannot compute exactly, a tanh layer for example; it never approximates in silence. | NB §11.3, §15.2, "What changed", C3 | the unit tests of NUM-RATIONAL, NUM-INTERVAL and NUM-FLOAT (**in place**) |
+| L4 | **Determinism.** One seed fixes every random choice. Each consumer draws from its own named substream, so adding a consumer never moves another's draws. Maps are ordered. There is no clock and no environment read, and the result never depends on thread scheduling. | NB §15.2 | the unit tests of SEED-STREAMS (**in place**); the 100-seed sweep (0.2.0) and cross-platform ledger identity (0.3.0), §8 |
+| L5 | **Total gates, no panics.** Every gate gives a verdict on anything it is handed. More generally, no public function panics, and every refusal is a typed error with a reason. | NB §7.2 | tests on malformed inputs (**in place**); a check that refusal tests cover every error variant (0.2.0, §8) |
+| L6 | **One strict grammar** for networks and edits: <ul><li>one unreadable line refuses the whole program;</li><li>a number is an integer, a decimal or a fraction;</li><li>`nan`, `inf` and exponent notation are not numbers;</li><li>a wrong shape is a wrong count, refused while reading.</li></ul> | NB §10.2–§10.3 | the grammar's unit tests and the notebook's `nb10_text` checks (**in place**); their Rust port (0.2.0, §8) |
 | L7 | **Addresses by name.** A weight is addressed by (layer name, row, column), never by its position in a flat list. Growth never renumbers. | NB §2.4 | growth and text tests (**in place**) |
 | L8 | **A capability is a law, a gate and a check.** Nothing ships without the equation or rule it implements, refusals for inputs outside its domain, and at least one conformance test. | NB, "How to read this notebook" | the capability registry (§9.4): every capability carries its status (**in place**); its tests ship with it |
 | L9 | **Host, never programmer.** fastwsp poses problems, enforces budgets, scores and records. Any arm that "reasons" is plugged in from outside. | NB §14.1: those arms are "not run" | review; no client crate can be added (L2) |
-| L10 | **Data, not code.** Recipes, readings, edits and rule lists are values in closed forms, which the crate interprets. Text is never executed. | NB §13.2, §14.5 | grammar tests refuse everything outside the form (0.2.0) |
+| L10 | **Data, not code.** Recipes, readings, edits and rule lists are values in closed forms, which the crate interprets. Text is never executed. | NB §13.2, §14.5 | grammar tests refuse everything outside the form (**in place**) |
 | L11 | **No unsafe code.** The crate root carries `#![forbid(unsafe_code)]`. | (none) | the compiler, and `lib/rust/tests/architecture.rs` (**in place**) |
-| L12 | **One numeric trait.** `Scalar` is implemented by `Rational`, `Float` and `Interval`, and every network algorithm is written once, over `Scalar`. | NB §11.3, the two modes | the type system (0.1.0) |
+| L12 | **One numeric trait.** `Scalar` is implemented by `Rational`, `Float` and `Interval`, and every network algorithm is written once, over `Scalar`. | NB §11.3, the two modes | the type system (**in place**) |
 | L13 | **Errors cross intact.** There is one Rust `Error` enum, and each variant maps to one Python exception with the same name and fields. | (none) | test: `tests/test_layout.py`, names match (**in place**); fields with the first functions |
-| L14 | **The programmer is passed in; the budget stays out.** A Python callable is wrapped as a Rust `Programmer`. The budget, the select part and the report part live in Rust, where the callable cannot reach them. | NB §11.1 | type-level (0.6.0); the Python handle is §6.10's proposal |
+| L14 | **The programmer is passed in; the budget stays out.** A Python callable is wrapped as a Rust `Programmer`. The budget, the select part and the report part live in Rust, where the callable cannot reach them. | NB §11.1 | type-level: a `Programmer` answers from a view and an `Oracle`, and never holds the budget (**in place**); the Python handle (§6.9, §6.10), in `tests/test_host.py` (**in place**) |
 
 ---
 
@@ -178,7 +176,7 @@ fastwsp/                               the repository; no Cargo workspace
 ├── FASTWSP-NOTEBOOK.ipynb        the mathematics, proven through fastwsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── FASTWSP-DETERMINISM-SCORE-INDEX.csv  the index as data, generated (tools/cds.py --csv)
-├── .github/workflows/release.yml      a tag on main releases to crates.io and PyPI, and stages on npm
+├── .github/workflows/release.yml      a tag on main releases to crates.io, PyPI and npm
 ├── lib/
 │   ├── rust/                          crate `fastwsp`, published to crates.io
 │   │   ├── Cargo.toml  Cargo.lock     standalone; no dependency table
@@ -1172,7 +1170,10 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 - `host.aim` is an `Aim`, a frozen `#[pyclass]` that holds a reference to its host. It exposes `evaluate`, `calls` and `remaining`, and nothing that reaches the select or report parts. Every `Aim` of a host shares the host's count.
 - `evaluate` takes a `Network`, a text or plain layers, and returns `(score, failed)` with `score` a `Fraction` or `None`.
 
-- **A handle expires when its socket's answer returns** (§10, question 9). Each `Aim` carries the host's generation at the time it was made. A kept `Aim` then refuses `evaluate` with `OutsideDomain`, before the gates and without touching the count; `calls` and `remaining` still read. `host.aim` always gives a handle of the current generation.
+- **A handle expires when its socket's answer returns.** Each `Aim` carries the host's generation at the time it was made. A kept `Aim` then refuses `evaluate` with `OutsideDomain`, before the gates and without touching the count; `calls` and `remaining` still read. `host.aim` always gives a handle of the current generation. Three reasons decide it:
+  - a call after the answer informs no answer, so counting it would inflate an arm's calls where arms are compared at equal calls;
+  - a cap that is not enforced at the handle is exceeded silently;
+  - a late call would change a record already closed.
 
 **The JavaScript carrier.** `lib/js` carries calls the same way, through wasm-bindgen, into one WebAssembly module.
 1. An exported function body is one call to one `fastwsp::` path, plus conversions. A flat name is `<module>_<name>`, as in Python, and a class keeps its Rust type's name.
@@ -1804,23 +1805,19 @@ Each extension has no notebook section of its own. Each is derived from a stated
 
 ---
 
-## 8. Construction order
+## 8. The road to 1.0
 
-**0.0.x: the structure, then the first capabilities.** The releases 0.0.1 and 0.0.2 carry no functionality; the work after them laid out the strata, the registry, the error type, the carrier, the tests and the tools. From 0.0.4 on, each 0.0.x release ships the capabilities proven since the one before, in construction order, with their unit tests and every notebook check they turn green. The strata fill in release by release; 0.1.0 is the release that completes ground and law.
+Every capability in the index is implemented and every notebook check is green (§0). What stands between that and 1.0.0 is proof, platforms and the surface. Each release below has one objective and is done when its test is met. A release that ships takes its row out of this table.
 
-From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabilities come with unit tests (L8).
+| Release | Objective | Done when |
+|---|---|---|
+| **0.2.0** | **Proven in Rust.** The proof lives beside the crate. | `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` hold the 125 checks, one test per check, each named after the claim it ports (§9.1). `lib/rust/tests/seeds.rs` holds every seeded claim under seeds 0 … 99 (L4). A test confirms that every error variant has a refusal test (L5). All three run in the gate. |
+| **0.3.0** | **The same everywhere.** No result depends on the machine. | The release workflow runs the 125 checks and the seed sweep on all seven wheel platforms. An identity job runs one fixed protocol in exact mode on Linux, macOS, Windows and WebAssembly, and requires their ledger digests to be equal. No digest is typed into the repository: the platforms are checked against each other (NB §15.2). |
+| **0.4.0** | **The surface settled.** Nothing is left to rename. | The names of Rust, Python and JavaScript are reviewed together. The npm package carries every name the Python package does, with a programmer that may answer asynchronously. The open questions that touch the API (§10) are decided. A registry entry is a list of paths that `architecture.rs` resolves against the crate's public items. Each capability's CDS is re-scored on its implementation. |
+| **1.0.0-rc.1** | **The freeze candidate.** | It is published to crates.io, PyPI and npm, and a second, independent scoring of the capabilities is published with its disagreements. |
+| **1.0.0** | **The API frozen.** | The release candidate, unchanged or with fixes only. |
 
-**When a notebook check goes green.** Each check group turns green in **the release that ships the last capability it touches**. Most of the notebook's checks run on the rule-defined datasets and the planted faults, and those live in make. That is why 0.2.0 carries most of the ladder, and why checks of ground capabilities such as the gates and the grammar turn green there.
-
-| Release | Ships | Capabilities (cumulative) | Notebook check groups turned green | Checks green (cumulative) |
-|---|---|--:|---|--:|
-| **0.1.0** | ground + law | 26 | nb01_count (10), nb02_symmetry (7) | **17 / 125** |
-| **0.2.0** | make | 46 | nb03_vocabulary (17), nb04_datasets (21), nb05_faults (5), nb06_growth (7), nb07_gates (9), nb09_cost (4), nb10_text (9) | **89 / 125** |
-| **0.3.0** | know | 60 | nb13_reading (12) | **101 / 125** |
-| **0.4.0** | measure | 73 | nb08_measurement (7), nb11_oracle (7) | **115 / 125** |
-| **0.5.0** | search | 83 | nb12_arms (10) | **125 / 125** |
-| **0.6.0** | host | 91 | (none; the protocol and socket tests are fastwsp's own) | **125 / 125** |
-| **1.0.0** | the API frozen | 91 | all 125 green on every wheel platform and under 100 seeds | **125 / 125** |
+**Until 1.0.0,** a release that changes the API is a new minor version: 0.2.0, 0.3.0 and so on. A patch release such as 0.1.1 adds and fixes, and removes or renames nothing. From 1.0.0 on, only a major release changes the API.
 
 **Group sizes.** Group nbNN ports the checks of NB chapter NN: count 10, symmetry 7, vocabulary 17, datasets 13 + 8 = 21, faults 5, growth 7, gates 9, measurement 7, cost 4, text 9, oracle 7, arms 10, reading 12. That makes 125, the number the notebook's last cell prints.
 
@@ -1838,12 +1835,12 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | Where | What it holds | State |
 |---|---|---|
 | `lib/rust/src/error.rs` | `Error::NAMES` lists every variant once, in order; every error has a message. | in place |
-| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (91 capabilities; 67, 7, 8, 3 and 6 by guarantee; 15 extensions; mean 87.7; bands 49, 26, 7, 7 and 2; each stratum's count and mean; the ladder of 17, 89, 101, 115, 125 and 125 checks); exactly the capabilities the test lists claim to be implemented. | in place |
+| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (91 capabilities; 67, 7, 8, 3 and 6 by guarantee; 15 extensions; mean 87.7; bands 49, 26, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). | in place |
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. | in place |
-| `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | from 0.1.0, group by group (§8) |
-| `lib/rust/tests/seeds.rs` | Every seed-dependent claim under seeds 0 … 99. NB §15.2 asks that a seeded claim hold for every seed; this test is that sweep, inside the gate. | from 0.2.0 |
-| each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). | as each capability ships |
+| `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | 0.2.0 (§8) |
+| `lib/rust/tests/seeds.rs` | Every seed-dependent claim under seeds 0 … 99. NB §15.2 asks that a seeded claim hold for every seed; this test is that sweep, inside the gate. | 0.2.0 (§8) |
+| each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). | in place |
 
 ### 9.2 Tests across the libraries
 
@@ -1857,8 +1854,8 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
 | `test_index.py` | FASTWSP-DETERMINISM-SCORE-INDEX.csv is what `tools/cds.py --csv` renders from the crate. |
-| `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; no check waits for a release later than its group's (§8). |
-| `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays.; a session fixes its view and the calls before in its header, and a view that is not a digest or a negative count is refused |
+| `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules. |
+| `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays; a session fixes its view and the calls before in its header, and a view that is not a digest or a negative count is refused |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float; the smallest reading of D5 at weight 1 is exact at size 3 and grades (1, 3), at cap 2 it is unresolved with D5's own rule as the best, and weights 0 and 10 are refused, as is a cap or weight that is not a count. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
 | `test_host.py` | Each of the six views has its digest, its fields in order and what to find, and a write view names each input and class its rule uses; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, a kept record reads back from its bytes and replays, and bytes that do not write back are refused, and a refused run calls no one. Each call of a P2 run starts with the whole budget on a host of its own, records the two calls it spent, and finds the handle it kept from the previous call refused. The split is the run's: the hot unit scores 109/255 at seed 20261204 and 8/17 at 20261209. A choice is judged against the random pick, candidates with none right are refused, and so is an arm that cannot take `(view, aim)`. A read is a triple: an alternating server's members sit network, copy, twin, then rotate by one each repeat, and it is right on each in 3 of 6; an honest reader gives (3, 3, None, 3, 3, 3), a reader of the given network only is wrong on every copy and twin, a reader that recalls the rule is wrong on every twin, and four repeats are refused. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. An edit is scored by applying it to the network in the view: on D3, the constant edit scores 1/2 and the empty edit 1, and an arch line or `L9` is refused with its reason. A handle kept past its answer refuses `evaluate`, for a network and for an unreadable text alike, and the host's count stays at the two calls. The host's current handle still scores. The reader gets no oracle (`None`), reads the four networks in the drawn order, and its controls pass an honest reader and fail one that recalls the rule; a reader that raises gives nothing on all four. |
@@ -1874,43 +1871,32 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files and runs `tests/test_js.mjs` against the package installed from it (`tools/npm.sh`).
 4. **Publish**, once every build has passed: to crates.io, PyPI and npm by trusted publishing. While the repository is public, all three are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them.
 
-**Planned: cross-platform identity (0.4.0).** Each of the three smoke-tested wheels will run one fixed protocol in exact mode and upload the ledger's digest, and one more job will require the three digests to be equal. No digest is typed into the repository: the platforms are checked against each other. This holds to the notebook's rule that no result is typed in (NB §15.2).
-
 The dependency check is a test, not a workflow step: `architecture.rs` refuses any dependency table in the manifest (L2), inside the existing `cargo test`.
 
 ### 9.4 The registry
 
-`fastwsp::CAPABILITIES` is the index in §5, held as data in the crate and exposed to Python as `fastwsp.capabilities()` and `fastwsp.registry`. The tables of this document and of the README are rendered from it by `tools/cds.py`. A capability moves from `Planned` to `Implemented` only with its law, its refusals and at least one test (L8). `registry.rs` holds a test that must be changed by hand when the first one does, so the move is always deliberate.
+`fastwsp::CAPABILITIES` is the index in §5, held as data in the crate and exposed to Python as `fastwsp.capabilities()` and `fastwsp.registry`. The tables of this document and of the README are rendered from it by `tools/cds.py`. A capability moves from `Planned` to `Implemented` only with its law, its refusals and at least one test (L8). `lib/rust/tests/registry.rs` lists the implemented capabilities by hand, so every move is deliberate.
 
 ---
 
-## 10. Open questions for version 2
+## 10. Open questions
 
 1. **Big integers.** An overflow of `i128` is refused today. A big integer built in the crate (standard library only) would lift that limit. When would a realistic network reach it?
-2. **Printing after growth.** Settled in 0.0.13: a grown network prints its stable names, in an optional `layers` clause of the `arch` line (§6.2, "Layer names"). Whether a model writes edits as well against that clause as against renumbered names is not yet measured.
+2. **Edits against stable names.** A grown network prints its stable names, in an optional `layers` clause of the `arch` line (§6.2, "Layer names"). Whether a model writes edits as well against that clause as against renumbered names is not yet measured.
 3. **The in-crate exact linear program** behind BOUND-BRANCH-AND-BOUND. How large can a problem get before the certificate costs more than enumerating the table?
 4. **A wider core class.** Convolution, and NB §1.2's count. Adding it would re-score S for every capability, so it belongs in a major version.
 5. **An array backend** for networks beyond a few hundred weights (NB §14.5). It would be a feature with its own crate, never a dependency of the core.
 6. **The general reader's candidates.** They are first-layer steps only. A rule over features the network builds deeper would be missed, and that should be measured on grown and shrunk networks.
-7. **A second scorer.** CDS is a design tool. Before 1.0.0, a second person should score the 91 capabilities independently, and the bands should be published with the disagreements.
-8. **Typing stubs** (`.pyi`) generated from the Rust signatures, so the Python surface is typed without containing any Python logic.
-9. **The handle a Python programmer holds.** The generation check is settled in 0.0.36 (§6.9, §6.10): a handle kept past its answer refuses every call, which costs and counts nothing. Three reasons decided it:
-   - a call after the answer informs no answer, so counting it would inflate an arm's calls where arms are compared at equal calls;
-   - a cap that is not enforced at the handle is exceeded silently;
-   - a late call would change a record already closed.
-
-   Whether a process boundary is needed as well is still open.
-10. **The fields of each error.** Four are settled by the functions that return them:
+7. **Typing stubs** (`.pyi`) generated from the Rust signatures, so the Python surface is typed without containing any Python logic.
+8. **A process boundary for the handle.** A handle kept past its answer refuses every call (§6.10). Whether a programmer should also run in a process of its own is open.
+9. **The fields of each error.** Four are settled by the functions that return them:
     - `GrammarError { errors }`, every unreadable line as `(line, reason)`;
     - `OutsideDomain { operation, reason }`, an input outside an operation's domain, such as a zero denominator or a network with no layers;
     - `Overflow { operation }`;
     - `InexactRefused { operation }`.
 
     `GateFailed` (`gate`, `reason`), `BudgetSpent` (`budget`) and `ReportRead` stay provisional until the first function that returns them, and each crosses to Python with it (L13).
-11. **An output for exclusive rules.** A truth table's minterms are mutually exclusive, so at most one AND unit fires. Weight 2 on every rule and the default's bias of 1 would then decide with margin 1, with every weight in {0, 1, 2}, at any r. It would be a third output, valid only for lists whose rules cannot hold together, and `compile_rules` cannot check that for a general list. `Layered` already keeps the weights small. Is the third output worth its precondition?
-12. **Structured entries.** A registry entry is text today, for example `build::conj, disj, neg, xor` or `oracle::Aim::evaluate (refusals)`. From 0.1.0 it should be a list of paths that the architecture test resolves against the crate's public items.
-
-**LLD-2** will replace *planned* with *measured* once 0.1.0 ships. For each capability it will record: implemented or not, its tests, its CDS re-scored on the implementation, and the conformance count actually green.
+10. **An output for exclusive rules.** A truth table's minterms are mutually exclusive, so at most one AND unit fires. Weight 2 on every rule and the default's bias of 1 would then decide with margin 1, with every weight in {0, 1, 2}, at any r. It would be a third output, valid only for lists whose rules cannot hold together, and `compile_rules` cannot check that for a general list. `Layered` already keeps the weights small. Is the third output worth its precondition?
 
 ---
 

@@ -300,41 +300,4 @@ fn the_conformance_groups_hold_the_notebooks_checks() {
         NOTEBOOK_CHECKS
     );
     assert_eq!(NOTEBOOK_CHECKS, 125);
-    for g in CONFORMANCE {
-        assert!(
-            g.stratum().is_some(),
-            "{} touches a module no stratum holds",
-            g.file()
-        );
-    }
-}
-
-#[test]
-fn the_release_ladder_turns_the_checks_green_in_the_published_order() {
-    let mut ladder: Vec<(&str, u16)> = Vec::new();
-    for s in Stratum::ALL {
-        let green: u16 = CONFORMANCE
-            .iter()
-            .filter(|g| g.stratum() == Some(s))
-            .map(|g| g.total())
-            .sum();
-        match ladder.last_mut() {
-            Some((release, n)) if *release == s.release() => *n += green,
-            _ => {
-                let before = ladder.last().map_or(0, |(_, n)| *n);
-                ladder.push((s.release(), before + green));
-            }
-        }
-    }
-    assert_eq!(
-        ladder,
-        [
-            ("0.1.0", 17),
-            ("0.2.0", 89),
-            ("0.3.0", 101),
-            ("0.4.0", 115),
-            ("0.5.0", 125),
-            ("0.6.0", 125)
-        ]
-    );
 }

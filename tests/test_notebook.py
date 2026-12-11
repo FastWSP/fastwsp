@@ -2,8 +2,8 @@
 
 FASTWSP-NOTEBOOK.ipynb states the mathematics in its markdown cells. Each of its 125 checks is a function under
 `@check(group, *codes, claim=...)`, which runs once the installed fastwsp implements every capability the check names,
-and reports the release it waits for until then. This test runs the notebook from the top, as tools/notebook.py does,
-and reads its check cells as source, so that it can hold the checks to the registry even while they are pending.
+and is reported as pending until then. This test runs the notebook from the top, as tools/notebook.py does, and reads
+its check cells as source, so that it can hold the checks to the registry even while they are pending.
 """
 import ast
 import importlib.util
@@ -22,10 +22,6 @@ def load_tool():
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
     return tool
-
-
-def version(text):
-    return tuple(int(part) for part in text.split("."))
 
 
 def entry_names(capability):
@@ -70,9 +66,6 @@ class Notebook(unittest.TestCase):
         cls.checks = declared_checks(cls.nb, cls.tool)
         cls.caps = {c.code: c for c in fastwsp.registry.capabilities()}
         cls.groups = {g.file: g for g in fastwsp.registry.conformance()}
-        release = {s.name: s.release for s in fastwsp.registry.strata()}
-        cls.release = {c.code: release[c.stratum] for c in cls.caps.values()}
-        cls.module_release = {c.module: release[c.stratum] for c in cls.caps.values()}
 
     def test_the_stored_output_is_what_a_fresh_run_prints(self):
         self.assertEqual(self.tool.stored(self.nb), self.printed,
@@ -101,14 +94,6 @@ class Notebook(unittest.TestCase):
                     self.assertIn(node.module, allowed, "not the home of a capability the check names")
                     self.assertLessEqual({a.name for a in node.names}, allowed[node.module],
                                          "not an entry of a capability the check names")
-
-    def test_no_check_waits_for_a_release_later_than_its_groups(self):
-        for k in self.checks:
-            group = self.groups[k["group"]]
-            turns_green = max((self.module_release[m] for m in group.modules), key=version)
-            needs = max((self.release[code] for code in k["codes"]), key=version)
-            with self.subTest(cell=k["cell"], group=k["group"], codes=k["codes"]):
-                self.assertLessEqual(version(needs), version(turns_green))
 
 
 if __name__ == "__main__":
