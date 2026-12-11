@@ -955,4 +955,108 @@ mod tests {
         };
         assert_eq!(open(&upper).unwrap_err().name(), "OutsideDomain");
     }
+
+    #[test]
+    fn bytes_that_are_not_fields_do_not_read() {
+        assert_eq!(
+            fields(b"a 2\nbc\n"),
+            Some(vec![("a".to_string(), "bc".to_string())])
+        );
+        for bytes in [
+            &b" 2\nbc\n"[..],
+            b"a \nbc\n",
+            b"a 2x\nbc\n",
+            b"a 2\nbcd\n",
+            b"a 2",
+            b"a 2\nbc",
+        ] {
+            assert_eq!(fields(bytes), None, "{:?}", String::from_utf8_lossy(bytes));
+        }
+        let mut l = Ledger::new();
+        assert_eq!(
+            l.append(&Record::new("end", "-", &[])).unwrap_err(),
+            Error::OutsideDomain {
+                operation: "a ledger record",
+                reason: "a ledger is ended by Ledger::end".into()
+            }
+        );
+        l.append(&Record::new("a", "-", &[])).unwrap();
+        l.end().unwrap();
+        assert_eq!(l.bytes(), l.records().concat());
+        assert_eq!(l.records().len(), 2);
+    }
+
+    #[test]
+    fn a_float_session_on_a_drawn_table_records_its_stream_and_replays() {
+        let seed = Seed(20_261_204);
+        let t = from_rule("D1", Some(seed)).unwrap();
+        let mut s = Session::new("D1", seed, Budget(1), None, Mode::Float).unwrap();
+        let answer = render(&t.reference, Layout::Dense, Digits::Exact);
+        assert_eq!(s.evaluate(&answer), Ok((Some(Rational::ONE), Vec::new())));
+        assert_eq!(
+            s.report("not a network").unwrap_err().name(),
+            "OutsideDomain"
+        );
+        assert_eq!(s.ledger().records().len(), 3);
+        let ledger = s.finish();
+        let r = ledger.records();
+        let header = fields(&r[0]).unwrap();
+        let get = |name: &str| header.iter().find(|(n, _)| n == name).unwrap().1.clone();
+        assert_eq!(
+            (get("in.streams"), get("in.mode")),
+            ("data.D1,data.split".to_string(), "float".to_string())
+        );
+        let report = fields(&r[2]).unwrap();
+        assert!(report.contains(&("out.refused".to_string(), "OutsideDomain".to_string())));
+        assert_eq!(replay(r), None);
+    }
+
+    fn renamed(records: &[Vec<u8>], i: usize, from: &str, to: &str) -> Vec<Vec<u8>> {
+        let mut out = records.to_vec();
+        let mut f = fields(&out[i]).unwrap();
+        f.iter_mut().find(|(n, _)| n == from).unwrap().0 = to.to_string();
+        out[i] = f.iter().flat_map(|(n, v)| field(n, v)).collect();
+        out
+    }
+
+    #[test]
+    fn a_ledger_that_does_not_read_or_differs_is_found_at_its_first_difference() {
+        let (ledger, _) = session();
+        let r = ledger.records();
+        assert_eq!(replay(&[]), Some(Divergence::NoEnd));
+        let mut junk = r.to_vec();
+        junk[0] = b"junk".to_vec();
+        assert_eq!(replay(&junk), Some(at(0, "bytes")));
+        let mut junk = r.to_vec();
+        junk[3] = b"junk".to_vec();
+        assert_eq!(replay(&junk), Some(at(3, "bytes")));
+        let cases = [
+            (
+                rechain(&with(r, 0, "in.mode", "interval")),
+                at(0, "in.mode"),
+            ),
+            (rechain(&with(r, 0, "in.task", "D9")), at(0, "in.task")),
+            (rechain(&with(r, 0, "in.batch", "0")), at(0, "in.batch")),
+            (
+                rechain(&with(r, 0, "in.streams", "data.split")),
+                at(0, "in.streams"),
+            ),
+            (rechain(&with(r, 1, "kind", "guess")), at(1, "kind")),
+            (
+                rechain(&renamed(r, 1, "in.candidate", "in.answer")),
+                at(1, "in.candidate"),
+            ),
+            (
+                rechain(&renamed(r, 6, "in.network", "in.answer")),
+                at(6, "in.network"),
+            ),
+        ];
+        for (records, want) in cases {
+            assert_eq!(replay(&records), Some(want));
+        }
+        // A field the replay does not make is a difference at that field.
+        let mut extra = r.to_vec();
+        extra[0].extend_from_slice(&field("in.extra", "x"));
+        assert_eq!(replay(&rechain(&extra)), Some(at(0, "in.extra")));
+    }
 }

@@ -614,4 +614,47 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_curve_is_hosted_in_exact_mode_and_scored_by_its_values() {
+        let t = from_rule("D8", Some(SEED)).unwrap();
+        let parts = split(&t, SEED, MINIMUM).unwrap();
+        let new =
+            |mode, batch| Host::new(&t, parts.clone(), Budget(3), batch, mode, Some(SEED), None);
+        assert_eq!(
+            new(Mode::Float, None).unwrap_err(),
+            refuse("a host", "a curve is scored in exact mode only")
+        );
+        let Points::Values(aim) = &parts.aim else {
+            panic!("values")
+        };
+        // The zero network is right exactly where the curve is 0.
+        let zeros = aim.iter().filter(|(_, y)| *y == Rational::ZERO).count() as i128;
+        let zero = t.reference.zeros_like();
+        let mut whole = new(Mode::Exact, None).unwrap();
+        assert_eq!(whole.commonest(), None);
+        assert_eq!(
+            whole.aim().evaluate(&c(&zero)).unwrap(),
+            (Some(q(zeros, aim.len() as i128)), Vec::new())
+        );
+        // Batches of a curve are drawn as for classes, and the reference meets every value.
+        let mut batched = new(Mode::Exact, Some(Batch::new(8).unwrap())).unwrap();
+        assert_eq!(
+            batched.aim().evaluate(&c(&t.reference)).unwrap(),
+            (Some(Rational::ONE), Vec::new())
+        );
+        assert_eq!(batched.draws(), Some(8));
+        let run = batched
+            .record(&zero, &t.reference, &t.reference, None)
+            .unwrap();
+        assert_eq!(
+            (run.aim.1, run.reported, run.ceiling, run.calls),
+            (Rational::ONE, Rational::ONE, Rational::ONE, 1)
+        );
+        // The record is the one reading of the report part, so a second is refused.
+        assert_eq!(
+            batched.record(&zero, &zero, &zero, None).unwrap_err(),
+            Error::ReportRead
+        );
+    }
 }
