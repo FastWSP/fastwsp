@@ -116,7 +116,7 @@ The full index lists every capability with its code, scores, notebook anchor and
 | Document | What it holds |
 |---|---|
 | [FASTWSP-NOTEBOOK.ipynb](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-NOTEBOOK.ipynb) | The mathematics, chapters 1–15 and problems P1–P6, with the 125 checks that run through fastwsp |
-| [FASTWSP-SPEC-LLD.md](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md) | The design: [naming](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#3-naming), [the score](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#4-the-core-determinism-score-cds), [the full index](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#5-capability-index), [the hard parts](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#6-low-level-design-of-the-hard-parts), [the construction order](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-construction-order) and [the tests](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#9-conformance-and-ci) |
+| [FASTWSP-SPEC-LLD.md](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md) | The design: [naming](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#3-naming), [the score](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#4-the-core-determinism-score-cds), [the full index](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#5-capability-index), [the hard parts](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#6-low-level-design-of-the-hard-parts), [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) and [the tests](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#9-conformance-and-ci) |
 | [FASTWSP-DETERMINISM-SCORE-INDEX.csv](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor and credit |
 | [ATTRIBUTIONS.md](https://github.com/FastWSP/fastwsp/blob/main/ATTRIBUTIONS.md) | Everyone whose work fastwsp and the notebook rest on |
 
@@ -124,8 +124,7 @@ The full index lists every capability with its code, scores, notebook anchor and
 
 Every capability in the index computes. The first example reads a network from text and takes its decisions, an edit
 and its difference; the second poses a repair to a programmer, which spends one call of its budget of five before it
-answers and is scored by the host. The whole index can be read from either language. Releases from 0.0.4 on carry
-both; the earlier ones predate them.
+answers and is scored by the host. The whole index can be read from either language.
 
 ```python
 from fastwsp import registry

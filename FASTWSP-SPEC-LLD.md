@@ -73,7 +73,7 @@ The repository has this shape (§3.3):
   - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature, and a publish dry run; for `lib/python`, fmt and clippy; for `lib/js`, fmt and clippy for `wasm32-unknown-unknown`.
   - It builds wheels for seven platforms and an sdist. Three of the wheels are installed and run the cross-library tests.
   - It builds the npm package once, checks that its tarball holds exactly its files, and runs `tests/test_js.mjs` against the package installed from it.
-  - It publishes to crates.io and PyPI, and stages on npm, by trusted publishing, with provenance attestations while the repository is public.
+  - It publishes to crates.io, PyPI and npm by trusted publishing, with provenance attestations while the repository is public.
 
 The structure is in place. What remains to be built is the content: the 91 capabilities.
 
@@ -1161,7 +1161,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 - the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading`, `socket_once`, `socket_budgeted`, `socket_recipe`, `socket_healthy`, `socket_reader` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
-`fastwsp.capabilities()` and the module `fastwsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
+`fastwsp.capabilities()` and the module `fastwsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities.
 
 **Refusals in Python.** An exception carries its variant's fields as attributes: `GrammarError.errors` is the list of `(line, reason)`; `OutsideDomain` has `operation` and `reason`; `Overflow` and `InexactRefused` have `operation`; `BudgetSpent` has `budget`; `ReportRead` has none. A conversion that fails on the way in is refused the same way, never as a builtin error. A layer width must be an `int` of at least 1, and a count or an index an `int` of at least 0. A `bool`, a `float` or a smaller number is `OutsideDomain`, and a number too large for its Rust type is `Overflow`. An exact number is a `Rational`, an `int` or a `Fraction`; a `float` given for one is `InexactRefused`.
 
@@ -1865,7 +1865,7 @@ Every capability in the index is implemented and every notebook check is green (
 | `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; each name the JavaScript package places is a Python name of the same module in camelCase, and its types declare the same names; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
 | `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what `tools/cds.py` renders from the crate and `lib/js/js/api.js`. |
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
-| `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
+| `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here, and a heading there when it names one; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
 | `test_index.py` | FASTWSP-DETERMINISM-SCORE-INDEX.csv is what `tools/cds.py --csv` renders from the crate. |
 | `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules. |
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays; a session fixes its view and the calls before in its header, and a view that is not a digest or a negative count is refused |

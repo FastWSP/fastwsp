@@ -1,8 +1,9 @@
 """The repository's documents refer only to the repository, and only to capabilities that exist.
 
 The README, the design specification, the notebook and the attributions are read on GitHub, and the README also on
-crates.io and PyPI. Each link into the repository, relative or by its GitHub URL, must name a file that is here; each
-capability code must be one the registry holds; and no document may point at a file outside the repository.
+crates.io, PyPI and npm. Each link into the repository, relative or by its GitHub URL, must name a file that is here, and a
+heading there when it names one; each capability code must be one the registry holds; and no document may point at a
+file outside the repository.
 """
 import json
 import re
@@ -19,6 +20,7 @@ LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 _PREFIXES = "|".join(sorted({c.module.upper() for c in fastwsp.registry.capabilities()}, key=len, reverse=True))
 CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
+HEADING = re.compile(r"^#{1,6} (.+)$", re.M)
 # Signs of a reference to something outside the repository: private notes or a local path.
 OUTSIDE = re.compile(r"_WIP|/Users/|/home/|/private/|file://")
 
@@ -42,9 +44,16 @@ def read(name, prose_only=False):
     return "\n".join(parts)
 
 
-def link_targets(name):
-    """Every link target outside code, without its #fragment."""
-    return [target.split("#", 1)[0] for target in LINK.findall(FENCE.sub("", read(name, prose_only=True)))]
+def link_targets(name, fragments=False):
+    """Every link target outside code, without its #fragment, or with `fragments` as (target, fragment) pairs."""
+    targets = [target.partition("#") for target in LINK.findall(FENCE.sub("", read(name, prose_only=True)))]
+    return [(t, f) for t, _, f in targets] if fragments else [t for t, _, _ in targets]
+
+
+def headings(name):
+    """The anchors GitHub gives the headings of a Markdown file: lowercased, punctuation dropped, spaces as dashes."""
+    text = FENCE.sub("", (ROOT / name).read_text(encoding="utf-8"))
+    return {re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-") for h in HEADING.findall(text)}
 
 
 class Docs(unittest.TestCase):
@@ -67,6 +76,25 @@ class Docs(unittest.TestCase):
                 if target.startswith(REPO_URL):
                     with self.subTest(doc=name, link=target):
                         self.assertTrue((ROOT / target[len(REPO_URL):]).is_file())
+
+    def test_links_to_a_heading_name_one_that_exists(self):
+        for name in present():
+            for target, fragment in link_targets(name, fragments=True):
+                if not fragment:
+                    continue
+                if target.startswith(REPO_URL):
+                    page = target[len(REPO_URL):]
+                elif target == REPO_URL.split("/blob/")[0]:
+                    page = "README.md"
+                elif target and not re.match(r"[a-z][a-z0-9+.-]*:", target):
+                    page = str((ROOT / name).parent.joinpath(target).resolve().relative_to(ROOT))
+                elif not target:
+                    page = name
+                else:
+                    continue  # another site
+                if page.endswith(".md"):
+                    with self.subTest(doc=name, link=f"{target}#{fragment}"):
+                        self.assertIn(fragment, headings(page))
 
     def test_capability_codes_exist(self):
         codes = {c.code for c in fastwsp.registry.capabilities()}
