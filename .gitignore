@@ -2,6 +2,9 @@
 target/
 **/*.rs.bk
 
+# lib/js: what wasm-pack builds (tools/npm.sh)
+lib/js/pkg/
+
 # Python / maturin
 dist/
 build/

@@ -3,11 +3,14 @@
 #
 #   1. lib/rust, on its own: fmt, clippy (warnings denied), tests        the same steps release.yml runs
 #   2. lib/python, on its own: fmt, clippy (warnings denied), tests      linked against the Python below
-#   3. build lib/python into the local virtualenv (maturin develop)
-#   4. the cross-library tests in tests/, against that build
-#   5. the README's generated index section is current (tools/cds.py)
+#   3. lib/js, on its own: fmt, clippy for wasm32 (warnings denied)
+#   4. build lib/python into the local virtualenv (maturin develop)
+#   5. the cross-library tests in tests/, against that build
+#   6. the npm package: built, packed, checked and tested from Node (tools/npm.sh)
+#   7. the README's generated index section is current (tools/cds.py)
 #
 # The Python is the one pyenv selects here (.python-version), or $PYTHON. It must be a virtualenv with maturin.
+# lib/js needs the wasm32-unknown-unknown target, wasm-pack and Node with npm.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -33,13 +36,20 @@ step "lib/python"
 (cd lib/python && cargo fmt --check && cargo clippy --all-targets --locked -q -- -D warnings \
   && PYO3_PYTHON="$py" cargo test --locked -q)
 
+step "lib/js"
+(cd lib/js && cargo fmt --check \
+  && cargo clippy --target wasm32-unknown-unknown --all-targets --locked -q -- -D warnings)
+
 step "build lib/python into $venv"
 (cd lib/python && VIRTUAL_ENV="$venv" "$py" -m maturin develop --locked -q)
 
 step "tests/"
 "$py" -m unittest discover -s tests
 
+step "the npm package"
+tools/npm.sh
+
 step "README index"
-"$py" tools/cds.py --readme-check README.md lib/rust/README.md lib/python/README.md
+"$py" tools/cds.py --readme-check README.md lib/rust/README.md lib/python/README.md lib/js/README.md
 
 printf '\ngate: green\n'

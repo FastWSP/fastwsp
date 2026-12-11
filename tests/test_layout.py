@@ -1,9 +1,11 @@
-"""The Rust crate and the Python package keep one shape.
+"""The Rust crate, the Python package and the JavaScript package keep one shape.
 
-Every module exists in both languages under the same stratum, both crates carry one version, every Rust error
-is a Python exception of the same name, and the registry reads the same from Python as the crate holds it.
+Every module exists in both languages under the same stratum, every crate and the npm package carry one version, every
+Rust error is a Python exception of the same name, the registry reads the same from Python as the crate holds it, and
+each name the JavaScript package places is a Python name of the same module, in camelCase.
 """
 import importlib
+import json
 import re
 import unittest
 from pathlib import Path
@@ -15,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUST = ROOT / "lib" / "rust"
 PYTHON = ROOT / "lib" / "python"
 PACKAGE = PYTHON / "fastwsp"
+JS = ROOT / "lib" / "js"
 # A capability code: a module prefix, then capital words joined by dashes (GROW-NET2WIDER).
 _PREFIXES = "|".join(sorted({c.module.upper() for c in registry.capabilities()}, key=len, reverse=True))
 CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
@@ -25,10 +28,40 @@ def crate_version(manifest):
     return match.group(1) if match else None
 
 
+def js_names(text, pattern):
+    """The (stratum, module, name, flat name) a JavaScript file places: in js/api.js an entry `name: m.flat` inside
+    `module: { ... }` inside `export const stratum`, and in js/index.d.ts a `const name: typeof m.flat;` inside
+    `namespace module` inside `export declare namespace stratum`."""
+    found, stratum, module = set(), None, None
+    for line in text.splitlines():
+        top = re.match(r"export (?:const|declare namespace) (\w+)", line)
+        if top:
+            stratum, module = top.group(1), None
+        inner = re.match(r"  (?:namespace )?(\w+)(?::| \{)", line)
+        if stratum and inner:
+            module = inner.group(1)
+        if stratum and module:
+            found |= {(stratum, module, name, flat) for name, flat in re.findall(pattern, line)}
+    return found
+
+
 class Layout(unittest.TestCase):
-    def test_both_crates_and_the_package_carry_one_version(self):
+    def test_every_crate_and_the_npm_package_carry_one_version(self):
         self.assertEqual(crate_version(RUST / "Cargo.toml"), fastwsp.__version__)
         self.assertEqual(crate_version(PYTHON / "Cargo.toml"), fastwsp.__version__)
+        self.assertEqual(crate_version(JS / "Cargo.toml"), fastwsp.__version__)
+        self.assertEqual(json.loads((JS / "package.json").read_text(encoding="utf-8"))["version"], fastwsp.__version__)
+
+    def test_each_javascript_name_is_a_python_name_of_the_same_module_in_camel_case(self):
+        placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")
+        typed = js_names((JS / "js" / "index.d.ts").read_text(encoding="utf-8"), r"const (\w+): typeof m\.(\w+);")
+        self.assertEqual(placed, typed, "js/api.js and js/index.d.ts place different names")
+        self.assertTrue(placed)
+        for stratum, module, name, flat in sorted(placed):
+            with self.subTest(name=f"{stratum}.{module}.{name}"):
+                snake = re.sub(r"(?<=[a-z0-9])([A-Z])", lambda c: "_" + c.group(1).lower(), name)
+                self.assertIn(snake, importlib.import_module(f"fastwsp.{stratum}.{module}").__all__)
+                self.assertEqual(flat, name if name[0].isupper() else f"{module}_{snake}")
 
     def test_each_stratum_holds_the_same_modules_in_both_languages(self):
         for s in registry.strata():

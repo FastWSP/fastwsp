@@ -2,12 +2,13 @@
 
 [![crates.io](https://img.shields.io/crates/v/fastwsp.svg?logo=rust)](https://crates.io/crates/fastwsp)
 [![PyPI](https://img.shields.io/pypi/v/fastwsp.svg?logo=python&logoColor=white)](https://pypi.org/project/fastwsp/)
+[![npm](https://img.shields.io/npm/v/@fastwsp/fastwsp.svg?logo=npm)](https://www.npmjs.com/package/@fastwsp/fastwsp)
 [![docs.rs](https://img.shields.io/docsrs/fastwsp?logo=docsdotrs)](https://docs.rs/fastwsp)
 [![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/FastWSP/fastwsp/blob/main/LICENSE)
 [![status: early design](https://img.shields.io/badge/status-early%20design-lightgrey.svg)](https://github.com/FastWSP/fastwsp#release-plan)
 
-**Weight-space programming without a training loop**, as a Rust library with Python bindings: small feed-forward
-networks written, read, grown, repaired and measured directly in their weights, in exact arithmetic.
+**Weight-space programming without a training loop**, as a Rust library with Python and JavaScript bindings: small
+feed-forward networks written, read, grown, repaired and measured directly in their weights, in exact arithmetic.
 
 > **Early design.** Every capability in the index is implemented and every notebook check passes, but **the API will
 > change without notice until 1.0.0**. Please do not depend on it yet.
@@ -178,25 +179,52 @@ assert_eq!(sum, Rational::new(3, 10).unwrap());
 Releases ship wheels for Linux (glibc and musl, x86_64 and aarch64), macOS (x86_64 and arm64) and Windows (x64), for
 CPython 3.9 and later. Each wheel carries the compiled Rust core, so installing it needs no Rust toolchain.
 
+From JavaScript, `npm install @fastwsp/fastwsp`. The package is one WebAssembly module that browsers, bundlers and
+Node 18 or later load the same way. Its names are the Python names in camelCase, so `fastwsp.make.data.from_rule`
+is `make.data.fromRule`. It carries `ground`, the named tables and faults, and the six tasks with their views, scores
+and kept runs; the other strata are reached from Rust or Python. An exact number crosses as a text such as `"3/4"`, a
+safe integer or a `BigInt`, and any other JavaScript number is refused, never approximated.
+
+```js
+import { ground, host, make } from "@fastwsp/fastwsp";
+
+const net = ground.text.parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n" +
+  "L2.W[:, :] = [1, -1]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]");
+console.log([10, 11].map((x) => ground.net.decide(net, [x])).join(" "), ground.net.forward(net, ["21/2"]).join(" "));
+try { ground.net.forward(net, [10.5]); } catch (e) { console.log(e.name); }
+
+const table = make.data.fromRule("D5", 20261204);
+const hot = make.fault.plant(table.reference, "hot_unit", { unit: 3 });
+const task = host.task.Task.repair(table, hot, 5, make.data.split(table, 20261204, 16));
+console.log(host.task.score(task, "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20").join(" "));
+// 0 1 1 1
+// InexactRefused
+// 1 2/57 true
+```
+
 ## Development
 
 `lib/rust` is the crate `fastwsp` (crates.io): standard library only, unsafe code forbidden. `lib/python` is the crate
 `fastwsp-py`, which maturin builds into the PyPI package `fastwsp`; it carries calls into the crate and does no work of
 its own. A Rust path `fastwsp::<stratum>::<module>::<name>` has the Python twin `fastwsp.<stratum>.<module>.<name>`.
-`tests/` holds the tests across both, and `tools/` the index renderer, the notebook runner, the gate and the version
-bump.
+`lib/js` is the crate `fastwsp-js`, which wasm-pack builds into the npm package `@fastwsp/fastwsp` the same way.
+`tests/` holds the tests across them, and `tools/` the index renderer, the notebook runner, the gate, the npm build
+and the version bump.
 
 ```sh
 pyenv virtualenv 3.13.15 fastwsp && pyenv local fastwsp   # any CPython 3.9 or later
 python -m pip install 'maturin>=1.16,<2'
-tools/gate.sh                                              # both crates, the build, tests/, the README index
+rustup target add wasm32-unknown-unknown && cargo install wasm-pack --locked   # and Node 18 or later
+tools/gate.sh                                              # every crate, the builds, tests/, the README index
 ```
 
 ## Releases
 
-A release is a tag `v<version>` on a commit of `main`. The release workflow checks that both crate versions equal the
-tag, runs the gate, builds the wheels and an sdist, and publishes to crates.io and PyPI by Trusted Publishing, with
-build provenance attestations while the repository is public. `tools/bump.py <version>` moves both crates and their lockfiles together.
+A release is a tag `v<version>` on a commit of `main`. The release workflow checks that every crate version and the
+npm package's equal the tag, runs the gate, builds the wheels, an sdist and the npm package, and publishes to
+crates.io, PyPI and npm by Trusted Publishing, with build provenance attestations while the repository is public. npm
+holds each version staged until a maintainer approves it. `tools/bump.py <version>` moves the crates, their lockfiles
+and the npm package together.
 
 ## Acknowledgments
 

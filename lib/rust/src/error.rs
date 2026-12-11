@@ -33,8 +33,8 @@ pub enum Error {
     },
     /// The report part was asked for a second time. It can be read once.
     ReportRead,
-    /// Something was asked for that has no exact value, such as tanh of a rational or, in Python,
-    /// a float where an exact number is expected. It is refused, never approximated.
+    /// Something was asked for that has no exact value, such as tanh of a rational or, in Python
+    /// or JavaScript, a float where an exact number is expected. It is refused, never approximated.
     InexactRefused {
         /// The operation that has no exact result.
         operation: &'static str,

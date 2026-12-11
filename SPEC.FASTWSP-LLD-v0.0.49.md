@@ -22,6 +22,7 @@
 - **What fastwsp is.** It is the notebook's mathematics and harness, implemented as a library.
   - It is one Rust crate, `fastwsp`, published to crates.io. Its source is `lib/rust/`.
   - The Python package `fastwsp`, published to PyPI, does no work of its own: it only carries calls into that crate. Its source is `lib/python/`.
+  - The npm package `@fastwsp/fastwsp` carries calls into that crate the same way, as one WebAssembly module for browsers and Node. It carries `ground`, the named tables and faults, and the six tasks with their views, scores and kept runs (§6.10). Its source is `lib/js/`.
   - fastwsp hosts a programmer. It never is one: it contains no client for a language model.
 - **Seven strata.** Each stratum is named by one word, and each may use only the strata before it:
 
@@ -39,7 +40,7 @@
   - Releases turn them green in this order: **0.1.0 → 17 · 0.2.0 → 89 · 0.3.0 → 101 · 0.4.0 → 115 · 0.5.0 → 125**.
   - 0.6.0 ships the host stratum, and 1.0.0 freezes the API.
 - **Where it stands (0.0.x).** The structure exists and is tested: the seven strata and 25 modules in both languages, the registry, the error type, the Python carrier, the cross-library tests and the tools (§3.3, §9). The registry's status field says which capabilities are implemented, the README's index counts them, and the notebook reports which of its checks are green.
-- **Build pipeline.** A tag `v<version>` on `main` releases both packages. The gate runs inside each crate, seven wheel platforms are built, three of them run the cross-library tests against the installed wheel, and both registries are published by trusted publishing, with attestations while the repository is public (§9.3).
+- **Build pipeline.** A tag `v<version>` on `main` releases all three packages. The gate runs inside each crate; seven wheel platforms are built, and three of them run the cross-library tests against the installed wheel; the npm package is built once and tested from Node. All three registries are published by trusted publishing, with attestations while the repository is public, and npm holds each version staged until a maintainer approves it (§9.3).
 
 ---
 
@@ -63,16 +64,18 @@ fastwsp makes both halves into an API. The general rule is to keep each part's s
 
 The repository has this shape (§3.3):
 
-- **Two standalone crates under `lib/`**, and no Cargo workspace. Each has its own `Cargo.toml`, `Cargo.lock` and `target/`, and an empty `[workspace]` table, so that no manifest above it can adopt it.
+- **Three standalone crates under `lib/`**, and no Cargo workspace. Each has its own `Cargo.toml`, `Cargo.lock` and `target/`, and an empty `[workspace]` table, so that no manifest above it can adopt it.
   - `lib/rust/` is the crate `fastwsp`, published to crates.io.
   - `lib/python/` is the crate `fastwsp-py`. It is never published to crates.io; maturin builds it into the PyPI wheel `fastwsp`, whose binary module is `fastwsp._fastwsp`. It depends on the core by path (`../rust`).
-- **`tests/` and `tools/` at the root**, outside both libraries: the tests that span both languages, and the tools that build, check and render them (§9).
+  - `lib/js/` is the crate `fastwsp-js`. It is never published to crates.io; wasm-pack builds it into the npm package `@fastwsp/fastwsp`: one WebAssembly module, with one entry file for browsers and one for Node. It depends on the core by path (`../rust`).
+- **`tests/` and `tools/` at the root**, outside the libraries: the tests that span the languages, and the tools that build, check and render them (§9).
 - **A release workflow:**
   - It runs only on a `v*` tag of a commit on `main`.
-  - Both crate versions must equal the tag.
-  - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature, and a publish dry run; for `lib/python`, fmt and clippy.
+  - Every crate version, and the npm package's, must equal the tag.
+  - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature, and a publish dry run; for `lib/python`, fmt and clippy; for `lib/js`, fmt and clippy for `wasm32-unknown-unknown`.
   - It builds wheels for seven platforms and an sdist. Three of the wheels are installed and run the cross-library tests.
-  - It publishes to crates.io and PyPI by trusted publishing, with provenance attestations while the repository is public.
+  - It builds the npm package once, checks that its tarball holds exactly its files, and runs `tests/test_js.mjs` against the package installed from it.
+  - It publishes to crates.io and PyPI, and stages on npm, by trusted publishing, with provenance attestations while the repository is public.
 
 The structure is in place. What remains to be built is the content: the 91 capabilities.
 
@@ -100,7 +103,7 @@ These are fourteen rules. Each one is checked, most of them by the test suite (�
 | # | Law | Anchor | How it is checked |
 |---|---|---|---|
 | L1 | **Rust is the implementation; Python carries calls.** Every Python name re-exports exactly one Rust function or type. The Python package contains no `def`, no branch and no loop. | the carrier contract (§6.10) | test: `tests/test_carrier.py` (**in place**) |
-| L2 | **Standard library only.** The core crate's `[dependencies]` table is empty. The binding crate keeps the one binding library it already has. | NB §15.2 | test: `lib/rust/tests/architecture.rs`, no dependency table (**in place**) |
+| L2 | **Standard library only.** The core crate's `[dependencies]` table is empty. Each binding crate keeps its one binding library: PyO3 for Python, and wasm-bindgen with its `js-sys` for JavaScript. | NB §15.2 | test: `lib/rust/tests/architecture.rs`, no dependency table (**in place**) |
 | L3 | **Exact first.** Functions and scores are compared as exact rationals. Floating point is a declared mode, never an implicit conversion, and a float result that decides anything is re-scored exactly. Exact mode *refuses* what it cannot compute exactly, a tanh layer for example; it never approximates in silence. | NB §11.3, §15.2, "What changed", C3 | tests, from NUM-RATIONAL, NUM-INTERVAL, NUM-FLOAT (0.1.0) |
 | L4 | **Determinism.** One seed fixes every random choice. Each consumer draws from its own named substream, so adding a consumer never moves another's draws. Maps are ordered. There is no clock and no environment read, and the result never depends on thread scheduling. | NB §15.2 | the 100-seed sweep (0.2.0); cross-platform ledger identity (0.4.0) |
 | L5 | **Total gates, no panics.** Every gate gives a verdict on anything it is handed. More generally, no public function panics, and every refusal is a typed error with a reason. | NB §7.2 | tests on malformed inputs; a check that refusal tests cover every error variant (from 0.1.0) |
@@ -175,7 +178,7 @@ fastwsp/                               the repository; no Cargo workspace
 ├── NOTEBOOK.FASTWSP.v0.2.ipynb        the mathematics, proven through fastwsp: its 125 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── FASTWSP-DETERMINISM-SCORE-INDEX-1.csv  the index as data, generated (tools/cds.py --csv)
-├── .github/workflows/release.yml      a tag on main releases to crates.io and PyPI
+├── .github/workflows/release.yml      a tag on main releases to crates.io and PyPI, and stages on npm
 ├── lib/
 │   ├── rust/                          crate `fastwsp`, published to crates.io
 │   │   ├── Cargo.toml  Cargo.lock     standalone; no dependency table
@@ -194,23 +197,30 @@ fastwsp/                               the repository; no Cargo workspace
 │   │       ├── registry.rs            the index is consistent and reproduces this document's figures
 │   │       ├── architecture.rs        files, strata order, module docs, no unsafe code, no dependencies
 │   │       └── nb01_count.rs …        the notebook's 125 checks, added as each group's modules ship (§9.1)
-│   └── python/                        crate `fastwsp-py` (publish = false), built into the PyPI wheel `fastwsp`
-│       ├── Cargo.toml  Cargo.lock  pyproject.toml
-│       ├── src/lib.rs                 #[pymodule] _fastwsp: the carrier, and nothing else (§6.10)
-│       └── fastwsp/
-│           ├── __init__.py            __version__, capabilities, Refused and one subclass per Error variant
-│           ├── registry.py            capabilities, strata, bands, conformance
-│           ├── ground/__init__.py  ground/num.py … ground/gate.py
-│           ├── …
-│           └── host/socket.py         re-export lines only (L1)
+│   ├── python/                        crate `fastwsp-py` (publish = false), built into the PyPI wheel `fastwsp`
+│   │   ├── Cargo.toml  Cargo.lock  pyproject.toml
+│   │   ├── src/lib.rs                 #[pymodule] _fastwsp: the carrier, and nothing else (§6.10)
+│   │   └── fastwsp/
+│   │       ├── __init__.py            __version__, capabilities, Refused and one subclass per Error variant
+│   │       ├── registry.py            capabilities, strata, bands, conformance
+│   │       ├── ground/__init__.py  ground/num.py … ground/gate.py
+│   │       ├── …
+│   │       └── host/socket.py         re-export lines only (L1)
+│   └── js/                            crate `fastwsp-js` (publish = false), built into the npm package `@fastwsp/fastwsp`
+│       ├── Cargo.toml  Cargo.lock  package.json
+│       ├── src/lib.rs                 #[wasm_bindgen] exports: the carrier, and nothing else (§6.10)
+│       └── js/
+│           ├── api.js  index.d.ts     the names, placed in their strata and modules, and their types
+│           └── web.js  node.js        the entries: each loads the one WebAssembly module
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py  test_index.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py
+│   └── test_carrier.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_notebook.py  test_index.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_js.mjs
 └── tools/
     ├── cds.py                         renders the index and its CDS from the crate; writes the CSV; checks the README,
     │                                  this document and the CSV
     ├── notebook.py                    runs the notebook's cells and stores their output; checks it is current
     ├── gate.sh                        the whole local gate
-    └── bump.py                        one version for both crates and both lockfiles
+    ├── npm.sh                         builds, packs, checks and tests the npm package
+    └── bump.py                        one version for every crate, lockfile and the npm package
 ```
 
 ---
@@ -1164,6 +1174,18 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 
 - **A handle expires when its socket's answer returns** (§10, question 9). Each `Aim` carries the host's generation at the time it was made. A kept `Aim` then refuses `evaluate` with `OutsideDomain`, before the gates and without touching the count; `calls` and `remaining` still read. `host.aim` always gives a handle of the current generation.
 
+**The JavaScript carrier.** `lib/js` carries calls the same way, through wasm-bindgen, into one WebAssembly module.
+1. An exported function body is one call to one `fastwsp::` path, plus conversions. A flat name is `<module>_<name>`, as in Python, and a class keeps its Rust type's name.
+2. `js/api.js` only places names. Each sits where the Python package has it, `<stratum>.<module>.<name>`, with the name in camelCase: `fastwsp.make.data.from_rule` is `make.data.fromRule`, and `fastwsp.ground.edit.project_out` is `ground.edit.projectOut`. `tests/test_layout.py` holds every placed name to a Python name of the same module, and `js/index.d.ts` to the same names.
+3. Exact numbers cross as text in the one grammar, `"3/4"` or `"-2"`, never as a JavaScript number. Going in, a safe integer, a `BigInt` or such a text is read exactly. Any other number, with a fraction, past $2^{53}$, `NaN` or infinite, is `InexactRefused`. In the plain layers the gates read, a text is an exact number, so the layers `Network.layers()` gives read back exactly. A `u64`, such as a seed or a draw, crosses as a `BigInt`; a count or an index as a number; an interval as `{lo, hi}`; a float-mode output as a number.
+4. A network, an edit or a candidate may be given as its text or as the object, whose `toString()` is its exact text.
+5. Errors (L13): every refusal is an `Error` whose `name` is the variant's name, with the fields Python gives its exception. A count or an index is a whole number of at least 0: anything else is `OutsideDomain`, and one too large for its Rust type `Overflow`. A bad answer to a task is a refused score, as in Python, never an error.
+6. The garbage collector frees the module's objects (weak references), so no `free()` is needed.
+
+What it carries: `ground.edit` (`Edit`, `apply`, `diff`, `projectOut`), `ground.gate` (`check`, `spotCheck`), `ground.net` (`Network`, `Address`, `forward`, `decide`), `ground.num.floatError`, `ground.seed.Seed` and `ground.text` (`parse`, `render`, `length`); `make.data` (`fromRule` for the named tables D1 to D8, `split`, `Table`, `Split`) and `make.fault` (`plant`, `isInvisible`); `host.task` (`Task` with its six problems, `view`, `score`) and `host.protocol` (`Record`, `order`, `replay`). A rule list of one's own, `protocol.run`, the sockets and the other strata are reached from Rust or Python.
+
+**One module for browsers and Node.** wasm-pack builds the web target once. `js/web.js`, the default entry, lets the browser or the bundler load `fastwsp_bg.wasm` from beside it; `js/node.js`, the `node` entry of the package's exports, reads the same file from disk. Both finish loading before the import returns, so one import works in both, and a browser runs the bytes the Node tests run.
+
 ### 6.11 Tables, twins, the split and the planted faults (DATA-RULE-TABLE, DATA-EVERY-DRAW, DATA-TWINS, DATA-SPLIT, FAULT-VARAM)
 
 **A table is the rule's, not a network's.** `from_rule(name, seed)` builds the whole table of a rule (NB §4.1). Its points are every point of the domain, first input slowest, and each one's answer is **computed from the rule**. A reference network stands beside the table, so agreement 1 is a test of the compiler. A `Table` carries:
@@ -1803,9 +1825,9 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 **Group sizes.** Group nbNN ports the checks of NB chapter NN: count 10, symmetry 7, vocabulary 17, datasets 13 + 8 = 21, faults 5, growth 7, gates 9, measurement 7, cost 4, text 9, oracle 7, arms 10, reading 12. That makes 125, the number the notebook's last cell prints.
 
 **Each release is a normal release of the pipeline:**
-1. `python tools/bump.py <version>` moves both crates and both lockfiles.
+1. `python tools/bump.py <version>` moves every crate, every lockfile and the npm package.
 2. Commit, and tag the commit on `main`.
-3. CI gates the release, builds and tests the wheels, and publishes (§9.3).
+3. CI gates the release, builds and tests the wheels and the npm package, and publishes (§9.3).
 
 ---
 
@@ -1825,13 +1847,13 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 
 ### 9.2 Tests across the libraries
 
-`tests/` holds what spans both languages. These tests run against the built package, never a source tree: locally in the project's virtualenv (`tools/gate.sh`), and in CI against the installed wheel on three platforms (§9.3).
+`tests/` holds what spans the languages. These tests run against the built package, never a source tree: locally in the project's virtualenv (`tools/gate.sh`), and in CI against the installed wheel on three platforms (§9.3). `test_js.mjs` runs in Node against the npm package installed from its tarball (`tools/npm.sh`).
 
 | Test file | What it holds |
 |---|---|
 | `test_carrier.py` | L1: every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports; every name resolves; no public name is a Python keyword or builtin; no stratum star-exports a standard-library name. |
-| `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; both crates and the package carry one version; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
-| `test_readme.py` | The README is one text in three places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what the crate renders. |
+| `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; each name the JavaScript package places is a Python name of the same module in camelCase, and its types declare the same names; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
+| `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what the crate renders. |
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
 | `test_index.py` | FASTWSP-DETERMINISM-SCORE-INDEX-1.csv is what `tools/cds.py --csv` renders from the crate. |
@@ -1840,15 +1862,17 @@ From 0.1.0 on, each release ships whole strata (0.1.0 ships two). Its capabiliti
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float; the smallest reading of D5 at weight 1 is exact at size 3 and grades (1, 3), at cap 2 it is unresolved with D5's own rule as the best, and weights 0 and 10 are refused, as is a cap or weight that is not a count. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
 | `test_host.py` | Each of the six views has its digest, its fields in order and what to find, and a write view names each input and class its rule uses; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, a kept record reads back from its bytes and replays, and bytes that do not write back are refused, and a refused run calls no one. Each call of a P2 run starts with the whole budget on a host of its own, records the two calls it spent, and finds the handle it kept from the previous call refused. The split is the run's: the hot unit scores 109/255 at seed 20261204 and 8/17 at 20261209. A choice is judged against the random pick, candidates with none right are refused, and so is an arm that cannot take `(view, aim)`. A read is a triple: an alternating server's members sit network, copy, twin, then rotate by one each repeat, and it is right on each in 3 of 6; an honest reader gives (3, 3, None, 3, 3, 3), a reader of the given network only is wrong on every copy and twin, a reader that recalls the rule is wrong on every twin, and four repeats are refused. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. An edit is scored by applying it to the network in the view: on D3, the constant edit scores 1/2 and the empty edit 1, and an arch line or `L9` is refused with its reason. A handle kept past its answer refuses `evaluate`, for a network and for an unreadable text alike, and the host's count stays at the two calls. The host's current handle still scores. The reader gets no oracle (`None`), reads the four networks in the drawn order, and its controls pass an honest reader and fail one that recalls the rule; a reader that raises gives nothing on all four. |
+| `test_js.mjs` | Every name the npm package places is a function of the module; the README's JavaScript example prints what it says; the six views have the digests Rust and Python pin, and each kind scores as pinned; a bad answer is a refused score; an exact number is a safe integer, a `BigInt` or a text, and any other number is `InexactRefused`; a count below 0, with a fraction or past 64 bits is refused; a refusal keeps its name and fields; a network, its text and its plain layers pass the gates alike, and the gates never throw; an edit applies as a text or an `Edit`; a run kept by Python reads back here with the same digest, writes back to the same bytes and replays. |
 | `test_make.py` | A recipe has one canonical text, a name outside the set or a malformed text is refused with its kind, the leaves build their functions' networks (D5's reference weight for weight), and a composition computes what it claims. |
 
 ### 9.3 CI
 
 `.github/workflows/release.yml` runs on a `v*` tag of a commit on `main`, and at no other time:
 
-1. **Gate**, inside each crate. Both versions equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature, then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied.
+1. **Gate**, inside each crate. Every crate version and the npm package's equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature, then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
 2. **Wheels** for seven platforms, and an **sdist**. On Linux x86_64, Windows x64 and macOS arm64 the wheel is installed, the job asserts that `import fastwsp` resolves to the installed wheel, and **the cross-library tests run against it** (§9.2).
-3. **Publish** to crates.io and PyPI by trusted publishing. While the repository is public, both are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them.
+3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files and runs `tests/test_js.mjs` against the package installed from it (`tools/npm.sh`).
+4. **Publish**, once every build has passed: to crates.io and PyPI by trusted publishing, and to npm by `npm stage publish`, where the version waits until a maintainer approves it with 2FA. While the repository is public, all three are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them.
 
 **Planned: cross-platform identity (0.4.0).** Each of the three smoke-tested wheels will run one fixed protocol in exact mode and upload the ledger's digest, and one more job will require the three digests to be equal. No digest is typed into the repository: the platforms are checked against each other. This holds to the notebook's rule that no result is typed in (NB §15.2).
 
@@ -1896,13 +1920,13 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 |---|---|---|
 | [lib/rust/src/registry.rs](lib/rust/src/registry.rs) | The index: what fastwsp plans, each capability's status and score. It is the authority on what exists. | `lib/rust/tests/registry.rs` |
 | [SPEC.FASTWSP-LLD-v0.0.49.md](SPEC.FASTWSP-LLD-v0.0.49.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
-| [README.md](README.md) | The public page, on GitHub, crates.io and PyPI. Its index section is generated. | `tests/test_readme.py` |
+| [README.md](README.md) | The public page, on GitHub, crates.io, PyPI and npm. Its index section is generated. | `tests/test_readme.py` |
 | [NOTEBOOK.FASTWSP.v0.2.ipynb](NOTEBOOK.FASTWSP.v0.2.ipynb) | The mathematics, proven through fastwsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [FASTWSP-DETERMINISM-SCORE-INDEX-1.csv](FASTWSP-DETERMINISM-SCORE-INDEX-1.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |
 | [ATTRIBUTIONS.md](ATTRIBUTIONS.md) | Every source the notebook names, and every work a capability's credit names, credited. | `tests/test_docs.py` for the names and years in the credits; review for the rest |
 
 Four rules hold for all of them:
 - No document claims more than the registry's status says.
-- A generated block is never edited by hand. Change the registry, then regenerate the README (`python tools/cds.py --readme README.md lib/rust/README.md lib/python/README.md`) and the CSV (`python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX-1.csv`), and update this document until `--check` passes.
+- A generated block is never edited by hand. Change the registry, then regenerate the README (`python tools/cds.py --readme README.md lib/rust/README.md lib/python/README.md lib/js/README.md`) and the CSV (`python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX-1.csv`), and update this document until `--check` passes.
 - No document refers to a file outside the repository.
 - A change to a law or to the index is recorded in the next version of this document.

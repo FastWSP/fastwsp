@@ -1,0 +1,41 @@
+{
+  "name": "@fastwsp/fastwsp",
+  "version": "0.0.49",
+  "description": "Weight-space programming without a training loop: small feed-forward networks written, read, grown, repaired and measured directly in their weights, in exact arithmetic. WebAssembly, for browsers and Node.",
+  "keywords": [
+    "neural-network",
+    "exact-arithmetic",
+    "rational",
+    "weight-space",
+    "webassembly"
+  ],
+  "homepage": "https://github.com/FastWSP/fastwsp",
+  "bugs": "https://github.com/FastWSP/fastwsp/issues",
+  "license": "Apache-2.0",
+  "author": "Peter Styk (https://styk.tv)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FastWSP/fastwsp.git",
+    "directory": "lib/js"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./js/index.d.ts",
+      "node": "./js/node.js",
+      "default": "./js/web.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./js/index.d.ts",
+  "files": [
+    "js/",
+    "pkg/fastwsp.js",
+    "pkg/fastwsp.d.ts",
+    "pkg/fastwsp_bg.wasm",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}

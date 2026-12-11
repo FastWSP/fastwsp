@@ -1,7 +1,8 @@
-"""The README is one text in three places, and its capability index is generated from the crate.
+"""The README is one text in four places, and its capability index is generated from the crate.
 
-The root README is the one GitHub shows; lib/rust/README.md is the one crates.io shows and lib/python/README.md
-the one PyPI shows. Its index section must be exactly what tools/cds.py renders from the installed crate.
+The root README is the one GitHub shows; lib/rust/README.md is the one crates.io shows, lib/python/README.md the one
+PyPI shows and lib/js/README.md the one npm shows. Its index section must be exactly what tools/cds.py renders from
+the installed crate. Its JavaScript example is run by tests/test_js.mjs, from the packed npm package.
 """
 import contextlib
 import importlib.util
@@ -10,7 +11,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-READMES = [ROOT / "README.md", ROOT / "lib" / "rust" / "README.md", ROOT / "lib" / "python" / "README.md"]
+READMES = [ROOT / "README.md"] + [ROOT / "lib" / lib / "README.md" for lib in ("rust", "python", "js")]
 
 
 def load_tool():
@@ -21,7 +22,7 @@ def load_tool():
 
 
 class Readme(unittest.TestCase):
-    def test_the_three_readmes_are_one_text(self):
+    def test_the_four_readmes_are_one_text(self):
         texts = {path.relative_to(ROOT).as_posix(): path.read_text(encoding="utf-8") for path in READMES}
         self.assertEqual(len(set(texts.values())), 1, "they differ: " + ", ".join(texts))
 
@@ -45,7 +46,7 @@ class Readme(unittest.TestCase):
             with self.subTest(readme=path.relative_to(ROOT).as_posix()):
                 self.assertEqual(tool.readme_parts(path)[1], section,
                                  "stale: run python tools/cds.py --readme README.md lib/rust/README.md "
-                                 "lib/python/README.md")
+                                 "lib/python/README.md lib/js/README.md")
 
 
 if __name__ == "__main__":

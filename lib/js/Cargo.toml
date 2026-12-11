@@ -1,0 +1,26 @@
+# The JavaScript bindings: built by wasm-pack into the npm package `@fastwsp/fastwsp`, never published to crates.io.
+# A standalone crate: its own lockfile and target/. Its version must equal ../rust/Cargo.toml's, package.json's and
+# the release tag.
+[package]
+name = "fastwsp-js"
+version = "0.0.49"
+edition = "2021"
+authors = ["Peter Styk <peter@styk.tv>"]
+license = "Apache-2.0"
+repository = "https://github.com/FastWSP/fastwsp"
+publish = false
+description = "JavaScript bindings for fastwsp"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+fastwsp = { path = "../rust" }
+js-sys = "0.3.107"
+wasm-bindgen = "0.2.130"
+
+[profile.release]
+lto = true
+
+# Its own workspace root, so no Cargo.toml above this folder can ever adopt it.
+[workspace]

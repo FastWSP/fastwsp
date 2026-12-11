@@ -1,10 +1,10 @@
-"""tools/bump.py: set both crates, both lockfiles and the design document to one version.
+"""tools/bump.py: set every crate, every lockfile, the npm package and the design document to one version.
 
     python tools/bump.py 0.1.0
 
-lib/rust and lib/python are separate crates with separate lockfiles. A release tag v<version> must equal both
-versions, and release.yml builds with --locked, so all four files have to move together. This does that, then
-reads the versions back through cargo.
+lib/rust, lib/python and lib/js are separate crates with separate lockfiles, and lib/js/package.json is the npm
+package. A release tag v<version> must equal every one of those versions, and release.yml builds with --locked, so all
+seven files have to move together. This does that, then reads the crate versions back through cargo.
 
 The design document carries the same version in its name, SPEC.FASTWSP-LLD-v<version>.md. This renames it with
 git mv, sets its version line, and rewrites every reference to its old name in the tracked files. It does not
@@ -17,7 +17,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CRATES = [("lib/rust", "fastwsp"), ("lib/python", "fastwsp-py")]  # the core first: the bindings depend on it
+CRATES = [("lib/rust", "fastwsp"), ("lib/python", "fastwsp-py"), ("lib/js", "fastwsp-js")]  # the core first
+NPM_PACKAGE = "lib/js/package.json"
+NPM_VERSION = re.compile(r'(?m)^(  "version": )"[^"]*"')
 PACKAGE_VERSION = re.compile(r'(?m)^(\[package\]$(?:\n(?!\[).*)*?\nversion = )"[^"]*"')
 SPEC_GLOB = "SPEC.FASTWSP-LLD-*.md"
 SPEC_VERSION_LINE = re.compile(r"(?m)^\*\*Version [^*]*\*\*")
@@ -80,6 +82,13 @@ def main(argv):
             print(f"bump: {name} reads {got}, not {version}", file=sys.stderr)
             return 1
         print(f"{name} ({directory}) is at {version}, lockfile current")
+    package = ROOT / NPM_PACKAGE
+    text, n = NPM_VERSION.subn(rf'\g<1>"{version}"', package.read_text(encoding="utf-8"), count=1)
+    if n != 1 or json.loads(text)["version"] != version:
+        print(f"bump: no top-level version in {NPM_PACKAGE}", file=sys.stderr)
+        return 1
+    package.write_text(text, encoding="utf-8")
+    print(f"{json.loads(text)['name']} ({NPM_PACKAGE}) is at {version}")
     rename_spec(version)
     print(f"next: commit, then tag v{version} on main to release")
     return 0
