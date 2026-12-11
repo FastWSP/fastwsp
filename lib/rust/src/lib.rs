@@ -2,8 +2,9 @@
 //!
 //! fastwsp is meant to make small feed-forward networks programmable by construction: written,
 //! read, grown, repaired and measured with exact arithmetic, every refusal typed and every run
-//! replayable. It is at an early stage: every capability in the [`registry`] is implemented, and the
-//! API will change without notice until 1.0.0.
+//! replayable. Every capability in the [`registry`] is implemented. Until 1.0.0, a release that
+//! changes the API is a new minor version; a patch release adds and fixes, and removes or renames
+//! nothing.
 //!
 //! The crate is organised in seven strata. Each answers one question and may use only the
 //! strata before it:

@@ -5,13 +5,14 @@
 [![npm](https://img.shields.io/npm/v/@fastwsp/fastwsp.svg?logo=npm)](https://www.npmjs.com/package/@fastwsp/fastwsp)
 [![docs.rs](https://img.shields.io/docsrs/fastwsp?logo=docsdotrs)](https://docs.rs/fastwsp)
 [![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](https://github.com/FastWSP/fastwsp/blob/main/LICENSE)
-[![status: early design](https://img.shields.io/badge/status-early%20design-lightgrey.svg)](https://github.com/FastWSP/fastwsp#the-road-to-10)
+[![status: before 1.0](https://img.shields.io/badge/status-before%201.0-lightgrey.svg)](https://github.com/FastWSP/fastwsp#the-road-to-10)
 
 **Weight-space programming without a training loop**, as a Rust library with Python and JavaScript bindings: small
 feed-forward networks written, read, grown, repaired and measured directly in their weights, in exact arithmetic.
 
-> **Early design.** Every capability in the index is implemented and every notebook check passes, but **the API will
-> change without notice until 1.0.0**. Please do not depend on it yet.
+> **Before 1.0.** Every capability in the index is implemented and every notebook check passes. Until 1.0.0, **a
+> release that changes the API is a new minor version**; a patch release adds and fixes, and removes or renames
+> nothing. What stands between this and 1.0.0 is [the road to 1.0](https://github.com/FastWSP/fastwsp#the-road-to-10).
 
 [The idea](#the-idea) · [How it is built](#how-it-is-built) · [The documents](#the-documents) ·
 [Trying it](#trying-it) · [Development](#development) · [Acknowledgments](#acknowledgments)
