@@ -8,7 +8,7 @@ will change without notice until 1.0.0.
 
 from fastwsp._fastwsp import __version__
 from fastwsp._fastwsp import registry_capabilities as capabilities
-from fastwsp._fastwsp import (BudgetSpent, GateFailed, GrammarError, InexactRefused, OutsideDomain, Overflow, Refused,
+from fastwsp._fastwsp import (BudgetSpent, GrammarError, InexactRefused, OutsideDomain, Overflow, Refused,
                               ReportRead)
 
 __all__ = [
@@ -16,7 +16,6 @@ __all__ = [
     "capabilities",
     "Refused",
     "GrammarError",
-    "GateFailed",
     "BudgetSpent",
     "ReportRead",
     "InexactRefused",

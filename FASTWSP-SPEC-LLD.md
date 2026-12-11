@@ -112,7 +112,7 @@ These are fourteen rules. Each one is checked, most of them by the test suite (�
 | L10 | **Data, not code.** Recipes, readings, edits and rule lists are values in closed forms, which the crate interprets. Text is never executed. | NB §13.2, §14.5 | grammar tests refuse everything outside the form (**in place**) |
 | L11 | **No unsafe code.** The crate root carries `#![forbid(unsafe_code)]`. | (none) | the compiler, and `lib/rust/tests/architecture.rs` (**in place**) |
 | L12 | **One numeric trait.** `Scalar` is implemented by `Rational`, `Float` and `Interval`, and every network algorithm is written once, over `Scalar`. | NB §11.3, the two modes | the type system (**in place**) |
-| L13 | **Errors cross intact.** There is one Rust `Error` enum, and each variant maps to one Python exception with the same name and fields. | (none) | test: `tests/test_layout.py`, names match (**in place**); fields with the first functions |
+| L13 | **Errors cross intact.** There is one Rust `Error` enum, and each variant maps to one Python exception with the same name and fields. | (none) | tests: the names match in `tests/test_layout.py`, and every variant crosses with its fields in `tests/test_refusals.py` (**in place**) |
 | L14 | **The programmer is passed in; the budget stays out.** A Python callable is wrapped as a Rust `Programmer`. The budget, the select part and the report part live in Rust, where the callable cannot reach them. | NB §11.1 | type-level: a `Programmer` answers from a view and an `Oracle`, and never holds the budget (**in place**); the Python handle (§6.9, §6.10), in `tests/test_host.py` (**in place**) |
 
 ---
@@ -162,7 +162,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 | Type | an UpperCamel noun | `Network`, `Architecture`, `Address`, `Edit`, `Rational`, `Interval`, `RuleList`, `Certificate`, `Budget`, `Ledger`, `Task`, `Programmer` |
 | Capability code | `MODULE-NAME`: the module in capitals, a dash, then the method's name in capital words joined by dashes; at most 24 characters; stable and never reused. The name is the method's established name where the field has one, a person's or a duo's name where the field names the method after them, and a plain description otherwise. The people whose work a capability rests on are named in its **credit**, and in full in [ATTRIBUTIONS.md](ATTRIBUTIONS.md) | `GROW-NET2WIDER`, `BUILD-DECISION-LIST` |
 | Python path | `fastwsp.<stratum>.<module>.<name>`, mirroring Rust's `fastwsp::<stratum>::<module>::<name>` | `fastwsp.know.read.by_structure` |
-| Error | a noun phrase naming what was refused | `GrammarError`, `GateFailed`, `BudgetSpent`, `ReportRead`, `InexactRefused`, `Overflow`, `OutsideDomain` |
+| Error | a noun phrase naming what was refused | `GrammarError`, `BudgetSpent`, `ReportRead`, `InexactRefused`, `Overflow`, `OutsideDomain` |
 | **Forbidden** | **any Python keyword or builtin** | hence `conj`, `disj` and `neg` (not `and`, `or`, `not`); `text::render` (not `print`); stratum `host` (not `open`) |
 
 Two module names, `stat` and `socket`, coincide with Python standard-library modules. They are reached only as `fastwsp.measure.stat` and `fastwsp.host.socket` and are never star-exported, so nothing is shadowed.
@@ -1163,7 +1163,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 
 `fastwsp.capabilities()` and the module `fastwsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities, and is empty until the first one lands.
 
-**Refusals in Python.** An exception carries its variant's fields as attributes: `GrammarError.errors` is the list of `(line, reason)`; `OutsideDomain` has `operation` and `reason`; `Overflow` and `InexactRefused` have `operation`. A conversion that fails on the way in is refused the same way, never as a builtin error. A layer width must be an `int` of at least 1, and a count or an index an `int` of at least 0. A `bool`, a `float` or a smaller number is `OutsideDomain`, and a number too large for its Rust type is `Overflow`. An exact number is a `Rational`, an `int` or a `Fraction`; a `float` given for one is `InexactRefused`.
+**Refusals in Python.** An exception carries its variant's fields as attributes: `GrammarError.errors` is the list of `(line, reason)`; `OutsideDomain` has `operation` and `reason`; `Overflow` and `InexactRefused` have `operation`; `BudgetSpent` has `budget`; `ReportRead` has none. A conversion that fails on the way in is refused the same way, never as a builtin error. A layer width must be an `int` of at least 1, and a count or an index an `int` of at least 0. A `bool`, a `float` or a smaller number is `OutsideDomain`, and a number too large for its Rust type is `Overflow`. An exact number is a `Rational`, an `int` or a `Fraction`; a `float` given for one is `InexactRefused`.
 
 **The handle a Python programmer holds.** §6.9 keeps the oracle's separations with Rust types: the programmer only ever holds an `Aim`, which borrows the host. A Python object cannot hold a borrow, so the binding has handles of its own:
 - `Host` is a frozen `#[pyclass]` that owns the Rust host behind a lock. It has `keeps`, `report`, `calls`, `remaining` and the property `aim`.
@@ -1849,7 +1849,7 @@ Every capability in the index is implemented and every notebook check is green (
 | Test file | What it holds |
 |---|---|
 | `test_carrier.py` | L1: every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports; every name resolves; no public name is a Python keyword or builtin; no stratum star-exports a standard-library name. |
-| `test_refusals.py` | A number given where a whole number is meant is read as one, or refused as `OutsideDomain` or `Overflow`; a float given for an exact number is `InexactRefused`. None of them is a builtin error. |
+| `test_refusals.py` | L13: every error variant reaches Python with its fields. A number given where a whole number is meant is read as one, or refused as `OutsideDomain` or `Overflow`; a float given for an exact number is `InexactRefused`. None of them is a builtin error. |
 | `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; each name the JavaScript package places is a Python name of the same module in camelCase, and its types declare the same names; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
 | `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what the crate renders. |
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
@@ -1890,14 +1890,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 6. **The general reader's candidates.** They are first-layer steps only. A rule over features the network builds deeper would be missed, and that should be measured on grown and shrunk networks.
 7. **Typing stubs** (`.pyi`) generated from the Rust signatures, so the Python surface is typed without containing any Python logic.
 8. **A process boundary for the handle.** A handle kept past its answer refuses every call (§6.10). Whether a programmer should also run in a process of its own is open.
-9. **The fields of each error.** Four are settled by the functions that return them:
-    - `GrammarError { errors }`, every unreadable line as `(line, reason)`;
-    - `OutsideDomain { operation, reason }`, an input outside an operation's domain, such as a zero denominator or a network with no layers;
-    - `Overflow { operation }`;
-    - `InexactRefused { operation }`.
-
-    `GateFailed` (`gate`, `reason`), `BudgetSpent` (`budget`) and `ReportRead` stay provisional until the first function that returns them, and each crosses to Python with it (L13).
-10. **An output for exclusive rules.** A truth table's minterms are mutually exclusive, so at most one AND unit fires. Weight 2 on every rule and the default's bias of 1 would then decide with margin 1, with every weight in {0, 1, 2}, at any r. It would be a third output, valid only for lists whose rules cannot hold together, and `compile_rules` cannot check that for a general list. `Layered` already keeps the weights small. Is the third output worth its precondition?
+9. **An output for exclusive rules.** A truth table's minterms are mutually exclusive, so at most one AND unit fires. Weight 2 on every rule and the default's bias of 1 would then decide with margin 1, with every weight in {0, 1, 2}, at any r. It would be a third output, valid only for lists whose rules cannot hold together, and `compile_rules` cannot check that for a general list. `Layered` already keeps the weights small. Is the third output worth its precondition?
 
 ---
 

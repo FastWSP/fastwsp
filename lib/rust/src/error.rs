@@ -2,10 +2,8 @@
 //!
 //! No public function of fastwsp panics. Anything it refuses comes back as an [`Error`] that
 //! names what was refused and why. In Python each variant is an exception of the same name,
-//! a subclass of `fastwsp.Refused`.
-//!
-//! The variants are the refusals the design names. Their fields are provisional until the
-//! functions that return them exist.
+//! a subclass of `fastwsp.Refused`, and in JavaScript an `Error` of the same name; each carries
+//! its variant's fields. Every variant is returned by a function of the crate.
 
 use std::fmt;
 
@@ -18,13 +16,6 @@ pub enum Error {
     GrammarError {
         /// Each line that did not read, counted from 1, with what was wrong with it.
         errors: Vec<(usize, String)>,
-    },
-    /// A candidate failed one of the validity gates.
-    GateFailed {
-        /// The gate that refused it.
-        gate: &'static str,
-        /// Why.
-        reason: String,
     },
     /// The oracle's budget is spent.
     BudgetSpent {
@@ -56,9 +47,8 @@ pub enum Error {
 
 impl Error {
     /// The name of every variant, in declaration order. Python has one exception per name.
-    pub const NAMES: [&'static str; 7] = [
+    pub const NAMES: [&'static str; 6] = [
         "GrammarError",
-        "GateFailed",
         "BudgetSpent",
         "ReportRead",
         "InexactRefused",
@@ -70,7 +60,6 @@ impl Error {
     pub const fn name(&self) -> &'static str {
         match self {
             Self::GrammarError { .. } => "GrammarError",
-            Self::GateFailed { .. } => "GateFailed",
             Self::BudgetSpent { .. } => "BudgetSpent",
             Self::ReportRead => "ReportRead",
             Self::InexactRefused { .. } => "InexactRefused",
@@ -92,7 +81,6 @@ impl fmt::Display for Error {
                     rest.len()
                 ),
             },
-            Self::GateFailed { gate, reason } => write!(f, "the {gate} gate refused it: {reason}"),
             Self::BudgetSpent { budget } => {
                 write!(f, "the budget of {budget} evaluations is spent")
             }
@@ -121,10 +109,6 @@ mod tests {
         vec![
             Error::GrammarError {
                 errors: vec![(1, "nan is not a number".into())],
-            },
-            Error::GateFailed {
-                gate: "shape",
-                reason: "a wrong count".into(),
             },
             Error::BudgetSpent { budget: 10 },
             Error::ReportRead,

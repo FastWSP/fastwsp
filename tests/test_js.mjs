@@ -40,7 +40,7 @@ const refusal = (name, fields = {}) => (e) => {
 test("the version is the package's, and the errors are the crate's", () => {
   const pkg = createRequire(import.meta.url)("@fastwsp/fastwsp/package.json");
   assert.equal(version, pkg.version);
-  assert.deepEqual(errorNames, ["GrammarError", "GateFailed", "BudgetSpent", "ReportRead", "InexactRefused",
+  assert.deepEqual(errorNames, ["GrammarError", "BudgetSpent", "ReportRead", "InexactRefused",
     "Overflow", "OutsideDomain"]);
 });
 

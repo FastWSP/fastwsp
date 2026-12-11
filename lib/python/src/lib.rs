@@ -34,12 +34,6 @@ create_exception!(
 );
 create_exception!(
     fastwsp,
-    GateFailed,
-    Refused,
-    "A candidate failed one of the validity gates."
-);
-create_exception!(
-    fastwsp,
     BudgetSpent,
     Refused,
     "The oracle's budget is spent."
@@ -71,12 +65,12 @@ create_exception!(
 
 /// A `fastwsp::Error` as the Python exception of the same name, its fields as attributes:
 /// `GrammarError.errors` lists `(line, reason)` pairs; `OutsideDomain` has `operation` and
-/// `reason`; `Overflow` and `InexactRefused` have `operation`.
+/// `reason`; `Overflow` and `InexactRefused` have `operation`; `BudgetSpent` has `budget`;
+/// `ReportRead` has none.
 fn refused(e: fastwsp::Error) -> PyErr {
     let message = e.to_string();
     let err = match e.name() {
         "GrammarError" => GrammarError::new_err(message),
-        "GateFailed" => GateFailed::new_err(message),
         "BudgetSpent" => BudgetSpent::new_err(message),
         "ReportRead" => ReportRead::new_err(message),
         "InexactRefused" => InexactRefused::new_err(message),
@@ -93,6 +87,7 @@ fn refused(e: fastwsp::Error) -> PyErr {
                 .and_then(|()| value.setattr("reason", reason)),
             fastwsp::Error::Overflow { operation }
             | fastwsp::Error::InexactRefused { operation } => value.setattr("operation", operation),
+            fastwsp::Error::BudgetSpent { budget } => value.setattr("budget", budget),
             _ => Ok(()),
         };
         set.map(|()| err).unwrap_or_else(|e| e)
@@ -3927,7 +3922,6 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", fastwsp::VERSION)?;
     m.add("Refused", py.get_type::<Refused>())?;
     m.add("GrammarError", py.get_type::<GrammarError>())?;
-    m.add("GateFailed", py.get_type::<GateFailed>())?;
     m.add("BudgetSpent", py.get_type::<BudgetSpent>())?;
     m.add("ReportRead", py.get_type::<ReportRead>())?;
     m.add("InexactRefused", py.get_type::<InexactRefused>())?;

@@ -51,6 +51,7 @@ fn refused(e: fastwsp::Error) -> JsValue {
         fastwsp::Error::Overflow { operation } | fastwsp::Error::InexactRefused { operation } => {
             vec![("operation", s(operation))]
         }
+        fastwsp::Error::BudgetSpent { budget } => vec![("budget", JsValue::from(*budget))],
         _ => vec![],
     };
     for (key, value) in fields {
