@@ -1849,6 +1849,7 @@ Every capability in the index is implemented and every notebook check is green (
 | Test file | What it holds |
 |---|---|
 | `test_carrier.py` | L1: every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports; every name resolves; no public name is a Python keyword or builtin; no stratum star-exports a standard-library name. |
+| `test_refusals.py` | A number given where a whole number is meant is read as one, or refused as `OutsideDomain` or `Overflow`; a float given for an exact number is `InexactRefused`. None of them is a builtin error. |
 | `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; each name the JavaScript package places is a Python name of the same module in camelCase, and its types declare the same names; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
 | `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what the crate renders. |
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |

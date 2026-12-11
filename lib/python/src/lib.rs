@@ -265,9 +265,9 @@ struct PyRational(num::Rational);
 #[pymethods]
 impl PyRational {
     #[new]
-    #[pyo3(signature = (numerator, denominator = 1))]
-    fn new(numerator: i128, denominator: i128) -> PyResult<Self> {
-        num::Rational::new(numerator, denominator)
+    #[pyo3(signature = (numerator, denominator = None))]
+    fn new(numerator: Signed, denominator: Option<Signed>) -> PyResult<Self> {
+        num::Rational::new(numerator.0, denominator.map_or(1, |d| d.0))
             .map(Self)
             .map_err(refused)
     }
@@ -1309,8 +1309,12 @@ struct PyAddress(net::Address);
 impl PyAddress {
     #[new]
     #[pyo3(signature = (layer, row, col = None))]
-    fn new(layer: String, row: usize, col: Option<usize>) -> Self {
-        let place = col.map_or(net::Place::B { row }, |col| net::Place::W { row, col });
+    fn new(layer: String, row: Count<usize>, col: Option<Count<usize>>) -> Self {
+        let row = row.0;
+        let place = col.map_or(net::Place::B { row }, |col| net::Place::W {
+            row,
+            col: col.0,
+        });
         Self(net::Address { layer, place })
     }
 
@@ -1479,22 +1483,22 @@ fn text_parse(text: &str) -> PyResult<PyNetwork> {
 /// Writes a network as text: `layout="dense"` or `"sparse"`; `decimals=d` rounds to d digits.
 #[pyfunction]
 #[pyo3(signature = (net, layout = "dense", decimals = None))]
-fn text_render(net: &PyNetwork, layout: &str, decimals: Option<u32>) -> PyResult<String> {
+fn text_render(net: &PyNetwork, layout: &str, decimals: Option<Count<u32>>) -> PyResult<String> {
     Ok(text::render(
         &net.0,
         layout.parse().map_err(refused)?,
-        decimals.into(),
+        decimals.map(|d| d.0).into(),
     ))
 }
 
 /// The length of a network's text, in characters.
 #[pyfunction]
 #[pyo3(signature = (net, layout = "dense", decimals = None))]
-fn text_length(net: &PyNetwork, layout: &str, decimals: Option<u32>) -> PyResult<usize> {
+fn text_length(net: &PyNetwork, layout: &str, decimals: Option<Count<u32>>) -> PyResult<usize> {
     Ok(text::length(
         &net.0,
         layout.parse().map_err(refused)?,
-        decimals.into(),
+        decimals.map(|d| d.0).into(),
     ))
 }
 
