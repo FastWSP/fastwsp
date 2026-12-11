@@ -19,6 +19,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::error::amount;
 use crate::ground::net::{Act, Layer, Network};
 use crate::ground::num::Rational;
 use crate::law::count::Layout;
@@ -326,7 +327,10 @@ pub fn compile_truth_table(
     if let Some((t, a)) = table.iter().enumerate().find(|(_, &a)| a >= actions) {
         return Err(refuse(
             OP,
-            format!("entry {t} is {a}, which is not one of the {actions} actions"),
+            format!(
+                "entry {t} is {a}, which is not one of {}",
+                amount(actions, "action")
+            ),
         ));
     }
     let n = n as usize;
@@ -505,7 +509,10 @@ pub fn compile_rules(
     if default >= actions {
         return Err(refuse(
             OP,
-            format!("the default {default} is not one of the {actions} actions"),
+            format!(
+                "the default {default} is not one of {}",
+                amount(actions, "action")
+            ),
         ));
     }
     let d = domain.len();
@@ -524,8 +531,9 @@ pub fn compile_rules(
             return Err(refuse(
                 OP,
                 format!(
-                    "rule {n} answers {}, which is not one of the {actions} actions",
-                    rule.action
+                    "rule {n} answers {}, which is not one of {}",
+                    rule.action,
+                    amount(actions, "action")
                 ),
             ));
         }
@@ -1576,7 +1584,8 @@ fn read_line(line: &str, inputs: usize, outputs: usize) -> (Option<Kind>, Result
             .map_err(|_| format!("the action {action} is too large"))?;
         if action >= outputs {
             return Err(format!(
-                "the action {action} is not one of the {outputs} outputs"
+                "the action {action} is not one of {}",
+                amount(outputs, "output")
             ));
         }
         if condition.contains(':') {

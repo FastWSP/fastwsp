@@ -132,7 +132,8 @@ impl RuleList {
         }
         if default >= outputs {
             return Err(refuse(format!(
-                "the default {default} is not one of the {outputs} outputs"
+                "the default {default} is not one of {}",
+                amount(outputs, "output")
             )));
         }
         let mut stored = Vec::with_capacity(rules.len());
@@ -145,8 +146,9 @@ impl RuleList {
             }
             if r.action >= outputs {
                 return Err(refuse(format!(
-                    "rule {n} answers {}, which is not one of the {outputs} outputs",
-                    r.action
+                    "rule {n} answers {}, which is not one of {}",
+                    r.action,
+                    amount(outputs, "output")
                 )));
             }
             let mut comparisons = Vec::new();
@@ -1612,5 +1614,137 @@ mod tests {
             );
         }
         assert!(smallest(&t.reference, &t.domain, 9, 0).is_ok());
+    }
+
+    fn refused<T: std::fmt::Debug>(result: Result<T, Error>, why: &str) {
+        match result {
+            Err(Error::OutsideDomain { reason, .. }) => assert_eq!(reason, why),
+            other => panic!("expected the refusal {why:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_reading_outside_its_inputs_and_outputs_is_refused_with_its_reason() {
+        let at = |coefficients: &[i128], rhs: Rational| Comparison {
+            coefficients: coefficients.iter().map(|&a| int(a)).collect(),
+            relation: Relation::Ge,
+            rhs,
+        };
+        let rule = |comparisons: Vec<Comparison>, action| Rule {
+            comparisons,
+            action,
+        };
+        let half = Rational::new(1, 2).unwrap();
+        let reasons = [
+            (
+                vec![],
+                0,
+                0,
+                "a reading has at least one input and one output",
+            ),
+            (vec![], 1, 1, "the default 1 is not one of 1 output"),
+            (
+                vec![rule(vec![], 1)],
+                0,
+                1,
+                "rule 1 has no comparison; the rule with none is the default",
+            ),
+            (
+                vec![rule(vec![at(&[1], ONE)], 2)],
+                0,
+                1,
+                "rule 1 answers 2, which is not one of 2 outputs",
+            ),
+            (
+                vec![rule(vec![at(&[1, 0], ONE)], 1)],
+                0,
+                1,
+                "rule 1 has 2 coefficients for 1 input",
+            ),
+            (
+                vec![rule(vec![at(&[1], ONE)], 1), rule(vec![at(&[1], half)], 1)],
+                0,
+                1,
+                "rule 2 has a coefficient or a right-hand side that is not whole",
+            ),
+            (
+                vec![rule(vec![at(&[0], ONE)], 1)],
+                0,
+                1,
+                "rule 1 has a comparison of no input",
+            ),
+        ];
+        for (rules, default, inputs, why) in reasons {
+            let outputs = if why.contains("1 output") { 1 } else { 2 };
+            refused(RuleList::from_rules(&rules, default, inputs, outputs), why);
+        }
+        let point: Point = (vec![ONE, ONE], 1);
+        refused(
+            RuleList::lookup(&[point], 0, 1, 2),
+            "a point has 2 values for 1 input",
+        );
+        let r = RuleList::parse("if x0 >= 1: 1\nelse: 0", 1, 2).unwrap();
+        refused(r.decide(&[ONE, ONE]), "the point has 2 values for 1 input");
+        refused(r.decide(&[]), "the point has 0 values for 1 input");
+    }
+
+    #[test]
+    fn an_edit_that_breaks_the_compilers_form_leaves_neither_reader_a_reading() {
+        let d5 = table("D5").reference;
+        assert!(by_position(&d5).is_some());
+        let edits = [
+            // Rule 1 reads its step with a weight pair that is neither (1, -1) nor (-1, 1).
+            "L2.W[0, 0] = -2",
+            // Rule 2 reads its two steps at two scales.
+            "L2.W[1, 2] = 2\nL2.W[1, 3] = -2",
+            // Rule 1's output weight is not 8, or not positive.
+            "L3.W[1, 0] = 16",
+            "L3.W[1, 0] = -8",
+            // Step 0 is one apart but at a half, so its comparison's right-hand side is not whole.
+            "L1.b[0] = -1/2\nL1.b[1] = -3/2",
+            // A zero row is no unit of a step.
+            "L1.W[0, 0] = 0",
+            // Rule 1's AND bias is one higher; rule 1 has a second output entry.
+            "L2.b[0] = 2",
+            "L3.W[0, 0] = 1",
+        ];
+        for statement in edits {
+            let edited = crate::ground::edit::apply(&d5, statement).unwrap();
+            assert_eq!(by_structure(&edited).unwrap(), None, "{statement}");
+            assert_eq!(by_position(&edited), None, "{statement}");
+        }
+        let odd = Network::random(&[3, 5, 3, 3], Seed(0), None, None, None).unwrap();
+        assert_eq!(
+            (by_structure(&odd).unwrap(), by_position(&odd)),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn units_that_pair_in_more_than_the_cap_of_ways_are_refused() {
+        // `x0 >= 1` written m times as m copies of one step: the units pair in m! ways, and
+        // 6! = 720 is within the cap of 4096 while 7! = 5040 is past it.
+        let copies = |m: usize| {
+            let text = format!(
+                "arch 1-{}-1-2 relu relu linear\nL1.W[:, :] = [{}]\nL1.b[:] = [{}]\n\
+                 L2.W[:, :] = [{}]\nL2.b[:] = [{}]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]",
+                2 * m,
+                vec!["1"; 2 * m].join(", "),
+                vec!["0, -1"; m].join(", "),
+                vec!["1, -1"; m].join(", "),
+                1 - m as i128,
+            );
+            parse_net(&text).unwrap()
+        };
+        let six = by_structure(&copies(6)).unwrap().unwrap();
+        assert_eq!(
+            six,
+            RuleList::parse("if x0 >= 1: 1\nelse: 0", 1, 2).unwrap()
+        );
+        assert_eq!(six.size(), 6);
+        refused(
+            by_structure(&copies(7)),
+            "the units pair in more than 4096 ways",
+        );
     }
 }
