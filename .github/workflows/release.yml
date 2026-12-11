@@ -340,6 +340,7 @@ jobs:
           subject-path: dist/fastwsp-fastwsp-${{ needs.gate.outputs.version }}.tgz
 
       # Staged, not published: the trusted publisher allows npm stage publish only. npm adds its own provenance.
+      # The path starts with ./ because npm reads dist/<name> as a GitHub repository, dist, and refuses it.
       - name: npm stage publish
         if: steps.exists.outputs.skip == 'false'
-        run: npm stage publish "dist/fastwsp-fastwsp-$VERSION.tgz"
+        run: npm stage publish "./dist/fastwsp-fastwsp-$VERSION.tgz"
