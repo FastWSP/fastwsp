@@ -965,8 +965,9 @@ fn arity(r: &Recipe, least: usize, most: usize, what: &str) -> Result<(), Error>
     let n = r.args.len();
     if n < least || n > most {
         return Err(recipe_refuse(format!(
-            "{} takes {what}; it was given {n} arguments",
-            r.name
+            "{} takes {what}; it was given {}",
+            r.name,
+            amount(n, "argument")
         )));
     }
     Ok(())
@@ -1111,9 +1112,9 @@ fn then(a: &Network<Rational>, b: &Network<Rational>) -> Result<Network<Rational
     let (wa, wb) = (a.widths(), b.widths());
     if wa[wa.len() - 1] != wb[0] {
         return Err(recipe_refuse(format!(
-            "then: the first gives {} outputs and the second reads {} inputs",
-            wa[wa.len() - 1],
-            wb[0]
+            "then: the first gives {} and the second reads {}",
+            amount(wa[wa.len() - 1], "output"),
+            amount(wb[0], "input")
         )));
     }
     let (la, lb) = (a.layers(), b.layers());
@@ -1153,8 +1154,9 @@ fn beside(a: &Network<Rational>, b: &Network<Rational>) -> Result<Network<Ration
     let (wa, wb) = (a.widths(), b.widths());
     if wa[0] != wb[0] {
         return Err(recipe_refuse(format!(
-            "beside: {} inputs beside {}",
-            wa[0], wb[0]
+            "beside: {} beside {}",
+            amount(wa[0], "input"),
+            amount(wb[0], "input")
         )));
     }
     let (da, db) = (a.layers().len(), b.layers().len());
@@ -2454,5 +2456,102 @@ mod tests {
                 forward(&n, &forward(&s11, &x).unwrap()).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn each_recipe_refusal_names_its_reason() {
+        let grammar = |text: &str| match Recipe::parse(text) {
+            Err(Error::GrammarError { errors }) => errors,
+            other => panic!("{text:?} gave {other:?}"),
+        };
+        let deep = |n: usize| format!("step({}1{}, 2)", "[".repeat(n), "]".repeat(n));
+        let cases = [
+            (
+                "xor 1".to_string(),
+                1,
+                "xor takes its arguments in parentheses",
+            ),
+            ("xor(1".into(), 1, "xor( is not closed"),
+            ("xor(1;".into(), 1, "';' where , or ) was expected"),
+            (
+                "xor(".into(),
+                1,
+                "the text ends where an argument was expected",
+            ),
+            ("xor(@)".into(), 1, "'@' does not begin an argument"),
+            ("step([1, 2".into(), 1, "a list [ is not closed"),
+            (deep(33), 1, "lists nest at most 32 deep"),
+            ("step([-], 2)".into(), 1, "a number has digits"),
+            ("step([1/], 2)".into(), 1, "a number has digits"),
+            ("xor(\"abc".into(), 1, "a text \" is not closed"),
+            (
+                "xor(\"a\\qb\")".into(),
+                1,
+                "the only escapes are \\n and \\\"",
+            ),
+            (
+                "1".into(),
+                1,
+                "a recipe is a construction's name with its arguments in parentheses",
+            ),
+            ("xor()\n\nxor()".into(), 3, "one recipe: text follows it"),
+        ];
+        for (text, line, reason) in &cases {
+            assert_eq!(grammar(text), [(*line, reason.to_string())], "{text:?}");
+        }
+        assert!(Recipe::parse(&deep(32)).is_ok());
+        assert_eq!(
+            Recipe::parse(&format!("step([{}], 1)", "9".repeat(40))).unwrap_err(),
+            Error::Overflow {
+                operation: "a recipe"
+            }
+        );
+        // A text with an escaped quote and an empty list read, render back, and are refused only
+        // when built.
+        let r = recipe("xor(\"a\\\"b\", [])");
+        assert_eq!(
+            (r.name(), r.args()),
+            (
+                "xor",
+                &[Arg::Text("a\"b".into()), Arg::List(Vec::new())][..]
+            )
+        );
+        assert_eq!(r.to_string(), "xor(\"a\\\"b\", [])");
+        let refused = |text: &str| match realize(&recipe(text)) {
+            Err(Error::OutsideDomain { reason, .. }) => reason,
+            other => panic!("{text:?} gave {other:?}"),
+        };
+        let rules = "compile_rules(\"else: 0\"";
+        let cases = [
+            ("xor(1)".to_string(), "xor takes no arguments; it was given 1 argument"),
+            (r.to_string(), "xor takes no arguments; it was given 2 arguments"),
+            ("step([1], [2])".into(), "the threshold is a number, not [2]"),
+            ("conj(1/2)".into(), "m is a whole number of at least 0, not 1/2"),
+            ("disj(-1)".into(), "m is a whole number of at least 0, not -1"),
+            ("curve([[0, 1, 2]])".into(), "a knot is [x, y]"),
+            ("ident(0, 1)".into(), "ident(m, k) needs m ≥ 1 and k ≥ 1"),
+            ("then(xor(), 1)".into(), "then takes recipes, not 1"),
+            ("then(xor(), xor())".into(), "then: the first gives 1 output and the second reads 2 inputs"),
+            ("beside(neg(), xor())".into(), "beside: 1 input beside 2 inputs"),
+            ("compile_rules(1, 2, [[0, 1]])".into(), "compile_rules takes the rule list's text first"),
+            (
+                format!("{rules}, 2)"),
+                "compile_rules takes a rule list's text, the actions, the domain and a layout; it was given 2 arguments",
+            ),
+            (format!("{rules}, [2], [[0, 1]])"), "the actions is a number, not [2]"),
+            (format!("{rules}, 0, [[0, 1]])"), "compile_rules needs at least one input and one action"),
+            (format!("{rules}, 2, [])"), "compile_rules needs at least one input and one action"),
+            (format!("{rules}, 2, [[0, 1]], 3)"), "a layout is \"weighted\" or \"layered\", not 3"),
+        ];
+        for (text, reason) in &cases {
+            assert_eq!(refused(text), *reason, "{text:?}");
+        }
+        assert_eq!(
+            realize(&recipe(&format!("conj({})", "9".repeat(30)))).unwrap_err(),
+            Error::Overflow {
+                operation: "a recipe"
+            }
+        );
+        assert_eq!(realize(&recipe("disj(2)")).unwrap().widths(), [2, 1, 1]);
     }
 }
