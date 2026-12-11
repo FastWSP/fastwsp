@@ -18,6 +18,7 @@
 //! over the weights in the one order, and then the value, uniformly among the network's distinct
 //! values other than the current one, in ascending order.
 
+use crate::error::amount;
 use crate::ground::gate::Candidate;
 use crate::ground::net::{Address, Network};
 use crate::ground::num::Rational;
@@ -44,7 +45,8 @@ fn random_edit(
         return Err(refuse(
             OP,
             format!(
-                "{size} weights of {}: an edit changes 1 or more",
+                "{} of {}: an edit changes 1 or more",
+                amount(size, "weight"),
                 entries.len()
             ),
         ));
@@ -256,7 +258,11 @@ pub fn trained(
     if labels == 0 || labels > data.len() {
         return Err(refuse(
             OP,
-            format!("{labels} labels of an aim part of {}", data.len()),
+            format!(
+                "{} of an aim part of {}",
+                amount(labels, "label"),
+                data.len()
+            ),
         ));
     }
     let mut stream = seed.stream("arm.trained");
@@ -526,5 +532,138 @@ mod tests {
         assert_eq!(a.calls, 0);
         assert!(run(0, 0).is_err());
         assert!(run(256, 0).is_err());
+    }
+
+    fn refused<T: std::fmt::Debug>(result: Result<T, Error>, op: &str, why: &str) {
+        match result {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!((operation, reason.as_str()), (op, why));
+            }
+            other => panic!("{op}: expected the refusal {why:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_edit_needs_a_second_value_and_a_reference_needs_the_starts_shape() {
+        let (t, parts) = d5();
+        let zero = t.reference.zeros_like();
+        let one_value = "the network has one value, and no other to set";
+        refused(
+            random_edit(&zero, 1, &mut Seed(0).stream("arm.placebo")),
+            "a random edit",
+            one_value,
+        );
+        refused(
+            placebo(&mut host(&t, &parts, 0, 0), &zero, 1, Seed(0)),
+            "a random edit",
+            one_value,
+        );
+        let d7 = from_rule("D7", None).unwrap().reference;
+        refused(
+            reference(&mut host(&t, &parts, 0, 0), &t.reference, &d7),
+            "the reference repair",
+            "the healthy network has another shape",
+        );
+    }
+
+    #[test]
+    fn a_start_that_fails_the_gates_is_refused_and_spends_no_call() {
+        let (t, parts) = d5();
+        let mut start = t.reference.clone();
+        let (address, _) = start.entries().next().unwrap();
+        start.set(&address, Rational::integer(2_000_000)).unwrap();
+        let mut h = host(&t, &parts, 10, 0);
+        refused(
+            random_search(&mut h, &start, 1, Seed(0)),
+            "random search",
+            "the start fails the gates",
+        );
+        assert_eq!(h.calls(), 0);
+    }
+
+    #[cfg(feature = "trained")]
+    #[test]
+    fn the_trained_arm_fits_a_curve_and_tanh_and_refuses_what_does_not_fit() {
+        use crate::ground::net::{Act, Layer};
+        let q = |n, d| Rational::new(n, d).unwrap();
+        // A curve is scored exactly, so a fit rounded to 4 decimals meets none of its points.
+        let t8 = from_rule("D8", Some(SEED)).unwrap();
+        let p8 = split(&t8, SEED, MINIMUM).unwrap();
+        let curve = |labels: usize| {
+            let mut h =
+                Host::new(&t8, p8.clone(), Budget(0), None, Mode::Exact, None, None).unwrap();
+            trained(&mut h, &t8.reference, labels, 200, &q(1, 10), Seed(0))
+        };
+        let run = curve(16).unwrap();
+        assert_eq!(
+            (run.calls, run.aim, run.reported, run.ceiling),
+            (
+                0,
+                (Rational::ONE, Rational::ZERO),
+                Rational::ZERO,
+                Rational::ONE
+            )
+        );
+        assert!(run.r#final.same_shape(&t8.reference));
+        assert_eq!(curve(16).unwrap(), run);
+        // The same weights with tanh in every layer.
+        let (t, parts) = d5();
+        let tanh = Network::new(
+            t.reference
+                .layers()
+                .iter()
+                .map(|l| {
+                    let w = (0..l.rows())
+                        .flat_map(|r| (0..l.cols()).map(move |c| (r, c)))
+                        .map(|(r, c)| *l.w(r, c))
+                        .collect();
+                    let b = (0..l.rows()).map(|r| *l.b(r)).collect();
+                    Layer::new(l.name(), l.rows(), l.cols(), w, b, Act::Tanh).unwrap()
+                })
+                .collect(),
+        )
+        .unwrap();
+        let run = trained(
+            &mut host(&t, &parts, 0, 0),
+            &tanh,
+            64,
+            300,
+            &q(1, 10),
+            Seed(0),
+        )
+        .unwrap();
+        assert_eq!((run.reported, run.aim.1), (q(23, 26), q(46, 51)));
+        assert_eq!(
+            run.r#final.acts(),
+            vec![Act::Tanh; t.reference.layers().len()]
+        );
+        // A step too large diverges, and the fit is refused rather than rounded.
+        refused(
+            trained(
+                &mut host(&t, &parts, 0, 0),
+                &t.reference,
+                64,
+                300,
+                &q(10, 1),
+                Seed(0),
+            ),
+            "the trained arm",
+            "the fit diverged",
+        );
+        // A network that reads other inputs, or gives other outputs, does not fit the table.
+        let widths = "the network's widths do not fit the table";
+        let d7 = from_rule("D7", None).unwrap().reference;
+        refused(
+            trained(&mut host(&t, &parts, 0, 0), &d7, 8, 1, &q(1, 10), Seed(0)),
+            "the trained arm",
+            widths,
+        );
+        let mut h = Host::new(&t8, p8.clone(), Budget(0), None, Mode::Exact, None, None).unwrap();
+        refused(
+            trained(&mut h, &t.reference, 8, 1, &q(1, 10), Seed(0)),
+            "the trained arm",
+            widths,
+        );
+        refused(curve(0), "the trained arm", "0 labels of an aim part of 32");
     }
 }
