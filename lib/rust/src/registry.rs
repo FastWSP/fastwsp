@@ -551,6 +551,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("STAT-GAINS", Measure, "four gains", G::Exact, K::Independent, C::Linear, S::Core, "12.2", "stat::gains, stat::Gains", ""),
         implemented("STAT-PREREGISTERED", Measure, "success rules fixed before a run", G::Exact, K::Independent, C::Linear, S::Core, "14.3", "stat::SuccessRule, stat::judge", "Varam, Aminosharieh Najafi & Atienza 2026"),
         implemented("STAT-SELECTIVE", Measure, "coverage and risk of a classifier that may abstain", G::Exact, K::Independent, C::Linear, S::Core, "ext 8.1", "stat::selective, stat::Selective, stat::selective_paired", "Chow 1970; El-Yaniv & Wiener 2010"),
+        implemented("STAT-SELECTIVE-LEAN", Measure, "the lean of a classifier that may abstain, and answers that never came", G::Exact, K::Independent, C::Linear, S::Core, "ext 8.1", "stat::selective_lean, stat::SelectiveLean, stat::SelectiveLeanFold, stat::selective_lean_paired, stat::SelectiveLeanPaired, stat::Reply, stat::reply", "Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010"),
         implemented("LEDGER-HASH-CHAIN", Measure, "append-only chained record", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::Ledger::append, ledger::Record, ledger::sha256, ledger::first_break", "Haber & Stornetta 1991"),
         implemented("LEDGER-REPLAY", Measure, "replay to identical bytes", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::replay, ledger::Session", ""),
         // search

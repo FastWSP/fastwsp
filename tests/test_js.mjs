@@ -327,6 +327,39 @@ test("a classifier that may abstain is counted, and two are compared item by ite
       reason: "1 answer for 2 keys; each item has one of each" }));
 });
 
+test("a classifier that may abstain keeps its lean, and nothing is counted apart from it", () => {
+  const { Reply, SelectiveLean, SelectiveLeanFold, reply, selective, selectiveLean, selectiveLeanPaired } =
+    measure.stat;
+  const d1 = ground.text.parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n" +
+    "L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]");
+  const tied = reply(d1, ["21/2"], "1/4");
+  assert.deepEqual([tied.form, tied.choice, tied.tie], ["ask", 0, true]);
+  assert.equal(reply(d1, ["41/4"], "1/4", "float").choice, 0);
+  const mixed = [new Reply("answer", 0), new Reply("answer", 1), new Reply("ask", 2), tied, new Reply("ask"),
+    new Reply("nothing"), { form: "answer", choice: 2 }, new Reply("nothing"), new Reply("ask", 1)];
+  const key = [0, 0, 2, 1, 1, 2, 2, 0, 1];
+  const s = selectiveLean(mixed, key);
+  assert.ok(s instanceof SelectiveLean);
+  assert.deepEqual([s.right, s.wrong, s.asked, s.nothing], [2, 1, 4, 2]);
+  assert.deepEqual([s.askedWithLean, s.askedWithoutLean, s.askedOnTie, s.askedLeanRight], [3, 1, 1, 2]);
+  assert.deepEqual([s.topRight, s.topOf, s.coverage, s.risk], [4, 6, "3/7", "1/3"]);
+  const g3 = selective([0, 1, null, null, null, 2, null], [0, 0, 2, 1, 1, 2, 1]);
+  assert.deepEqual([s.right, s.wrong, s.asked, s.coverage, s.risk], [g3.right, g3.wrong, g3.asked, g3.coverage, g3.risk]);
+  const [a, b] = [new SelectiveLeanFold(), new SelectiveLeanFold()];
+  mixed.forEach((r, i) => (i < 4 ? a : b).add(r, key[i]));
+  a.merge(b);
+  assert.deepEqual([a.items, a.result().topRight, a.result().coverage], [9, 4, "3/7"]);
+  const p = selectiveLeanPaired([new Reply("answer", 0), new Reply("nothing")], [new Reply("nothing"), new Reply("answer", 1)],
+    [0, 1], "right-asked-wrong");
+  assert.deepEqual([p.wins, p.losses, p.items, p.winsWithNothing, p.lossesWithNothing, p.itemsWithNothing],
+    [1, 1, 2, 1, 1, 2]);
+  assert.throws(() => new Reply("ask", null, true),
+    refusal("OutsideDomain", { operation: "a reply", reason: "only an ask that leans can lean on a tie" }));
+  assert.throws(() => selectiveLeanPaired([], [], [], "best"),
+    refusal("OutsideDomain", { operation: "a pair order",
+      reason: '"best" is no pair order; the orders are right-asked-wrong and right-or-not' }));
+});
+
 test("an observed table has its ceiling and conflicts, and a given report part is kept apart", () => {
   const points = [[[0], 0], [[1], 1], [[0], 0], [[2], 1], [[0], 1], [[1], 0]];
   const o = make.data.fromPoints([[0, 1, 2, 3]], ["no", "yes"], points);

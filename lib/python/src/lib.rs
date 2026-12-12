@@ -3573,6 +3573,287 @@ fn stat_selective_paired(
     stat::selective_paired(&answers(a), &answers(b), &keys(key)).map_err(refused)
 }
 
+/// What one item got from a classifier that may abstain: `Reply("answer", c)`, an ask
+/// `Reply("ask", lean, tie=False)` whose lean may be `None`, or `Reply("nothing")`. `form` is
+/// `answer`, `ask` or `nothing`; `choice` is the class an answer names or an ask leans to; `tie`
+/// is whether an ask leans only on a tie.
+#[pyclass(frozen, eq, hash, module = "fastwsp.measure.stat", name = "Reply")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyReply(stat::Reply);
+
+#[pymethods]
+impl PyReply {
+    #[new]
+    #[pyo3(signature = (form, choice = None, tie = false))]
+    fn new(form: &str, choice: Option<Count<usize>>, tie: bool) -> PyResult<Self> {
+        stat::Reply::new(form, choice.map(|c| c.0), tie)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    #[getter]
+    fn form(&self) -> &'static str {
+        self.0.form()
+    }
+
+    #[getter]
+    fn choice(&self) -> Option<usize> {
+        self.0.choice()
+    }
+
+    #[getter]
+    fn tie(&self) -> bool {
+        self.0.tie()
+    }
+
+    fn __repr__(&self) -> String {
+        match self.0 {
+            stat::Reply::Answer(c) => format!("Reply('answer', {c})"),
+            stat::Reply::Ask { lean: None, .. } => "Reply('ask')".into(),
+            stat::Reply::Ask { lean: Some(c), tie } => {
+                format!("Reply('ask', {c}{})", if tie { ", tie=True" } else { "" })
+            }
+            stat::Reply::Nothing => "Reply('nothing')".into(),
+        }
+    }
+}
+
+/// The reply of a network at `x`: the answer `decide_or_abstain` gives, or an ask that leans to
+/// `decide`'s class, with `tie` when the two largest outputs are equal. `mode` is `exact` or
+/// `float`. Refused as `decide_or_abstain` refuses.
+#[pyfunction]
+#[pyo3(signature = (net, x, margin, mode = "exact"))]
+fn stat_reply(net: &PyNetwork, x: Vec<Exact>, margin: Exact, mode: &str) -> PyResult<PyReply> {
+    let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
+    let mode = net::Mode::named(mode, None).map_err(refused)?;
+    stat::reply(&net.0, &x, &margin.0, mode)
+        .map(PyReply)
+        .map_err(refused)
+}
+
+/// What a classifier that may abstain did, keeping each ask's lean: `right`, `wrong`, `asked`
+/// and `nothing`; `asked_with_lean`, `asked_without_lean`, `asked_on_tie` and
+/// `asked_lean_right`; `top_right` with its divisor `top_of`; and `coverage` and `risk` over the
+/// items that are not nothing, as `Fraction`s or `None`.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "SelectiveLean")]
+struct PySelectiveLean(stat::SelectiveLean);
+
+#[pymethods]
+impl PySelectiveLean {
+    #[getter]
+    fn right(&self) -> u64 {
+        self.0.right
+    }
+
+    #[getter]
+    fn wrong(&self) -> u64 {
+        self.0.wrong
+    }
+
+    #[getter]
+    fn asked(&self) -> u64 {
+        self.0.asked
+    }
+
+    #[getter]
+    fn nothing(&self) -> u64 {
+        self.0.nothing
+    }
+
+    #[getter]
+    fn asked_with_lean(&self) -> u64 {
+        self.0.asked_with_lean
+    }
+
+    #[getter]
+    fn asked_without_lean(&self) -> u64 {
+        self.0.asked_without_lean
+    }
+
+    #[getter]
+    fn asked_on_tie(&self) -> u64 {
+        self.0.asked_on_tie
+    }
+
+    #[getter]
+    fn asked_lean_right(&self) -> u64 {
+        self.0.asked_lean_right
+    }
+
+    #[getter]
+    fn top_right(&self) -> u64 {
+        self.0.top_right
+    }
+
+    #[getter]
+    fn top_of(&self) -> u64 {
+        self.0.top_of
+    }
+
+    #[getter]
+    fn coverage<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0
+            .coverage
+            .as_ref()
+            .map(|r| fraction(py, r))
+            .transpose()
+    }
+
+    #[getter]
+    fn risk<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0.risk.as_ref().map(|r| fraction(py, r)).transpose()
+    }
+
+    fn __repr__(&self) -> String {
+        let s = &self.0;
+        let share = |r: &Option<num::Rational>| r.map_or("None".to_string(), |r| r.to_string());
+        format!(
+            "SelectiveLean(right={}, wrong={}, asked={}, nothing={}, top_right={}, top_of={}, \
+             coverage={}, risk={})",
+            s.right,
+            s.wrong,
+            s.asked,
+            s.nothing,
+            s.top_right,
+            s.top_of,
+            share(&s.coverage),
+            share(&s.risk)
+        )
+    }
+}
+
+/// A count of replies that grows item by item: `add(reply, key)`, `merge(other)`, `items` and
+/// `result()`, which is `selective_lean` over the items added, however they were split.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "SelectiveLeanFold")]
+struct PySelectiveLeanFold(std::sync::Mutex<stat::SelectiveLeanFold>);
+
+impl PySelectiveLeanFold {
+    fn get(&self) -> std::sync::MutexGuard<'_, stat::SelectiveLeanFold> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[pymethods]
+impl PySelectiveLeanFold {
+    #[new]
+    fn new() -> Self {
+        Self(std::sync::Mutex::new(stat::SelectiveLeanFold::new()))
+    }
+
+    /// Adds one item: its reply and its key.
+    fn add(&self, reply: &PyReply, key: Count<usize>) -> PyResult<()> {
+        let added = self.get().add(reply.0, key.0);
+        added.map_err(refused)
+    }
+
+    /// Adds every item of `other`.
+    fn merge(&self, other: &PySelectiveLeanFold) -> PyResult<()> {
+        let theirs = other.get().clone();
+        let merged = self.get().merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    #[getter]
+    fn items(&self) -> u64 {
+        self.get().items()
+    }
+
+    /// The count of the items added so far.
+    fn result(&self) -> PyResult<PySelectiveLean> {
+        let got = self.get().result();
+        got.map(PySelectiveLean).map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("SelectiveLeanFold(items={})", self.get().items())
+    }
+}
+
+fn replies(v: &[Bound<'_, PyReply>]) -> Vec<stat::Reply> {
+    v.iter().map(|r| r.get().0).collect()
+}
+
+/// Counts `replies`, each a `Reply`, against `key`, item by item.
+#[pyfunction]
+fn stat_selective_lean(
+    replies: Vec<Bound<'_, PyReply>>,
+    key: Vec<Count<usize>>,
+) -> PyResult<PySelectiveLean> {
+    stat::selective_lean(&self::replies(&replies), &keys(key))
+        .map(PySelectiveLean)
+        .map_err(refused)
+}
+
+/// Two classifiers that may abstain, compared item by item under a declared order: `wins`,
+/// `losses` and `items`, ready for `se_paired`, and beside them `wins_with_nothing`,
+/// `losses_with_nothing` and `items_with_nothing`.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "SelectiveLeanPaired")]
+struct PySelectiveLeanPaired(stat::SelectiveLeanPaired);
+
+#[pymethods]
+impl PySelectiveLeanPaired {
+    #[getter]
+    fn wins(&self) -> u64 {
+        self.0.wins
+    }
+
+    #[getter]
+    fn losses(&self) -> u64 {
+        self.0.losses
+    }
+
+    #[getter]
+    fn items(&self) -> u64 {
+        self.0.items
+    }
+
+    #[getter]
+    fn wins_with_nothing(&self) -> u64 {
+        self.0.wins_with_nothing
+    }
+
+    #[getter]
+    fn losses_with_nothing(&self) -> u64 {
+        self.0.losses_with_nothing
+    }
+
+    #[getter]
+    fn items_with_nothing(&self) -> u64 {
+        self.0.items_with_nothing
+    }
+
+    fn __repr__(&self) -> String {
+        let p = &self.0;
+        format!(
+            "SelectiveLeanPaired(wins={}, losses={}, items={}, wins_with_nothing={}, \
+             losses_with_nothing={}, items_with_nothing={})",
+            p.wins,
+            p.losses,
+            p.items,
+            p.wins_with_nothing,
+            p.losses_with_nothing,
+            p.items_with_nothing
+        )
+    }
+}
+
+/// Compares `a` against `b`, each a list of `Reply`, on the same items, under `order`:
+/// `right-asked-wrong` or `right-or-not`. Nothing is never right.
+#[pyfunction]
+fn stat_selective_lean_paired(
+    a: Vec<Bound<'_, PyReply>>,
+    b: Vec<Bound<'_, PyReply>>,
+    key: Vec<Count<usize>>,
+    order: &str,
+) -> PyResult<PySelectiveLeanPaired> {
+    let order: stat::PairOrder = order.parse().map_err(refused)?;
+    stat::selective_lean_paired(&replies(&a), &replies(&b), &keys(key), order)
+        .map(PySelectiveLeanPaired)
+        .map_err(refused)
+}
+
 fn outside(operation: &'static str, reason: impl Into<String>) -> PyErr {
     refused(fastwsp::Error::OutsideDomain {
         operation,
@@ -4261,6 +4542,19 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("stat_Selective", py.get_type::<PySelective>())?;
     m.add_function(wrap_pyfunction!(stat_selective, m)?)?;
     m.add_function(wrap_pyfunction!(stat_selective_paired, m)?)?;
+    m.add("stat_Reply", py.get_type::<PyReply>())?;
+    m.add_function(wrap_pyfunction!(stat_reply, m)?)?;
+    m.add("stat_SelectiveLean", py.get_type::<PySelectiveLean>())?;
+    m.add(
+        "stat_SelectiveLeanFold",
+        py.get_type::<PySelectiveLeanFold>(),
+    )?;
+    m.add_function(wrap_pyfunction!(stat_selective_lean, m)?)?;
+    m.add(
+        "stat_SelectiveLeanPaired",
+        py.get_type::<PySelectiveLeanPaired>(),
+    )?;
+    m.add_function(wrap_pyfunction!(stat_selective_lean_paired, m)?)?;
     m.add("stat_SuccessRule", py.get_type::<PySuccessRule>())?;
     m.add("stat_Evidence", py.get_type::<PyEvidence>())?;
     m.add_function(wrap_pyfunction!(stat_gains, m)?)?;

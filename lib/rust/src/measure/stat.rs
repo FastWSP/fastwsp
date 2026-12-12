@@ -1,4 +1,4 @@
-//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain.
+//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -9,6 +9,7 @@
 //! - STAT-GAINS four gains: [`gains`], [`Gains`], implemented
 //! - STAT-PREREGISTERED success rules fixed before a run: [`SuccessRule`], [`judge`], [`Evidence`], [`Verdict`], [`above`], implemented
 //! - STAT-SELECTIVE coverage and risk of a classifier that may abstain: [`selective`], [`Selective`], [`selective_paired`], implemented
+//! - STAT-SELECTIVE-LEAN the lean of a classifier that may abstain, and answers that never came: [`selective_lean`], [`SelectiveLean`], [`SelectiveLeanFold`], [`selective_lean_paired`], [`SelectiveLeanPaired`], [`PairOrder`], [`Reply`], [`reply`], implemented
 //!
 //! The laws of NB §8, in exact arithmetic wherever the law is rational. The probabilities of
 //! offer, choice, width and depth are exact, and so are the squares of the standard errors; a
@@ -17,6 +18,7 @@
 //! four gains of a run are read from the host's record of it, and are exact.
 
 use crate::error::amount;
+use crate::ground::net::{self, Mode, Network, Outputs};
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
 use crate::measure::oracle::Run;
@@ -373,6 +375,453 @@ pub fn selective_paired(
         }
     }
     Ok((wins, losses))
+}
+
+// ---- A classifier that may abstain, keeping its lean -----------------------------------------
+
+/// What one item got from a classifier that may abstain: an answer, an ask, or nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Reply {
+    /// An answer: the class chosen.
+    Answer(usize),
+    /// An ask: the class it leans to, if any, and whether that lean comes only from a tie.
+    Ask {
+        /// The class the ask leans to, if any.
+        lean: Option<usize>,
+        /// Whether the lean comes only from a tie at the top, broken to the lowest index.
+        tie: bool,
+    },
+    /// No answer came.
+    Nothing,
+}
+
+const TIE: &str = "only an ask that leans can lean on a tie";
+
+impl Reply {
+    /// The reply of this form, `answer`, `ask` or `nothing`, with its choice (the class an answer
+    /// names, or the class an ask leans to) and whether an ask leans only on a tie. Refused with
+    /// `OutsideDomain`: another form, an answer without its class, nothing with a class, and a
+    /// tie on anything but an ask that leans.
+    pub fn new(form: &str, choice: Option<usize>, tie: bool) -> Result<Self, Error> {
+        const OP: &str = "a reply";
+        let r = match (form, choice) {
+            ("answer", Some(c)) => Self::Answer(c),
+            ("answer", None) => return Err(refuse(OP, "an answer names its class")),
+            ("ask", lean) => Self::Ask { lean, tie },
+            ("nothing", None) => Self::Nothing,
+            ("nothing", Some(_)) => return Err(refuse(OP, "nothing names no class")),
+            _ => {
+                return Err(refuse(
+                    OP,
+                    format!("the form {form:?} is none of answer, ask and nothing"),
+                ))
+            }
+        };
+        if tie && !r.leans_on_tie() {
+            return Err(refuse(OP, TIE));
+        }
+        Ok(r)
+    }
+
+    /// `answer`, `ask` or `nothing`.
+    pub const fn form(&self) -> &'static str {
+        match self {
+            Self::Answer(_) => "answer",
+            Self::Ask { .. } => "ask",
+            Self::Nothing => "nothing",
+        }
+    }
+
+    /// The class an answer names, or the class an ask leans to; `None` for nothing and for an
+    /// ask without a lean.
+    pub const fn choice(&self) -> Option<usize> {
+        match self {
+            Self::Answer(c) => Some(*c),
+            Self::Ask { lean, .. } => *lean,
+            Self::Nothing => None,
+        }
+    }
+
+    /// Whether an ask leans only on a tie.
+    pub const fn tie(&self) -> bool {
+        matches!(self, Self::Ask { tie: true, .. })
+    }
+
+    const fn leans_on_tie(&self) -> bool {
+        matches!(
+            self,
+            Self::Ask {
+                lean: Some(_),
+                tie: true
+            }
+        )
+    }
+
+    /// Refused when it leans on a tie with no lean.
+    const fn valid(&self) -> bool {
+        !matches!(
+            self,
+            Self::Ask {
+                lean: None,
+                tie: true
+            }
+        )
+    }
+}
+
+/// The reply of a network at `x`: the answer of [`crate::ground::net::decide_or_abstain`] when
+/// it answers, and otherwise an ask that leans to [`crate::ground::net::decide`]'s class, with
+/// `tie` when the two largest outputs are equal. Refused as `decide_or_abstain` refuses: a
+/// negative margin, a network with one output, interval mode, and what the forward pass refuses.
+pub fn reply(
+    net: &Network<Rational>,
+    x: &[Rational],
+    margin: &Rational,
+    mode: Mode,
+) -> Result<Reply, Error> {
+    if let Some(c) = net::decide_or_abstain(net, x, margin, mode)? {
+        return Ok(Reply::Answer(c));
+    }
+    let (lean, tie) = match net::evaluate(net, x, mode)? {
+        Outputs::Exact(o) => top(&o),
+        Outputs::Float(o) => top(&o),
+        Outputs::Interval(_) => unreachable!("decide_or_abstain refuses interval mode"),
+    };
+    Ok(Reply::Ask {
+        lean: Some(lean),
+        tie,
+    })
+}
+
+/// The index of the largest of two or more values, a tie going to the lowest, and whether the
+/// largest of the rest equals it.
+fn top<T: PartialOrd>(out: &[T]) -> (usize, bool) {
+    let mut best = 0;
+    for (i, v) in out.iter().enumerate().skip(1) {
+        if v > &out[best] {
+            best = i;
+        }
+    }
+    let tie = out
+        .iter()
+        .enumerate()
+        .any(|(i, v)| i != best && v == &out[best]);
+    (best, tie)
+}
+
+/// What a classifier that may abstain did on a set of items, keeping each ask's lean. Every
+/// count is exact; `right + wrong + asked + nothing` is the number of items.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectiveLean {
+    /// Answered, and right.
+    pub right: u64,
+    /// Answered, and wrong.
+    pub wrong: u64,
+    /// Asked.
+    pub asked: u64,
+    /// No answer came.
+    pub nothing: u64,
+    /// The asks that lean to a class.
+    pub asked_with_lean: u64,
+    /// The asks that lean to no class.
+    pub asked_without_lean: u64,
+    /// The asks that lean only on a tie.
+    pub asked_on_tie: u64,
+    /// The asks whose lean is right.
+    pub asked_lean_right: u64,
+    /// The answers and leans that are right: `right + asked_lean_right`.
+    pub top_right: u64,
+    /// Its divisor, the items with an answer or a lean: `right + wrong + asked_with_lean`.
+    pub top_of: u64,
+    /// The share answered of the items that are not nothing, exactly; `None` when every item is
+    /// nothing.
+    pub coverage: Option<Rational>,
+    /// The share of the answers that are wrong, exactly; `None` when nothing was answered.
+    pub risk: Option<Rational>,
+}
+
+/// A count of replies, item by item, that the caller holds and adds to: its result over the
+/// items added is [`selective_lean`] over them, however they are split and merged.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectiveLeanFold {
+    right: u64,
+    wrong: u64,
+    nothing: u64,
+    lean_right: u64,
+    lean_wrong: u64,
+    no_lean: u64,
+    on_tie: u64,
+}
+
+const COUNT: &str = "a lean count";
+
+impl SelectiveLeanFold {
+    /// A fold with no items.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds one item: its reply and its key. Refused with `OutsideDomain` for an ask that leans
+    /// on a tie with no lean, and with `Overflow` past 2⁶⁴ − 1 items.
+    pub fn add(&mut self, reply: Reply, key: usize) -> Result<(), Error> {
+        if !reply.valid() {
+            return Err(refuse(COUNT, TIE));
+        }
+        let one = |n: &mut u64| -> Result<(), Error> {
+            *n = n
+                .checked_add(1)
+                .ok_or(Error::Overflow { operation: COUNT })?;
+            Ok(())
+        };
+        match reply {
+            Reply::Answer(c) if c == key => one(&mut self.right),
+            Reply::Answer(_) => one(&mut self.wrong),
+            Reply::Nothing => one(&mut self.nothing),
+            Reply::Ask { lean: None, .. } => one(&mut self.no_lean),
+            Reply::Ask { lean: Some(c), tie } => {
+                if tie {
+                    one(&mut self.on_tie)?;
+                }
+                one(if c == key {
+                    &mut self.lean_right
+                } else {
+                    &mut self.lean_wrong
+                })
+            }
+        }
+    }
+
+    /// Adds every item of `other`. Refused with `Overflow` past 2⁶⁴ − 1 items.
+    pub fn merge(&mut self, other: &Self) -> Result<(), Error> {
+        let sum = |a: u64, b: u64| a.checked_add(b).ok_or(Error::Overflow { operation: COUNT });
+        let merged = Self {
+            right: sum(self.right, other.right)?,
+            wrong: sum(self.wrong, other.wrong)?,
+            nothing: sum(self.nothing, other.nothing)?,
+            lean_right: sum(self.lean_right, other.lean_right)?,
+            lean_wrong: sum(self.lean_wrong, other.lean_wrong)?,
+            no_lean: sum(self.no_lean, other.no_lean)?,
+            on_tie: sum(self.on_tie, other.on_tie)?,
+        };
+        merged.total()?;
+        *self = merged;
+        Ok(())
+    }
+
+    fn total(&self) -> Result<u64, Error> {
+        [
+            self.wrong,
+            self.nothing,
+            self.lean_right,
+            self.lean_wrong,
+            self.no_lean,
+        ]
+        .iter()
+        .try_fold(self.right, |t, n| t.checked_add(*n))
+        .ok_or(Error::Overflow { operation: COUNT })
+    }
+
+    /// The number of items added.
+    pub fn items(&self) -> u64 {
+        self.total().unwrap_or(u64::MAX)
+    }
+
+    /// The count of the items added so far. Refused with `OutsideDomain` when there are none.
+    pub fn result(&self) -> Result<SelectiveLean, Error> {
+        if self.total()? == 0 {
+            return Err(refuse(COUNT, "there are no items"));
+        }
+        let asked_with_lean = self.lean_right + self.lean_wrong;
+        let answered = self.right + self.wrong;
+        let posed = answered + asked_with_lean + self.no_lean;
+        Ok(SelectiveLean {
+            right: self.right,
+            wrong: self.wrong,
+            asked: asked_with_lean + self.no_lean,
+            nothing: self.nothing,
+            asked_with_lean,
+            asked_without_lean: self.no_lean,
+            asked_on_tie: self.on_tie,
+            asked_lean_right: self.lean_right,
+            top_right: self.right + self.lean_right,
+            top_of: answered + asked_with_lean,
+            coverage: if posed == 0 {
+                None
+            } else {
+                Some(whole(answered).checked_div(&whole(posed))?)
+            },
+            risk: if answered == 0 {
+                None
+            } else {
+                Some(whole(self.wrong).checked_div(&whole(answered))?)
+            },
+        })
+    }
+}
+
+/// `1 reply` or `n replies`.
+fn replies(n: usize) -> String {
+    if n == 1 {
+        "1 reply".into()
+    } else {
+        format!("{n} replies")
+    }
+}
+
+/// Counts `replies` against `key`, item by item: the fold over them. Refused with
+/// `OutsideDomain` when there are no items, the replies and keys differ in number, or a reply
+/// leans on a tie with no lean.
+pub fn selective_lean(replies: &[Reply], key: &[usize]) -> Result<SelectiveLean, Error> {
+    if key.is_empty() {
+        return Err(refuse(COUNT, "there are no items"));
+    }
+    if replies.len() != key.len() {
+        return Err(refuse(
+            COUNT,
+            format!(
+                "{} for {}; each item has one of each",
+                self::replies(replies.len()),
+                amount(key.len(), "key")
+            ),
+        ));
+    }
+    let mut fold = SelectiveLeanFold::new();
+    for (i, (r, k)) in replies.iter().zip(key).enumerate() {
+        if !r.valid() {
+            return Err(refuse(COUNT, format!("reply {i}: {TIE}")));
+        }
+        fold.add(*r, *k)?;
+    }
+    fold.result()
+}
+
+/// The order a comparison of two classifiers ranks each item's outcome by, declared before it
+/// is counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PairOrder {
+    /// `right-asked-wrong`: right beats asked, and asked beats wrong, as [`selective_paired`]
+    /// ranks. Nothing ranks with wrong.
+    RightAskedWrong,
+    /// `right-or-not`: right beats anything else.
+    RightOrNot,
+}
+
+impl PairOrder {
+    /// `right-asked-wrong` or `right-or-not`.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::RightAskedWrong => "right-asked-wrong",
+            Self::RightOrNot => "right-or-not",
+        }
+    }
+
+    /// An item's outcome under this order, best highest. Nothing is never right.
+    fn rank(self, reply: Reply, key: usize) -> u8 {
+        match (self, reply) {
+            (Self::RightAskedWrong, Reply::Answer(c)) | (Self::RightOrNot, Reply::Answer(c))
+                if c == key =>
+            {
+                2
+            }
+            (Self::RightAskedWrong, Reply::Ask { .. }) => 1,
+            _ => 0,
+        }
+    }
+}
+
+impl std::str::FromStr for PairOrder {
+    type Err = Error;
+
+    /// The order named `right-asked-wrong` or `right-or-not`. Anything else is refused with
+    /// `OutsideDomain`.
+    fn from_str(name: &str) -> Result<Self, Error> {
+        match name {
+            "right-asked-wrong" => Ok(Self::RightAskedWrong),
+            "right-or-not" => Ok(Self::RightOrNot),
+            _ => Err(refuse(
+                "a pair order",
+                format!(
+                    "{name:?} is no pair order; the orders are right-asked-wrong and right-or-not"
+                ),
+            )),
+        }
+    }
+}
+
+/// Two classifiers that may abstain, compared item by item under a declared order. The wins,
+/// losses and items are ready for [`se_paired`]; beside them, the wins, losses and items in
+/// which either side gave nothing, so a count that leaves those items out is a subtraction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectiveLeanPaired {
+    /// The items `a` wins.
+    pub wins: u64,
+    /// The items `a` loses.
+    pub losses: u64,
+    /// The items.
+    pub items: u64,
+    /// The wins against nothing.
+    pub wins_with_nothing: u64,
+    /// The losses of nothing.
+    pub losses_with_nothing: u64,
+    /// The items in which either side gave nothing.
+    pub items_with_nothing: u64,
+}
+
+/// Compares `a` against `b` on the same items under `order`: `a` wins an item when its outcome
+/// ranks above `b`'s, and loses it when below. Nothing is never right, so it never wins. Refused
+/// with `OutsideDomain` when there are no items, the replies and keys differ in number, or a
+/// reply leans on a tie with no lean.
+pub fn selective_lean_paired(
+    a: &[Reply],
+    b: &[Reply],
+    key: &[usize],
+    order: PairOrder,
+) -> Result<SelectiveLeanPaired, Error> {
+    const OP: &str = "a lean comparison";
+    if key.is_empty() {
+        return Err(refuse(OP, "there are no items"));
+    }
+    if a.len() != key.len() || b.len() != key.len() {
+        return Err(refuse(
+            OP,
+            format!(
+                "{} and {} for {}; each item has one of each",
+                replies(a.len()),
+                replies(b.len()),
+                amount(key.len(), "key")
+            ),
+        ));
+    }
+    for (side, v) in [("a", a), ("b", b)] {
+        if let Some(i) = v.iter().position(|r| !r.valid()) {
+            return Err(refuse(OP, format!("reply {i} of {side}: {TIE}")));
+        }
+    }
+    let mut p = SelectiveLeanPaired {
+        wins: 0,
+        losses: 0,
+        items: 0,
+        wins_with_nothing: 0,
+        losses_with_nothing: 0,
+        items_with_nothing: 0,
+    };
+    for ((x, y), k) in a.iter().zip(b).zip(key) {
+        let nothing = *x == Reply::Nothing || *y == Reply::Nothing;
+        p.items += 1;
+        p.items_with_nothing += u64::from(nothing);
+        match order.rank(*x, *k).cmp(&order.rank(*y, *k)) {
+            std::cmp::Ordering::Greater => {
+                p.wins += 1;
+                p.wins_with_nothing += u64::from(nothing);
+            }
+            std::cmp::Ordering::Less => {
+                p.losses += 1;
+                p.losses_with_nothing += u64::from(nothing);
+            }
+            std::cmp::Ordering::Equal => {}
+        }
+    }
+    Ok(p)
 }
 
 // ---- Success rules fixed before a run (NB §14.3) -------------------------------------------
@@ -1672,6 +2121,368 @@ mod tests {
         assert_eq!(
             reason(selective_paired(&[None, None], &[None], &[0, 1]), compare),
             "2 answers and 1 answer for 2 keys; each item has one of each"
+        );
+    }
+
+    // ---- A classifier that may abstain, keeping its lean ----
+
+    use crate::ground::net::{decide, Mode, Network, Outputs};
+    use crate::ground::text::parse;
+
+    fn ans(c: usize) -> Reply {
+        Reply::Answer(c)
+    }
+
+    fn ask(lean: Option<usize>, tie: bool) -> Reply {
+        Reply::Ask { lean, tie }
+    }
+
+    /// The 1-2-1-2 network: between 10 and 11 its outputs are [1, 2(x - 10)], so they tie at 21/2.
+    fn d1() -> Network<Rational> {
+        parse(
+            "arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n\
+             L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]",
+        )
+        .unwrap()
+    }
+
+    /// Answers, asks that lean right, wrong, on a tie and not at all, and nothing.
+    fn mixed() -> (Vec<Reply>, Vec<usize>) {
+        (
+            vec![
+                ans(0),
+                ans(1),
+                ask(Some(2), false),
+                ask(Some(0), true),
+                ask(None, false),
+                Reply::Nothing,
+                ans(2),
+                Reply::Nothing,
+                ask(Some(1), false),
+            ],
+            vec![0, 0, 2, 1, 1, 2, 2, 0, 1],
+        )
+    }
+
+    #[test]
+    fn a_reply_is_an_answer_an_ask_that_may_lean_or_nothing() {
+        assert_eq!(Reply::new("answer", Some(2), false).unwrap(), ans(2));
+        assert_eq!(
+            Reply::new("ask", Some(1), true).unwrap(),
+            ask(Some(1), true)
+        );
+        assert_eq!(Reply::new("ask", None, false).unwrap(), ask(None, false));
+        assert_eq!(Reply::new("nothing", None, false).unwrap(), Reply::Nothing);
+        for r in [ans(2), ask(Some(1), true), ask(None, false), Reply::Nothing] {
+            assert_eq!(Reply::new(r.form(), r.choice(), r.tie()).unwrap(), r);
+        }
+        let op = "a reply";
+        assert_eq!(
+            reason(Reply::new("maybe", None, false), op),
+            "the form \"maybe\" is none of answer, ask and nothing"
+        );
+        assert_eq!(
+            reason(Reply::new("answer", None, false), op),
+            "an answer names its class"
+        );
+        assert_eq!(
+            reason(Reply::new("nothing", Some(0), false), op),
+            "nothing names no class"
+        );
+        for (form, choice) in [("answer", Some(0)), ("ask", None), ("nothing", None)] {
+            assert_eq!(
+                reason(Reply::new(form, choice, true), op),
+                "only an ask that leans can lean on a tie"
+            );
+        }
+    }
+
+    #[test]
+    fn a_network_replies_as_the_reject_option_does_and_keeps_its_lean() {
+        let net = d1();
+        let at = |x: Rational, m: Rational| reply(&net, &[x], &m, Mode::Exact).unwrap();
+        assert_eq!(at(q(41, 4), q(1, 4)), ans(0));
+        assert_eq!(at(q(43, 4), q(1, 4)), ans(1));
+        assert_eq!(at(q(21, 2), q(1, 4)), ask(Some(0), true));
+        assert_eq!(at(q(21, 2), Rational::ZERO), ask(Some(0), true));
+        assert_eq!(at(q(41, 4), q(1, 2)), ask(Some(0), false));
+        assert_eq!(at(q(43, 4), Rational::ONE), ask(Some(1), false));
+        assert_eq!(
+            reply(&net, &[q(21, 2)], &q(1, 4), Mode::Float).unwrap(),
+            ask(Some(0), true)
+        );
+        let refused = |r: Result<Reply, Error>| reason(r, "a decision that may abstain");
+        assert_eq!(
+            refused(reply(&net, &[q(1, 1)], &q(-1, 2), Mode::Exact)),
+            "a margin of -1/2; a margin is at least 0"
+        );
+        assert_eq!(
+            refused(reply(
+                &net,
+                &[q(1, 1)],
+                &Rational::ZERO,
+                Mode::Interval(Rational::ZERO)
+            )),
+            "intervals bound the outputs and may overlap, so they decide nothing"
+        );
+    }
+
+    #[test]
+    fn replies_are_counted_in_four_cases_with_the_lean_and_its_divisor() {
+        let (replies, key) = mixed();
+        let s = selective_lean(&replies, &key).unwrap();
+        assert_eq!((s.right, s.wrong, s.asked, s.nothing), (2, 1, 4, 2));
+        assert_eq!(s.right + s.wrong + s.asked + s.nothing, 9);
+        assert_eq!(
+            (s.asked_with_lean, s.asked_without_lean, s.asked_on_tie),
+            (3, 1, 1)
+        );
+        assert_eq!(s.asked_lean_right, 2);
+        assert_eq!((s.top_right, s.top_of), (4, 6));
+        assert_eq!((s.coverage, s.risk), (Some(q(3, 7)), Some(q(1, 3))));
+
+        let all_nothing = selective_lean(&[Reply::Nothing, Reply::Nothing], &[0, 1]).unwrap();
+        assert_eq!((all_nothing.coverage, all_nothing.risk), (None, None));
+        assert_eq!((all_nothing.top_right, all_nothing.top_of), (0, 0));
+    }
+
+    #[test]
+    fn without_nothing_the_counts_are_the_selective_counts() {
+        let (replies, key) = mixed();
+        let (kept, keys): (Vec<Reply>, Vec<usize>) = replies
+            .iter()
+            .zip(&key)
+            .filter(|(r, _)| **r != Reply::Nothing)
+            .map(|(r, k)| (*r, *k))
+            .unzip();
+        let answers: Vec<Option<usize>> = kept
+            .iter()
+            .map(|r| match r {
+                Reply::Answer(c) => Some(*c),
+                _ => None,
+            })
+            .collect();
+        let g3 = selective(&answers, &keys).unwrap();
+        for s in [
+            selective_lean(&replies, &key).unwrap(),
+            selective_lean(&kept, &keys).unwrap(),
+        ] {
+            assert_eq!((s.right, s.wrong, s.asked), (g3.right, g3.wrong, g3.asked));
+            assert_eq!((s.coverage, s.risk), (Some(g3.coverage), g3.risk));
+        }
+    }
+
+    #[test]
+    fn with_leans_from_decide_the_lean_is_right_as_often_as_decide() {
+        let t = crate::make::data::from_rule("D5", None).unwrap();
+        let crate::make::data::Points::Classes(points) = t.points else {
+            panic!("D5 has classes")
+        };
+        let biased = crate::make::fault::plant(
+            &t.reference,
+            crate::make::fault::Fault::OutputBias { row: 0 },
+        )
+        .unwrap();
+        let key: Vec<usize> = points.iter().map(|(_, y)| *y).collect();
+        let ties = points
+            .iter()
+            .filter(|(x, _)| {
+                let Outputs::Exact(o) =
+                    crate::ground::net::evaluate(&biased, x, Mode::Exact).unwrap()
+                else {
+                    panic!("exact outputs")
+                };
+                let mut sorted = o.clone();
+                sorted.sort_unstable();
+                sorted[sorted.len() - 1] == sorted[sorted.len() - 2]
+            })
+            .count() as u64;
+        assert!(ties > 0, "the planted bias makes ties");
+        for net in [&t.reference, &biased] {
+            let agree = points
+                .iter()
+                .filter(|(x, y)| decide(net, x).unwrap() == *y)
+                .count() as u64;
+            let mut before: Option<SelectiveLean> = None;
+            for m in [Rational::ZERO, q(1, 4), Rational::ONE, q(4, 1)] {
+                let replies: Vec<Reply> = points
+                    .iter()
+                    .map(|(x, _)| reply(net, x, &m, Mode::Exact).unwrap())
+                    .collect();
+                let s = selective_lean(&replies, &key).unwrap();
+                assert_eq!(s.top_right, agree);
+                assert_eq!(s.top_of, key.len() as u64);
+                assert_eq!(s.asked_without_lean, 0);
+                if m == Rational::ZERO {
+                    assert_eq!(s.asked, s.asked_on_tie);
+                    let expected = if std::ptr::eq(net, &biased) { ties } else { 0 };
+                    assert_eq!(s.asked, expected);
+                }
+                if let Some(b) = before {
+                    assert!(s.right <= b.right && s.wrong <= b.wrong);
+                    assert!(s.asked_lean_right >= b.asked_lean_right);
+                    assert!(s.asked - s.asked_lean_right >= b.asked - b.asked_lean_right);
+                }
+                before = Some(s);
+            }
+        }
+    }
+
+    #[test]
+    fn a_fold_gives_the_list_form_however_the_items_are_split_and_merged() {
+        let (replies, key) = mixed();
+        let whole = selective_lean(&replies, &key).unwrap();
+        let fold_of = |r: &[Reply], k: &[usize]| {
+            let mut f = SelectiveLeanFold::new();
+            for (r, k) in r.iter().zip(k) {
+                f.add(*r, *k).unwrap();
+            }
+            f
+        };
+        let all = fold_of(&replies, &key);
+        assert_eq!(all.items(), 9);
+        assert_eq!(all.result().unwrap(), whole);
+        for cut in 0..=replies.len() {
+            let (mut a, b) = (
+                fold_of(&replies[..cut], &key[..cut]),
+                fold_of(&replies[cut..], &key[cut..]),
+            );
+            let mut b_then_a = b.clone();
+            a.merge(&b).unwrap();
+            b_then_a
+                .merge(&fold_of(&replies[..cut], &key[..cut]))
+                .unwrap();
+            assert_eq!(a.result().unwrap(), whole, "cut at {cut}");
+            assert_eq!(b_then_a.result().unwrap(), whole, "cut at {cut}");
+        }
+        let mut reversed: Vec<(Reply, usize)> = replies.iter().copied().zip(key.clone()).collect();
+        reversed.reverse();
+        let (r, k): (Vec<Reply>, Vec<usize>) = reversed.into_iter().unzip();
+        assert_eq!(selective_lean(&r, &k).unwrap(), whole);
+    }
+
+    #[test]
+    fn in_a_pair_nothing_is_never_right_and_what_it_touches_is_counted() {
+        let key = [0, 0, 1, 1, 1, 0];
+        let a = [
+            ans(0),
+            ask(Some(0), false),
+            ans(1),
+            Reply::Nothing,
+            ans(0),
+            ans(0),
+        ];
+        let b = [
+            ask(None, false),
+            ans(1),
+            ans(1),
+            ans(1),
+            Reply::Nothing,
+            Reply::Nothing,
+        ];
+        let graded = selective_lean_paired(&a, &b, &key, PairOrder::RightAskedWrong).unwrap();
+        // Item by item: right against asked, asked against wrong, both right, nothing against
+        // right, wrong against nothing, and right against nothing.
+        assert_eq!((graded.wins, graded.losses, graded.items), (3, 1, 6));
+        assert_eq!(
+            (
+                graded.wins_with_nothing,
+                graded.losses_with_nothing,
+                graded.items_with_nothing
+            ),
+            (1, 1, 3)
+        );
+        let plain = selective_lean_paired(&a, &b, &key, PairOrder::RightOrNot).unwrap();
+        assert_eq!((plain.wins, plain.losses), (2, 1));
+        assert_eq!(
+            (
+                plain.wins_with_nothing,
+                plain.losses_with_nothing,
+                plain.items_with_nothing
+            ),
+            (1, 1, 3)
+        );
+        for order in [PairOrder::RightAskedWrong, PairOrder::RightOrNot] {
+            let all = selective_lean_paired(&a, &b, &key, order).unwrap();
+            let keep: Vec<usize> = (0..key.len())
+                .filter(|&i| a[i] != Reply::Nothing && b[i] != Reply::Nothing)
+                .collect();
+            let pick = |v: &[Reply]| keep.iter().map(|&i| v[i]).collect::<Vec<_>>();
+            let keys: Vec<usize> = keep.iter().map(|&i| key[i]).collect();
+            let apart = selective_lean_paired(&pick(&a), &pick(&b), &keys, order).unwrap();
+            assert_eq!(apart.wins, all.wins - all.wins_with_nothing);
+            assert_eq!(apart.losses, all.losses - all.losses_with_nothing);
+            assert_eq!(apart.items, all.items - all.items_with_nothing);
+            let never = [Reply::Nothing; 6];
+            assert_eq!(
+                selective_lean_paired(&never, &b, &key, order).unwrap().wins,
+                0
+            );
+            assert_eq!(order.name().parse::<PairOrder>().unwrap(), order);
+        }
+    }
+
+    #[test]
+    fn without_nothing_the_graded_pair_is_the_selective_pair() {
+        let a = [Some(0), None, Some(1), None, Some(0)];
+        let b = [None, Some(1), Some(1), None, Some(1)];
+        let key = [0, 0, 1, 1, 1];
+        let lean = |v: &[Option<usize>]| -> Vec<Reply> {
+            v.iter()
+                .map(|x| x.map_or(ask(Some(1), false), Reply::Answer))
+                .collect()
+        };
+        let p =
+            selective_lean_paired(&lean(&a), &lean(&b), &key, PairOrder::RightAskedWrong).unwrap();
+        assert_eq!((p.wins, p.losses), selective_paired(&a, &b, &key).unwrap());
+        assert_eq!(p.items_with_nothing, 0);
+    }
+
+    #[test]
+    fn what_the_lean_measures_refuse() {
+        let (count, compare) = ("a lean count", "a lean comparison");
+        assert_eq!(
+            reason(selective_lean(&[], &[]), count),
+            "there are no items"
+        );
+        assert_eq!(
+            reason(selective_lean(&[ans(0)], &[0, 1]), count),
+            "1 reply for 2 keys; each item has one of each"
+        );
+        assert_eq!(
+            reason(selective_lean(&[ans(0), ask(None, true)], &[0, 1]), count),
+            "reply 1: only an ask that leans can lean on a tie"
+        );
+        assert_eq!(
+            reason(SelectiveLeanFold::new().result(), count),
+            "there are no items"
+        );
+        assert_eq!(
+            reason(SelectiveLeanFold::new().add(ask(None, true), 0), count),
+            "only an ask that leans can lean on a tie"
+        );
+        let order = PairOrder::RightAskedWrong;
+        assert_eq!(
+            reason(selective_lean_paired(&[], &[], &[], order), compare),
+            "there are no items"
+        );
+        assert_eq!(
+            reason(
+                selective_lean_paired(&[ans(0), ans(0)], &[ans(0)], &[0, 1], order),
+                compare
+            ),
+            "2 replies and 1 reply for 2 keys; each item has one of each"
+        );
+        assert_eq!(
+            reason(
+                selective_lean_paired(&[ans(0)], &[ask(None, true)], &[0], order),
+                compare
+            ),
+            "reply 0 of b: only an ask that leans can lean on a tie"
+        );
+        assert_eq!(
+            reason("best".parse::<PairOrder>(), "a pair order"),
+            "\"best\" is no pair order; the orders are right-asked-wrong and right-or-not"
         );
     }
 }

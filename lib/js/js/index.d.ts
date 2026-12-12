@@ -79,7 +79,18 @@ export declare namespace know {
 
 export declare namespace measure {
   namespace stat {
+    const Reply: typeof m.Reply;
+    type Reply = m.Reply;
+    const SelectiveLean: typeof m.SelectiveLean;
+    type SelectiveLean = m.SelectiveLean;
+    const SelectiveLeanFold: typeof m.SelectiveLeanFold;
+    type SelectiveLeanFold = m.SelectiveLeanFold;
+    const SelectiveLeanPaired: typeof m.SelectiveLeanPaired;
+    type SelectiveLeanPaired = m.SelectiveLeanPaired;
+    const reply: typeof m.stat_reply;
     const selective: typeof m.stat_selective;
+    const selectiveLean: typeof m.stat_selective_lean;
+    const selectiveLeanPaired: typeof m.stat_selective_lean_paired;
     const selectivePaired: typeof m.stat_selective_paired;
   }
 }

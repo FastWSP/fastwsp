@@ -83,7 +83,8 @@ In order of publication. The notebook cites each one in the section that uses it
 - Chow, C. K. (1957). [An optimum character recognition system using decision
   functions](https://doi.org/10.1109/TEC.1957.5222035). IRE Transactions on Electronic Computers, EC-6(4), 247–254.
   The decision to reject, and a test that rejects when the second-highest output comes within a set fraction of the
-  highest (p. 248). Credited in `NET-REJECT-OPTION`.
+  highest (p. 248). Credited in `NET-REJECT-OPTION`, and in `STAT-SELECTIVE-LEAN`, whose lean is the highest output
+  such a test turns down.
 - Brooks, S. H. (1958). [A discussion of random methods for seeking maxima](https://doi.org/10.1287/opre.6.2.244).
   Operations Research, 6(2), 244–251. Random search with a stated number of trials. Credited in `ARM-RANDOM-SEARCH`.
 - Sunaga, T. (1958). Theory of an interval algebra and its application to numerical analysis. RAAG Memoirs, 2,
@@ -101,7 +102,7 @@ In order of publication. The notebook cites each one in the section that uses it
 - Chow, C. K. (1970). [On optimum recognition error and reject tradeoff](https://doi.org/10.1109/TIT.1970.1054406).
   IEEE Transactions on Information Theory, IT-16(1), 41–46. The error, reject and acceptance rates, with correct
   recognition equal to one less error and reject (eqs. 7–8), and the trade-off between error and reject. Credited in
-  `STAT-SELECTIVE`.
+  `STAT-SELECTIVE` and `STAT-SELECTIVE-LEAN`.
 - Rumelhart, D. E., Hinton, G. E., & Williams, R. J. (1986). Learning internal representations by error propagation.
   In D. E. Rumelhart & J. L. McClelland (Eds.), Parallel Distributed Processing, Vol. 1 (pp. 318–362). MIT Press.
   Reports the staircase solution for parity (pp. 334–335), as one found by learning. Credited in `BUILD-PARITY`.
@@ -115,7 +116,7 @@ In order of publication. The notebook cites each one in the section that uses it
   network](https://proceedings.neurips.cc/paper/1989/hash/53c3bce66e43be4f209556518c2fcb54-Abstract.html). In
   D. Touretzky (Ed.), Advances in Neural Information Processing Systems 2 (pp. 396–404). Morgan Kaufmann. Rejects
   unless the two most active outputs differ by more than a threshold, one of three conditions (p. 402). Credited in
-  `NET-REJECT-OPTION`.
+  `NET-REJECT-OPTION`, and in `STAT-SELECTIVE-LEAN`, whose lean is the most active output such a test turns down.
 - Fowler, G., Noll, L. C., & Vo, P. (1991). [The FNV hash](http://www.isthe.com/chongo/tech/comp/fnv/index.html).
   Glenn Fowler and Phong Vo sent the idea as reviewer comments to the IEEE POSIX P1003.2 committee in 1991, and
   Landon Curt Noll improved it. FNV-1a names a stream. Credited in `SEED-STREAMS`.
@@ -137,7 +138,8 @@ In order of publication. The notebook cites each one in the section that uses it
 - El-Yaniv, R., & Wiener, Y. (2010). [On the foundations of noise-free selective
   classification](https://jmlr.org/papers/v11/el-yaniv10a.html). Journal of Machine Learning Research, 11, 1605–1641.
   Coverage, and the risk of a classifier that may reject, counted over the answers it gives (Definitions 1 and 2).
-  Credited in `STAT-SELECTIVE`.
+  Credited in `STAT-SELECTIVE`, and in `STAT-SELECTIVE-LEAN`, whose lean is the classifier f of the pair (f, g) that
+  those definitions count.
 - Stafford, D. (2011, September 28). [Better Bit Mixing - Improving on MurmurHash3's 64-bit
   Finalizer](http://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html). Twiddling the Bits (blog). The
   Mix13 finalizer. Credited in `SEED-STREAMS`.

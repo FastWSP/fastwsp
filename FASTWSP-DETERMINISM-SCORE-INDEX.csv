@@ -76,6 +76,7 @@ STAT-WIDTH-DEPTH,measure,stat,width against depth,"stat::width, stat::depth",E,4
 STAT-GAINS,measure,stat,four gains,"stat::gains, stat::Gains",E,40,25,20,15,100,Law,12.2,implemented,
 STAT-PREREGISTERED,measure,stat,success rules fixed before a run,"stat::SuccessRule, stat::judge",E,40,25,20,15,100,Law,14.3,implemented,"Varam, Aminosharieh Najafi & Atienza 2026"
 STAT-SELECTIVE,measure,stat,coverage and risk of a classifier that may abstain,"stat::selective, stat::Selective, stat::selective_paired",E,40,25,20,15,100,Law,ext 8.1,implemented,Chow 1970; El-Yaniv & Wiener 2010
+STAT-SELECTIVE-LEAN,measure,stat,"the lean of a classifier that may abstain, and answers that never came","stat::selective_lean, stat::SelectiveLean, stat::SelectiveLeanFold, stat::selective_lean_paired, stat::SelectiveLeanPaired, stat::Reply, stat::reply",E,40,25,20,15,100,Law,ext 8.1,implemented,Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010
 LEDGER-HASH-CHAIN,measure,ledger,append-only chained record,"ledger::Ledger::append, ledger::Record, ledger::sha256, ledger::first_break",E,40,25,20,15,100,Law,15.2,implemented,Haber & Stornetta 1991
 LEDGER-REPLAY,measure,ledger,replay to identical bytes,"ledger::replay, ledger::Session",E,40,25,20,15,100,Law,15.2,implemented,
 ARM-NO-EDIT,search,arm,no edit,arm::no_edit,E,40,25,20,15,100,Law,12.1,implemented,

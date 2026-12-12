@@ -1433,3 +1433,244 @@ pub fn stat_selective_paired(a: JsValue, b: JsValue, key: JsValue) -> Out<JsValu
         JsValue::from_f64(losses as f64),
     ]))
 }
+
+/// What one item got from a classifier that may abstain: `new Reply("answer", c)`, an ask
+/// `new Reply("ask", lean, tie)` whose lean may be `null`, or `new Reply("nothing")`. `form` is
+/// `answer`, `ask` or `nothing`; `choice` is the class an answer names or an ask leans to, or
+/// `null`; `tie` is whether an ask leans only on a tie.
+#[wasm_bindgen(js_name = Reply)]
+pub struct JsReply(stat::Reply);
+
+#[wasm_bindgen(js_class = Reply)]
+impl JsReply {
+    #[wasm_bindgen(constructor)]
+    pub fn new(form: String, choice: JsValue, tie: Option<bool>) -> Out<JsReply> {
+        let choice = given(&choice).map(count).transpose()?;
+        stat::Reply::new(&form, choice, tie.unwrap_or(false))
+            .map(JsReply)
+            .map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn form(&self) -> String {
+        self.0.form().into()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn choice(&self) -> JsValue {
+        self.0.choice().map_or(JsValue::NULL, n)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn tie(&self) -> bool {
+        self.0.tie()
+    }
+}
+
+/// A reply given as a `Reply`, or as any object with its `form`, `choice` and `tie`.
+fn reply_of(v: &JsValue) -> Out<stat::Reply> {
+    const WHAT: &str = "a reply";
+    if !v.is_object() || Array::is_array(v) {
+        return Err(outside(WHAT, format!("{} is not a reply", show(v))));
+    }
+    let form = Reflect::get(v, &s("form"))?
+        .as_string()
+        .ok_or_else(|| outside(WHAT, "it has no form".into()))?;
+    let choice = Reflect::get(v, &s("choice"))?;
+    let choice = given(&choice).map(count).transpose()?;
+    let tie = Reflect::get(v, &s("tie"))?;
+    let tie = match given(&tie) {
+        None => false,
+        Some(t) => t
+            .as_bool()
+            .ok_or_else(|| outside(WHAT, format!("its tie {} is not true or false", show(t))))?,
+    };
+    stat::Reply::new(&form, choice, tie).map_err(refused)
+}
+
+fn replies(v: &JsValue) -> Out<Vec<stat::Reply>> {
+    list(v, "a list of replies")?.iter().map(reply_of).collect()
+}
+
+/// The reply of a network at `x`: the answer `decideOrAbstain` gives, or an ask that leans to
+/// `decide`'s class, with `tie` when the two largest outputs are equal. `mode` is `"exact"` when
+/// none is given, or `"float"`.
+#[wasm_bindgen]
+pub fn stat_reply(
+    net: &JsNetwork,
+    x: JsValue,
+    margin: JsValue,
+    mode: Option<String>,
+) -> Out<JsReply> {
+    let mode = net::Mode::named(mode.as_deref().unwrap_or("exact"), None).map_err(refused)?;
+    stat::reply(&net.0, &exacts(&x)?, &exact(&margin)?, mode)
+        .map(JsReply)
+        .map_err(refused)
+}
+
+/// What a classifier that may abstain did, keeping each ask's lean: the counts `right`, `wrong`,
+/// `asked`, `nothing`, `askedWithLean`, `askedWithoutLean`, `askedOnTie` and `askedLeanRight`;
+/// `topRight` with its divisor `topOf`; and `coverage` and `risk` over the items that are not
+/// nothing, as exact texts or `null`.
+#[wasm_bindgen(js_name = SelectiveLean)]
+pub struct JsSelectiveLean(stat::SelectiveLean);
+
+#[wasm_bindgen(js_class = SelectiveLean)]
+impl JsSelectiveLean {
+    #[wasm_bindgen(getter)]
+    pub fn right(&self) -> f64 {
+        self.0.right as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn wrong(&self) -> f64 {
+        self.0.wrong as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn asked(&self) -> f64 {
+        self.0.asked as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn nothing(&self) -> f64 {
+        self.0.nothing as f64
+    }
+
+    #[wasm_bindgen(getter = askedWithLean)]
+    pub fn asked_with_lean(&self) -> f64 {
+        self.0.asked_with_lean as f64
+    }
+
+    #[wasm_bindgen(getter = askedWithoutLean)]
+    pub fn asked_without_lean(&self) -> f64 {
+        self.0.asked_without_lean as f64
+    }
+
+    #[wasm_bindgen(getter = askedOnTie)]
+    pub fn asked_on_tie(&self) -> f64 {
+        self.0.asked_on_tie as f64
+    }
+
+    #[wasm_bindgen(getter = askedLeanRight)]
+    pub fn asked_lean_right(&self) -> f64 {
+        self.0.asked_lean_right as f64
+    }
+
+    #[wasm_bindgen(getter = topRight)]
+    pub fn top_right(&self) -> f64 {
+        self.0.top_right as f64
+    }
+
+    #[wasm_bindgen(getter = topOf)]
+    pub fn top_of(&self) -> f64 {
+        self.0.top_of as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn coverage(&self) -> JsValue {
+        self.0.coverage.as_ref().map_or(JsValue::NULL, exact_out)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn risk(&self) -> JsValue {
+        self.0.risk.as_ref().map_or(JsValue::NULL, exact_out)
+    }
+}
+
+/// A count of replies that grows item by item: `add(reply, key)`, `merge(other)`, `items` and
+/// `result()`, which is `selectiveLean` over the items added, however they were split.
+#[wasm_bindgen(js_name = SelectiveLeanFold)]
+pub struct JsSelectiveLeanFold(stat::SelectiveLeanFold);
+
+#[wasm_bindgen(js_class = SelectiveLeanFold)]
+impl JsSelectiveLeanFold {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> JsSelectiveLeanFold {
+        JsSelectiveLeanFold(stat::SelectiveLeanFold::new())
+    }
+
+    /// Adds one item: its reply, a `Reply` or an object with its fields, and its key.
+    pub fn add(&mut self, reply: JsValue, key: JsValue) -> Out<()> {
+        let reply = reply_of(&reply)?;
+        self.0.add(reply, count(&key)?).map_err(refused)
+    }
+
+    /// Adds every item of `other`.
+    pub fn merge(&mut self, other: &JsSelectiveLeanFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn items(&self) -> f64 {
+        self.0.items() as f64
+    }
+
+    /// The count of the items added so far.
+    pub fn result(&self) -> Out<JsSelectiveLean> {
+        self.0.result().map(JsSelectiveLean).map_err(refused)
+    }
+}
+
+/// Counts `replies`, each a `Reply` or an object with its fields, against `key`, item by item.
+#[wasm_bindgen]
+pub fn stat_selective_lean(replies: JsValue, key: JsValue) -> Out<JsSelectiveLean> {
+    stat::selective_lean(&self::replies(&replies)?, &keys(&key)?)
+        .map(JsSelectiveLean)
+        .map_err(refused)
+}
+
+/// Two classifiers that may abstain, compared item by item under a declared order: `wins`,
+/// `losses` and `items`, and beside them `winsWithNothing`, `lossesWithNothing` and
+/// `itemsWithNothing`.
+#[wasm_bindgen(js_name = SelectiveLeanPaired)]
+pub struct JsSelectiveLeanPaired(stat::SelectiveLeanPaired);
+
+#[wasm_bindgen(js_class = SelectiveLeanPaired)]
+impl JsSelectiveLeanPaired {
+    #[wasm_bindgen(getter)]
+    pub fn wins(&self) -> f64 {
+        self.0.wins as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn losses(&self) -> f64 {
+        self.0.losses as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn items(&self) -> f64 {
+        self.0.items as f64
+    }
+
+    #[wasm_bindgen(getter = winsWithNothing)]
+    pub fn wins_with_nothing(&self) -> f64 {
+        self.0.wins_with_nothing as f64
+    }
+
+    #[wasm_bindgen(getter = lossesWithNothing)]
+    pub fn losses_with_nothing(&self) -> f64 {
+        self.0.losses_with_nothing as f64
+    }
+
+    #[wasm_bindgen(getter = itemsWithNothing)]
+    pub fn items_with_nothing(&self) -> f64 {
+        self.0.items_with_nothing as f64
+    }
+}
+
+/// Compares `a` against `b` on the same items under `order`, `"right-asked-wrong"` or
+/// `"right-or-not"`. Nothing is never right.
+#[wasm_bindgen]
+pub fn stat_selective_lean_paired(
+    a: JsValue,
+    b: JsValue,
+    key: JsValue,
+    order: String,
+) -> Out<JsSelectiveLeanPaired> {
+    let order: stat::PairOrder = order.parse().map_err(refused)?;
+    stat::selective_lean_paired(&replies(&a)?, &replies(&b)?, &keys(&key)?, order)
+        .map(JsSelectiveLeanPaired)
+        .map_err(refused)
+}
