@@ -22,7 +22,7 @@
 - **What fastwsp is.** It is the notebook's mathematics and harness, implemented as a library.
   - It is one Rust crate, `fastwsp`, published to crates.io. Its source is `lib/rust/`.
   - The Python package `fastwsp`, published to PyPI, does no work of its own: it only carries calls into that crate. Its source is `lib/python/`.
-  - The npm package `@fastwsp/fastwsp` carries calls into that crate the same way, as one WebAssembly module for browsers and Node. It carries `ground`, the named tables and faults, and the six tasks with their views, scores and kept runs (§6.10). Its source is `lib/js/`.
+  - The npm package `@fastwsp/fastwsp` carries calls into that crate the same way, as one WebAssembly module for browsers and Node. It carries `ground`, the named tables and faults, the six tasks with their views, scores and kept runs, and `measure` and `search` (§6.10). Its source is `lib/js/`.
   - fastwsp hosts a programmer. It never is one: it contains no client for a language model.
 - **Seven strata.** Each stratum is named by one word, and each may use only the strata before it:
 
@@ -1215,9 +1215,10 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 1. An exported function body is one call to one `fastwsp::` path, plus conversions. A flat name is `<module>_<name>`, as in Python, and a class keeps its Rust type's name.
 2. `js/api.js` only places names. Each sits where the Python package has it, `<stratum>.<module>.<name>`, with the name in camelCase: `fastwsp.make.data.from_rule` is `make.data.fromRule`, and `fastwsp.ground.edit.project_out` is `ground.edit.projectOut`. `tests/test_layout.py` holds every placed name to a Python name of the same module, and `js/index.d.ts` to the same names.
 3. Exact numbers cross as text in the one grammar, `"3/4"` or `"-2"`, never as a JavaScript number. Going in, a safe integer, a `BigInt` or such a text is read exactly. Any other number, with a fraction, past $2^{53}$, `NaN` or infinite, is `InexactRefused`. In the plain layers the gates read, a text is an exact number, so the layers `Network.layers()` gives read back exactly. A `u64`, such as a seed or a draw, crosses as a `BigInt`; a count or an index as a number; an interval as `{lo, hi}`; a float-mode output as a number.
-4. A network, an edit or a candidate may be given as its text or as the object, whose `toString()` is its exact text.
+4. A network, an edit, a candidate or a success rule may be given as its text or as the object, whose `toString()` is its exact text. A specification for a repair is a rule list's text, read against the network's inputs and outputs. A run, like a reply, may be given as the object or as an object with its fields. A ledger record crosses as a `Uint8Array`. What Python passes by keyword, a host's or a session's settings, is one object: `{batch, mode, seed, maxParams}` and `{batch, mode, rule, view, before}`, where a `Batch` is read by its `size`. A result that is absent is `null`.
 5. Errors (L13): every refusal is an `Error` whose `name` is the variant's name, with the fields Python gives its exception. A count or an index is a whole number of at least 0: anything else is `OutsideDomain`, and one too large for its Rust type `Overflow`. A bad answer to a task is a refused score, as in Python, never an error.
 6. The garbage collector frees the module's objects (weak references), so no `free()` is needed.
+7. The handle is Python's (§6.9): `Host` owns the Rust host behind a shared cell, and `host.aim` is an `Aim` that shares it and carries the generation it was made under. The arms, `choose.pick` and the repairs run their whole loop in Rust, so no programmer crosses.
 
 What it carries, stratum by stratum, counted against the Python package's names:
 
@@ -1227,11 +1228,11 @@ What it carries, stratum by stratum, counted against the Python package's names:
 | **law** | 1 of 16 | — | `table` (1 of 5) | `count` `sym` |
 | **make** | 11 of 34 | `fault` | `grow` (1 of 5), `data` (8 of 12) | `build` |
 | **know** | 1 of 18 | — | `shrink` (1 of 5) | `bound` `read` |
-| **measure** | 9 of 37 | — | `stat` (9 of 26) | `oracle` `ledger` |
-| **search** | 0 of 11 | — | — | `arm` `repair` `choose` |
+| **measure** | 36 of 37 | `oracle` `ledger` | `stat` (25 of 26) | — |
+| **search** | 11 of 11 | `arm` `repair` `choose` | — | — |
 | **host** | 6 of 14 | `task` | `protocol` (3 of 4) | `socket` |
 
-`make.data.fromRule` takes a table's name, D1 to D8; a rule list of one's own is reached from Rust or Python. No name is left out for a technical reason: the core compiles unchanged to WebAssembly, the trained arm included, and 0.5.0 brings the rest (§8).
+`make.data.fromRule` takes a table's name, D1 to D8; a rule list of one's own is reached from Rust or Python. `measure.stat.selective` gives its counts as a plain object, which its tests hold, so the class `Selective` is not placed; 0.5.0 reviews the names of the three languages together. No name is left out for a technical reason: the core compiles unchanged to WebAssembly, the trained arm included, and 0.5.0 brings the rest (§8).
 
 **One module for browsers and Node.** wasm-pack builds the web target once. `js/web.js`, the default entry, lets the browser or the bundler load `fastwsp_bg.wasm` from beside it; `js/node.js`, the `node` entry of the package's exports, reads the same file from disk. Both finish loading before the import returns, so one import works in both, and a browser runs the bytes the Node tests run.
 
@@ -1907,7 +1908,6 @@ Every capability in the index is implemented, every notebook check is green, and
 
 | Release | Objective | Done when |
 |---|---|---|
-| **0.3.10** | **Measure and search in JavaScript.** | The npm package carries every name of `measure` and `search`, and the ratchet of §9.2 holds the new count. |
 | **0.3.11** | **The call-free session.** A programmer may answer asynchronously, and nothing breaks. | A session the caller drives (start, offer, submit, then plan and judge) is added beside the programmer callbacks. Driven in any order of offers and answers, it writes the same ledger bytes as the same answers given in sequence, and plan then judge writes the same record bytes as `run`, in all three languages, one call at a time and many at once. |
 | **0.3.12** | **Tables and runs as bytes.** | A table with its parts, and the results of a run, are written as ledger fields and read back to the same bytes, in all three languages. A chain keeps only a ledger's head, count and end, with the ledger's checks. |
 | **0.3.13** | **Data that passes through.** Only what the caller declares is kept. | Beside each count that exists in list form sits a fold with a declared keep policy, which gives the list form's result however the items are split and merged, and counts every item it discards. Its memory does not grow with the stream, in Rust and in a browser. A table taught by counting, then compiling, refuses a report item. |

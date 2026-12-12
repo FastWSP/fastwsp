@@ -78,7 +78,33 @@ export declare namespace know {
 }
 
 export declare namespace measure {
+  namespace ledger {
+    const Ledger: typeof m.Ledger;
+    type Ledger = m.Ledger;
+    const Session: typeof m.Session;
+    type Session = m.Session;
+    const firstBreak: typeof m.ledger_first_break;
+    const replay: typeof m.ledger_replay;
+    const sha256: typeof m.ledger_sha256;
+  }
+  namespace oracle {
+    const Aim: typeof m.Aim;
+    type Aim = m.Aim;
+    const Batch: typeof m.Batch;
+    type Batch = m.Batch;
+    const Budget: typeof m.Budget;
+    type Budget = m.Budget;
+    const Host: typeof m.Host;
+    type Host = m.Host;
+    const Run: typeof m.Run;
+    type Run = m.Run;
+    const rescoreExact: typeof m.oracle_rescore_exact;
+  }
   namespace stat {
+    const Evidence: typeof m.Evidence;
+    type Evidence = m.Evidence;
+    const Gains: typeof m.Gains;
+    type Gains = m.Gains;
     const Reply: typeof m.Reply;
     type Reply = m.Reply;
     const SelectiveLean: typeof m.SelectiveLean;
@@ -87,11 +113,46 @@ export declare namespace measure {
     type SelectiveLeanFold = m.SelectiveLeanFold;
     const SelectiveLeanPaired: typeof m.SelectiveLeanPaired;
     type SelectiveLeanPaired = m.SelectiveLeanPaired;
+    const SuccessRule: typeof m.SuccessRule;
+    type SuccessRule = m.SuccessRule;
+    const above: typeof m.stat_above;
+    const depth: typeof m.stat_depth;
+    const gains: typeof m.stat_gains;
+    const judge: typeof m.stat_judge;
+    const offer: typeof m.stat_offer;
+    const randomPick: typeof m.stat_random_pick;
+    const randomPickCases: typeof m.stat_random_pick_cases;
     const reply: typeof m.stat_reply;
+    const se: typeof m.stat_se;
+    const sePaired: typeof m.stat_se_paired;
+    const sePairedVariance: typeof m.stat_se_paired_variance;
+    const seVariance: typeof m.stat_se_variance;
+    const selectionGain: typeof m.stat_selection_gain;
     const selective: typeof m.stat_selective;
     const selectiveLean: typeof m.stat_selective_lean;
     const selectiveLeanPaired: typeof m.stat_selective_lean_paired;
     const selectivePaired: typeof m.stat_selective_paired;
+    const width: typeof m.stat_width;
+  }
+}
+
+export declare namespace search {
+  namespace arm {
+    const majority: typeof m.arm_majority;
+    const noEdit: typeof m.arm_no_edit;
+    const placebo: typeof m.arm_placebo;
+    const randomSearch: typeof m.arm_random_search;
+    const reference: typeof m.arm_reference;
+    const trained: typeof m.arm_trained;
+  }
+  namespace choose {
+    const pick: typeof m.choose_pick;
+  }
+  namespace repair {
+    const fromReading: typeof m.repair_from_reading;
+    const invisible: typeof m.repair_invisible;
+    const invisibleCandidates: typeof m.repair_invisible_candidates;
+    const visible: typeof m.repair_visible;
   }
 }
 

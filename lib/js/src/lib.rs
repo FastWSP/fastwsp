@@ -15,11 +15,14 @@
 
 use fastwsp::ground::{edit, gate, net, num, seed, text};
 use fastwsp::host::{protocol, task};
-use fastwsp::know::shrink;
+use fastwsp::know::{read, shrink};
 use fastwsp::law::table;
 use fastwsp::make::{data, fault, grow};
-use fastwsp::measure::stat;
-use js_sys::{Array, BigInt, Object, Reflect};
+use fastwsp::measure::{ledger, oracle, stat};
+use fastwsp::search::{arm, choose, repair};
+use js_sys::{Array, BigInt, Object, Reflect, Uint8Array};
+use std::cell::RefCell;
+use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -1673,4 +1676,999 @@ pub fn stat_selective_lean_paired(
     stat::selective_lean_paired(&replies(&a)?, &replies(&b)?, &keys(&key)?, order)
         .map(JsSelectiveLeanPaired)
         .map_err(refused)
+}
+
+// measure.oracle
+
+/// The budget: at most `calls` scored calls. `new Budget(0)` is the zero-feedback setting.
+#[wasm_bindgen(js_name = Budget)]
+pub struct JsBudget(oracle::Budget);
+
+#[wasm_bindgen(js_class = Budget)]
+impl JsBudget {
+    #[wasm_bindgen(constructor)]
+    pub fn new(calls: JsValue) -> Out<JsBudget> {
+        Ok(JsBudget(oracle::Budget(count(&calls)?)))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn calls(&self) -> u32 {
+        self.0 .0
+    }
+}
+
+/// Fresh batches of `size ≥ 1` points, drawn with replacement from the aim part.
+#[wasm_bindgen(js_name = Batch)]
+pub struct JsBatch(oracle::Batch);
+
+#[wasm_bindgen(js_class = Batch)]
+impl JsBatch {
+    #[wasm_bindgen(constructor)]
+    pub fn new(size: JsValue) -> Out<JsBatch> {
+        oracle::Batch::new(count(&size)?)
+            .map(JsBatch)
+            .map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn size(&self) -> usize {
+        self.0.size()
+    }
+}
+
+/// The field `key` of an options object, when the object and the field were given.
+fn option(options: &JsValue, key: &str) -> Out<Option<JsValue>> {
+    let Some(o) = given(options) else {
+        return Ok(None);
+    };
+    if !o.is_object() || Array::is_array(o) {
+        return Err(outside(
+            "the options",
+            format!("{} is not an object", show(o)),
+        ));
+    }
+    let v = Reflect::get(o, &s(key))?;
+    Ok(given(&v).cloned())
+}
+
+/// A batch, given as a `Batch` or an object with its `size`.
+fn batch_of(v: &JsValue) -> Out<oracle::Batch> {
+    if !v.is_object() || Array::is_array(v) {
+        return Err(outside("a batch", format!("{} is not a Batch", show(v))));
+    }
+    oracle::Batch::new(count(&Reflect::get(v, &s("size"))?)?).map_err(refused)
+}
+
+/// The mode named by the option `mode`: `"exact"` when none is given, or `"float"`.
+fn mode_of(options: &JsValue) -> Out<net::Mode> {
+    match option(options, "mode")? {
+        None => Ok(net::Mode::Exact),
+        Some(m) => {
+            let name = m
+                .as_string()
+                .ok_or_else(|| outside("a mode", format!("{} is not a mode's name", show(&m))))?;
+            name.parse().map_err(refused)
+        }
+    }
+}
+
+/// The host of one table and its parts: `new Host(table, parts, budget, {batch, mode, seed,
+/// maxParams})`. The programmer is handed only `aim`; the host alone `keeps` on the select part,
+/// and the report part is read once.
+///
+/// `mode` is `"exact"` or `"float"`; with a `batch`, a `seed` is required, and every call scores
+/// on a fresh batch drawn from its stream `oracle.batch`. `maxParams` is the size gate's limit,
+/// by default the reference's parameter count.
+#[wasm_bindgen(js_name = Host)]
+pub struct JsHost(Rc<RefCell<oracle::Host>>);
+
+#[wasm_bindgen(js_class = Host)]
+impl JsHost {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        table: &JsTable,
+        parts: &JsSplit,
+        budget: &JsBudget,
+        options: JsValue,
+    ) -> Out<JsHost> {
+        let batch = option(&options, "batch")?
+            .map(|b| batch_of(&b))
+            .transpose()?;
+        let seed = option(&options, "seed")?
+            .map(|v| count(&v))
+            .transpose()?
+            .map(seed::Seed);
+        let max_params = option(&options, "maxParams")?
+            .map(|v| count(&v))
+            .transpose()?;
+        oracle::Host::new(
+            &table.0,
+            parts.0.clone(),
+            budget.0,
+            batch,
+            mode_of(&options)?,
+            seed,
+            max_params,
+        )
+        .map(|h| JsHost(Rc::new(RefCell::new(h))))
+        .map_err(refused)
+    }
+
+    /// The programmer's only handle: it scores on the aim part and reaches nothing else. It is
+    /// of the host's current generation, and expires when a socket's answer returns.
+    #[wasm_bindgen(getter)]
+    pub fn aim(&self) -> JsAim {
+        let generation = self.0.borrow().generation();
+        JsAim(Rc::clone(&self.0), generation)
+    }
+
+    /// The scored calls made so far.
+    #[wasm_bindgen(getter)]
+    pub fn calls(&self) -> u32 {
+        self.0.borrow().calls()
+    }
+
+    /// The scored calls left.
+    #[wasm_bindgen(getter)]
+    pub fn remaining(&self) -> u32 {
+        self.0.borrow().remaining()
+    }
+
+    /// True when `candidate` scores at least as well as `incumbent` on the select part. It costs
+    /// nothing.
+    pub fn keeps(&self, candidate: &JsNetwork, incumbent: &JsNetwork) -> Out<bool> {
+        self.0
+            .borrow()
+            .keeps(&candidate.0, &incumbent.0)
+            .map_err(refused)
+    }
+
+    /// The score on the report part, as an exact text. It costs no call, and can be read once:
+    /// the second reading is refused with `ReportRead`.
+    pub fn report(&self, net: &JsNetwork) -> Out<String> {
+        let read = self.0.borrow_mut().report(&net.0);
+        read.map(|r| r.to_string()).map_err(refused)
+    }
+}
+
+/// A score and the gates failed, as `[score, failed]`: the score an exact text or `null`.
+fn scored(score: Option<Rational>, failed: Vec<gate::Gate>) -> JsValue {
+    let failed: Array = failed.into_iter().map(|g| s(g.name())).collect();
+    tuple(&[
+        score.as_ref().map_or(JsValue::NULL, exact_out),
+        failed.into(),
+    ])
+}
+
+/// The programmer's view of a host: `evaluate`, `calls` and `remaining`, and nothing else. It
+/// carries the generation it was made under, so it scores only until the host expires it.
+#[wasm_bindgen(js_name = Aim)]
+pub struct JsAim(Rc<RefCell<oracle::Host>>, u64);
+
+#[wasm_bindgen(js_class = Aim)]
+impl JsAim {
+    /// Scores a candidate (a `Network`, a text, or plain layers) on the aim part: `[score, []]`
+    /// with `score` an exact text, or `[null, failed]` naming the gates it fails, which costs no
+    /// call. The call after the last is refused with `BudgetSpent`; a call on an expired handle
+    /// with `OutsideDomain`, and it costs and counts nothing.
+    pub fn evaluate(&self, candidate: JsValue) -> Out<JsValue> {
+        let mut host = self.0.borrow_mut();
+        let answer = host
+            .aim_at(self.1)
+            .and_then(|mut a| a.evaluate(&self::candidate(&candidate)));
+        let (score, failed) = answer.map_err(refused)?;
+        Ok(scored(score, failed))
+    }
+
+    /// The scored calls made so far.
+    #[wasm_bindgen(getter)]
+    pub fn calls(&self) -> u32 {
+        self.0.borrow().calls()
+    }
+
+    /// The scored calls left.
+    #[wasm_bindgen(getter)]
+    pub fn remaining(&self) -> u32 {
+        self.0.borrow().remaining()
+    }
+}
+
+fn scores_out(p: &(Rational, Rational)) -> JsValue {
+    tuple(&[exact_out(&p.0), exact_out(&p.1)])
+}
+
+/// The host's record of a run: `start`, `best` and `final`, the `calls` spent, `seen` (the first
+/// and the best score seen, or `null`), `aim` and `heldOut` (the scores of `start` and `best` on
+/// the aim and the report part), `reported` (the final network on the report part) and `ceiling`
+/// (the reference on the report part). Scores are exact texts.
+#[wasm_bindgen(js_name = Run)]
+pub struct JsRun(oracle::Run);
+
+#[wasm_bindgen(js_class = Run)]
+impl JsRun {
+    #[wasm_bindgen(getter)]
+    pub fn start(&self) -> JsNetwork {
+        JsNetwork(self.0.start.clone())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn best(&self) -> JsNetwork {
+        JsNetwork(self.0.best.clone())
+    }
+
+    #[wasm_bindgen(getter, js_name = "final")]
+    pub fn last(&self) -> JsNetwork {
+        JsNetwork(self.0.r#final.clone())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn calls(&self) -> u32 {
+        self.0.calls
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn seen(&self) -> JsValue {
+        self.0.seen.as_ref().map_or(JsValue::NULL, scores_out)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn aim(&self) -> JsValue {
+        scores_out(&self.0.aim)
+    }
+
+    #[wasm_bindgen(getter = heldOut)]
+    pub fn held_out(&self) -> JsValue {
+        scores_out(&self.0.held_out)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn reported(&self) -> String {
+        self.0.reported.to_string()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn ceiling(&self) -> String {
+        self.0.ceiling.to_string()
+    }
+}
+
+/// The exact share of the points `[[x, class], ...]` the network decides right: the re-score
+/// that checks a float-mode result, as an exact text.
+#[wasm_bindgen]
+pub fn oracle_rescore_exact(net: &JsNetwork, points: JsValue) -> Out<String> {
+    let points = labelled(&points, "a re-score")?;
+    oracle::rescore_exact(&net.0, &points)
+        .map(|r| r.to_string())
+        .map_err(refused)
+}
+
+// measure.stat: errors, offers, gains and verdicts
+
+fn exact_text(r: Result<Rational, fastwsp::Error>) -> Out<String> {
+    r.map(|r| r.to_string()).map_err(refused)
+}
+
+/// The standard error of an accuracy `p` on `m` items, `√(p(1 − p)/m)`, as a number.
+#[wasm_bindgen]
+pub fn stat_se(p: JsValue, m: JsValue) -> Out<f64> {
+    stat::se(&exact(&p)?, count(&m)?).map_err(refused)
+}
+
+/// The square of the standard error, `p(1 − p)/m`, as an exact text.
+#[wasm_bindgen]
+pub fn stat_se_variance(p: JsValue, m: JsValue) -> Out<String> {
+    exact_text(stat::se_variance(&exact(&p)?, count(&m)?))
+}
+
+/// The standard error of a difference on one shared batch of `m` items, `w` won and `l` lost,
+/// `(1/m)·√(w + l − (w − l)²/m)`, as a number.
+#[wasm_bindgen]
+pub fn stat_se_paired(w: JsValue, l: JsValue, m: JsValue) -> Out<f64> {
+    stat::se_paired(count(&w)?, count(&l)?, count(&m)?).map_err(refused)
+}
+
+/// The square of the paired standard error, `(w + l − (w − l)²/m)/m²`, as an exact text.
+#[wasm_bindgen]
+pub fn stat_se_paired_variance(w: JsValue, l: JsValue, m: JsValue) -> Out<String> {
+    exact_text(stat::se_paired_variance(count(&w)?, count(&l)?, count(&m)?))
+}
+
+/// The false gain from choosing the best of `k` candidates of true accuracy `p`, scored on `m`
+/// items, over `trials` trials drawn from the stream `stat.selection` of `seed`: `[gain, bound]`,
+/// the gain an exact text, the bound `√(2 ln k)·SE(p, m)` a number.
+#[wasm_bindgen]
+pub fn stat_selection_gain(
+    k: JsValue,
+    p: JsValue,
+    m: JsValue,
+    trials: JsValue,
+    seed: JsValue,
+) -> Out<JsValue> {
+    let (gain, bound) = stat::selection_gain(
+        count(&k)?,
+        &exact(&p)?,
+        count(&m)?,
+        count(&trials)?,
+        seed::Seed(count(&seed)?),
+    )
+    .map_err(refused)?;
+    Ok(tuple(&[exact_out(&gain), JsValue::from_f64(bound)]))
+}
+
+/// The offer: the chance a right one is among `k` candidates, each right with chance `q`,
+/// `1 − (1 − q)^k`, as an exact text.
+#[wasm_bindgen]
+pub fn stat_offer(q: JsValue, k: JsValue) -> Out<String> {
+    exact_text(stat::offer(&exact(&q)?, count(&k)?))
+}
+
+/// The chance a pick at random among `k` candidates is right: `q`, whatever `k` is.
+#[wasm_bindgen]
+pub fn stat_random_pick(q: JsValue, k: JsValue) -> Out<String> {
+    exact_text(stat::random_pick(&exact(&q)?, count(&k)?))
+}
+
+/// The expected score of a pick at random over cases `[[right, offered], ...]`: the mean of
+/// `right/offered`, as an exact text.
+#[wasm_bindgen]
+pub fn stat_random_pick_cases(cases: JsValue) -> Out<String> {
+    let cases = list(&cases, "the cases")?
+        .iter()
+        .map(|c| {
+            let items = list(c, "a case")?;
+            let [right, offered] = items.as_slice() else {
+                return Err(outside(
+                    "a case",
+                    "it is not two counts [right, offered]".into(),
+                ));
+            };
+            Ok((count(right)?, count(offered)?))
+        })
+        .collect::<Out<Vec<(u64, u64)>>>()?;
+    exact_text(stat::random_pick_cases(&cases))
+}
+
+/// Width: `k` fresh candidates under a perfect chooser, `1 − (1 − q)^k`, as an exact text.
+#[wasm_bindgen]
+pub fn stat_width(q: JsValue, k: JsValue) -> Out<String> {
+    exact_text(stat::width(&exact(&q)?, count(&k)?))
+}
+
+/// Depth: one candidate revised `k − 1` times, `1 − (1 − q)(1 − rho)^(k−1)`, as an exact text.
+#[wasm_bindgen]
+pub fn stat_depth(q: JsValue, rho: JsValue, k: JsValue) -> Out<String> {
+    exact_text(stat::depth(&exact(&q)?, &exact(&rho)?, count(&k)?))
+}
+
+/// The four gains and the recovery of a run, or their means over runs, as exact texts: `seen`,
+/// `true`, `heldOut`, `inPlace` and `recovery` (`seen` and `recovery` may be `null`), with `full`,
+/// the number of full repairs, and `runs`.
+#[wasm_bindgen(js_name = Gains)]
+pub struct JsGains(stat::Gains);
+
+fn optional_exact(r: &Option<Rational>) -> JsValue {
+    r.as_ref().map_or(JsValue::NULL, exact_out)
+}
+
+#[wasm_bindgen(js_class = Gains)]
+impl JsGains {
+    #[wasm_bindgen(getter)]
+    pub fn seen(&self) -> JsValue {
+        optional_exact(&self.0.seen)
+    }
+
+    #[wasm_bindgen(getter, js_name = "true")]
+    pub fn truth(&self) -> String {
+        self.0.r#true.to_string()
+    }
+
+    #[wasm_bindgen(getter = heldOut)]
+    pub fn held_out(&self) -> String {
+        self.0.held_out.to_string()
+    }
+
+    #[wasm_bindgen(getter = inPlace)]
+    pub fn in_place(&self) -> String {
+        self.0.in_place.to_string()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn recovery(&self) -> JsValue {
+        optional_exact(&self.0.recovery)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn full(&self) -> usize {
+        self.0.full
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn runs(&self) -> usize {
+        self.0.runs
+    }
+}
+
+/// Two exact scores given as `[a, b]`.
+fn scores_of(v: &JsValue, what: &'static str) -> Out<(Rational, Rational)> {
+    let items = list(v, what)?;
+    let [a, b] = items.as_slice() else {
+        return Err(outside(what, "it is not two scores [a, b]".into()));
+    };
+    Ok((exact(a)?, exact(b)?))
+}
+
+/// A run, given as a `Run` or an object with its fields.
+fn run_of(v: &JsValue) -> Out<oracle::Run> {
+    const WHAT: &str = "a run";
+    if !v.is_object() || Array::is_array(v) {
+        return Err(outside(WHAT, format!("{} is not a run", show(v))));
+    }
+    let field = |key: &str| Reflect::get(v, &s(key));
+    let seen = field("seen")?;
+    Ok(oracle::Run {
+        start: network_of(&field("start")?)?,
+        best: network_of(&field("best")?)?,
+        r#final: network_of(&field("final")?)?,
+        calls: count(&field("calls")?)?,
+        seen: given(&seen).map(|p| scores_of(p, WHAT)).transpose()?,
+        aim: scores_of(&field("aim")?, WHAT)?,
+        held_out: scores_of(&field("heldOut")?, WHAT)?,
+        reported: exact(&field("reported")?)?,
+        ceiling: exact(&field("ceiling")?)?,
+    })
+}
+
+/// The gains of one `Run`, or their means over an array of runs.
+#[wasm_bindgen]
+pub fn stat_gains(runs: JsValue) -> Out<JsGains> {
+    let runs = if Array::is_array(&runs) {
+        list(&runs, "the runs")?
+            .iter()
+            .map(run_of)
+            .collect::<Out<Vec<_>>>()?
+    } else {
+        vec![run_of(&runs)?]
+    };
+    stat::gains(&runs).map(JsGains).map_err(refused)
+}
+
+/// A problem's success rule and its values, fixed before a run: `new SuccessRule("P1",
+/// {"size-limit": 57})`, each key one of the rule's own names, a value left out taking its
+/// default. Its `toString()` is its `text`, so a rule can stand where its text is read.
+#[wasm_bindgen(js_name = SuccessRule)]
+pub struct JsSuccessRule(stat::SuccessRule);
+
+#[wasm_bindgen(js_class = SuccessRule)]
+impl JsSuccessRule {
+    #[wasm_bindgen(constructor)]
+    pub fn new(problem: &str, values: JsValue) -> Out<JsSuccessRule> {
+        let mut named: Vec<(String, Rational)> = Vec::new();
+        if let Some(values) = given(&values) {
+            if !values.is_object() || Array::is_array(values) {
+                return Err(outside(
+                    "a success rule",
+                    format!("its values {} are not an object", show(values)),
+                ));
+            }
+            for key in Object::keys(values.unchecked_ref::<Object>()).iter() {
+                let name = key.as_string().unwrap_or_default();
+                named.push((name, exact(&Reflect::get(values, &key)?)?));
+            }
+        }
+        let named: Vec<(&str, Rational)> = named.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        stat::SuccessRule::new(problem, &named)
+            .map(JsSuccessRule)
+            .map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn problem(&self) -> String {
+        self.0.problem().into()
+    }
+
+    /// The values, in the rule's order, as `[name, exact text]`.
+    #[wasm_bindgen(getter)]
+    pub fn values(&self) -> Array {
+        self.0
+            .values()
+            .iter()
+            .map(|(name, v)| tuple(&[s(name), exact_out(v)]))
+            .collect()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn text(&self) -> String {
+        self.0.text()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    #[wasm_bindgen(js_name = toString)]
+    pub fn to_text(&self) -> String {
+        self.0.text()
+    }
+}
+
+/// A rule given as a `SuccessRule` or as its text.
+fn rule_of(v: &JsValue) -> Out<stat::SuccessRule> {
+    let text = text_of(v, "a success rule")?;
+    stat::SuccessRule::read(&text).ok_or_else(|| {
+        outside(
+            "a success rule",
+            format!("{} does not read as a success rule", show(v)),
+        )
+    })
+}
+
+/// One run's bits, each `true`, `false`, 0 or 1.
+fn bits_of(v: &JsValue) -> Out<Vec<bool>> {
+    list(v, "the bits")?
+        .iter()
+        .map(|b| match (b.as_bool(), b.as_f64()) {
+            (Some(b), _) => Ok(b),
+            (_, Some(0.0)) => Ok(false),
+            (_, Some(1.0)) => Ok(true),
+            _ => Err(outside("evidence", "a bit is true, false, 0 or 1".into())),
+        })
+        .collect()
+}
+
+/// Runs given as `[[bits, calls], ...]`.
+fn bit_runs(v: &JsValue) -> Out<Vec<(Vec<bool>, u32)>> {
+    list(v, "the runs")?
+        .iter()
+        .map(|r| {
+            let items = list(r, "a run")?;
+            let [bits, calls] = items.as_slice() else {
+                return Err(outside("evidence", "a run is [bits, calls]".into()));
+            };
+            Ok((bits_of(bits)?, count(calls)?))
+        })
+        .collect()
+}
+
+fn flag(v: &JsValue, what: &'static str) -> Out<bool> {
+    v.as_bool()
+        .ok_or_else(|| outside(what, format!("{} is not true or false", show(v))))
+}
+
+/// What a run gives a success rule to judge, built for its problem: `write`, `repair`, `grow`,
+/// `read`, `healthy` or `choose`.
+#[wasm_bindgen(js_name = Evidence)]
+pub struct JsEvidence(stat::Evidence);
+
+#[wasm_bindgen(js_class = Evidence)]
+impl JsEvidence {
+    /// P1: the agreement on the whole table and the weights used.
+    pub fn write(agreement: JsValue, params: JsValue) -> Out<JsEvidence> {
+        Ok(JsEvidence(stat::Evidence::Write {
+            agreement: exact(&agreement)?,
+            params: count(&params)?,
+        }))
+    }
+
+    /// P2: per-item bits on the shared report part of `m` items. `arm` and `search` are arrays of
+    /// `[bits, calls]`, search run r beside repeat r; `placebo` is an array of bits.
+    pub fn repair(
+        m: JsValue,
+        start: JsValue,
+        ceiling: JsValue,
+        arm: JsValue,
+        search: JsValue,
+        placebo: JsValue,
+    ) -> Out<JsEvidence> {
+        Ok(JsEvidence(stat::Evidence::Repair {
+            m: count(&m)?,
+            start: count(&start)?,
+            ceiling: count(&ceiling)?,
+            arm: bit_runs(&arm)?,
+            search: bit_runs(&search)?,
+            placebo: list(&placebo, "the placebo's bits")?
+                .iter()
+                .map(bits_of)
+                .collect::<Out<_>>()?,
+        }))
+    }
+
+    /// P3: the outputs at every point of the table, before and after growth, each an array of
+    /// exact numbers.
+    pub fn grow(before: JsValue, after: JsValue) -> Out<JsEvidence> {
+        Ok(JsEvidence(stat::Evidence::Grow {
+            before: domain(&before)?,
+            after: domain(&after)?,
+        }))
+    }
+
+    /// P4: the reading's agreement on the whole table, its size, and whether the symmetric copy
+    /// reads the same.
+    pub fn read(agreement: JsValue, size: JsValue, same: JsValue) -> Out<JsEvidence> {
+        Ok(JsEvidence(stat::Evidence::Read {
+            agreement: exact(&agreement)?,
+            size: count(&size)?,
+            same: flag(&same, "evidence")?,
+        }))
+    }
+
+    /// P5: for each repeat, whether the final network differs from the start.
+    pub fn healthy(changed: JsValue) -> Out<JsEvidence> {
+        Ok(JsEvidence(stat::Evidence::Healthy {
+            changed: list(&changed, "the changes")?
+                .iter()
+                .map(|c| flag(c, "evidence"))
+                .collect::<Out<_>>()?,
+        }))
+    }
+
+    /// P6: for each repeat, `[any right, kept right, chance]`, the chance the random pick's.
+    pub fn choose(repeats: JsValue) -> Out<JsEvidence> {
+        let repeats = list(&repeats, "the repeats")?
+            .iter()
+            .map(|r| {
+                let items = list(r, "a repeat")?;
+                let [any, kept, chance] = items.as_slice() else {
+                    return Err(outside(
+                        "evidence",
+                        "a repeat is [any right, kept right, chance]".into(),
+                    ));
+                };
+                Ok((
+                    flag(any, "evidence")?,
+                    flag(kept, "evidence")?,
+                    exact(chance)?,
+                ))
+            })
+            .collect::<Out<_>>()?;
+        Ok(JsEvidence(stat::Evidence::Choose { repeats }))
+    }
+}
+
+/// The verdict of `rule` on `evidence`, once its digest equals the one `recorded` before the run:
+/// `[tag, unmet, figures]`, the tag `"success"`, `"partial"` or `"failed"`, the unmet conditions
+/// as `[name, reason]`, and the figures as exact texts, or `null`: for P2 `[mean recovery, mean
+/// placebo recovery, mean paired difference to random search, variance of that mean]`, for P6
+/// `[kept right, repeats, sum of the random pick's chances]`.
+#[wasm_bindgen]
+pub fn stat_judge(rule: &JsSuccessRule, evidence: &JsEvidence, recorded: &str) -> Out<JsValue> {
+    stat::judge(&rule.0, &evidence.0, recorded)
+        .map(|v| judged(&v))
+        .map_err(refused)
+}
+
+/// Whether the paired differences, one for each repeat, are above 0 by `k` standard errors of
+/// their mean, run by run: mean > 0 and mean² > k² V. Equality is not above.
+#[wasm_bindgen]
+pub fn stat_above(differences: JsValue, k: JsValue) -> Out<bool> {
+    stat::above(&exacts(&differences)?, &exact(&k)?).map_err(refused)
+}
+
+// measure.ledger
+
+/// SHA-256 of `data`, in lowercase hex: the hash the ledger chains with, implemented in the crate.
+#[wasm_bindgen]
+pub fn ledger_sha256(data: &[u8]) -> String {
+    ledger::hex(&ledger::sha256(data))
+}
+
+/// Records given as an array of byte arrays.
+fn records_of(v: &JsValue) -> Out<Vec<Vec<u8>>> {
+    list(v, "the records")?
+        .iter()
+        .map(|r| {
+            r.dyn_ref::<Uint8Array>()
+                .map(Uint8Array::to_vec)
+                .ok_or_else(|| outside("a record", format!("{} is not a Uint8Array", show(r))))
+        })
+        .collect()
+}
+
+fn records_out(records: &[Vec<u8>]) -> Array {
+    records
+        .iter()
+        .map(|r| JsValue::from(Uint8Array::from(r.as_slice())))
+        .collect()
+}
+
+/// An append-only chain of records: `append(kind, fields, streams)`, `end()`, `records` (an
+/// array of byte arrays), `head`, `length` and `bytes()`.
+#[wasm_bindgen(js_name = Ledger)]
+pub struct JsLedger(ledger::Ledger);
+
+#[wasm_bindgen(js_class = Ledger)]
+impl JsLedger {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> JsLedger {
+        JsLedger(ledger::Ledger::new())
+    }
+
+    /// Appends a record of `kind` with `fields`, an array of `[name, value]` texts, chained to
+    /// the record before. `streams` is `"-"` when none is given.
+    pub fn append(&mut self, kind: &str, fields: JsValue, streams: Option<String>) -> Out<()> {
+        let fields = list(&fields, "the fields")?
+            .iter()
+            .map(|f| {
+                let pair = strings(f, "a field")?;
+                let [name, value] = <[String; 2]>::try_from(pair)
+                    .map_err(|_| outside("a field", "it is not two texts [name, value]".into()))?;
+                Ok((name, value))
+            })
+            .collect::<Out<_>>()?;
+        let record = ledger::Record {
+            kind: kind.into(),
+            streams: streams.unwrap_or_else(|| "-".into()),
+            fields,
+        };
+        self.0.append(&record).map_err(refused)
+    }
+
+    /// Ends the ledger with the record `end`.
+    pub fn end(&mut self) -> Out<()> {
+        self.0.end().map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn records(&self) -> Array {
+        records_out(self.0.records())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn head(&self) -> String {
+        self.0.head()
+    }
+
+    /// The number of records.
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> usize {
+        self.0.records().len()
+    }
+
+    /// Every record's bytes, one after another.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+}
+
+fn finished() -> JsValue {
+    outside("a session", "the session has finished".into())
+}
+
+/// An oracle session that records itself in a ledger: `new Session(task, seed, budget, {batch,
+/// mode, rule, view, before})`; `evaluate(answer)` and `report(answer)` as the oracle answers
+/// them, `ledger` so far, and `finish()`, which ends and returns the ledger. `rule` is a
+/// `SuccessRule` or its text.
+#[wasm_bindgen(js_name = Session)]
+pub struct JsSession(Option<ledger::Session>);
+
+#[wasm_bindgen(js_class = Session)]
+impl JsSession {
+    #[wasm_bindgen(constructor)]
+    pub fn new(task: &str, seed: JsValue, budget: &JsBudget, options: JsValue) -> Out<JsSession> {
+        let batch = option(&options, "batch")?
+            .map(|b| batch_of(&b))
+            .transpose()?;
+        let view = option(&options, "view")?
+            .map(|v| {
+                v.as_string()
+                    .ok_or_else(|| outside("a view", format!("{} is not a text", show(&v))))
+            })
+            .transpose()?;
+        let declared = ledger::Declared {
+            rule: option(&options, "rule")?.map(|r| rule_of(&r)).transpose()?,
+            view,
+            before: option(&options, "before")?.map(|b| count(&b)).transpose()?,
+        };
+        ledger::Session::declared(
+            task,
+            seed::Seed(count(&seed)?),
+            budget.0,
+            batch,
+            mode_of(&options)?,
+            &declared,
+        )
+        .map(|s| JsSession(Some(s)))
+        .map_err(refused)
+    }
+
+    /// Scores the answer (a text) on the aim part and records it: `[score, failed]` as
+    /// `Aim.evaluate` gives it, or its refusal, thrown after it is recorded.
+    pub fn evaluate(&mut self, answer: &str) -> Out<JsValue> {
+        let session = self.0.as_mut().ok_or_else(finished)?;
+        let (score, failed) = session.evaluate(answer).map_err(refused)?;
+        Ok(scored(score, failed))
+    }
+
+    /// Reads the report part for the answer (a text) and records it.
+    pub fn report(&mut self, answer: &str) -> Out<String> {
+        let session = self.0.as_mut().ok_or_else(finished)?;
+        exact_text(session.report(answer))
+    }
+
+    /// The ledger so far, as a copy.
+    #[wasm_bindgen(getter)]
+    pub fn ledger(&self) -> Out<JsLedger> {
+        let session = self.0.as_ref().ok_or_else(finished)?;
+        Ok(JsLedger(session.ledger().clone()))
+    }
+
+    /// Ends the session and returns its ledger. The session cannot be used after.
+    pub fn finish(&mut self) -> Out<JsLedger> {
+        let session = self.0.take().ok_or_else(finished)?;
+        Ok(JsLedger(session.finish()))
+    }
+}
+
+/// Replays a session's records (an array of byte arrays): `null` when every byte is reproduced,
+/// else `[record, field]` for the first field that differs, or `["end", null]` when there is no
+/// end.
+#[wasm_bindgen]
+pub fn ledger_replay(records: JsValue) -> Out<JsValue> {
+    Ok(match ledger::replay(&records_of(&records)?) {
+        None => JsValue::NULL,
+        Some(ledger::Divergence::At { record, field }) => tuple(&[n(record), s(&field)]),
+        Some(ledger::Divergence::NoEnd) => tuple(&[s("end"), JsValue::NULL]),
+    })
+}
+
+/// The first record whose `prev` is not the hash of the record before it, or `null`.
+#[wasm_bindgen]
+pub fn ledger_first_break(records: JsValue) -> Out<JsValue> {
+    Ok(ledger::first_break(&records_of(&records)?).map_or(JsValue::NULL, n))
+}
+
+// search.arm
+
+/// The arm that leaves the network as it is. Returns a `Run`, whose `final` is the network the
+/// host left in place.
+#[wasm_bindgen]
+pub fn arm_no_edit(host: &JsHost, net: &JsNetwork) -> Out<JsRun> {
+    let run = arm::no_edit(&mut host.0.borrow_mut(), &net.0);
+    run.map(JsRun).map_err(refused)
+}
+
+/// The reference repair: the healthy network, left in place. Returns a `Run`.
+#[wasm_bindgen]
+pub fn arm_reference(host: &JsHost, net: &JsNetwork, healthy: &JsNetwork) -> Out<JsRun> {
+    let run = arm::reference(&mut host.0.borrow_mut(), &net.0, &healthy.0);
+    run.map(JsRun).map_err(refused)
+}
+
+/// The placebo: one random edit of `size` weights, from the stream `arm.placebo` of `seed`.
+/// Returns a `Run`.
+#[wasm_bindgen]
+pub fn arm_placebo(host: &JsHost, net: &JsNetwork, size: JsValue, seed: JsValue) -> Out<JsRun> {
+    let (size, seed) = (count(&size)?, seed::Seed(count(&seed)?));
+    let run = arm::placebo(&mut host.0.borrow_mut(), &net.0, size, seed);
+    run.map(JsRun).map_err(refused)
+}
+
+/// Random search under the host's budget: random edits of `size` weights of `net`, from the
+/// stream `arm.search` of `seed`; the best proposed, and kept if the select part does not object.
+/// Returns a `Run`.
+#[wasm_bindgen]
+pub fn arm_random_search(
+    host: &JsHost,
+    net: &JsNetwork,
+    size: JsValue,
+    seed: JsValue,
+) -> Out<JsRun> {
+    let (size, seed) = (count(&size)?, seed::Seed(count(&seed)?));
+    let run = arm::random_search(&mut host.0.borrow_mut(), &net.0, size, seed);
+    run.map(JsRun).map_err(refused)
+}
+
+/// The majority floor: the network that answers the aim part's commonest class everywhere.
+/// Returns a `Run`.
+#[wasm_bindgen]
+pub fn arm_majority(host: &JsHost, net: &JsNetwork) -> Out<JsRun> {
+    let run = arm::majority(&mut host.0.borrow_mut(), &net.0);
+    run.map(JsRun).map_err(refused)
+}
+
+/// The trained arm: the start's architecture fitted by `steps` full-batch steps of size `rate` on
+/// `labels` points of the aim part, drawn from the stream `arm.trained` of `seed`, the weights
+/// rounded to 4 decimals. It spends no call; its price is in labels. `rate` is exact in either
+/// mode, a safe integer, a `BigInt` or a text such as `"1/10"`. Returns a `Run`.
+#[wasm_bindgen]
+pub fn arm_trained(
+    host: &JsHost,
+    start: &JsNetwork,
+    labels: JsValue,
+    steps: JsValue,
+    rate: JsValue,
+    seed: JsValue,
+) -> Out<JsRun> {
+    let (labels, steps, rate) = (count(&labels)?, count(&steps)?, exact(&rate)?);
+    let seed = seed::Seed(count(&seed)?);
+    let run = arm::trained(
+        &mut host.0.borrow_mut(),
+        &start.0,
+        labels,
+        steps,
+        &rate,
+        seed,
+    );
+    run.map(JsRun).map_err(refused)
+}
+
+// search.choose
+
+/// The candidate to keep, by index: the one scoring highest on the host's select part, a tie
+/// going to the lowest index; one that does not read or fails a free gate is never kept, and
+/// `null` when none is left. Each candidate is a `Network` or a text. It costs no call, and no
+/// score leaves the host.
+#[wasm_bindgen]
+pub fn choose_pick(host: &JsHost, candidates: JsValue) -> Out<JsValue> {
+    let candidates = list(&candidates, "the candidates")?
+        .iter()
+        .map(|c| text_of(c, "a candidate").map(|t| gate::Candidate::read(&t)))
+        .collect::<Out<Vec<_>>>()?;
+    let kept = choose::pick(&host.0.borrow(), &candidates).map_err(refused)?;
+    Ok(kept.map_or(JsValue::NULL, n))
+}
+
+// search.repair
+
+/// A specification given as a rule list's text, read against the network's inputs and outputs.
+fn spec_of(v: &JsValue, net: &net::Network<Rational>) -> Out<read::RuleList> {
+    let widths = net.widths();
+    let (inputs, outputs) = (widths[0], widths[widths.len() - 1]);
+    read::RuleList::parse(&text_of(v, "a rule list")?, inputs, outputs).map_err(refused)
+}
+
+/// A repair as `[network, move]`, `[network, null]` for a network left as it is, or `[null,
+/// null]`. A move is `["outputs", order]`, `["inputs", order]` or `["program", text]`.
+fn repaired(r: repair::Repair) -> JsValue {
+    let Some((net, how)) = r else {
+        return tuple(&[JsValue::NULL, JsValue::NULL]);
+    };
+    let how = match how {
+        None => JsValue::NULL,
+        Some(repair::Move::Outputs(o)) => tuple(&[s("outputs"), indices_out(&o)]),
+        Some(repair::Move::Inputs(o)) => tuple(&[s("inputs"), indices_out(&o)]),
+        Some(repair::Move::Program(t)) => tuple(&[s("program"), s(&t)]),
+    };
+    tuple(&[JsNetwork(net).into(), how])
+}
+
+/// The repair of a visible fault by structure: units with a common factor divided by it, and the
+/// output biases set by the margin law, kept if the network then agrees with `spec` (a rule
+/// list's text) everywhere on `domain`.
+#[wasm_bindgen]
+pub fn repair_visible(net: &JsNetwork, spec: JsValue, domain: JsValue) -> Out<JsValue> {
+    let spec = spec_of(&spec, &net.0)?;
+    let r = repair::visible(&net.0, &spec, &self::domain(&domain)?).map_err(refused)?;
+    Ok(repaired(r))
+}
+
+/// The repair of an invisible fault by its class: the first transposition of two output rows,
+/// then of two input columns, that agrees with `spec` (a rule list's text) everywhere on
+/// `domain`.
+#[wasm_bindgen]
+pub fn repair_invisible(net: &JsNetwork, spec: JsValue, domain: JsValue) -> Out<JsValue> {
+    let spec = spec_of(&spec, &net.0)?;
+    let r = repair::invisible(&net.0, &spec, &self::domain(&domain)?).map_err(refused)?;
+    Ok(repaired(r))
+}
+
+/// The candidates of `invisible`, in its order: `[[network, move], ...]`.
+#[wasm_bindgen]
+pub fn repair_invisible_candidates(net: &JsNetwork) -> Out<Array> {
+    let candidates = repair::invisible_candidates(&net.0).map_err(refused)?;
+    Ok(candidates
+        .into_iter()
+        .map(|(n, m)| repaired(Some((n, Some(m)))))
+        .collect())
+}
+
+/// The repair guided by the structure reader's reading: a renaming of the outputs, then of the
+/// inputs, that makes the reading the specification (a rule list's text), kept if it agrees
+/// everywhere on `domain`.
+#[wasm_bindgen]
+pub fn repair_from_reading(net: &JsNetwork, spec: JsValue, domain: JsValue) -> Out<JsValue> {
+    let spec = spec_of(&spec, &net.0)?;
+    let r = repair::from_reading(&net.0, &spec, &self::domain(&domain)?).map_err(refused)?;
+    Ok(repaired(r))
 }

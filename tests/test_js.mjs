@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as fastwsp from "@fastwsp/fastwsp";
 
-const { errorNames, ground, host, know, law, make, measure, version } = fastwsp;
+const { errorNames, ground, host, know, law, make, measure, search, version } = fastwsp;
 
 const { Task, score, view } = host.task;
 const SEED = 20261204;
@@ -46,8 +46,8 @@ test("the version is the package's, and the errors are the crate's", () => {
 
 test("every name the namespaces place is a function of the module", () => {
   assert.deepEqual(Object.keys(fastwsp).sort(),
-    ["errorNames", "ground", "host", "know", "law", "make", "measure", "version"]);
-  for (const stratum of ["ground", "law", "make", "know", "host"]) {
+    ["errorNames", "ground", "host", "know", "law", "make", "measure", "search", "version"]);
+  for (const stratum of ["ground", "law", "make", "know", "measure", "search", "host"]) {
     for (const [module, names] of Object.entries(fastwsp[stratum])) {
       for (const [name, value] of Object.entries(names)) {
         assert.equal(typeof value, "function", `${stratum}.${module}.${name}`);
@@ -387,4 +387,134 @@ test("an observed table has its ceiling and conflicts, and a given report part i
   assert.throws(() => make.data.splitGiven(t, [], SEED, 1),
     refusal("OutsideDomain", { operation: "a split with a given report part",
       reason: "the given report part has no points" }));
+});
+
+const parts = make.data.split(table, SEED, 16);
+const hostOf = (calls, options) => new measure.oracle.Host(table, parts, new measure.oracle.Budget(calls), options);
+const SPEC = "if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelif x1 >= 1: 1\nelse: 0";
+
+test("the host scores on the aim part, keeps on the select part and reads the report once", () => {
+  const { Batch, Budget, rescoreExact } = measure.oracle;
+  const h = hostOf(2);
+  const aim = h.aim;
+  assert.deepEqual(aim.evaluate(ref), ["1", []]);
+  assert.deepEqual(aim.evaluate(String(hot)), ["109/255", []]);
+  assert.deepEqual(aim.evaluate("not a network"), [null, ["shape"]]);
+  assert.deepEqual([h.calls, h.remaining, aim.calls, aim.remaining], [2, 0, 2, 0]);
+  assert.throws(() => aim.evaluate(ref), refusal("BudgetSpent", { budget: 2 }));
+  assert.deepEqual([h.keeps(ref, hot), h.keeps(hot, ref)], [true, false]);
+  assert.equal(h.report(ref), "1");
+  assert.throws(() => h.report(ref), refusal("ReportRead"));
+  assert.deepEqual([rescoreExact(hot, table.points), rescoreExact(bias, table.points)], ["7/16", "11/32"]);
+  assert.deepEqual([new Budget(3).calls, new Batch(8).size], [3, 8]);
+  assert.throws(() => new Batch(0), refusal("OutsideDomain"));
+  assert.throws(() => hostOf(1, { batch: new Batch(8) }), refusal("OutsideDomain"));
+  assert.deepEqual(hostOf(1, { batch: new Batch(8), seed: SEED }).aim.evaluate(ref), ["1", []]);
+  assert.throws(() => hostOf(1, { mode: "loose" }), refusal("OutsideDomain"));
+});
+
+test("standard errors, offers and the false gain are exact where Python's are", () => {
+  const s = measure.stat;
+  assert.deepEqual([s.se("1/2", 100), s.seVariance("1/2", 100)], [0.05, "1/400"]);
+  assert.deepEqual([s.sePaired(3, 1, 10), s.sePairedVariance(3, 1, 10)], [0.18973665961010275, "9/250"]);
+  assert.deepEqual(s.selectionGain(4, "1/2", 20, 10, 1), ["4/25", 0.1861648705529517]);
+  assert.deepEqual([s.offer("1/2", 2), s.randomPick("1/3", 5), s.randomPickCases([[1, 2], [0, 3]]),
+    s.width("1/2", 3), s.depth("1/2", "1/4", 3)], ["3/4", "1/3", "1/4", "7/8", "23/32"]);
+  assert.equal(s.width("1/2", 3), s.offer("1/2", 3));
+  assert.equal(s.depth("1/2", 0, 3), "1/2");
+  assert.deepEqual([s.above([1, 2, 3], 2), s.above([1, -1], 1)], [true, false]);
+  assert.throws(() => s.se(0.5, 100), refusal("InexactRefused"));
+  assert.throws(() => s.randomPickCases([[1, 2, 3]]), refusal("OutsideDomain"));
+});
+
+test("a success rule judges evidence only under the digest recorded before the run", () => {
+  const { Evidence, SuccessRule, judge } = measure.stat;
+  const rule = new SuccessRule("P1", { "size-limit": 57 });
+  assert.equal(rule.text, "rule P1\nsize-limit 57\n");
+  assert.equal(String(rule), rule.text);
+  assert.equal(rule.digest, "0c965110049daea320313d64bcc358e81c93311346c5d2e2b6fc78632eaf3cf1");
+  assert.deepEqual([rule.problem, rule.values], ["P1", [["size-limit", "57"]]]);
+  assert.deepEqual(judge(rule, Evidence.write(1, 26), rule.digest), ["success", [], null]);
+  assert.throws(() => judge(rule, Evidence.write(1, 26), "0".repeat(64)), refusal("OutsideDomain"));
+  assert.deepEqual(new SuccessRule("P2", { budget: 5 }).values,
+    [["repeats", "3"], ["budget", "5"], ["floor", "1/2"], ["over-placebo", "1/4"], ["over-search", "2"]]);
+  assert.throws(() => new SuccessRule("P2", { floor: "3/2" }), refusal("OutsideDomain"));
+  const p5 = new SuccessRule("P5");
+  assert.deepEqual(judge(p5, Evidence.healthy([false, true, false]), p5.digest),
+    ["failed", [["unchanged", "1 of 3 repeats changed the network"]], null]);
+  const p6 = new SuccessRule("P6");
+  assert.deepEqual(judge(p6, Evidence.choose([[true, true, "1/3"], [true, false, "1/3"], [true, true, "1/2"]]),
+    p6.digest), ["partial", [], ["2", "3", "7/6"]]);
+});
+
+test("an arm runs its whole loop on the host, and its runs and gains are Python's", () => {
+  const { arm } = search;
+  const shown = (run) => [run.calls, run.seen, run.aim, run.heldOut, run.reported, run.ceiling];
+  assert.deepEqual(shown(arm.noEdit(hostOf(8), hot)),
+    [0, null, ["109/255", "109/255"], ["61/130", "61/130"], "61/130", "1"]);
+  const reference = arm.reference(hostOf(8), hot, ref);
+  assert.equal(String(reference.final), String(ref));
+  assert.deepEqual(shown(reference), [0, null, ["109/255", "1"], ["61/130", "1"], "1", "1"]);
+  assert.deepEqual(shown(arm.placebo(hostOf(8), hot, 2, 7)),
+    [0, null, ["109/255", "31/51"], ["61/130", "42/65"], "42/65", "1"]);
+  assert.deepEqual(shown(arm.randomSearch(hostOf(8), hot, 2, 7)),
+    [8, ["109/255", "137/255"], ["109/255", "137/255"], ["61/130", "7/13"], "7/13", "1"]);
+  assert.deepEqual(shown(arm.majority(hostOf(8), hot)),
+    [0, null, ["109/255", "137/255"], ["61/130", "7/13"], "7/13", "1"]);
+  assert.deepEqual(shown(arm.trained(hostOf(0), hot, 32, 20, "1/10", 7)),
+    [0, null, ["109/255", "42/85"], ["61/130", "63/130"], "63/130", "1"]);
+  assert.throws(() => arm.trained(hostOf(0), hot, 32, 20, 0.1, 7), refusal("InexactRefused"));
+  const g = (x) => [x.seen, x.true, x.heldOut, x.inPlace, x.recovery, x.full, x.runs];
+  assert.deepEqual(g(measure.stat.gains(reference)), [null, "146/255", "69/130", "69/130", "1", 1, 1]);
+  assert.deepEqual(g(measure.stat.gains([arm.noEdit(hostOf(8), hot), reference])),
+    [null, "73/255", "69/260", "69/260", "1/2", 1, 2]);
+  const fields = Object.fromEntries(["start", "best", "final", "calls", "seen", "aim", "heldOut", "reported",
+    "ceiling"].map((k) => [k, reference[k]]));
+  assert.deepEqual(g(measure.stat.gains(fields)), g(measure.stat.gains(reference)));
+  assert.throws(() => measure.stat.gains([]), refusal("OutsideDomain"));
+});
+
+test("a pick costs no call, and a repair finds what Python finds", () => {
+  const h = hostOf(0);
+  assert.equal(search.choose.pick(h, [hot, String(ref), "nonsense"]), 1);
+  assert.equal(search.choose.pick(h, ["nonsense"]), null);
+  assert.equal(h.calls, 0);
+  const [fixed, move] = search.repair.visible(bias, SPEC, table.domain);
+  assert.deepEqual([String(fixed), move], [String(ref), ["program", "L3.b[0] = 1"]]);
+  assert.deepEqual(search.repair.invisible(bias, SPEC, table.domain), [null, null]);
+  const candidates = search.repair.invisibleCandidates(ref);
+  assert.deepEqual([candidates.length, candidates[0][1]], [6, ["outputs", [1, 0, 2]]]);
+  const [same, none] = search.repair.fromReading(ref, SPEC, table.domain);
+  assert.deepEqual([String(same), none], [String(ref), null]);
+  assert.throws(() => search.repair.visible(bias, "not a rule", table.domain), refusal("GrammarError"));
+});
+
+test("a ledger chains its records, and a session's ledger replays to the byte", () => {
+  const { Ledger, Session, firstBreak, replay, sha256 } = measure.ledger;
+  const bytes = (t) => new TextEncoder().encode(t);
+  assert.equal(sha256(bytes("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  const l = new Ledger();
+  l.append("task", [["name", "D5"]]);
+  l.append("call", [["n", "1"]], "s");
+  l.end();
+  assert.deepEqual([l.head, l.length, firstBreak(l.records)],
+    ["180899deeecd9a5fc3f12b4f51f9c076c54740680ed21ccb8a7d080d40384dcf", 3, null]);
+  assert.deepEqual(l.bytes(), new Uint8Array(l.records.flatMap((r) => [...r])));
+  assert.throws(() => l.append("call", [["n"]]), refusal("OutsideDomain"));
+  const { Batch, Budget } = measure.oracle;
+  const rule = new measure.stat.SuccessRule("P2", { budget: 2 });
+  const s = new Session("D5", SEED, new Budget(2), { batch: new Batch(8), rule });
+  assert.deepEqual([s.evaluate(String(ref)), s.evaluate("not a network")], [["1", []], [null, ["shape"]]]);
+  s.evaluate(String(ref));
+  assert.throws(() => s.evaluate(String(ref)), refusal("BudgetSpent"));
+  assert.deepEqual([s.report(String(ref)), s.ledger.length], ["1", 6]);
+  const kept = s.finish();
+  assert.deepEqual([kept.head, kept.length], ["39ec27e0a82f9e778ad99d7c5733c77872a65fd287ccf06b09107968cbecd541", 7]);
+  assert.throws(() => s.finish(), refusal("OutsideDomain"));
+  const records = kept.records;
+  assert.deepEqual([replay(records), replay(records.slice(0, -1)), firstBreak(records)], [null, ["end", null], null]);
+  const text = new TextDecoder().decode(records[1]);
+  const changed = [records[0], bytes(text.replace("out.score 1\n1\n", "out.score 1\n0\n")), ...records.slice(2)];
+  assert.deepEqual([replay(changed), firstBreak(changed)], [[1, "out.score"], 2]);
+  assert.throws(() => replay(["not bytes"]), refusal("OutsideDomain"));
 });
