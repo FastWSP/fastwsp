@@ -3,7 +3,7 @@
 # the release tag.
 [package]
 name = "fastwsp-js"
-version = "0.3.4"
+version = "0.3.6"
 edition = "2021"
 authors = ["Peter Styk <peter@styk.tv>"]
 license = "Apache-2.0"
