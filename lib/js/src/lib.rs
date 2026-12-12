@@ -879,9 +879,9 @@ impl JsSplit {
     }
 }
 
-/// Aim, select and report, class by class, from the stream `data.split` of `seed`. A table of
-/// fewer than `4 · minimum` points is not split; a part under `minimum` is refused. `minimum`
-/// defaults to 16.
+/// Aim, select and report, class by class and input by input, from the stream `data.split` of
+/// `seed`, every point of one input in the same part. A table of fewer than `4 · minimum` points
+/// is not split; a part under `minimum` is refused. `minimum` defaults to 16.
 #[wasm_bindgen]
 pub fn data_split(table: &JsTable, seed: JsValue, minimum: JsValue) -> Out<JsSplit> {
     let minimum = match given(&minimum) {
@@ -891,6 +891,104 @@ pub fn data_split(table: &JsTable, seed: JsValue, minimum: JsValue) -> Out<JsSpl
     data::split(&table.0, seed::Seed(count(&seed)?), minimum)
         .map(JsSplit)
         .map_err(refused)
+}
+
+/// Labelled points: each item is `[x, class]`, with `x` a list of exact numbers and `class` an
+/// index into the table's classes.
+fn labelled(v: &JsValue, operation: &'static str) -> Out<Vec<table::Point>> {
+    list(v, "the points")?
+        .iter()
+        .map(|item| {
+            let pair = list(item, "a point")?;
+            match pair.as_slice() {
+                [x, y] if Array::is_array(x) => Ok((exacts(x)?, count(y)?)),
+                _ => Err(outside(
+                    operation,
+                    format!("{} is not [x, class]", show(item)),
+                )),
+            }
+        })
+        .collect()
+}
+
+/// A table of observed points: `table`, named `observed`, with the majority lookup as its
+/// reference; `ceiling`, the share of the points the best possible lookup gets right, as exact
+/// text; and `conflicts`, the inputs seen in more than one class, in increasing order.
+#[wasm_bindgen(js_name = Observed)]
+pub struct JsObserved(data::Observed);
+
+#[wasm_bindgen(js_class = Observed)]
+impl JsObserved {
+    #[wasm_bindgen(getter)]
+    pub fn table(&self) -> JsTable {
+        JsTable(self.0.table.clone())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn ceiling(&self) -> JsValue {
+        exact_out(&self.0.ceiling)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn conflicts(&self) -> Array {
+        self.0.conflicts.iter().map(|x| exacts_out(x)).collect()
+    }
+}
+
+/// The table of observed points, each `[x, class]` with the class an index into `classes`, on
+/// `domain`, which lists every value of each input.
+#[wasm_bindgen]
+pub fn data_from_points(domain: JsValue, classes: JsValue, points: JsValue) -> Out<JsObserved> {
+    data::from_points(
+        &self::domain(&domain)?,
+        &strings(&classes, "the classes")?,
+        &labelled(&points, "an observed table")?,
+    )
+    .map(JsObserved)
+    .map_err(refused)
+}
+
+/// A split whose report part was given: `split`, aim and select from the table and report as
+/// given; and `shared`, the inputs of the report part the table also holds, in increasing order.
+#[wasm_bindgen(js_name = SplitGiven)]
+pub struct JsSplitGiven(data::SplitGiven);
+
+#[wasm_bindgen(js_class = SplitGiven)]
+impl JsSplitGiven {
+    #[wasm_bindgen(getter)]
+    pub fn split(&self) -> JsSplit {
+        JsSplit(self.0.split.clone())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn shared(&self) -> Array {
+        self.0.shared.iter().map(|x| exacts_out(x)).collect()
+    }
+}
+
+/// Aim and select from the table, input by input, from the stream `data.split` of `seed`, and
+/// `report`, a part given as `[x, class]` items, kept apart. A table of fewer than
+/// `3 · minimum` points is not split; a part under `minimum` is refused. `minimum` defaults
+/// to 16.
+#[wasm_bindgen]
+pub fn data_split_given(
+    table: &JsTable,
+    report: JsValue,
+    seed: JsValue,
+    minimum: JsValue,
+) -> Out<JsSplitGiven> {
+    let minimum = match given(&minimum) {
+        Some(m) => count(m)?,
+        None => data::MINIMUM,
+    };
+    data::split_given(
+        &table.0,
+        &labelled(&report, "a split with a given report part")?,
+        seed::Seed(count(&seed)?),
+        minimum,
+    )
+    .map(JsSplitGiven)
+    .map_err(refused)
 }
 
 // make.fault

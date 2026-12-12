@@ -144,17 +144,17 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 96);
+    assert_eq!(CAPABILITIES.len(), 97);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [72, 7, 8, 3, 6],
+        [73, 7, 8, 3, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 20);
+    assert_eq!(count(Capability::is_extension), 21);
     assert_eq!(mean_cds(CAPABILITIES.iter()), "88.1");
     let by_band: Vec<usize> = Band::ALL
         .iter()
@@ -162,7 +162,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_band,
-        [53, 27, 7, 7, 2],
+        [53, 28, 7, 7, 2],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -172,7 +172,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
     let want = [
         (14, "96.9"),
         (14, "93.1"),
-        (21, "94.4"),
+        (22, "94.2"),
         (15, "88.2"),
         (14, "94.6"),
         (10, "73.2"),
@@ -238,6 +238,7 @@ fn exactly_these_capabilities_are_implemented() {
             "GROW-DEEPER-TANH",
             "GROW-SILENT-INPUT",
             "DATA-RULE-TABLE",
+            "DATA-OBSERVED-TABLE",
             "DATA-EVERY-DRAW",
             "DATA-TWINS",
             "DATA-SPLIT",

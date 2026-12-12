@@ -43,6 +43,7 @@ GROW-NET2DEEPER,make,grow,deeper with ReLU,grow::add_identity_layer,E,40,25,20,1
 GROW-DEEPER-TANH,make,grow,deeper with tanh,grow::add_near_identity_layer,B,24,18,20,10,72,Bound,6.4,implemented,
 GROW-SILENT-INPUT,make,grow,an input nobody listens to,grow::add_silent_input,E,40,25,20,15,100,Law,ext 6.1,implemented,
 DATA-RULE-TABLE,make,data,rule tables with reference networks,"data::from_rule, data::from_rules",E,40,25,15,10,90,Proof,4.1,implemented,
+DATA-OBSERVED-TABLE,make,data,observed tables with their ceiling and conflicts,"data::from_points, data::Observed, data::split_given, data::SplitGiven",E,40,25,15,10,90,Proof,ext 4.1,implemented,
 DATA-EVERY-DRAW,make,data,every allowed parameter checked,data::check_every_draw,E,40,25,8,10,83,Proof,4.1,implemented,
 DATA-TWINS,make,data,relabelled and feature twins,"data::relabel_twin, data::feature_twin",E,40,25,20,15,100,Law,4.2,implemented,Ahmed 2026
 DATA-SPLIT,make,data,"aim, select, report split",data::split,E,40,25,20,15,100,Law,4.3,implemented,

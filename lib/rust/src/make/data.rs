@@ -1,8 +1,9 @@
-//! `data`: rule tables with reference networks; every allowed parameter checked; relabelled and feature twins; aim, select, report split.
+//! `data`: rule tables with reference networks; observed tables with their ceiling and conflicts; every allowed parameter checked; relabelled and feature twins; aim, select, report split.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - DATA-RULE-TABLE rule tables with reference networks: [`from_rule`], [`from_rules`], implemented
+//! - DATA-OBSERVED-TABLE observed tables with their ceiling and conflicts: [`from_points`], [`Observed`], [`split_given`], [`SplitGiven`], implemented
 //! - DATA-EVERY-DRAW every allowed parameter checked: [`check_every_draw`], implemented
 //! - DATA-TWINS relabelled and feature twins: [`relabel_twin`], [`feature_twin`], implemented
 //! - DATA-SPLIT aim, select, report split: [`split`], implemented
@@ -34,6 +35,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::error::amount;
 use crate::ground::net::{grid, Act, Layer, Mode, Network};
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
@@ -112,7 +114,8 @@ impl Points {
 /// A rule table and its reference network (NB §4.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Table {
-    /// `D1` to `D8`, or `rules` for a list of one's own; a twin adds what was done to it.
+    /// `D1` to `D8`, `rules` for a list of one's own, or `observed`; a twin adds what was done
+    /// to it.
     pub name: String,
     /// The name of each input.
     pub features: Vec<String>,
@@ -124,7 +127,7 @@ pub struct Table {
     pub rules: Vec<Rule>,
     /// The rule list's default, when the table is one.
     pub default: Option<usize>,
-    /// Every point with the rule's answer.
+    /// Every point with the rule's answer; for an observed table, the points as given.
     pub points: Points,
     /// A network that gives the rule's answer at every point.
     pub reference: Network<Rational>,
@@ -632,14 +635,18 @@ pub struct Split {
     pub report: Points,
 }
 
-/// Splits a table into aim, select and report (NB §4.3), class by class.
+/// Splits a table into aim, select and report (NB §4.3), class by class, and input by input:
+/// every point of one input goes to the same part, so no input plays two roles (NB §1.5).
 ///
 /// - A table of fewer than `4 · minimum` points is not split: the whole table plays every role.
-/// - Otherwise each class in turn, in class order (a curve is one class), shuffles its points,
-///   taken in table order, by Fisher–Yates from the top: for `top = n − 1` down to `1`, exchange
-///   place `top` with place `below(top + 1)`, all classes drawing from the one stream
-///   `data.split`. The first `⌊n/2⌋` go to aim, the next `⌊n/4⌋` to select, the rest to report.
-/// - Each part keeps table order. A class of at least 4 points appears in every part, and no
+/// - Otherwise each input belongs to its commonest class, the lowest on a tie (a curve is one
+///   class). Each class in turn, in class order, shuffles its `n` inputs, taken in the order
+///   first seen, by Fisher–Yates from the top: for `top = n − 1` down to `1`, exchange place
+///   `top` with place `below(top + 1)`, all classes drawing from the one stream `data.split`.
+///   The first `⌊n/2⌋` inputs go to aim, the next `⌊n/4⌋` to select, the rest to report, each
+///   with all its points.
+/// - A rule table holds each input once, so there an input is a point.
+/// - Each part keeps table order. A class of at least 4 inputs appears in every part, and no
 ///   point is in two parts or left out.
 ///
 /// Refused: a `minimum` of 0, and a split that would leave a part under `minimum` points, so a
@@ -658,28 +665,14 @@ pub fn split(table: &Table, seed: Seed, minimum: usize) -> Result<Split, Error> 
             report: table.points.clone(),
         });
     }
-    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    match &table.points {
-        Points::Classes(p) => {
-            for (i, (_, y)) in p.iter().enumerate() {
-                groups.entry(*y).or_default().push(i);
-            }
-        }
-        Points::Values(_) => {
-            groups.insert(0, (0..n).collect());
-        }
-    }
     let mut stream = seed.stream("data.split");
     let (mut aim, mut select, mut report) = (Vec::new(), Vec::new(), Vec::new());
-    for mut g in groups.into_values() {
-        for top in (1..g.len()).rev() {
-            let k = stream.below(top as u64 + 1)? as usize;
-            g.swap(top, k);
-        }
+    for mut g in by_input(&table.points).into_values() {
+        shuffle(&mut g, &mut stream)?;
         let (a, s) = (g.len() / 2, g.len() / 4);
-        aim.extend_from_slice(&g[..a]);
-        select.extend_from_slice(&g[a..a + s]);
-        report.extend_from_slice(&g[a + s..]);
+        aim.extend(g[..a].iter().flatten());
+        select.extend(g[a..a + s].iter().flatten());
+        report.extend(g[a + s..].iter().flatten());
     }
     for (part, name) in [
         (&mut aim, "aim"),
@@ -702,6 +695,313 @@ pub fn split(table: &Table, seed: Seed, minimum: usize) -> Result<Split, Error> 
         aim: table.points.pick(&aim),
         select: table.points.pick(&select),
         report: table.points.pick(&report),
+    })
+}
+
+/// Fisher–Yates from the top: for `top = n − 1` down to `1`, exchange place `top` with place
+/// `below(top + 1)`.
+fn shuffle<T>(g: &mut [T], stream: &mut crate::ground::seed::Stream) -> Result<(), Error> {
+    for top in (1..g.len()).rev() {
+        let k = stream.below(top as u64 + 1)? as usize;
+        g.swap(top, k);
+    }
+    Ok(())
+}
+
+/// The commonest class of `counts`, the lowest on a tie (NB §1.1 sends a tie the same way).
+fn commonest(counts: &BTreeMap<usize, usize>) -> usize {
+    let mut best = (0, 0);
+    for (&y, &k) in counts {
+        if k > best.1 {
+            best = (y, k);
+        }
+    }
+    best.0
+}
+
+/// The points of each input, by the input's commonest class: for each class in class order, its
+/// inputs in the order first seen, each as the indices of its points. A curve is one class.
+fn by_input(points: &Points) -> BTreeMap<usize, Vec<Vec<usize>>> {
+    let xs: Vec<(&Vec<Rational>, usize)> = match points {
+        Points::Classes(p) => p.iter().map(|(x, y)| (x, *y)).collect(),
+        Points::Values(p) => p.iter().map(|(x, _)| (x, 0)).collect(),
+    };
+    let mut first: HashMap<&Vec<Rational>, usize> = HashMap::new();
+    let mut inputs: Vec<(Vec<usize>, BTreeMap<usize, usize>)> = Vec::new();
+    for (i, (x, y)) in xs.into_iter().enumerate() {
+        let k = *first.entry(x).or_insert_with(|| {
+            inputs.push((Vec::new(), BTreeMap::new()));
+            inputs.len() - 1
+        });
+        inputs[k].0.push(i);
+        *inputs[k].1.entry(y).or_default() += 1;
+    }
+    let mut groups: BTreeMap<usize, Vec<Vec<usize>>> = BTreeMap::new();
+    for (at, counts) in inputs {
+        groups.entry(commonest(&counts)).or_default().push(at);
+    }
+    groups
+}
+
+/// Checks that there is a class, and that every point lies on `domain` and has one of `classes`
+/// classes. `noun` names a point in the refusal: `point 3`, or `report point 3`.
+fn on_domain(
+    domain: &[Vec<Rational>],
+    classes: usize,
+    points: &[Point],
+    noun: &str,
+    operation: &'static str,
+) -> Result<(), Error> {
+    if classes == 0 {
+        return Err(refuse(operation, "there are no classes"));
+    }
+    let mut listed = Vec::with_capacity(domain.len());
+    for (i, values) in domain.iter().enumerate() {
+        let mut set = std::collections::BTreeSet::new();
+        for v in values {
+            if !set.insert(v) {
+                return Err(refuse(operation, format!("input {i} lists {v} twice")));
+            }
+        }
+        listed.push(set);
+    }
+    for (j, (x, y)) in points.iter().enumerate() {
+        if x.len() != domain.len() {
+            return Err(refuse(
+                operation,
+                format!(
+                    "{noun} {j} gives {} and the domain has {}",
+                    amount(x.len(), "value"),
+                    amount(domain.len(), "input")
+                ),
+            ));
+        }
+        if let Some((i, v)) = x.iter().enumerate().find(|(i, v)| !listed[*i].contains(v)) {
+            return Err(refuse(
+                operation,
+                format!("{noun} {j} has {v} at input {i}, which the domain does not list"),
+            ));
+        }
+        if *y >= classes {
+            return Err(refuse(
+                operation,
+                format!(
+                    "{noun} {j} has class {y}, and the classes run from 0 to {}",
+                    classes - 1
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn count(n: usize, operation: &'static str) -> Result<i128, Error> {
+    i128::try_from(n).map_err(|_| Error::Overflow { operation })
+}
+
+/// A table of observed points (an extension of NB §4.1), with its ceiling and its conflicts.
+///
+/// A rule table holds every point of its domain once, with the rule's answer, so its reference
+/// is right everywhere. An observed table holds the points as they were seen: an input may be
+/// seen many times, in more than one class, and many inputs not at all. So no guarantee of
+/// NB §4.1 holds of it unless it is stated against the ceiling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Observed {
+    /// The table, named `observed`: the points as given and in that order, the majority lookup
+    /// as its rule list, and that list compiled as its reference.
+    pub table: Table,
+    /// The share of the points the best possible lookup gets right, exactly: for each input,
+    /// the number of its points in its commonest class, summed, over the number of points.
+    pub ceiling: Rational,
+    /// The inputs seen in more than one class, in increasing order.
+    pub conflicts: Vec<Vec<Rational>>,
+}
+
+/// The table of observed, labelled points: each point an input on `domain` with the index of
+/// its class among `classes`. The features are named `x0, x1, …`.
+///
+/// - **The reference is the majority lookup.** One rule for each input seen, in increasing order:
+///   when every input equals its value there, the answer is the input's commonest class, the
+///   lowest on a tie. An input never seen gets the commonest class of all the points, the lowest
+///   on a tie. The rule compiler builds it exactly, [`Layout::Layered`], so its weights after the
+///   first layer stay in {−1, 0, 1} however many inputs are seen.
+/// - **Law.** The reference's agreement on the points is the ceiling, and the ceiling is 1
+///   exactly when no input is seen in two classes. The order of the points changes nothing but
+///   the order the table keeps them in.
+///
+/// Conflicts are allowed, and counted. Refused: no points; no classes; a domain that lists a
+/// value twice for one input; a point with the wrong number of values, a value its input does
+/// not list, or a class out of range; and what the rule compiler refuses, as a value that is
+/// not whole.
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::data::from_points;
+/// let i = |n| vec![Rational::integer(n)];
+/// let classes = ["no".to_string(), "yes".to_string()];
+/// let points = [(i(0), 0), (i(0), 1), (i(0), 0), (i(1), 1)];
+/// let o = from_points(&[vec![Rational::integer(0), Rational::integer(1)]], &classes, &points)?;
+/// assert_eq!(o.ceiling, Rational::new(3, 4)?);
+/// assert_eq!(o.conflicts, [i(0)]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn from_points(
+    domain: &[Vec<Rational>],
+    classes: &[String],
+    points: &[Point],
+) -> Result<Observed, Error> {
+    const OP: &str = "an observed table";
+    if points.is_empty() {
+        return Err(refuse(OP, "there are no points"));
+    }
+    on_domain(domain, classes.len(), points, "point", OP)?;
+    let mut seen: BTreeMap<&Vec<Rational>, BTreeMap<usize, usize>> = BTreeMap::new();
+    let mut all: BTreeMap<usize, usize> = BTreeMap::new();
+    for (x, y) in points {
+        *seen.entry(x).or_default().entry(*y).or_default() += 1;
+        *all.entry(*y).or_default() += 1;
+    }
+    let (mut best, mut conflicts, mut rules) = (0usize, Vec::new(), Vec::new());
+    for (x, counts) in &seen {
+        best += counts.values().max().copied().unwrap_or(0);
+        if counts.len() > 1 {
+            conflicts.push((*x).clone());
+        }
+        let comparisons = (0..x.len())
+            .map(|i| Comparison {
+                coefficients: (0..x.len()).map(|k| int(i128::from(k == i))).collect(),
+                relation: Relation::Eq,
+                rhs: x[i],
+            })
+            .collect();
+        rules.push(rule(comparisons, commonest(counts)));
+    }
+    let default = commonest(&all);
+    let reference = compile_rules(&rules, default, classes.len(), domain, Layout::Layered)?;
+    Ok(Observed {
+        table: Table {
+            name: "observed".into(),
+            features: (0..domain.len()).map(|i| format!("x{i}")).collect(),
+            classes: classes.to_vec(),
+            domain: domain.to_vec(),
+            rules,
+            default: Some(default),
+            points: Points::Classes(points.to_vec()),
+            reference,
+        },
+        ceiling: Rational::new(count(best, OP)?, count(points.len(), OP)?)?,
+        conflicts,
+    })
+}
+
+/// A split whose report part was given from outside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitGiven {
+    /// Aim and select from the table, and report the part given, as given.
+    pub split: Split,
+    /// The inputs of the report part that the table also holds, in increasing order. They are
+    /// reported, never refused: a report part given from outside may share inputs with the rest.
+    pub shared: Vec<Vec<Rational>>,
+}
+
+/// Splits a table into aim and select, input by input as [`split`] does, and keeps `report`, a
+/// part given from outside, apart as the report part.
+///
+/// - A table of fewer than `3 · minimum` points is not split: the whole table is aim and select.
+/// - Otherwise each class in turn shuffles its inputs as [`split`] does, from the same stream
+///   `data.split`. The first `⌊2n/3⌋` inputs go to aim and the rest to select, so aim is about
+///   twice select, as in [`split`].
+/// - The inputs the report part shares with the table are named in `shared`.
+///
+/// Refused: a `minimum` of 0; a curve's table, or a table with no classes; a report part with no
+/// points, with a point off the table's domain or with a class out of range, or under `minimum`
+/// points; and a split that would leave aim or select under `minimum` points.
+pub fn split_given(
+    table: &Table,
+    report: &[Point],
+    seed: Seed,
+    minimum: usize,
+) -> Result<SplitGiven, Error> {
+    const OP: &str = "a split with a given report part";
+    if minimum == 0 {
+        return Err(refuse(OP, "the smallest part must hold at least one point"));
+    }
+    let Points::Classes(points) = &table.points else {
+        return Err(refuse(
+            OP,
+            format!(
+                "{} is a curve; a given report part holds classed points",
+                table.name
+            ),
+        ));
+    };
+    if report.is_empty() {
+        return Err(refuse(OP, "the given report part has no points"));
+    }
+    on_domain(
+        &table.domain,
+        table.classes.len(),
+        report,
+        "report point",
+        OP,
+    )?;
+    if report.len() < minimum {
+        return Err(refuse(
+            OP,
+            format!(
+                "the report part holds {}, under the minimum of {minimum}",
+                amount(report.len(), "point")
+            ),
+        ));
+    }
+    let held: std::collections::BTreeSet<&Vec<Rational>> = points.iter().map(|(x, _)| x).collect();
+    let shared: std::collections::BTreeSet<&Vec<Rational>> = report
+        .iter()
+        .map(|(x, _)| x)
+        .filter(|x| held.contains(x))
+        .collect();
+    let shared = shared.into_iter().cloned().collect();
+    let given = Points::Classes(report.to_vec());
+    let n = points.len();
+    if n < minimum.saturating_mul(3) {
+        return Ok(SplitGiven {
+            split: Split {
+                split: false,
+                aim: table.points.clone(),
+                select: table.points.clone(),
+                report: given,
+            },
+            shared,
+        });
+    }
+    let mut stream = seed.stream("data.split");
+    let (mut aim, mut select) = (Vec::new(), Vec::new());
+    for mut g in by_input(&table.points).into_values() {
+        shuffle(&mut g, &mut stream)?;
+        let a = g.len() * 2 / 3;
+        aim.extend(g[..a].iter().flatten());
+        select.extend(g[a..].iter().flatten());
+    }
+    for (part, name) in [(&mut aim, "aim"), (&mut select, "select")] {
+        if part.len() < minimum {
+            return Err(refuse(
+                OP,
+                format!(
+                    "the {name} part would hold {} points, under the minimum of {minimum}",
+                    part.len()
+                ),
+            ));
+        }
+        part.sort_unstable();
+    }
+    Ok(SplitGiven {
+        split: Split {
+            split: true,
+            aim: table.points.pick(&aim),
+            select: table.points.pick(&select),
+            report: given,
+        },
+        shared,
     })
 }
 
@@ -1081,5 +1381,296 @@ mod tests {
                 crate::ground::net::forward(&table.reference, &p.point).unwrap()
             );
         }
+    }
+
+    fn ints(v: &[i128]) -> Vec<Rational> {
+        v.iter().map(|&n| int(n)).collect()
+    }
+
+    fn obs(v: &[(&[i128], usize)]) -> Vec<Point> {
+        v.iter().map(|(x, y)| (ints(x), *y)).collect()
+    }
+
+    fn reason<T: std::fmt::Debug>(r: Result<T, Error>, op: &str) -> String {
+        match r {
+            Err(Error::OutsideDomain { operation, reason }) if operation == op => reason,
+            other => panic!("expected a refusal of {op}, got {other:?}"),
+        }
+    }
+
+    fn inputs_of(p: &Points) -> Vec<Vec<Rational>> {
+        match p {
+            Points::Classes(p) => p.iter().map(|(x, _)| x.clone()).collect(),
+            Points::Values(p) => p.iter().map(|(x, _)| x.clone()).collect(),
+        }
+    }
+
+    #[test]
+    fn an_observed_table_has_its_ceiling_and_its_conflicts() {
+        let domain = vec![ints(&[0, 1, 2, 3])];
+        let names = names(&["no", "yes"]);
+        // Input 0 is seen twice as no and once as yes, input 1 once each, input 2 once.
+        let points = obs(&[
+            (&[0], 0),
+            (&[1], 1),
+            (&[0], 0),
+            (&[2], 1),
+            (&[0], 1),
+            (&[1], 0),
+        ]);
+        let o = from_points(&domain, &names, &points).unwrap();
+        assert_eq!(o.ceiling, q(2, 3));
+        assert_eq!(o.conflicts, [ints(&[0]), ints(&[1])]);
+        assert_eq!(o.table.name, "observed");
+        assert_eq!(o.table.features, ["x0"]);
+        assert_eq!(o.table.classes, names);
+        assert_eq!(o.table.domain, domain);
+        assert_eq!(o.table.points, Points::Classes(points.clone()));
+        // The reference is the majority lookup: a tie goes to the lowest class, and an input
+        // never seen to the commonest class of the points, here a tie of three each, so 0.
+        let answers: Vec<usize> = (0..4)
+            .map(|x| crate::ground::net::decide(&o.table.reference, &ints(&[x])).unwrap())
+            .collect();
+        assert_eq!(answers, [0, 0, 1, 0]);
+        assert_eq!(o.table.default, Some(0));
+        assert_eq!(share(&o.table), o.ceiling);
+        // The order of the points changes nothing but the order they are kept in.
+        let mut back = points.clone();
+        back.reverse();
+        let r = from_points(&domain, &names, &back).unwrap();
+        assert_eq!(
+            (&r.ceiling, &r.conflicts, &r.table.reference, &r.table.rules),
+            (&o.ceiling, &o.conflicts, &o.table.reference, &o.table.rules)
+        );
+        // Two inputs and three classes, with no input seen twice in two classes.
+        let domain = vec![ints(&[0, 1]), ints(&[0, 1, 2])];
+        let points = obs(&[(&[1, 2], 1), (&[0, 0], 0), (&[1, 2], 1), (&[0, 1], 2)]);
+        let o = from_points(&domain, &names_of(3), &points).unwrap();
+        assert_eq!(o.ceiling, Rational::ONE);
+        assert!(o.conflicts.is_empty());
+        assert_eq!(share(&o.table), Rational::ONE);
+    }
+
+    fn names_of(n: usize) -> Vec<String> {
+        (0..n).map(|j| j.to_string()).collect()
+    }
+
+    #[test]
+    fn a_recount_gives_the_ceiling_and_the_conflicts_again() {
+        let domain = vec![ints(&[0, 1, 2, 3, 4]), ints(&[0, 1, 2])];
+        for s in 0..20u64 {
+            let mut stream = Seed(s).stream("test.observed");
+            let n = 1 + stream.below(40).unwrap() as usize;
+            let points: Vec<Point> = (0..n)
+                .map(|_| {
+                    let x = vec![
+                        int(i128::from(stream.below(5).unwrap())),
+                        int(i128::from(stream.below(3).unwrap())),
+                    ];
+                    (x, stream.below(3).unwrap() as usize)
+                })
+                .collect();
+            let o = from_points(&domain, &names_of(3), &points).unwrap();
+            let mut seen: HashMap<Vec<Rational>, [usize; 3]> = HashMap::new();
+            for (x, y) in &points {
+                seen.entry(x.clone()).or_default()[*y] += 1;
+            }
+            let best: usize = seen.values().map(|c| *c.iter().max().unwrap()).sum();
+            let mut conflicts: Vec<Vec<Rational>> = seen
+                .iter()
+                .filter(|(_, c)| c.iter().filter(|&&k| k > 0).count() > 1)
+                .map(|(x, _)| x.clone())
+                .collect();
+            conflicts.sort();
+            let ceiling = q(best as i128, n as i128);
+            assert_eq!(o.ceiling, ceiling, "seed {s}");
+            assert_eq!(o.conflicts, conflicts, "seed {s}");
+            // The law: the reference agrees with the points exactly as often as the ceiling
+            // says, and the ceiling is 1 exactly when nothing conflicts.
+            assert_eq!(share(&o.table), o.ceiling, "seed {s}");
+            assert_eq!(
+                o.ceiling == Rational::ONE,
+                o.conflicts.is_empty(),
+                "seed {s}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_an_observed_table_refuses() {
+        const OP: &str = "an observed table";
+        let domain = vec![ints(&[0, 1])];
+        let two = names_of(2);
+        let one = obs(&[(&[0], 0)]);
+        assert_eq!(
+            reason(from_points(&domain, &two, &[]), OP),
+            "there are no points"
+        );
+        assert_eq!(
+            reason(from_points(&domain, &[], &one), OP),
+            "there are no classes"
+        );
+        assert_eq!(
+            reason(from_points(&[ints(&[0, 1, 0])], &two, &one), OP),
+            "input 0 lists 0 twice"
+        );
+        assert_eq!(
+            reason(
+                from_points(&domain, &two, &obs(&[(&[0], 0), (&[0, 1], 1)])),
+                OP
+            ),
+            "point 1 gives 2 values and the domain has 1 input"
+        );
+        assert_eq!(
+            reason(from_points(&domain, &two, &obs(&[(&[5], 0)])), OP),
+            "point 0 has 5 at input 0, which the domain does not list"
+        );
+        assert_eq!(
+            reason(
+                from_points(&domain, &two, &obs(&[(&[0], 0), (&[1], 1), (&[1], 2)])),
+                OP
+            ),
+            "point 2 has class 2, and the classes run from 0 to 1"
+        );
+        // A value that is not whole is refused as the rule compiler refuses it.
+        let half = vec![vec![q(1, 2), int(1)]];
+        assert_eq!(
+            reason(
+                from_points(&half, &two, &[(vec![int(1)], 0)]),
+                "the rule compiler"
+            ),
+            "input 0 has the value 1/2; the steps are exact only on whole numbers"
+        );
+    }
+
+    /// 64 inputs, each seen twice: `x >= 32` says yes, and every eighth input is also seen once
+    /// the other way.
+    fn twice_seen() -> Observed {
+        let mut points = Vec::new();
+        for x in 0..64 {
+            let y = usize::from(x >= 32);
+            points.push((ints(&[x]), y));
+            points.push((ints(&[x]), if x % 8 == 0 { 1 - y } else { y }));
+        }
+        from_points(
+            &[ints(&(0..64).collect::<Vec<_>>())],
+            &names(&["no", "yes"]),
+            &points,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_split_keeps_every_observation_of_an_input_in_one_part() {
+        let o = twice_seen();
+        assert_eq!(o.conflicts.len(), 8);
+        let s = split(&o.table, SEED, MINIMUM).unwrap();
+        assert!(s.split);
+        let parts = [
+            inputs_of(&s.aim),
+            inputs_of(&s.select),
+            inputs_of(&s.report),
+        ];
+        // No has 36 inputs and yes 28: 18 and 14 to aim, 9 and 7 to select, and the rest to
+        // report, each input with both of its points.
+        assert_eq!(parts.each_ref().map(Vec::len), [64, 32, 32]);
+        for x in 0..64 {
+            let x = ints(&[x]);
+            let homes: Vec<usize> = parts
+                .iter()
+                .map(|p| p.iter().filter(|v| **v == x).count())
+                .collect();
+            assert!(
+                homes.iter().filter(|&&k| k > 0).count() == 1 && homes.iter().sum::<usize>() == 2,
+                "{x:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_given_report_part_is_kept_apart_and_its_shared_inputs_are_named() {
+        let o = twice_seen();
+        // The report part given from outside: inputs 48 to 63, every one also in the table.
+        let report: Vec<Point> = (48..64).map(|x| (ints(&[x]), 1)).collect();
+        let g = split_given(&o.table, &report, SEED, MINIMUM).unwrap();
+        assert!(g.split.split);
+        assert_eq!(g.split.report, Points::Classes(report.clone()));
+        let (aim, select) = (inputs_of(&g.split.aim), inputs_of(&g.split.select));
+        // An input seen once each way counts as no, so no has 36 inputs and yes 28. Two thirds
+        // of each, rounded down, go to aim: 24 and 18, then 12 and 10 to select, two points each.
+        assert_eq!((aim.len(), select.len()), (84, 44));
+        let mut all = [aim.clone(), select.clone()].concat();
+        all.sort();
+        let mut whole = inputs_of(&o.table.points);
+        whole.sort();
+        assert_eq!(all, whole);
+        assert!(aim.iter().all(|x| !select.contains(x)));
+        let shared: Vec<Vec<Rational>> = (48..64).map(|x| ints(&[x])).collect();
+        assert_eq!(g.shared, shared);
+        // A table under three times the minimum is not split: it is aim and select both.
+        let small = from_points(
+            &[ints(&[0, 1, 2])],
+            &names_of(2),
+            &obs(&[(&[0], 0), (&[1], 1)]),
+        )
+        .unwrap();
+        let g = split_given(&small.table, &obs(&[(&[2], 1)]), SEED, 1).unwrap();
+        assert!(!g.split.split);
+        assert_eq!(
+            (&g.split.aim, &g.split.select),
+            (&small.table.points, &small.table.points)
+        );
+        assert_eq!(g.split.report, Points::Classes(obs(&[(&[2], 1)])));
+        assert!(g.shared.is_empty());
+    }
+
+    #[test]
+    fn what_a_given_split_refuses() {
+        const OP: &str = "a split with a given report part";
+        let o = twice_seen();
+        let r =
+            |report: &[Point], minimum| reason(split_given(&o.table, report, SEED, minimum), OP);
+        let ok = obs(&[(&[0], 0)]);
+        assert_eq!(r(&ok, 0), "the smallest part must hold at least one point");
+        assert_eq!(r(&[], 1), "the given report part has no points");
+        let mut bare = o.table.clone();
+        bare.classes.clear();
+        assert_eq!(
+            reason(split_given(&bare, &ok, SEED, 1), OP),
+            "there are no classes"
+        );
+        assert_eq!(
+            r(&obs(&[(&[0], 0), (&[64], 1)]), 1),
+            "report point 1 has 64 at input 0, which the domain does not list"
+        );
+        assert_eq!(
+            r(&obs(&[(&[0], 2)]), 1),
+            "report point 0 has class 2, and the classes run from 0 to 1"
+        );
+        assert_eq!(
+            r(&ok, 2),
+            "the report part holds 1 point, under the minimum of 2"
+        );
+        assert_eq!(
+            reason(split_given(&table("D8"), &ok, SEED, 1), OP),
+            format!(
+                "{} is a curve; a given report part holds classed points",
+                table("D8").name
+            )
+        );
+        // Enough points to split, but in too few inputs: no is one input seen 60 times, and its
+        // one input goes to select; yes is three inputs, two of them to aim.
+        let mut heavy = vec![(ints(&[0]), 0); 60];
+        heavy.extend(obs(&[(&[1], 1), (&[2], 1), (&[3], 1)]));
+        let heavy = from_points(&[ints(&[0, 1, 2, 3])], &names_of(2), &heavy).unwrap();
+        assert_eq!(
+            reason(split_given(&heavy.table, &ok, SEED, MINIMUM), OP),
+            "the report part holds 1 point, under the minimum of 16"
+        );
+        let report = vec![(ints(&[0]), 0); 16];
+        assert_eq!(
+            reason(split_given(&heavy.table, &report, SEED, MINIMUM), OP),
+            "the aim part would hold 2 points, under the minimum of 16"
+        );
     }
 }

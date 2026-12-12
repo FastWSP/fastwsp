@@ -1945,6 +1945,68 @@ impl PySplit {
     }
 }
 
+/// A table of observed points: `table`, named `observed`, with the majority lookup as its
+/// reference; `ceiling`, the share of the points the best possible lookup gets right, a
+/// `Fraction`; and `conflicts`, the inputs seen in more than one class, in increasing order.
+#[pyclass(frozen, module = "fastwsp.make.data", name = "Observed")]
+struct PyObserved(data::Observed);
+
+#[pymethods]
+impl PyObserved {
+    #[getter]
+    fn table(&self) -> PyTable {
+        PyTable(self.0.table.clone())
+    }
+
+    #[getter]
+    fn ceiling<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.ceiling)
+    }
+
+    #[getter]
+    fn conflicts<'py>(&self, py: Python<'py>) -> PyResult<Vec<Vec<Bound<'py, PyAny>>>> {
+        self.0.conflicts.iter().map(|x| point(py, x)).collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Observed({} points, ceiling {}, {} conflicts)",
+            self.0.table.points.len(),
+            self.0.ceiling,
+            self.0.conflicts.len()
+        )
+    }
+}
+
+/// A split whose report part was given: `split`, aim and select from the table and report as
+/// given; and `shared`, the inputs of the report part the table also holds, in increasing order.
+#[pyclass(frozen, module = "fastwsp.make.data", name = "SplitGiven")]
+struct PySplitGiven(data::SplitGiven);
+
+#[pymethods]
+impl PySplitGiven {
+    #[getter]
+    fn split(&self) -> PySplit {
+        PySplit(self.0.split.clone())
+    }
+
+    #[getter]
+    fn shared<'py>(&self, py: Python<'py>) -> PyResult<Vec<Vec<Bound<'py, PyAny>>>> {
+        self.0.shared.iter().map(|x| point(py, x)).collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SplitGiven(split={}, aim={}, select={}, report={}, shared={})",
+            self.0.split.split,
+            self.0.split.aim.len(),
+            self.0.split.select.len(),
+            self.0.split.report.len(),
+            self.0.shared.len()
+        )
+    }
+}
+
 /// What `check_every_draw` found: `count`, `smallest_share` (a `Fraction`) and
 /// `compiler_exact`.
 #[pyclass(frozen, module = "fastwsp.make.data", name = "Draws")]
@@ -2041,13 +2103,43 @@ fn data_feature_twin(table: &PyTable, i: Count<usize>, j: Count<usize>) -> PyRes
         .map_err(refused)
 }
 
-/// Aim, select and report, class by class, from the stream `data.split` of `seed`. A table of
+/// Aim, select and report, class by class and input by input, from the stream `data.split` of
+/// `seed`, every point of one input in the same part. A table of
 /// fewer than `4 · minimum` points is not split; a part under `minimum` is refused.
 #[pyfunction]
 #[pyo3(signature = (table, seed, minimum = Count(data::MINIMUM)))]
 fn data_split(table: &PyTable, seed: Count<u64>, minimum: Count<usize>) -> PyResult<PySplit> {
     data::split(&table.0, seed::Seed(seed.0), minimum.0)
         .map(PySplit)
+        .map_err(refused)
+}
+
+/// The table of observed points, each `(point, class)` with the class an index into `classes`,
+/// on `domain`, which lists every value of each input.
+#[pyfunction]
+fn data_from_points(
+    domain: Vec<Vec<Exact>>,
+    classes: Vec<String>,
+    points: Vec<(Vec<Exact>, Count<usize>)>,
+) -> PyResult<PyObserved> {
+    data::from_points(&self::domain(domain), &classes, &labelled(points))
+        .map(PyObserved)
+        .map_err(refused)
+}
+
+/// Aim and select from the table, input by input, from the stream `data.split` of `seed`, and
+/// `report`, a part given as `(point, class)` pairs, kept apart. A table of fewer than
+/// `3 · minimum` points is not split; a part under `minimum` is refused.
+#[pyfunction]
+#[pyo3(signature = (table, report, seed, minimum = Count(data::MINIMUM)))]
+fn data_split_given(
+    table: &PyTable,
+    report: Vec<(Vec<Exact>, Count<usize>)>,
+    seed: Count<u64>,
+    minimum: Count<usize>,
+) -> PyResult<PySplitGiven> {
+    data::split_given(&table.0, &labelled(report), seed::Seed(seed.0), minimum.0)
+        .map(PySplitGiven)
         .map_err(refused)
 }
 
@@ -4134,11 +4226,15 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(data_relabel_twin, m)?)?;
     m.add_function(wrap_pyfunction!(data_feature_twin, m)?)?;
     m.add_function(wrap_pyfunction!(data_split, m)?)?;
+    m.add_function(wrap_pyfunction!(data_from_points, m)?)?;
+    m.add_function(wrap_pyfunction!(data_split_given, m)?)?;
     m.add_function(wrap_pyfunction!(fault_plant, m)?)?;
     m.add_function(wrap_pyfunction!(fault_is_invisible, m)?)?;
     m.add("data_Table", py.get_type::<PyTable>())?;
     m.add("data_Split", py.get_type::<PySplit>())?;
     m.add("data_Draws", py.get_type::<PyDraws>())?;
+    m.add("data_Observed", py.get_type::<PyObserved>())?;
+    m.add("data_SplitGiven", py.get_type::<PySplitGiven>())?;
     m.add_function(wrap_pyfunction!(read_grade, m)?)?;
     m.add_function(wrap_pyfunction!(read_by_structure, m)?)?;
     m.add_function(wrap_pyfunction!(read_by_position, m)?)?;

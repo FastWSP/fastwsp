@@ -29,12 +29,12 @@
   **ground → law → make → know → measure → search → host**
 
   The 25 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **96 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 72 are exact, 7 certified, 8 bounded, 3 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 20 are extensions derived from one (§7.2).
+- **97 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 73 are exact, 7 certified, 8 bounded, 3 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 21 are extensions derived from one (§7.2).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
   - The mean is **88.1**.
-  - The bands are **Law 53 · Proof 27 · Bound 7 · Trial 7 · Frontier 2**.
+  - The bands are **Law 53 · Proof 28 · Bound 7 · Trial 7 · Frontier 2**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 88 or more.
 - **Conformance.** The notebook's **125 checks** are cells that run through fastwsp, each once the capabilities it names are implemented: 125 of 125 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
 - **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries part of the API, stratum by stratum in §6.10. What remains before 1.0.0 is set out in §8.
@@ -76,7 +76,7 @@ The repository has this shape (§3.3):
   - It publishes to crates.io, PyPI and npm by trusted publishing, with provenance attestations while the repository is public.
   - Once all three have published, it makes the tag's GitHub Release: the changes since the previous tag, the three registries' pages, and the wheels, sdist and npm tarball they received.
 
-The structure is in place. What remains to be built is the content: the 96 capabilities.
+The structure is in place. What remains to be built is the content: the 97 capabilities.
 
 ### 1.2 What it refuses
 
@@ -128,7 +128,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 |--:|---|---|---|--:|--:|
 | 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 14 | 96.9 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 14 | 93.1 |
-| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 21 | 94.4 |
+| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 22 | 94.2 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 88.2 |
 | 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 14 | 94.6 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 73.2 |
@@ -274,7 +274,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
 | **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 53 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 27 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 28 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 7 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 7 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 2 |
@@ -343,7 +343,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 === §5.3 make
 
-### 5.3 make: 21 capabilities, mean CDS 94.4
+### 5.3 make: 22 capabilities, mean CDS 94.2
 
 | Code | Capability | Rust entry (`fastwsp::make::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -363,6 +363,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | GROW-DEEPER-TANH | deeper with tanh | `grow::add_near_identity_layer` | B | 24·18·20·10 | **72** | §6.4 |  |
 | GROW-SILENT-INPUT | an input nobody listens to | `grow::add_silent_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 | DATA-RULE-TABLE | rule tables with reference networks | `data::from_rule, data::from_rules` | E | 40·25·15·10 | **90** | §4.1 |  |
+| DATA-OBSERVED-TABLE | observed tables with their ceiling and conflicts | `data::from_points, data::Observed, data::split_given, data::SplitGiven` | E | 40·25·15·10 | **90** | ext of §4.1 |  |
 | DATA-EVERY-DRAW | every allowed parameter checked | `data::check_every_draw` | E | 40·25·8·10 | **83** | §4.1 |  |
 | DATA-TWINS | relabelled and feature twins | `data::relabel_twin, data::feature_twin` | E | 40·25·20·15 | **100** | §4.2 | Ahmed 2026 |
 | DATA-SPLIT | aim, select, report split | `data::split` | E | 40·25·20·15 | **100** | §4.3 |  |
@@ -443,14 +444,14 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 96 capabilities, ordered by CDS.
+These are the same 97 capabilities, ordered by CDS.
 
 - **Law (53)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, GATE-SPOT-CHECK, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-SILENT-INPUT, DATA-TWINS, DATA-SPLIT, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
   - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, EDIT-PROJECT, SYM-RESCALE, SYM-SIGN-FLIP, BUILD-SYMMETRIC, GROW-NET2DEEPER, FAULT-INVISIBLE, SHRINK-IDENTITY
-- **Proof (27)**
+- **Proof (28)**
   - **92:** NUM-INTERVAL, COUNT-ROUNDING, BOUND-INTERVAL, BOUND-SAFE-DECISION
-  - **90:** SYM-CANONICAL, DATA-RULE-TABLE, SHRINK-MERGE
+  - **90:** SYM-CANONICAL, DATA-RULE-TABLE, DATA-OBSERVED-TABLE, SHRINK-MERGE
   - **87:** BOUND-UNIT-STATUS
   - **85:** READ-STRUCTURE, READ-POSITION, STAT-STANDARD-ERROR, STAT-OPTIMIZERS-CURSE, STAT-OFFER, STAT-WIDTH-DEPTH, PROTOCOL-RUN
   - **84:** NUM-FLOAT, ORACLE-RESCORE
@@ -1213,7 +1214,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 |---|--:|---|---|---|
 | **ground** | 16 of 18 | `seed` `net` `text` `edit` `gate` | `num` (1 of 3) | — |
 | **law** | 1 of 16 | — | `table` (1 of 5) | `count` `sym` |
-| **make** | 7 of 30 | `fault` | `grow` (1 of 5), `data` (4 of 8) | `build` |
+| **make** | 11 of 34 | `fault` | `grow` (1 of 5), `data` (8 of 12) | `build` |
 | **know** | 1 of 18 | — | `shrink` (1 of 5) | `bound` `read` |
 | **measure** | 2 of 30 | — | `stat` (2 of 19) | `oracle` `ledger` |
 | **search** | 0 of 11 | — | — | `arm` `repair` `choose` |
@@ -1223,7 +1224,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 **One module for browsers and Node.** wasm-pack builds the web target once. `js/web.js`, the default entry, lets the browser or the bundler load `fastwsp_bg.wasm` from beside it; `js/node.js`, the `node` entry of the package's exports, reads the same file from disk. Both finish loading before the import returns, so one import works in both, and a browser runs the bytes the Node tests run.
 
-### 6.11 Tables, twins, the split and the planted faults (DATA-RULE-TABLE, DATA-EVERY-DRAW, DATA-TWINS, DATA-SPLIT, FAULT-VARAM)
+### 6.11 Tables, twins, the split and the planted faults (DATA-RULE-TABLE, DATA-OBSERVED-TABLE, DATA-EVERY-DRAW, DATA-TWINS, DATA-SPLIT, FAULT-VARAM)
 
 **A table is the rule's, not a network's.** `from_rule(name, seed)` builds the whole table of a rule (NB §4.1). Its points are every point of the domain, first input slowest, and each one's answer is **computed from the rule**. A reference network stands beside the table, so agreement 1 is a test of the compiler. A `Table` carries:
 - `name` and `features`;
@@ -1248,6 +1249,17 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 The rules use only the two basic comparisons, `≥` and `<`, the form a reading stores (NB §13.2); the compiled networks are the same as for `x ≤ hi` and `a + b = 1`. A drawn table without a seed is refused. A seed given to a table that draws nothing changes nothing. At seed 20261204 the draws are: D1 `c = 10`; D2 `(4, 7)`; D6 `(5, 2, 35)`; D8 `y = [−3/2, −1/2, −2, 3/2, −3/2]`. D5's 512 states split 48 wait, 275 refuel and 189 deliver.
 
+**Observed tables (DATA-OBSERVED-TABLE).** `from_points(domain, classes, points)` builds the table of points as they were seen, each `(x, class)` with the class an index into `classes`. It extends NB §4.1: a rule table holds every point of its domain once, while an observed table may hold an input many times, in more than one class, and other inputs not at all. It returns an `Observed`:
+- `table`, named `observed`: the points as given and in that order, the majority lookup as its rule list, and the features `x0, x1, …`;
+- `ceiling`: the share of the points the best possible lookup gets right, exactly. For each input, the number of its points in its commonest class, summed, over the number of points;
+- `conflicts`: the inputs seen in more than one class, in increasing order.
+
+The reference is the majority lookup. It has one rule for each input seen, in increasing order: when every input equals its value there, the answer is the input's commonest class, the lowest on a tie (as NB §1.1 sends a tie). An input never seen gets the commonest class of all the points, the lowest on a tie. The rule compiler builds it `Layered`, so its weights after the first layer stay in {−1, 0, 1} however many inputs are seen.
+- **Law.** The reference's agreement on the points is the ceiling, and the ceiling is 1 exactly when nothing conflicts. The order of the points changes nothing but the order the table keeps them in. A recount of the points gives the ceiling and the conflicts again.
+- **Refused** (`OutsideDomain`, `an observed table`): no points; no classes; a domain that lists a value twice for one input (`input 0 lists 0 twice`); a point with the wrong number of values (`point 1 gives 2 values and the domain has 1 input`), a value its input does not list (`point 0 has 5 at input 0, which the domain does not list`) or a class out of range (`point 2 has class 2, and the classes run from 0 to 1`). A value that is not whole is refused as the rule compiler refuses it.
+- **No guarantee of NB §4.1 holds of an observed table unless it is stated against the ceiling.** P2 is: its ceiling is the reference's count on the report part, which on an observed table is the lookup's. P5 needs a network right on the whole table, so a table with a conflict never poses it.
+- With points `(0, no), (1, yes), (0, no), (2, yes), (0, yes), (1, no)` on the domain 0 to 3, the ceiling is 2/3, the conflicts are 0 and 1, and the reference answers no, no, yes and no at 0, 1, 2 and 3.
+
 **Every draw (DATA-EVERY-DRAW).** `check_every_draw(name)` builds every table the ranges of D1, D2 or D6 allow: 9, 72 and 325. It reports:
 - `count`;
 - `smallest_share`, the smallest share of a class in any of them: 1/4, 1/8 and 25/256;
@@ -1261,11 +1273,17 @@ Any other name is refused. D8 draws too, but it is a curve, with no classes to c
 
 **The split (DATA-SPLIT).** `split(table, seed, minimum=16)` returns `split`, `aim`, `select` and `report`.
 - A table of fewer than `4 · minimum` points is not split, and the whole table plays every role.
-- Otherwise each class in turn, in class order (a curve is one class), shuffles its points, taken in table order, by Fisher–Yates from the top. For `top = n − 1` down to `1`, it exchanges place `top` with place `below(top + 1)`. Every class draws from the one stream `data.split`, its counter running on.
-- The first `⌊n/2⌋` go to aim, the next `⌊n/4⌋` to select and the rest to report. Each part keeps table order.
-- A class of at least 4 points appears in every part, and no point is in two parts or left out.
+- Otherwise each input belongs to its commonest class, the lowest on a tie (a curve is one class). Each class in turn, in class order, shuffles its `n` inputs, taken in the order first seen, by Fisher–Yates from the top. For `top = n − 1` down to `1`, it exchanges place `top` with place `below(top + 1)`. Every class draws from the one stream `data.split`, its counter running on.
+- The first `⌊n/2⌋` inputs go to aim, the next `⌊n/4⌋` to select and the rest to report, each with all its points, so no input plays two roles (NB §1.5). A rule table holds each input once, so there an input is a point. Each part keeps table order.
+- A class of at least 4 inputs appears in every part, and no point is in two parts or left out.
 - Refused: a `minimum` of 0, and a part under `minimum`. So D3 at `minimum=1` is refused, because its select part would be empty.
 - The parts of D4, D5, D7 and D8 hold 32/16/16, 255/127/130, 49/24/27 and 32/16/17 points. D6 at seed 20261204 holds 128/63/65. D5's aim part starts with `(0,0,0), (0,0,1), (0,0,3), (0,0,4), (0,0,5)`, all refuel.
+
+**A report part given from outside (DATA-OBSERVED-TABLE).** `split_given(table, report, seed, minimum=16)` keeps `report`, a list of `(x, class)`, apart as the report part, and splits the table into aim and select. It returns `split` and `shared`.
+- A table of fewer than `3 · minimum` points is not split: the whole table is aim and select.
+- Otherwise each class shuffles its inputs as `split` does, from the same stream `data.split`. The first `⌊2n/3⌋` inputs go to aim and the rest to select, so aim is about twice select, as in `split`.
+- `shared` lists the inputs of the report part that the table also holds, in increasing order. They are reported, never refused: a part given from outside may share inputs with the rest.
+- Refused (`OutsideDomain`, `a split with a given report part`): a `minimum` of 0; a curve's table, or a table with no classes; a report part with no points, with a point off the table's domain or a class out of range (`report point 1 has 64 at input 0, which the domain does not list`), or under `minimum` points (`the report part holds 1 point, under the minimum of 2`); and aim or select under `minimum`.
 
 **The planted faults (FAULT-VARAM).** `plant(net, kind, …)` plants one fault (NB P2). Planting is exact and renames nothing, and exchanging the same two rows or columns again restores the network.
 
@@ -1819,7 +1837,7 @@ A build function's refusal surfaces as it is, and so do an argument of the wrong
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Twenty extensions
+### 7.2 Twenty-one extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
@@ -1834,6 +1852,7 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | BOUND-BRANCH-AND-BOUND | The complete bound | NB §4.1's exhaustive check, for domains too large to enumerate |
 | BOUND-UNIT-STATUS | Unit status | NB §6.1: a unit that never fires is the dual of one that nobody hears |
 | READ-GENERAL | The general reader | P4 for networks the compiler did not write (NB §15.2) |
+| DATA-OBSERVED-TABLE | A table of observed points | NB §4.1's table, built from the points as they were seen rather than from a rule, with the best any lookup can do on them |
 | TABLE-SUPPORT | Where the given points lie | NB §4.1: a built table knows its answer everywhere; support says where the points given reach |
 | GROW-SILENT-INPUT | An input nobody listens to | NB §6.1's silent unit, moved to the input side |
 | SHRINK-DEAD, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY | Four ways to shrink | NB §6's four growth moves, run backwards |
@@ -1879,7 +1898,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | Where | What it holds | State |
 |---|---|---|
 | `lib/rust/src/error.rs` | `Error::NAMES` lists every variant once, in order; every error has a message. | in place |
-| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (96 capabilities; 72, 7, 8, 3 and 6 by guarantee; 20 extensions; mean 88.1; bands 53, 27, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
+| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (97 capabilities; 73, 7, 8, 3 and 6 by guarantee; 21 extensions; mean 88.1; bands 53, 28, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). | in place |
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. | in place |
 | `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | in place |

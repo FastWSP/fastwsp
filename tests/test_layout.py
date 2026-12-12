@@ -59,7 +59,8 @@ class Layout(unittest.TestCase):
         self.assertTrue(placed)
         for stratum, module, name, flat in sorted(placed):
             with self.subTest(name=f"{stratum}.{module}.{name}"):
-                snake = re.sub(r"(?<=[a-z0-9])([A-Z])", lambda c: "_" + c.group(1).lower(), name)
+                # A class keeps its name in both languages; a function's camel case is Python's snake case.
+                snake = name if name[0].isupper() else re.sub(r"(?<=[a-z0-9])([A-Z])", lambda c: "_" + c.group(1).lower(), name)
                 self.assertIn(snake, importlib.import_module(f"fastwsp.{stratum}.{module}").__all__)
                 self.assertEqual(flat, name if name[0].isupper() else f"{module}_{snake}")
 

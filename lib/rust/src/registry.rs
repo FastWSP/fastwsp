@@ -516,6 +516,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("GROW-DEEPER-TANH", Make, "deeper with tanh", G::Bounded, K::Exhaustive, C::Linear, S::Subclass, "6.4", "grow::add_near_identity_layer", ""),
         implemented("GROW-SILENT-INPUT", Make, "an input nobody listens to", G::Exact, K::Independent, C::Linear, S::Core, "ext 6.1", "grow::add_silent_input", ""),
         implemented("DATA-RULE-TABLE", Make, "rule tables with reference networks", G::Exact, K::Independent, C::Polynomial, S::Subclass, "4.1", "data::from_rule, data::from_rules", ""),
+        implemented("DATA-OBSERVED-TABLE", Make, "observed tables with their ceiling and conflicts", G::Exact, K::Independent, C::Polynomial, S::Subclass, "ext 4.1", "data::from_points, data::Observed, data::split_given, data::SplitGiven", ""),
         implemented("DATA-EVERY-DRAW", Make, "every allowed parameter checked", G::Exact, K::Independent, C::Exponential, S::Subclass, "4.1", "data::check_every_draw", ""),
         implemented("DATA-TWINS", Make, "relabelled and feature twins", G::Exact, K::Independent, C::Linear, S::Core, "4.2", "data::relabel_twin, data::feature_twin", "Ahmed 2026"),
         implemented("DATA-SPLIT", Make, "aim, select, report split", G::Exact, K::Independent, C::Linear, S::Core, "4.3", "data::split", ""),

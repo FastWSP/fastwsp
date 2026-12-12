@@ -1176,4 +1176,22 @@ mod tests {
         }
         assert_eq!(choose.odds().unwrap(), Some((true, q(1, 3))));
     }
+
+    #[test]
+    fn an_observed_table_poses_the_healthy_task_only_when_nothing_conflicts() {
+        use crate::make::data::from_points;
+        let x = |n| vec![Rational::integer(n)];
+        let domain = [vec![Rational::integer(0), Rational::integer(1)]];
+        let classes = ["no".to_string(), "yes".to_string()];
+        let clean = from_points(&domain, &classes, &[(x(0), 0), (x(1), 1)]).unwrap();
+        assert!(Task::healthy(&clean.table, &clean.table.reference, 10).is_ok());
+        // Seen once each way, input 0 leaves no network right on the whole table: the ceiling
+        // is 2/3, and even the reference is not healthy.
+        let torn = from_points(&domain, &classes, &[(x(0), 0), (x(0), 1), (x(1), 1)]).unwrap();
+        assert_eq!(torn.ceiling, q(2, 3));
+        refused(
+            Task::healthy(&torn.table, &torn.table.reference, 10),
+            "the network is not right on the whole table: that is a repair task",
+        );
+    }
 }

@@ -49,12 +49,18 @@ export declare namespace law {
 
 export declare namespace make {
   namespace data {
+    const Observed: typeof m.Observed;
+    type Observed = m.Observed;
     const Split: typeof m.Split;
     type Split = m.Split;
+    const SplitGiven: typeof m.SplitGiven;
+    type SplitGiven = m.SplitGiven;
     const Table: typeof m.Table;
     type Table = m.Table;
+    const fromPoints: typeof m.data_from_points;
     const fromRule: typeof m.data_from_rule;
     const split: typeof m.data_split;
+    const splitGiven: typeof m.data_split_given;
   }
   namespace fault {
     const isInvisible: typeof m.fault_is_invisible;

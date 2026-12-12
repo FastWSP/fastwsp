@@ -326,3 +326,32 @@ test("a classifier that may abstain is counted, and two are compared item by ite
     refusal("OutsideDomain", { operation: "a selective count",
       reason: "1 answer for 2 keys; each item has one of each" }));
 });
+
+test("an observed table has its ceiling and conflicts, and a given report part is kept apart", () => {
+  const points = [[[0], 0], [[1], 1], [[0], 0], [[2], 1], [[0], 1], [[1], 0]];
+  const o = make.data.fromPoints([[0, 1, 2, 3]], ["no", "yes"], points);
+  assert.ok(o instanceof make.data.Observed);
+  assert.equal(o.ceiling, "2/3");
+  assert.deepEqual(o.conflicts, [["0"], ["1"]]);
+  assert.equal(o.table.name, "observed");
+  assert.deepEqual([0, 1, 2, 3].map((x) => ground.net.decide(o.table.reference, [x])), [0, 0, 1, 0]);
+  assert.throws(() => make.data.fromPoints([[0, 1]], ["no", "yes"], [[[1], 2]]),
+    refusal("OutsideDomain", { operation: "an observed table",
+      reason: "point 0 has class 2, and the classes run from 0 to 1" }));
+  const twice = [];
+  for (let x = 0; x < 64; x++) {
+    const y = Number(x >= 32);
+    twice.push([[x], y], [[x], x % 8 === 0 ? 1 - y : y]);
+  }
+  const t = make.data.fromPoints([[...Array(64).keys()]], ["no", "yes"], twice).table;
+  const s = make.data.split(t, SEED, 16);
+  assert.deepEqual([s.aim.length, s.select.length, s.report.length], [64, 32, 32]);
+  const report = [...Array(16).keys()].map((k) => [[48 + k], 1]);
+  const g = make.data.splitGiven(t, report, SEED);
+  assert.ok(g instanceof make.data.SplitGiven);
+  assert.deepEqual([g.split.aim.length, g.split.select.length, g.split.report.length], [84, 44, 16]);
+  assert.deepEqual(g.shared, report.map(([x]) => [String(x[0])]));
+  assert.throws(() => make.data.splitGiven(t, [], SEED, 1),
+    refusal("OutsideDomain", { operation: "a split with a given report part",
+      reason: "the given report part has no points" }));
+});
