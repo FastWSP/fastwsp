@@ -1526,6 +1526,23 @@ fn net_decide(net: &PyNetwork, x: Vec<Exact>) -> PyResult<usize> {
     net::decide(&net.0, &x).map_err(refused)
 }
 
+/// The decision at input `x`, or `None`: the index of the largest output when it leads every
+/// other output by more than `margin`, so a tie always abstains. `mode` is `exact` or `float`.
+/// A negative margin, a network with one output and interval mode are refused with
+/// `OutsideDomain`.
+#[pyfunction]
+#[pyo3(signature = (net, x, margin, mode = "exact"))]
+fn net_decide_or_abstain(
+    net: &PyNetwork,
+    x: Vec<Exact>,
+    margin: Exact,
+    mode: &str,
+) -> PyResult<Option<usize>> {
+    let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
+    let mode = net::Mode::named(mode, None).map_err(refused)?;
+    net::decide_or_abstain(&net.0, &x, &margin.0, mode).map_err(refused)
+}
+
 /// Reads a network from its text. `GrammarError.errors` lists every unreadable line.
 #[pyfunction]
 fn text_parse(text: &str) -> PyResult<PyNetwork> {
@@ -3388,6 +3405,82 @@ impl PyGains {
     }
 }
 
+/// What a classifier that may abstain did: the counts `right`, `wrong` and `asked`, with
+/// `coverage`, the share answered, and `risk`, the share of the answers that are wrong (`None`
+/// when nothing was answered), as `Fraction`s.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "Selective")]
+struct PySelective(stat::Selective);
+
+#[pymethods]
+impl PySelective {
+    #[getter]
+    fn right(&self) -> u64 {
+        self.0.right
+    }
+
+    #[getter]
+    fn wrong(&self) -> u64 {
+        self.0.wrong
+    }
+
+    #[getter]
+    fn asked(&self) -> u64 {
+        self.0.asked
+    }
+
+    #[getter]
+    fn coverage<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.coverage)
+    }
+
+    #[getter]
+    fn risk<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0.risk.as_ref().map(|r| fraction(py, r)).transpose()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Selective(right={}, wrong={}, asked={}, coverage={}, risk={})",
+            self.0.right,
+            self.0.wrong,
+            self.0.asked,
+            self.0.coverage,
+            self.0.risk.map_or("None".to_string(), |r| r.to_string())
+        )
+    }
+}
+
+fn answers(v: Vec<Option<Count<usize>>>) -> Vec<Option<usize>> {
+    v.into_iter().map(|a| a.map(|a| a.0)).collect()
+}
+
+fn keys(v: Vec<Count<usize>>) -> Vec<usize> {
+    v.into_iter().map(|k| k.0).collect()
+}
+
+/// Counts `answers` against `key`, item by item, where `None` is an abstention. Refused with
+/// `OutsideDomain` when there are no items, or the answers and keys differ in number.
+#[pyfunction]
+fn stat_selective(
+    answers: Vec<Option<Count<usize>>>,
+    key: Vec<Count<usize>>,
+) -> PyResult<PySelective> {
+    stat::selective(&self::answers(answers), &keys(key))
+        .map(PySelective)
+        .map_err(refused)
+}
+
+/// Compares two classifiers that may abstain on the same items, right beating asked and asked
+/// beating wrong: `(wins, losses)` of `a` against `b`, ready for `se_paired`.
+#[pyfunction]
+fn stat_selective_paired(
+    a: Vec<Option<Count<usize>>>,
+    b: Vec<Option<Count<usize>>>,
+    key: Vec<Count<usize>>,
+) -> PyResult<(u64, u64)> {
+    stat::selective_paired(&answers(a), &answers(b), &keys(key)).map_err(refused)
+}
+
 fn outside(operation: &'static str, reason: impl Into<String>) -> PyErr {
     refused(fastwsp::Error::OutsideDomain {
         operation,
@@ -4069,6 +4162,9 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stat_depth, m)?)?;
     m.add("oracle_Run", py.get_type::<PyRun>())?;
     m.add("stat_Gains", py.get_type::<PyGains>())?;
+    m.add("stat_Selective", py.get_type::<PySelective>())?;
+    m.add_function(wrap_pyfunction!(stat_selective, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_selective_paired, m)?)?;
     m.add("stat_SuccessRule", py.get_type::<PySuccessRule>())?;
     m.add("stat_Evidence", py.get_type::<PyEvidence>())?;
     m.add_function(wrap_pyfunction!(stat_gains, m)?)?;
@@ -4111,6 +4207,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide, m)?)?;
+    m.add_function(wrap_pyfunction!(net_decide_or_abstain, m)?)?;
     m.add_function(wrap_pyfunction!(text_parse, m)?)?;
     m.add_function(wrap_pyfunction!(text_render, m)?)?;
     m.add_function(wrap_pyfunction!(text_length, m)?)?;

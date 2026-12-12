@@ -24,6 +24,7 @@ export declare namespace ground {
     const Network: typeof m.Network;
     type Network = m.Network;
     const decide: typeof m.net_decide;
+    const decideOrAbstain: typeof m.net_decide_or_abstain;
     const forward: typeof m.net_forward;
   }
   namespace num {
@@ -67,6 +68,13 @@ export declare namespace make {
 export declare namespace know {
   namespace shrink {
     const dropUnheardInput: typeof m.shrink_drop_unheard_input;
+  }
+}
+
+export declare namespace measure {
+  namespace stat {
+    const selective: typeof m.stat_selective;
+    const selectivePaired: typeof m.stat_selective_paired;
   }
 }
 

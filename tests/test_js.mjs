@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as fastwsp from "@fastwsp/fastwsp";
 
-const { errorNames, ground, host, know, law, make, version } = fastwsp;
+const { errorNames, ground, host, know, law, make, measure, version } = fastwsp;
 
 const { Task, score, view } = host.task;
 const SEED = 20261204;
@@ -46,7 +46,7 @@ test("the version is the package's, and the errors are the crate's", () => {
 
 test("every name the namespaces place is a function of the module", () => {
   assert.deepEqual(Object.keys(fastwsp).sort(),
-    ["errorNames", "ground", "host", "know", "law", "make", "version"]);
+    ["errorNames", "ground", "host", "know", "law", "make", "measure", "version"]);
   for (const stratum of ["ground", "law", "make", "know", "host"]) {
     for (const [module, names] of Object.entries(fastwsp[stratum])) {
       for (const [name, value] of Object.entries(names)) {
@@ -300,4 +300,29 @@ test("a silent input comes last, and an unheard input goes again", () => {
   assert.throws(() => know.shrink.dropUnheardInput(ref, 3),
     refusal("OutsideDomain", { operation: "an unheard input",
       reason: "the network reads 3 inputs; there is no input 3" }));
+});
+
+test("a decision abstains within its margin, and answers as decide does when it answers", () => {
+  const d1 = ground.text.parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n" +
+    "L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]");
+  for (const mode of ["exact", "float"]) {
+    assert.deepEqual(["0", "1/4", "1/2"].map((m) => ground.net.decideOrAbstain(d1, ["41/4"], m, mode)),
+      [0, 0, null]);
+    assert.equal(ground.net.decideOrAbstain(d1, ["21/2"], 0, mode), null);
+    assert.equal(ground.net.decideOrAbstain(d1, ["43/4"], "1/4", mode), ground.net.decide(d1, ["43/4"]));
+  }
+  assert.throws(() => ground.net.decideOrAbstain(d1, [1], "-1/2"),
+    refusal("OutsideDomain", { operation: "a decision that may abstain",
+      reason: "a margin of -1/2; a margin is at least 0" }));
+});
+
+test("a classifier that may abstain is counted, and two are compared item by item", () => {
+  assert.deepEqual(measure.stat.selective([0, 1, null, 2, null], [0, 0, 1, 2, 2]),
+    { right: 2, wrong: 1, asked: 2, coverage: "3/5", risk: "1/3" });
+  assert.equal(measure.stat.selective([null], [0]).risk, null);
+  assert.deepEqual(measure.stat.selectivePaired([0, null, 1, null, 0], [null, 1, 1, null, 1], [0, 0, 1, 1, 1]),
+    [2, 1]);
+  assert.throws(() => measure.stat.selective([0], [0, 1]),
+    refusal("OutsideDomain", { operation: "a selective count",
+      reason: "1 answer for 2 keys; each item has one of each" }));
 });

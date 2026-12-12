@@ -476,6 +476,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("SEED-STREAMS", Ground, "one seed, named substreams", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "seed::Seed::stream", "Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014"),
         implemented("NET-VALUE", Ground, "network value, architecture, addresses", G::Exact, K::Independent, C::Linear, S::Core, "1.1, 2.4", "net::Network, net::Address", ""),
         implemented("NET-FORWARD", Ground, "forward pass and decision", G::Exact, K::Independent, C::Linear, S::Subclass, "1.1", "net::forward, net::decide", ""),
+        implemented("NET-REJECT-OPTION", Ground, "decide, or abstain within a margin", G::Exact, K::Independent, C::Linear, S::Subclass, "ext 1.1", "net::decide_or_abstain", "Chow 1957; LeCun et al. 1990"),
         implemented("TEXT-GRAMMAR", Ground, "one strict grammar: parse and render", G::Exact, K::Independent, C::Linear, S::Core, "10.2, 10.3", "text::parse, text::render", "Reini 2026"),
         implemented("TEXT-LENGTH", Ground, "text-length law", G::Exact, K::Independent, C::Linear, S::Core, "9.1, 10", "text::length", "Reini 2026; Farnschläder 2026"),
         implemented("EDIT-PROGRAM", Ground, "edits as short programs", G::Exact, K::Independent, C::Linear, S::Core, "7.1, 10.2", "edit::Edit, edit::apply", "Reini 2026"),
@@ -548,6 +549,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("STAT-WIDTH-DEPTH", Measure, "width against depth", G::Exact, K::Statistical, C::Linear, S::Core, "8.4", "stat::width, stat::depth", ""),
         implemented("STAT-GAINS", Measure, "four gains", G::Exact, K::Independent, C::Linear, S::Core, "12.2", "stat::gains, stat::Gains", ""),
         implemented("STAT-PREREGISTERED", Measure, "success rules fixed before a run", G::Exact, K::Independent, C::Linear, S::Core, "14.3", "stat::SuccessRule, stat::judge", "Varam, Aminosharieh Najafi & Atienza 2026"),
+        implemented("STAT-SELECTIVE", Measure, "coverage and risk of a classifier that may abstain", G::Exact, K::Independent, C::Linear, S::Core, "ext 8.1", "stat::selective, stat::Selective, stat::selective_paired", "Chow 1970; El-Yaniv & Wiener 2010"),
         implemented("LEDGER-HASH-CHAIN", Measure, "append-only chained record", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::Ledger::append, ledger::Record, ledger::sha256, ledger::first_break", "Haber & Stornetta 1991"),
         implemented("LEDGER-REPLAY", Measure, "replay to identical bytes", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::replay, ledger::Session", ""),
         // search

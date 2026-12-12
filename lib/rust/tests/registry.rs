@@ -144,25 +144,25 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 94);
+    assert_eq!(CAPABILITIES.len(), 96);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [70, 7, 8, 3, 6],
+        [72, 7, 8, 3, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 18);
-    assert_eq!(mean_cds(CAPABILITIES.iter()), "87.9");
+    assert_eq!(count(Capability::is_extension), 20);
+    assert_eq!(mean_cds(CAPABILITIES.iter()), "88.1");
     let by_band: Vec<usize> = Band::ALL
         .iter()
         .map(|b| count(|c| c.band() == *b))
         .collect();
     assert_eq!(
         by_band,
-        [51, 27, 7, 7, 2],
+        [53, 27, 7, 7, 2],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -170,11 +170,11 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
         .collect();
     let want = [
-        (13, "97.0"),
+        (14, "96.9"),
         (14, "93.1"),
         (21, "94.4"),
         (15, "88.2"),
-        (13, "94.2"),
+        (14, "94.6"),
         (10, "73.2"),
         (8, "54.4"),
     ];
@@ -200,6 +200,7 @@ fn exactly_these_capabilities_are_implemented() {
             "SEED-STREAMS",
             "NET-VALUE",
             "NET-FORWARD",
+            "NET-REJECT-OPTION",
             "TEXT-GRAMMAR",
             "TEXT-LENGTH",
             "EDIT-PROGRAM",
@@ -268,6 +269,7 @@ fn exactly_these_capabilities_are_implemented() {
             "STAT-WIDTH-DEPTH",
             "STAT-GAINS",
             "STAT-PREREGISTERED",
+            "STAT-SELECTIVE",
             "LEDGER-HASH-CHAIN",
             "LEDGER-REPLAY",
             "ARM-NO-EDIT",

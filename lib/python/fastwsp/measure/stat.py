@@ -1,10 +1,11 @@
-"""fastwsp.measure.stat: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run.
+"""fastwsp.measure.stat: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain.
 
-Implemented: STAT-STANDARD-ERROR, as se, se_paired, se_variance and se_paired_variance; STAT-OPTIMIZERS-CURSE, as selection_gain; STAT-OFFER, as offer, random_pick and random_pick_cases; STAT-WIDTH-DEPTH, as width and depth; STAT-GAINS, as gains and Gains; STAT-PREREGISTERED, as SuccessRule, Evidence, judge and above.
+Implemented: STAT-STANDARD-ERROR, as se, se_paired, se_variance and se_paired_variance; STAT-OPTIMIZERS-CURSE, as selection_gain; STAT-OFFER, as offer, random_pick and random_pick_cases; STAT-WIDTH-DEPTH, as width and depth; STAT-GAINS, as gains and Gains; STAT-PREREGISTERED, as SuccessRule, Evidence, judge and above; STAT-SELECTIVE, as selective, Selective and selective_paired.
 """
 
 from fastwsp._fastwsp import stat_Evidence as Evidence
 from fastwsp._fastwsp import stat_Gains as Gains
+from fastwsp._fastwsp import stat_Selective as Selective
 from fastwsp._fastwsp import stat_SuccessRule as SuccessRule
 from fastwsp._fastwsp import stat_above as above
 from fastwsp._fastwsp import stat_depth as depth
@@ -18,6 +19,8 @@ from fastwsp._fastwsp import stat_se_paired as se_paired
 from fastwsp._fastwsp import stat_se_paired_variance as se_paired_variance
 from fastwsp._fastwsp import stat_se_variance as se_variance
 from fastwsp._fastwsp import stat_selection_gain as selection_gain
+from fastwsp._fastwsp import stat_selective as selective
+from fastwsp._fastwsp import stat_selective_paired as selective_paired
 from fastwsp._fastwsp import stat_width as width
 
-__all__ = ["Evidence", "Gains", "SuccessRule", "above", "depth", "gains", "judge", "offer", "random_pick", "random_pick_cases", "se", "se_paired", "se_paired_variance", "se_variance", "selection_gain", "width"]
+__all__ = ["Evidence", "Gains", "Selective", "SuccessRule", "above", "depth", "gains", "judge", "offer", "random_pick", "random_pick_cases", "se", "se_paired", "se_paired_variance", "se_variance", "selection_gain", "selective", "selective_paired", "width"]

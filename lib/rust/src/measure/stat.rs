@@ -1,4 +1,4 @@
-//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run.
+//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -8,6 +8,7 @@
 //! - STAT-WIDTH-DEPTH width against depth: [`width`], [`depth`], implemented
 //! - STAT-GAINS four gains: [`gains`], [`Gains`], implemented
 //! - STAT-PREREGISTERED success rules fixed before a run: [`SuccessRule`], [`judge`], [`Evidence`], [`Verdict`], [`above`], implemented
+//! - STAT-SELECTIVE coverage and risk of a classifier that may abstain: [`selective`], [`Selective`], [`selective_paired`], implemented
 //!
 //! The laws of NB §8, in exact arithmetic wherever the law is rational. The probabilities of
 //! offer, choice, width and depth are exact, and so are the squares of the standard errors; a
@@ -274,6 +275,104 @@ pub fn gains(runs: &[Run]) -> Result<Gains, Error> {
         full: rec.iter().filter(|r| **r == Some(Rational::ONE)).count(),
         runs: runs.len(),
     })
+}
+
+// ---- A classifier that may abstain ----------------------------------------------------------
+
+/// What a classifier that may abstain did on a set of items: each answer right or wrong, or
+/// asked when it abstained. `right + wrong + asked` is the number of items.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selective {
+    /// Answered, and right.
+    pub right: u64,
+    /// Answered, and wrong.
+    pub wrong: u64,
+    /// Abstained.
+    pub asked: u64,
+    /// The share of the items answered, exactly.
+    pub coverage: Rational,
+    /// The share of the answers that are wrong, exactly; `None` when nothing was answered.
+    pub risk: Option<Rational>,
+}
+
+/// One item's outcome, best first: right, then asked, then wrong.
+fn outcome(answer: Option<usize>, key: usize) -> u8 {
+    match answer {
+        Some(a) if a == key => 2,
+        None => 1,
+        Some(_) => 0,
+    }
+}
+
+/// Counts `answers` against `key`, item by item, where `None` is an abstention. Refused with
+/// `OutsideDomain` when there are no items, or the answers and keys differ in number.
+pub fn selective(answers: &[Option<usize>], key: &[usize]) -> Result<Selective, Error> {
+    const OP: &str = "a selective count";
+    if key.is_empty() {
+        return Err(refuse(OP, "there are no items"));
+    }
+    if answers.len() != key.len() {
+        return Err(refuse(
+            OP,
+            format!(
+                "{} for {}; each item has one of each",
+                amount(answers.len(), "answer"),
+                amount(key.len(), "key")
+            ),
+        ));
+    }
+    let mut counts = [0u64; 3];
+    for (a, k) in answers.iter().zip(key) {
+        counts[usize::from(outcome(*a, *k))] += 1;
+    }
+    let [wrong, asked, right] = counts;
+    let answered = whole(right + wrong);
+    Ok(Selective {
+        right,
+        wrong,
+        asked,
+        coverage: answered.checked_div(&whole(right + wrong + asked))?,
+        risk: if right + wrong == 0 {
+            None
+        } else {
+            Some(whole(wrong).checked_div(&answered)?)
+        },
+    })
+}
+
+/// Compares two classifiers that may abstain on the same items: `a` wins an item when its
+/// outcome is better than `b`'s, right being better than asked and asked better than wrong, and
+/// loses it when worse. Gives `(wins, losses)`, ready for [`se_paired`]. Refused with
+/// `OutsideDomain` when there are no items, or the answers and keys differ in number.
+pub fn selective_paired(
+    a: &[Option<usize>],
+    b: &[Option<usize>],
+    key: &[usize],
+) -> Result<(u64, u64), Error> {
+    const OP: &str = "a selective comparison";
+    if key.is_empty() {
+        return Err(refuse(OP, "there are no items"));
+    }
+    if a.len() != key.len() || b.len() != key.len() {
+        return Err(refuse(
+            OP,
+            format!(
+                "{} and {} for {}; each item has one of each",
+                amount(a.len(), "answer"),
+                amount(b.len(), "answer"),
+                amount(key.len(), "key")
+            ),
+        ));
+    }
+    let (mut wins, mut losses) = (0, 0);
+    for ((x, y), k) in a.iter().zip(b).zip(key) {
+        match outcome(*x, *k).cmp(&outcome(*y, *k)) {
+            std::cmp::Ordering::Greater => wins += 1,
+            std::cmp::Ordering::Less => losses += 1,
+            std::cmp::Ordering::Equal => {}
+        }
+    }
+    Ok((wins, losses))
 }
 
 // ---- Success rules fixed before a run (NB §14.3) -------------------------------------------
@@ -1517,5 +1616,62 @@ mod tests {
         ] {
             assert_eq!(judge6(&bad).unwrap_err().name(), "OutsideDomain", "{bad:?}");
         }
+    }
+
+    fn reason(r: Result<impl std::fmt::Debug, Error>, op: &str) -> String {
+        match r {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, op);
+                reason
+            }
+            other => panic!("expected OutsideDomain, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_classifier_that_may_abstain_is_counted_right_wrong_or_asked() {
+        let s = selective(&[Some(0), Some(1), None, Some(2), None], &[0, 0, 1, 2, 2]).unwrap();
+        assert_eq!((s.right, s.wrong, s.asked), (2, 1, 2));
+        assert_eq!(s.right + s.wrong + s.asked, 5);
+        assert_eq!((s.coverage, s.risk), (q(3, 5), Some(q(1, 3))));
+
+        let all_asked = selective(&[None, None], &[0, 1]).unwrap();
+        assert_eq!((all_asked.coverage, all_asked.risk), (Rational::ZERO, None));
+        let all_right = selective(&[Some(1), Some(0)], &[1, 0]).unwrap();
+        assert_eq!(
+            (all_right.coverage, all_right.risk),
+            (Rational::ONE, Some(Rational::ZERO))
+        );
+    }
+
+    #[test]
+    fn of_two_classifiers_right_beats_asked_and_asked_beats_wrong() {
+        let a = [Some(0), None, Some(1), None, Some(0)];
+        let b = [None, Some(1), Some(1), None, Some(1)];
+        let key = [0, 0, 1, 1, 1];
+        // Item by item: right against asked, asked against wrong, both right, both asked, and
+        // wrong against right.
+        assert_eq!(selective_paired(&a, &b, &key).unwrap(), (2, 1));
+        assert_eq!(selective_paired(&b, &a, &key).unwrap(), (1, 2));
+        assert_eq!(selective_paired(&a, &a, &key).unwrap(), (0, 0));
+        assert!(se_paired(2, 1, 5).is_ok());
+    }
+
+    #[test]
+    fn what_the_selective_measures_refuse() {
+        let (count, compare) = ("a selective count", "a selective comparison");
+        assert_eq!(reason(selective(&[], &[]), count), "there are no items");
+        assert_eq!(
+            reason(selective(&[Some(0)], &[0, 1]), count),
+            "1 answer for 2 keys; each item has one of each"
+        );
+        assert_eq!(
+            reason(selective_paired(&[], &[], &[]), compare),
+            "there are no items"
+        );
+        assert_eq!(
+            reason(selective_paired(&[None, None], &[None], &[0, 1]), compare),
+            "2 answers and 1 answer for 2 keys; each item has one of each"
+        );
     }
 }

@@ -1,9 +1,10 @@
-//! `net`: network value, architecture, addresses; forward pass and decision.
+//! `net`: network value, architecture, addresses; forward pass and decision; decide, or abstain within a margin.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - NET-VALUE network value, architecture, addresses: [`Network`], [`Address`], implemented
 //! - NET-FORWARD forward pass and decision: [`forward`], [`decide`], implemented
+//! - NET-REJECT-OPTION decide, or abstain within a margin: [`decide_or_abstain`], implemented
 //!
 //! A network is a chain of fully connected layers. Layer ℓ has a weight matrix `W` with one row
 //! per unit and one column per input, a bias `b`, and an activation, so it computes
@@ -625,6 +626,70 @@ pub fn decide<S: Scalar>(net: &Network<S>, x: &[S]) -> Result<usize, Error> {
     Ok(best)
 }
 
+/// The decision at input `x`, or an abstention: the index of the largest output when it leads
+/// every other output by more than `margin`, and `None` otherwise, so a tie always abstains. When
+/// it answers, it answers as [`decide`] does. Raising the margin never turns an abstention into
+/// an answer. Refused with `OutsideDomain` for a negative margin, a network with one output, and
+/// interval mode.
+pub fn decide_or_abstain(
+    net: &Network<Rational>,
+    x: &[Rational],
+    margin: &Rational,
+    mode: Mode,
+) -> Result<Option<usize>, Error> {
+    const OP: &str = "a decision that may abstain";
+    let refuse = |reason: String| Error::OutsideDomain {
+        operation: OP,
+        reason,
+    };
+    if *margin < Rational::ZERO {
+        return Err(refuse(format!(
+            "a margin of {margin}; a margin is at least 0"
+        )));
+    }
+    let outputs = net.layers().last().map_or(0, Layer::rows);
+    if outputs < 2 {
+        return Err(refuse(format!(
+            "the network gives {}, and a margin needs a second",
+            amount(outputs, "output")
+        )));
+    }
+    match mode {
+        Mode::Exact => {
+            let out = forward(net, x)?;
+            let (best, second) = leaders(&out);
+            Ok((out[best].checked_sub(&out[second])? > *margin).then_some(best))
+        }
+        Mode::Float => {
+            let x: Vec<Float> = x.iter().map(|v| Float(v.to_f64())).collect();
+            let out = forward(&to_float(net), &x)?;
+            let (best, second) = leaders(&out);
+            Ok((out[best].0 - out[second].0 > margin.to_f64()).then_some(best))
+        }
+        Mode::Interval(_) => Err(refuse(
+            "intervals bound the outputs and may overlap, so they decide nothing".into(),
+        )),
+    }
+}
+
+/// The indices of the largest of two or more values, a tie going to the lowest, and of the
+/// largest of the rest.
+fn leaders<T: PartialOrd>(out: &[T]) -> (usize, usize) {
+    let mut best = 0;
+    for (i, v) in out.iter().enumerate().skip(1) {
+        if v > &out[best] {
+            best = i;
+        }
+    }
+    let mut second = usize::from(best == 0);
+    for (i, v) in out.iter().enumerate() {
+        if i != best && v > &out[second] {
+            second = i;
+        }
+    }
+    (best, second)
+}
+
 /// How [`evaluate`] computes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
@@ -1052,6 +1117,69 @@ mod tests {
             ),
             "intervals bound the outputs and may overlap, so they decide nothing"
         );
+    }
+
+    #[test]
+    fn it_answers_as_decide_does_or_abstains_within_the_margin() {
+        // Between 10 and 11 the outputs are [1, 2(x − 10)]: at 10.25 output 0 leads by 1/2, at
+        // 10.5 they tie, and at 10.75 output 1 leads by 1/2.
+        let net = d1();
+        let margins = [q(0, 1), q(1, 4), q(1, 2), q(1, 1), q(2, 1)];
+        let cases: [(Rational, [Option<usize>; 5]); 4] = [
+            (q(41, 4), [Some(0), Some(0), None, None, None]),
+            (q(21, 2), [None, None, None, None, None]),
+            (q(43, 4), [Some(1), Some(1), None, None, None]),
+            (q(12, 1), [Some(1), Some(1), Some(1), None, None]),
+        ];
+        for (x, answers) in cases {
+            for mode in [Mode::Exact, Mode::Float] {
+                let got: Vec<Option<usize>> = margins
+                    .iter()
+                    .map(|m| decide_or_abstain(&net, &[x], m, mode).unwrap())
+                    .collect();
+                assert_eq!(got, answers, "x = {x}, {mode:?}");
+                for a in got.iter().flatten() {
+                    assert_eq!(*a, decide(&net, &[x]).unwrap(), "x = {x}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_deciding_or_abstaining_refuses() {
+        const OP: &str = "a decision that may abstain";
+        let net = d1();
+        let one = [Rational::ONE];
+        assert_eq!(
+            refused(decide_or_abstain(&net, &one, &q(-1, 2), Mode::Exact), OP),
+            "a margin of -1/2; a margin is at least 0"
+        );
+        assert_eq!(
+            refused(
+                decide_or_abstain(&net, &one, &Rational::ZERO, Mode::Interval(Rational::ZERO)),
+                OP
+            ),
+            "intervals bound the outputs and may overlap, so they decide nothing"
+        );
+        let single = Network::new(vec![Layer::new(
+            "L1",
+            1,
+            1,
+            ints(&[1]),
+            ints(&[0]),
+            Act::Linear,
+        )
+        .unwrap()])
+        .unwrap();
+        assert_eq!(
+            refused(
+                decide_or_abstain(&single, &one, &Rational::ZERO, Mode::Exact),
+                OP
+            ),
+            "the network gives 1 output, and a margin needs a second"
+        );
+        let e = decide_or_abstain(&net, &ints(&[1, 2]), &Rational::ZERO, Mode::Exact).unwrap_err();
+        assert_eq!(e.name(), "OutsideDomain");
     }
 
     #[test]

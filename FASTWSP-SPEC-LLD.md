@@ -29,12 +29,12 @@
   **ground → law → make → know → measure → search → host**
 
   The 25 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **94 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 70 are exact, 7 certified, 8 bounded, 3 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 18 are extensions derived from one (§7.2).
+- **96 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 72 are exact, 7 certified, 8 bounded, 3 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 20 are extensions derived from one (§7.2).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **87.9**.
-  - The bands are **Law 51 · Proof 27 · Bound 7 · Trial 7 · Frontier 2**.
+  - The mean is **88.1**.
+  - The bands are **Law 53 · Proof 27 · Bound 7 · Trial 7 · Frontier 2**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 88 or more.
 - **Conformance.** The notebook's **125 checks** are cells that run through fastwsp, each once the capabilities it names are implemented: 125 of 125 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
 - **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries part of the API, stratum by stratum in §6.10. What remains before 1.0.0 is set out in §8.
@@ -76,7 +76,7 @@ The repository has this shape (§3.3):
   - It publishes to crates.io, PyPI and npm by trusted publishing, with provenance attestations while the repository is public.
   - Once all three have published, it makes the tag's GitHub Release: the changes since the previous tag, the three registries' pages, and the wheels, sdist and npm tarball they received.
 
-The structure is in place. What remains to be built is the content: the 94 capabilities.
+The structure is in place. What remains to be built is the content: the 96 capabilities.
 
 ### 1.2 What it refuses
 
@@ -126,11 +126,11 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 13 | 97.0 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 14 | 96.9 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 14 | 93.1 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 21 | 94.4 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 88.2 |
-| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 13 | 94.2 |
+| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 14 | 94.6 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 73.2 |
 | 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 54.4 |
 
@@ -273,7 +273,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 51 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 53 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 27 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 7 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 7 |
@@ -303,7 +303,7 @@ The columns are:
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-### 5.1 ground: 13 capabilities, mean CDS 97.0
+### 5.1 ground: 14 capabilities, mean CDS 96.9
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -313,6 +313,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | SEED-STREAMS | one seed, named substreams | `seed::Seed::stream` | E | 40·25·20·15 | **100** | §15.2 | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
 | NET-VALUE | network value, architecture, addresses | `net::Network, net::Address` | E | 40·25·20·15 | **100** | §1.1, §2.4 |  |
 | NET-FORWARD | forward pass and decision | `net::forward, net::decide` | E | 40·25·20·10 | **95** | §1.1 |  |
+| NET-REJECT-OPTION | decide, or abstain within a margin | `net::decide_or_abstain` | E | 40·25·20·10 | **95** | ext of §1.1 | Chow 1957; LeCun et al. 1990 |
 | TEXT-GRAMMAR | one strict grammar: parse and render | `text::parse, text::render` | E | 40·25·20·15 | **100** | §10.2, §10.3 | Reini 2026 |
 | TEXT-LENGTH | text-length law | `text::length` | E | 40·25·20·15 | **100** | §9.1, §10 | Reini 2026; Farnschläder 2026 |
 | EDIT-PROGRAM | edits as short programs | `edit::Edit, edit::apply` | E | 40·25·20·15 | **100** | §7.1, §10.2 | Reini 2026 |
@@ -391,7 +392,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | SHRINK-UNHEARD-INPUT | remove an input nobody listens to | `shrink::drop_unheard_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 
 === §5.5 measure
-### 5.5 measure: 13 capabilities, mean CDS 94.2
+### 5.5 measure: 14 capabilities, mean CDS 94.6
 
 | Code | Capability | Rust entry (`fastwsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -406,6 +407,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | STAT-WIDTH-DEPTH | width against depth | `stat::width, stat::depth` | E | 40·10·20·15 | **85** | §8.4 |  |
 | STAT-GAINS | four gains | `stat::gains, stat::Gains` | E | 40·25·20·15 | **100** | §12.2 |  |
 | STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule, stat::judge` | E | 40·25·20·15 | **100** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
+| STAT-SELECTIVE | coverage and risk of a classifier that may abstain | `stat::selective, stat::Selective, stat::selective_paired` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1970; El-Yaniv & Wiener 2010 |
 | LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append, ledger::Record, ledger::sha256, ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
 | LEDGER-REPLAY | replay to identical bytes | `ledger::replay, ledger::Session` | E | 40·25·20·15 | **100** | §15.2 |  |
 
@@ -441,11 +443,11 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 94 capabilities, ordered by CDS.
+These are the same 96 capabilities, ordered by CDS.
 
-- **Law (51)**
-  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, GATE-SPOT-CHECK, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-SILENT-INPUT, DATA-TWINS, DATA-SPLIT, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, STAT-GAINS, STAT-PREREGISTERED, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
-  - **95:** NUM-RATIONAL, NET-FORWARD, EDIT-PROJECT, SYM-RESCALE, SYM-SIGN-FLIP, BUILD-SYMMETRIC, GROW-NET2DEEPER, FAULT-INVISIBLE, SHRINK-IDENTITY
+- **Law (53)**
+  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, GATE-SPOT-CHECK, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-SILENT-INPUT, DATA-TWINS, DATA-SPLIT, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
+  - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, EDIT-PROJECT, SYM-RESCALE, SYM-SIGN-FLIP, BUILD-SYMMETRIC, GROW-NET2DEEPER, FAULT-INVISIBLE, SHRINK-IDENTITY
 - **Proof (27)**
   - **92:** NUM-INTERVAL, COUNT-ROUNDING, BOUND-INTERVAL, BOUND-SAFE-DECISION
   - **90:** SYM-CANONICAL, DATA-RULE-TABLE, SHRINK-MERGE
@@ -524,7 +526,7 @@ pub trait Scalar: Clone + PartialOrd {
 - A decision is float-safe when the margin between the best output and the second exceeds twice the bound.
 - A tanh layer is refused with `OutsideDomain`, for the reason given under `Interval`.
 
-### 6.2 Network, address, text (NET-VALUE, NET-FORWARD, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT)
+### 6.2 Network, address, text (NET-VALUE, NET-FORWARD, NET-REJECT-OPTION, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT)
 
 ```rust
 pub enum Act { Relu, Tanh, Linear }
@@ -534,6 +536,8 @@ pub struct Address { layer: LayerName, place: Place }  // Place::W { row, col } 
 ```
 
 **Decision.** `decide` is the arg max, and **a tie goes to the lowest index**. This is the notebook's convention: its engine's `predict` carries that comment (NB §1.1). It is stated as a law and tested.
+
+**Deciding or abstaining (NET-REJECT-OPTION).** `decide_or_abstain(net, x, m, mode)` gives `decide`'s answer when the largest output leads every other by more than the exact margin $m \ge 0$, and `None` otherwise, so a tie always abstains, at $m = 0$ too. Raising $m$ never turns an abstention into an answer. It takes exact and float mode; interval mode, a negative margin and a network with one output are refused with `OutsideDomain`. It sits beside `decide` and never changes it. The decision to reject is Chow's (1957), and the test on the gap between the two largest outputs is one of the three conditions of LeCun et al. (1990).
 
 **Text.** The grammar is the notebook's, character for character. The D1 reference network, as the notebook prints it (NB §10), reads unchanged:
 
@@ -1207,11 +1211,11 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 | Stratum | Names in JavaScript | Modules in full | In part | Not yet |
 |---|--:|---|---|---|
-| **ground** | 15 of 17 | `seed` `net` `text` `edit` `gate` | `num` (1 of 3) | — |
+| **ground** | 16 of 18 | `seed` `net` `text` `edit` `gate` | `num` (1 of 3) | — |
 | **law** | 1 of 16 | — | `table` (1 of 5) | `count` `sym` |
 | **make** | 7 of 30 | `fault` | `grow` (1 of 5), `data` (4 of 8) | `build` |
 | **know** | 1 of 18 | — | `shrink` (1 of 5) | `bound` `read` |
-| **measure** | 0 of 27 | — | — | `oracle` `stat` `ledger` |
+| **measure** | 2 of 30 | — | `stat` (2 of 19) | `oracle` `ledger` |
 | **search** | 0 of 11 | — | — | `arm` `repair` `choose` |
 | **host** | 6 of 14 | `task` | `protocol` (3 of 4) | `socket` |
 
@@ -1328,7 +1332,7 @@ Refused with one `GrammarError` that lists every bad line:
 
 ---
 
-### 6.13 The laws of measurement (STAT-STANDARD-ERROR, STAT-OPTIMIZERS-CURSE, STAT-OFFER, STAT-WIDTH-DEPTH)
+### 6.13 The laws of measurement (STAT-STANDARD-ERROR, STAT-OPTIMIZERS-CURSE, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-SELECTIVE)
 
 **Exact where the law is rational.**
 - `offer`, `random_pick`, `random_pick_cases`, `width` and `depth` take and return exact numbers.
@@ -1362,6 +1366,12 @@ Refused with one `GrammarError` that lists every bad line:
 - `depth(q, q, k) = width(q, k) = offer(q, k)`, and `depth(q, rho, 1) = q`.
 
 The exact example of NB §8.1 is 102 and 107 items right of 128: the gain of 5 items is 3.9 points, with 4.8 points of standard error across two batches and 2.3 on one batch with 7 won and 2 lost, of which `se_paired_variance` is exactly 1127/2097152.
+
+**A classifier that may abstain (STAT-SELECTIVE).**
+- `selective(answers, key)` counts each item right, wrong or asked, where an answer of `None` is an abstention, so right + wrong + asked is the number of items.
+- From the counts it gives, exactly, the **coverage**, the share answered, and the **risk**, the share of the answers that are wrong. The risk is `None` when nothing is answered. These are Chow's (1970) acceptance and error rates, with the error counted over the answers given, as El-Yaniv & Wiener (2010) define the risk of a classifier that may reject.
+- `selective_paired(a, b, key)` compares two such classifiers item by item, in the order of Chow's costs: right beats asked, and asked beats wrong. Its wins and losses are what `se_paired` takes.
+- Each refuses, with `OutsideDomain`, an empty list of items and answers that differ in number from the keys.
 
 ### 6.14 The arms and the four gains (ARM-NO-EDIT, ARM-REFERENCE, ARM-PLACEBO, ARM-RANDOM-SEARCH, ARM-MAJORITY, STAT-GAINS)
 
@@ -1809,13 +1819,14 @@ A build function's refusal surfaces as it is, and so do an argument of the wrong
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Eighteen extensions
+### 7.2 Twenty extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
 | Code | Extension | Derived from |
 |---|---|---|
 | NUM-INTERVAL | Outward-rounded intervals | NB §9.4 bounds the effect of rounding at one point; an interval carries the bound through a whole network |
+| NET-REJECT-OPTION | A decision that may abstain | NB §1.1's decision, which abstains when the largest output does not lead by more than a margin |
 | BUILD-SYMMETRIC | The symmetric-function compiler | NB §3.3 (parity is one symmetric function) and §3.6 (hinges make all of them) |
 | BUILD-TRUTH-TABLE | The truth-table compiler | NB §3.2 (gates) and §13.3 (a lookup table is the size to beat) |
 | BOUND-INTERVAL | Interval propagation | NB §9.4, taken from a point to a box |
@@ -1827,6 +1838,7 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | GROW-SILENT-INPUT | An input nobody listens to | NB §6.1's silent unit, moved to the input side |
 | SHRINK-DEAD, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY | Four ways to shrink | NB §6's four growth moves, run backwards |
 | SHRINK-UNHEARD-INPUT | Removing an input nobody listens to | GROW-SILENT-INPUT, run backwards |
+| STAT-SELECTIVE | The measures of a classifier that may abstain | NB §8.1: its wins and losses go to the paired standard error |
 | REPAIR-VISIBLE, REPAIR-INVISIBLE, REPAIR-BY-READING | Three repair arms | P2 solved by structure; NB §13, takeaway 6 (a reading shows the fault); NB §12's arms as the bar |
 
 ### 7.3 What fastwsp deliberately leaves out
@@ -1867,7 +1879,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | Where | What it holds | State |
 |---|---|---|
 | `lib/rust/src/error.rs` | `Error::NAMES` lists every variant once, in order; every error has a message. | in place |
-| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (94 capabilities; 70, 7, 8, 3 and 6 by guarantee; 18 extensions; mean 87.9; bands 51, 27, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
+| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (96 capabilities; 72, 7, 8, 3 and 6 by guarantee; 20 extensions; mean 88.1; bands 53, 27, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). | in place |
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. | in place |
 | `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | in place |

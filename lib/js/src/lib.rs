@@ -18,6 +18,7 @@ use fastwsp::host::{protocol, task};
 use fastwsp::know::shrink;
 use fastwsp::law::table;
 use fastwsp::make::{data, fault, grow};
+use fastwsp::measure::stat;
 use js_sys::{Array, BigInt, Object, Reflect};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -463,6 +464,22 @@ pub fn net_forward(
 #[wasm_bindgen]
 pub fn net_decide(net: &JsNetwork, x: JsValue) -> Out<usize> {
     net::decide(&net.0, &exacts(&x)?).map_err(refused)
+}
+
+/// The decision at input `x`, or `null`: the index of the largest output when it leads every
+/// other output by more than `margin`, so a tie always abstains. `mode` is `exact` (the default)
+/// or `float`.
+#[wasm_bindgen]
+pub fn net_decide_or_abstain(
+    net: &JsNetwork,
+    x: JsValue,
+    margin: JsValue,
+    mode: Option<String>,
+) -> Out<JsValue> {
+    let mode = net::Mode::named(mode.as_deref().unwrap_or("exact"), None).map_err(refused)?;
+    let answer =
+        net::decide_or_abstain(&net.0, &exacts(&x)?, &exact(&margin)?, mode).map_err(refused)?;
+    Ok(answer.map_or(JsValue::NULL, n))
 }
 
 // ground.num
@@ -1266,4 +1283,55 @@ pub fn protocol_replay(a: &JsRecord, b: &JsRecord) -> JsValue {
         protocol::Replay::Yes(k) => tuple(&[s("yes"), n(k)]),
         protocol::Replay::No(why) => tuple(&[s("no"), s(&why)]),
     }
+}
+
+// measure.stat
+
+/// Answers, each a class index or `null` for an abstention.
+fn answers(v: &JsValue) -> Out<Vec<Option<usize>>> {
+    list(v, "a list of answers")?
+        .iter()
+        .map(|a| {
+            if a.is_null() {
+                Ok(None)
+            } else {
+                count(a).map(Some)
+            }
+        })
+        .collect()
+}
+
+fn keys(v: &JsValue) -> Out<Vec<usize>> {
+    list(v, "a list of keys")?.iter().map(count).collect()
+}
+
+/// Counts `answers` against `key`, item by item, where `null` is an abstention:
+/// `{right, wrong, asked, coverage, risk}`, with the exact shares as texts and `risk` `null` when
+/// nothing was answered.
+#[wasm_bindgen]
+pub fn stat_selective(answers: JsValue, key: JsValue) -> Out<JsValue> {
+    let got = stat::selective(&self::answers(&answers)?, &keys(&key)?).map_err(refused)?;
+    let o = Object::new();
+    Reflect::set(&o, &s("right"), &JsValue::from_f64(got.right as f64))?;
+    Reflect::set(&o, &s("wrong"), &JsValue::from_f64(got.wrong as f64))?;
+    Reflect::set(&o, &s("asked"), &JsValue::from_f64(got.asked as f64))?;
+    Reflect::set(&o, &s("coverage"), &exact_out(&got.coverage))?;
+    Reflect::set(
+        &o,
+        &s("risk"),
+        &got.risk.as_ref().map_or(JsValue::NULL, exact_out),
+    )?;
+    Ok(o.into())
+}
+
+/// Compares two classifiers that may abstain on the same items, right beating asked and asked
+/// beating wrong: `[wins, losses]` of `a` against `b`.
+#[wasm_bindgen]
+pub fn stat_selective_paired(a: JsValue, b: JsValue, key: JsValue) -> Out<JsValue> {
+    let (wins, losses) =
+        stat::selective_paired(&answers(&a)?, &answers(&b)?, &keys(&key)?).map_err(refused)?;
+    Ok(tuple(&[
+        JsValue::from_f64(wins as f64),
+        JsValue::from_f64(losses as f64),
+    ]))
 }
