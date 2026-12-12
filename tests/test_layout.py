@@ -24,8 +24,8 @@ _PREFIXES = "|".join(sorted({c.module.upper() for c in registry.capabilities()},
 CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 # The ratchet on the npm package: it carries at least this many names, and leaves at most this many Python names out.
 # Raise the first and lower the second as names land in npm; never the other way.
-NPM_AT_LEAST = 82
-NPM_GAP_AT_MOST = 66
+NPM_AT_LEAST = 90
+NPM_GAP_AT_MOST = 64
 
 
 def crate_version(manifest):
@@ -71,7 +71,9 @@ class Layout(unittest.TestCase):
             with self.subTest(name=f"{stratum}.{module}.{name}"):
                 snake = python_name(name)
                 self.assertIn(snake, importlib.import_module(f"fastwsp.{stratum}.{module}").__all__)
-                self.assertEqual(flat, name if name[0].isupper() else f"{module}_{snake}")
+                # A class keeps its name, or takes its module's prefix where another module's class has the name.
+                classes = [name, f"{module}_{name}"] if name[0].isupper() else [f"{module}_{snake}"]
+                self.assertIn(flat, classes)
 
     def test_the_npm_package_only_ever_carries_more_of_the_python_names(self):
         placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")

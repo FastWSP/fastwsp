@@ -3083,6 +3083,301 @@ fn socket_reader(
         .map_err(refused)
 }
 
+fn session_over() -> PyErr {
+    refused(fastwsp::Error::OutsideDomain {
+        operation: "a session",
+        reason: "the answer has been submitted".into(),
+    })
+}
+
+/// A task posed in a setting (`"once"`, `"budgeted"`, `"recipe"` or `"healthy"`) on a host of its
+/// own, made from the host's arguments, and driven by the caller with no call outward: show
+/// `view` to the programmer, `offer` the candidates it sends and `score` them in any order or at
+/// once, then `submit` its answer for the `Outcome` the setting's socket gives. The session holds
+/// the host, with the select and the report part, and nothing else reaches it.
+#[pyclass(frozen, module = "fastwsp.host.socket", name = "Session")]
+struct PySocketSession(std::sync::Mutex<Option<socket::Session>>);
+
+impl PySocketSession {
+    fn of(s: socket::Session) -> Self {
+        Self(std::sync::Mutex::new(Some(s)))
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut socket::Session) -> T) -> PyResult<T> {
+        let mut guard = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.as_mut().map(f).ok_or_else(session_over)
+    }
+}
+
+#[pymethods]
+impl PySocketSession {
+    #[new]
+    #[pyo3(signature = (setting, task, table, parts, budget, batch = None, mode = "exact", seed = None, max_params = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        setting: &str,
+        task: &PyTask,
+        table: &PyTable,
+        parts: &PySplit,
+        budget: &PyBudget,
+        batch: Option<&PyBatch>,
+        mode: &str,
+        seed: Option<Count<u64>>,
+        max_params: Option<Count<u128>>,
+    ) -> PyResult<Self> {
+        let setting: socket::Setting = setting.parse().map_err(refused)?;
+        let mode: net::Mode = mode.parse().map_err(refused)?;
+        let host = oracle::Host::new(
+            &table.0,
+            parts.0.clone(),
+            budget.0,
+            batch.map(|b| b.0),
+            mode,
+            seed.map(|s| seed::Seed(s.0)),
+            max_params.map(|m| m.0),
+        )
+        .map_err(refused)?;
+        socket::Session::start(setting, &task.0, host)
+            .map(Self::of)
+            .map_err(refused)
+    }
+
+    /// The setting's name.
+    #[getter]
+    fn setting(&self) -> PyResult<&'static str> {
+        self.with(|s| s.setting().name())
+    }
+
+    /// The view's bytes, for the programmer.
+    #[getter]
+    fn view<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        self.with(|s| PyBytes::new(py, s.view()))
+    }
+
+    /// The view's digest.
+    #[getter]
+    fn digest(&self) -> PyResult<String> {
+        self.with(|s| s.digest().to_string())
+    }
+
+    /// Offers a candidate (a `Network`, a text, or plain layers) for a call: its gates, its place
+    /// in the budget and its batch are fixed now.
+    fn offer(&self, candidate: Candidate) -> PyResult<PyTicket> {
+        self.with(|s| PyTicket::of(s.offer(&candidate.0)))
+    }
+
+    /// The answer to an offered call: `(score, failed)`, or its refusal raised. It changes
+    /// nothing, so tickets may be scored in any order or at once.
+    fn score<'py>(
+        &self,
+        py: Python<'py>,
+        ticket: &PyTicket,
+    ) -> PyResult<(Option<Bound<'py, PyAny>>, Vec<&'static str>)> {
+        let result = self.with(|s| ticket.answer(|t| s.score(t)))?;
+        evaluated(py, &result)
+    }
+
+    /// The scored calls spent since the start.
+    #[getter]
+    fn calls(&self) -> PyResult<u32> {
+        self.with(|s| s.calls())
+    }
+
+    /// The scored calls left.
+    #[getter]
+    fn remaining(&self) -> PyResult<u32> {
+        self.with(|s| s.remaining())
+    }
+
+    /// Submits the one answer, read as a socket reads a programmer's (a `Recipe`, a `str` for the
+    /// task's kind, an `int` choice, anything else nothing), and ends the session.
+    fn submit(&self, answer: &Bound<'_, PyAny>) -> PyResult<PySocketOutcome> {
+        let session = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .ok_or_else(session_over)?;
+        let answer = socket_answer(session.kind(), answer);
+        session.submit(answer).map(PySocketOutcome).map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        self.with(|s| {
+            format!(
+                "Session({}, calls={}, remaining={})",
+                s.setting().name(),
+                s.calls(),
+                s.remaining()
+            )
+        })
+        .unwrap_or_else(|_| "Session(submitted)".into())
+    }
+}
+
+/// The reader setting driven by the caller: the four networks (`network`, `twin`, `copy`,
+/// `random`), the `order` to pose them in, drawn from `seed`, and whether the random one has a
+/// reading within `cap`, all fixed at the start. `view(name)` gives a network's view, and
+/// `submit({name: answer})` the `Readings` the reader socket gives for the same answers; a name
+/// not given is answered with nothing.
+#[pyclass(frozen, module = "fastwsp.host.socket", name = "Reader")]
+struct PyReader(socket::Reader);
+
+fn reader_index(name: &str) -> PyResult<usize> {
+    socket::READER_NETWORKS
+        .iter()
+        .position(|n| *n == name)
+        .ok_or_else(|| {
+            refused(fastwsp::Error::OutsideDomain {
+                operation: "a socket",
+                reason: format!("{name:?} is not one of network, twin, copy and random"),
+            })
+        })
+}
+
+#[pymethods]
+impl PyReader {
+    #[new]
+    #[pyo3(signature = (task, seed, cap = Count(read::GENERAL_CAP)))]
+    fn new(task: &PyTask, seed: Count<u64>, cap: Count<usize>) -> PyResult<Self> {
+        socket::Reader::start(&task.0, seed::Seed(seed.0), cap.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The names of the four, in the order to pose them.
+    #[getter]
+    fn order(&self) -> Vec<&'static str> {
+        self.0
+            .order()
+            .iter()
+            .map(|&i| socket::READER_NETWORKS[i])
+            .collect()
+    }
+
+    /// The view of the network named `name`.
+    fn view<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyBytes>> {
+        let bytes = self.0.view(reader_index(name)?).map_err(refused)?;
+        Ok(PyBytes::new(py, &bytes))
+    }
+
+    /// The readings for the answers, a mapping from each network's name to its answer.
+    fn submit(&self, answers: &Bound<'_, PyDict>) -> PyResult<PyReadings> {
+        let mut given = [
+            socket::Answer::Nothing,
+            socket::Answer::Nothing,
+            socket::Answer::Nothing,
+            socket::Answer::Nothing,
+        ];
+        for (name, answer) in answers.iter() {
+            given[reader_index(&name.extract::<String>()?)?] =
+                socket_answer(task::Kind::Read, &answer);
+        }
+        self.0
+            .clone()
+            .submit(given)
+            .map(PyReadings)
+            .map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Reader(order={:?})", self.order())
+    }
+}
+
+/// A protocol run settled before its first call: every refusal of `run`, the order, and each
+/// call's place, arm, member and view. `calls` lists them as `(repeat, slot, position, arm,
+/// view, member)`; `start(i)` is call i's `Session`, on a fresh host of its own; `judge(plan,
+/// outcomes)` makes the run's `Record` from one outcome for each call, however they were made.
+#[pyclass(frozen, module = "fastwsp.host.protocol", name = "Plan")]
+struct PyPlan(protocol::Plan);
+
+type PlannedTuple = (usize, usize, u64, String, String, Option<&'static str>);
+
+#[pymethods]
+impl PyPlan {
+    /// Every call, in the order a run makes them.
+    #[getter]
+    fn calls(&self) -> Vec<PlannedTuple> {
+        self.0
+            .calls()
+            .iter()
+            .map(|c| {
+                (
+                    c.repeat,
+                    c.slot,
+                    c.position,
+                    c.arm.clone(),
+                    c.view.clone(),
+                    c.member,
+                )
+            })
+            .collect()
+    }
+
+    /// The arms' order in each repeat.
+    #[getter]
+    fn order(&self) -> Vec<Vec<usize>> {
+        self.0.order().to_vec()
+    }
+
+    /// Call `call`'s session: its task on a fresh host, in the zero-feedback setting at budget 0
+    /// and the budgeted one otherwise.
+    fn start(&self, call: Count<usize>) -> PyResult<PySocketSession> {
+        self.0
+            .start(call.0)
+            .map(PySocketSession::of)
+            .map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Plan({} calls)", self.0.calls().len())
+    }
+}
+
+/// The plan of a protocol run: `run`'s refusals, before any call. `arms` are the arms' names.
+#[pyfunction]
+#[pyo3(signature = (task, rule, recorded, arms, repeats, seed, before = Count(0)))]
+#[allow(clippy::too_many_arguments)]
+fn protocol_plan(
+    task: &PyTask,
+    rule: &PySuccessRule,
+    recorded: &str,
+    arms: Vec<String>,
+    repeats: Count<usize>,
+    seed: Count<u64>,
+    before: Count<u64>,
+) -> PyResult<PyPlan> {
+    let names: Vec<&str> = arms.iter().map(String::as_str).collect();
+    protocol::plan(
+        &task.0,
+        &rule.0,
+        recorded,
+        &names,
+        repeats.0,
+        seed::Seed(seed.0),
+        before.0,
+    )
+    .map(PyPlan)
+    .map_err(refused)
+}
+
+/// The record of a planned run from its calls' outcomes, one for each call in `plan.calls`'s
+/// order: the report pass, the controls and the judgements, as `run` gives them.
+#[pyfunction]
+fn protocol_judge(
+    plan: &PyPlan,
+    outcomes: Vec<PyRef<'_, PySocketOutcome>>,
+) -> PyResult<PyProtocolRecord> {
+    let outcomes: Vec<socket::Outcome> = outcomes.iter().map(|o| o.0.clone()).collect();
+    protocol::judge(&plan.0, &outcomes)
+        .map(PyProtocolRecord)
+        .map_err(refused)
+}
+
 /// The budget: at most `calls` scored calls. `Budget(0)` is the zero-feedback setting.
 #[pyclass(frozen, eq, hash, module = "fastwsp.measure.oracle", name = "Budget")]
 #[derive(PartialEq, Eq, Hash)]
@@ -3365,6 +3660,65 @@ fn stat_depth<'py>(
     k: Count<u64>,
 ) -> PyResult<Bound<'py, PyAny>> {
     fraction(py, &stat::depth(&q.0, &rho.0, k.0).map_err(refused)?)
+}
+
+/// What a call answers: `(score, gates failed)`, or its refusal.
+type Evaluated = Result<(Option<num::Rational>, Vec<gate::Gate>), fastwsp::Error>;
+
+/// A call's answer as Python takes it: `(score, failed)` with `score` a `Fraction`, or the
+/// refusal raised.
+fn evaluated<'py>(
+    py: Python<'py>,
+    result: &Evaluated,
+) -> PyResult<(Option<Bound<'py, PyAny>>, Vec<&'static str>)> {
+    let (score, failed) = result.clone().map_err(refused)?;
+    let score = score.map(|s| fraction(py, &s)).transpose()?;
+    Ok((score, failed.into_iter().map(gate::Gate::name).collect()))
+}
+
+/// An offered call, as the host fixed it at the offer: `offer`, its place among the host's
+/// offers, and `call`, its place among the scored calls, or `None` for an offer answered at once.
+/// Scoring it keeps the answer with it, for its commit.
+#[pyclass(frozen, module = "fastwsp.measure.oracle", name = "Ticket")]
+struct PyTicket {
+    ticket: oracle::Ticket,
+    result: std::sync::OnceLock<Evaluated>,
+}
+
+impl PyTicket {
+    fn of(ticket: oracle::Ticket) -> Self {
+        Self {
+            ticket,
+            result: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Its answer, scored by `score` the first time and kept.
+    fn answer(&self, score: impl FnOnce(&oracle::Ticket) -> Evaluated) -> Evaluated {
+        self.result.get_or_init(|| score(&self.ticket)).clone()
+    }
+}
+
+#[pymethods]
+impl PyTicket {
+    /// Its place among the host's offers, from 0.
+    #[getter]
+    fn offer(&self) -> u64 {
+        self.ticket.offer()
+    }
+
+    /// The scored calls when it was offered, itself included, or `None` when it costs nothing.
+    #[getter]
+    fn call(&self) -> Option<u32> {
+        self.ticket.call()
+    }
+
+    fn __repr__(&self) -> String {
+        match self.ticket.call() {
+            Some(c) => format!("Ticket(offer {}, call {c})", self.ticket.offer()),
+            None => format!("Ticket(offer {}, answered at once)", self.ticket.offer()),
+        }
+    }
 }
 
 /// The host's record of a run: `start`, `best` and `final`, the `calls` spent, `seen` (the first
@@ -4386,6 +4740,35 @@ impl PySession {
         Ok((score, failed.into_iter().map(gate::Gate::name).collect()))
     }
 
+    /// Offers the answer (a text) for a call: its gates, its place in the budget and its batch
+    /// are fixed now, in offer order, and its record waits for `commit`.
+    fn offer(&self, answer: &str) -> PyResult<PyTicket> {
+        self.with(|s| PyTicket::of(s.offer(answer)))
+    }
+
+    /// The answer to an offered call, `(score, failed)` as `evaluate` gives it, or its refusal
+    /// raised. It changes nothing, and the ticket keeps the answer for its commit.
+    fn score<'py>(
+        &self,
+        py: Python<'py>,
+        ticket: &PyTicket,
+    ) -> PyResult<(Option<Bound<'py, PyAny>>, Vec<&'static str>)> {
+        let result = self.with(|s| ticket.answer(|t| s.score(t)))?;
+        evaluated(py, &result)
+    }
+
+    /// Commits an offered call with the answer its ticket keeps, scoring it now if it was never
+    /// scored, and chains every record that no longer waits, in offer order: how many it chained.
+    /// A ticket that is not an offer of this session waiting for its answer raises
+    /// `OutsideDomain`.
+    fn commit(&self, ticket: &PyTicket) -> PyResult<usize> {
+        self.with(|s| {
+            let result = ticket.answer(|t| s.score(t));
+            s.commit(&ticket.ticket, result)
+        })?
+        .map_err(refused)
+    }
+
     /// Reads the report part for the answer (a text) and records it.
     fn report<'py>(&self, py: Python<'py>, answer: &str) -> PyResult<Bound<'py, PyAny>> {
         let score = self.with(|s| s.report(answer))?.map_err(refused)?;
@@ -4538,6 +4921,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stat_width, m)?)?;
     m.add_function(wrap_pyfunction!(stat_depth, m)?)?;
     m.add("oracle_Run", py.get_type::<PyRun>())?;
+    m.add("oracle_Ticket", py.get_type::<PyTicket>())?;
     m.add("stat_Gains", py.get_type::<PyGains>())?;
     m.add("stat_Selective", py.get_type::<PySelective>())?;
     m.add_function(wrap_pyfunction!(stat_selective, m)?)?;
@@ -4576,6 +4960,9 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(protocol_order, m)?)?;
     m.add_function(wrap_pyfunction!(protocol_run, m)?)?;
     m.add_function(wrap_pyfunction!(protocol_replay, m)?)?;
+    m.add("protocol_Plan", py.get_type::<PyPlan>())?;
+    m.add_function(wrap_pyfunction!(protocol_plan, m)?)?;
+    m.add_function(wrap_pyfunction!(protocol_judge, m)?)?;
     m.add("socket_Outcome", py.get_type::<PySocketOutcome>())?;
     m.add_function(wrap_pyfunction!(socket_once, m)?)?;
     m.add_function(wrap_pyfunction!(socket_budgeted, m)?)?;
@@ -4583,6 +4970,8 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(socket_healthy, m)?)?;
     m.add("socket_Readings", py.get_type::<PyReadings>())?;
     m.add_function(wrap_pyfunction!(socket_reader, m)?)?;
+    m.add("socket_Session", py.get_type::<PySocketSession>())?;
+    m.add("socket_Reader", py.get_type::<PyReader>())?;
     m.add_function(wrap_pyfunction!(repair_visible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;

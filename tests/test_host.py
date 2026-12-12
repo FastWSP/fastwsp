@@ -6,6 +6,7 @@ three controls).
 The vectors are D5's: the hot unit (unit 3), the output bias (row 0), and the silent unit grown on L1. The repair
 task is scored on the report part of the split drawn with seed 20261204.
 """
+import asyncio
 import re
 import unittest
 from fractions import Fraction as F
@@ -13,8 +14,8 @@ from fractions import Fraction as F
 import fastwsp
 from fastwsp.ground.edit import apply
 from fastwsp.ground.text import parse, render
-from fastwsp.host.protocol import Record, order, replay, run
-from fastwsp.host.socket import budgeted, healthy, once, reader, recipe
+from fastwsp.host.protocol import Plan, Record, judge, order, plan, replay, run
+from fastwsp.host.socket import Reader, Session, budgeted, healthy, once, reader, recipe
 from fastwsp.host.task import Task, score, view
 from fastwsp.know.read import general
 from fastwsp.make.build import Recipe
@@ -241,6 +242,60 @@ class Protocol(unittest.TestCase):
         r = run(Task.choose(self.table, [hot, ref, bias], 0), rule, rule.digest, odd, 3, SEED)
         self.assertEqual({c[5] for c in r.calls}, {"-"})
 
+    def test_a_plan_judged_on_sessions_driven_at_once_is_the_run(self):
+        hot = plant(self.table.reference, "hot_unit", unit=3)
+        parts = split(self.table, SEED, 16)
+        fix = "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"
+
+        def search(view, aim):
+            aim.evaluate(hot)
+            aim.evaluate(hot)
+            return fix
+
+        cases = [
+            (self.task, self.rule, [("right", lambda view, aim: self.right), ("zero", lambda view, aim: ARCH)], 2),
+            (Task.repair(self.table, hot, 2, parts),
+             SuccessRule("P2", repeats=3, budget=2, floor=F(1, 2), over_placebo=F(1, 4), over_search=2),
+             [("search", search), ("lazy", lambda view, aim: "L1.W[3, :] *= 1/20"), ("none", lambda view, aim: None)],
+             3),
+        ]
+        for task, rule, arms, repeats in cases:
+            want = run(task, rule, rule.digest, arms, repeats, SEED, 5)
+            p = plan(task, rule, rule.digest, [name for name, _ in arms], repeats, SEED, 5)
+            self.assertIsInstance(p, Plan)
+            self.assertEqual([c[:4] for c in p.calls], [c[:4] for c in want.calls])
+            self.assertEqual([c[4] for c in p.calls], [c[4] for c in want.calls])
+            answer = dict(arms)
+
+            class Through:
+                """An `aim` over a session: each call offered, then scored."""
+
+                def __init__(self, session):
+                    self.session = session
+
+                def evaluate(self, candidate):
+                    return self.session.score(self.session.offer(candidate))
+
+            async def call(i):
+                session = p.start(i)
+                for _ in range(len(p.calls) - i):
+                    await asyncio.sleep(0)
+                return session.submit(answer[p.calls[i][3]](session.view, Through(session)))
+
+            async def every():
+                return await asyncio.gather(*(call(i) for i in range(len(p.calls))))
+
+            outcomes = asyncio.run(every())
+            self.assertEqual(judge(p, outcomes).bytes(), want.bytes())
+            with self.assertRaises(fastwsp.OutsideDomain):
+                judge(p, outcomes[1:])
+        with self.assertRaises(fastwsp.OutsideDomain):
+            plan(self.task, self.rule, "0" * 64, ["a"], 2, SEED)
+        with self.assertRaises(fastwsp.OutsideDomain):
+            plan(self.task, self.rule, self.rule.digest, ["a", "a"], 2, SEED)
+        with self.assertRaises(fastwsp.OutsideDomain):
+            plan(self.task, self.rule, self.rule.digest, ["a"], 2, SEED).start(2)
+
     def test_a_read_is_a_triple_of_the_network_its_copy_and_its_twin(self):
         domain, count = self.table.domain, [0]
 
@@ -373,6 +428,60 @@ class Sockets(unittest.TestCase):
         self.assertEqual(healthy(task, lambda view, aim: "L1.b[0] += 1", self.host(0)).verdict, (False, F(15, 512)))
         with self.assertRaises(fastwsp.OutsideDomain):
             healthy(task, lambda view, aim: None, self.host(5))
+
+    def test_a_session_driven_by_the_caller_answers_as_its_socket(self):
+        task, fix = Task.repair(self.table, self.hot, 5, self.parts), "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"
+        tries, seen = [self.hot, apply(self.hot, fix)], []
+
+        def programmer(view, aim):
+            seen.extend(aim.evaluate(c) for c in tries)
+            return fix
+
+        want = budgeted(task, programmer, self.host(5))
+        s = Session("budgeted", task, self.table, self.parts, Budget(5), seed=SEED)
+        self.assertEqual((s.setting, s.digest, s.view[:13]), ("budgeted", want.view, b"task 6\nrepair"))
+        tickets = [s.offer(c) for c in tries]
+        self.assertEqual((s.calls, s.remaining), (2, 3))
+        self.assertEqual([s.score(t) for t in reversed(tickets)][::-1], seen)
+        self.assertEqual(s.submit(fix), want)
+        with self.assertRaises(fastwsp.OutsideDomain):
+            s.offer(self.hot)
+        # The settings refuse what their sockets refuse, and a name that is not a setting.
+        write = Task.write(self.table, NAMES, ARCH, 57, 0)
+        for setting, t, budget in [("once", write, 5), ("budgeted", write, 0), ("recipe", task, 5),
+                                   ("healthy", write, 0), ("reader", write, 0)]:
+            with self.assertRaises(fastwsp.OutsideDomain):
+                Session(setting, t, self.table, self.parts, Budget(budget))
+        d5 = Recipe('compile_rules("if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0", '
+                    '3, [[0, 7], [0, 7], [0, 7]])')
+        self.assertEqual(Session("recipe", write, self.table, self.parts, Budget(0)).submit(d5).verdict, (1, 26, True))
+        self.assertEqual(Session("recipe", write, self.table, self.parts, Budget(0)).submit(self.right).verdict,
+                         ("refused", ["not a recipe"]))
+        healthy_task = Task.healthy(self.table, self.table.reference, 0)
+        out = Session("healthy", healthy_task, self.table, self.parts, Budget(0)).submit(None)
+        self.assertEqual((out.form, out.verdict), ("nothing", (True, 0)))
+        once_session = Session("once", write, self.table, self.parts, Budget(0))
+        with self.assertRaises(fastwsp.BudgetSpent):
+            once_session.score(once_session.offer(self.right))
+        self.assertEqual(once_session.submit(self.right).verdict, (1, 26, True))
+
+    def test_a_reader_driven_by_the_caller_gives_the_readings_of_its_socket(self):
+        task, domain = Task.read(self.table, self.table.reference), self.table.domain
+
+        def honest(view, aim=None):
+            reading = general(parse(field(view, "network")), domain, 4)
+            return None if reading is None else str(reading)
+
+        r = Reader(task, SEED, 4)
+        self.assertEqual(r.order, ["random", "twin", "copy", "network"])
+        answers = {name: honest(r.view(name)) for name in reversed(r.order)}
+        self.assertEqual(r.submit(answers), reader(task, honest, SEED, 4))
+        with self.assertRaises(fastwsp.OutsideDomain):
+            r.view("weights")
+        with self.assertRaises(fastwsp.OutsideDomain):
+            Reader(task, SEED, 4).submit({"weights": None})
+        with self.assertRaises(fastwsp.OutsideDomain):
+            Reader(Task.write(self.table, NAMES, ARCH, 57, 0), SEED, 4)
 
     def test_an_edit_is_scored_by_applying_it_to_the_network_in_the_view(self):
         # The oracle scores networks; a programmer applies its edit to the given network first, at no cost.

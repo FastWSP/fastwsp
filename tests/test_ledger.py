@@ -5,7 +5,9 @@ implementation, the standard library's, at every length from 0 to 200 bytes: bot
 fall inside. It also records a short oracle session through the carrier and replays it, whole and tampered, and fixes a success
 rule by its digest before judging a repair with it.
 """
+import asyncio
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction as F
 import unittest
 
@@ -13,8 +15,9 @@ import fastwsp
 from fastwsp.ground.edit import apply
 from fastwsp.ground.text import render
 from fastwsp.make.data import from_rule
+from fastwsp.make.fault import plant
 from fastwsp.measure.ledger import Ledger, Session, first_break, replay, sha256
-from fastwsp.measure.oracle import Batch, Budget
+from fastwsp.measure.oracle import Batch, Budget, Ticket
 from fastwsp.measure.stat import Evidence, SuccessRule, above, judge
 
 
@@ -107,6 +110,80 @@ class Ledgers(unittest.TestCase):
             Session("D5", 20261204, Budget(0), view="abc")
         with self.assertRaises(fastwsp.OutsideDomain):
             Session("D5", 20261204, Budget(0), before=-1)
+
+
+    def test_offers_committed_in_any_order_write_the_ledger_of_the_same_answers_one_by_one(self):
+        d5 = from_rule("D5").reference
+        hot = render(plant(d5, "hot_unit", unit=3))
+        answers = [render(d5), hot, render(apply(d5, "L1.W[0, 0] = 10000000")), "not a network", hot]
+
+        def opened():
+            return Session("D5", 20261204, Budget(2), batch=Batch(8))
+
+        def scored(session, ticket):
+            try:
+                return session.score(ticket)
+            except fastwsp.Refused as refusal:
+                return type(refusal).__name__
+
+        plain = opened()
+        for a in answers:
+            try:
+                plain.evaluate(a)
+            except fastwsp.BudgetSpent:
+                pass
+        plain.report(render(d5))
+        want = plain.finish().bytes()
+        # One call at a time.
+        s = opened()
+        for a in answers:
+            ticket = s.offer(a)
+            scored(s, ticket)
+            self.assertEqual(s.commit(ticket), 1)
+        s.report(render(d5))
+        self.assertEqual(s.finish().bytes(), want)
+        # Many at once: every answer offered, scored on threads, committed as the scores land.
+        s = opened()
+        tickets = [s.offer(a) for a in answers]
+        self.assertIsInstance(tickets[0], Ticket)
+        self.assertEqual([(t.offer, t.call) for t in tickets], [(0, 1), (1, 2), (2, None), (3, None), (4, None)])
+        with ThreadPoolExecutor(4) as pool:
+            results = list(pool.map(lambda t: scored(s, t), reversed(tickets)))[::-1]
+        self.assertEqual(results, [(1, []), (F(1, 2), []), (None, ["bound"]), (None, ["shape"]), "BudgetSpent"])
+        self.assertEqual([s.commit(t) for t in (tickets[4], tickets[2], tickets[0], tickets[3], tickets[1])],
+                         [0, 0, 1, 0, 4])
+        s.report(render(d5))
+        self.assertEqual(s.finish().bytes(), want)
+
+        # And as tasks of one event loop, each answered after a wait of its own.
+        async def drive():
+            s = opened()
+            tickets = [s.offer(a) for a in answers]
+
+            async def one(i):
+                for _ in range(len(tickets) - i):
+                    await asyncio.sleep(0)
+                scored(s, tickets[i])
+                return s.commit(tickets[i])
+
+            chained = await asyncio.gather(*(one(i) for i in range(len(tickets))))
+            s.report(render(d5))
+            return chained, s.finish().bytes()
+
+        chained, got = asyncio.run(drive())
+        self.assertEqual((sorted(chained), got), ([0, 0, 0, 0, 5], want))
+        # A ticket is committed once, and a report waits for every offer.
+        s = opened()
+        first, second = s.offer(answers[0]), s.offer(answers[1])
+        with self.assertRaises(fastwsp.OutsideDomain):
+            s.report(render(d5))
+        self.assertEqual(s.commit(second), 0)
+        with self.assertRaises(fastwsp.OutsideDomain):
+            s.commit(second)
+        # A ticket never scored is scored when it is committed, and finishing commits what waits.
+        self.assertEqual(s.commit(first), 2)
+        s.offer(answers[2])
+        self.assertEqual(len(s.finish().records), 5)
 
 
 if __name__ == "__main__":

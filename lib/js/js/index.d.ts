@@ -98,6 +98,8 @@ export declare namespace measure {
     type Host = m.Host;
     const Run: typeof m.Run;
     type Run = m.Run;
+    const Ticket: typeof m.Ticket;
+    type Ticket = m.Ticket;
     const rescoreExact: typeof m.oracle_rescore_exact;
   }
   namespace stat {
@@ -158,10 +160,24 @@ export declare namespace search {
 
 export declare namespace host {
   namespace protocol {
+    const Plan: typeof m.Plan;
+    type Plan = m.Plan;
     const Record: typeof m.Record;
     type Record = m.Record;
+    const judge: typeof m.protocol_judge;
     const order: typeof m.protocol_order;
+    const plan: typeof m.protocol_plan;
     const replay: typeof m.protocol_replay;
+  }
+  namespace socket {
+    const Outcome: typeof m.Outcome;
+    type Outcome = m.Outcome;
+    const Reader: typeof m.Reader;
+    type Reader = m.Reader;
+    const Readings: typeof m.Readings;
+    type Readings = m.Readings;
+    const Session: typeof m.socket_Session;
+    type Session = m.socket_Session;
   }
   namespace task {
     const Task: typeof m.Task;

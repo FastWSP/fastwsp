@@ -433,6 +433,25 @@ def ledger_session():
     return got, Budget(2).calls, Batch(8).size, show(done)
 
 
+@case("measure.ledger.Session", "measure.oracle.Ticket")
+def ledger_offers():
+    from fastwsp.measure.ledger import Session
+    from fastwsp.measure.oracle import Batch, Budget, Ticket
+    s = Session("D5", SEED, Budget(2), batch=Batch(8))
+    tickets = [s.offer(a) for a in (text(hot()), text(d5().reference), "not a network", text(hot()))]
+
+    def scored(ticket):
+        try:
+            return s.score(ticket)
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}"
+
+    got = [(isinstance(t, Ticket), t.offer, t.call) for t in tickets]
+    got.append([scored(t) for t in reversed(tickets)])
+    got.append([s.commit(t) for t in (tickets[2], tickets[0], tickets[3], tickets[1])])
+    return got, show(s.finish())
+
+
 @case("measure.oracle.Host", "measure.oracle.Aim", "measure.oracle.rescore_exact")
 def oracle_host():
     from fastwsp.measure.oracle import Aim, rescore_exact
@@ -685,6 +704,44 @@ def socket_reader():
     rule = str(spec())
     r = reader(tasks()["read"], lambda view, aim: rule, SEED, 4)
     return isinstance(r, Readings), show(r)
+
+
+@case("host.socket.Session")
+def socket_session():
+    from fastwsp.host.socket import Session
+    from fastwsp.measure.oracle import Budget
+    s = Session("budgeted", tasks()["repair"], d5(), parts(), Budget(10), seed=SEED)
+    tickets = [s.offer(text(hot())), s.offer("L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20")]
+    got = [s.setting, s.digest, sha(s.view), s.calls, s.remaining, [s.score(t) for t in reversed(tickets)][::-1]]
+    got.append(show(s.submit("L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20")))
+    from fastwsp.host.task import Task
+    once = Session("once", Task.write(d5(), NAMES, ARCH, 57, 0), d5(), parts(), Budget(0))
+    return got, show(once.submit(text(d5().reference)))
+
+
+@case("host.socket.Reader")
+def socket_reader_driven():
+    from fastwsp.host.socket import Reader
+    r = Reader(tasks()["read"], SEED, 4)
+    rule = str(spec())
+    return r.order, [sha(r.view(n)) for n in r.order], show(r.submit({n: rule for n in r.order}))
+
+
+@case("host.protocol.Plan", "host.protocol.plan", "host.protocol.judge")
+def protocol_plan_judge():
+    from fastwsp.host.protocol import Plan, judge, plan
+    from fastwsp.host.task import Task
+    from fastwsp.measure.stat import SuccessRule
+    task = Task.write(d5(), NAMES, ARCH, 57, 0)
+    rule = SuccessRule("P1", size_limit=57)
+    p = plan(task, rule, rule.digest, ["A", "B"], 4, SEED, 1)
+    outcomes = [p.start(i).submit(text(d5().reference) if (i + 1) % 2 == 0 else ARCH) for i in range(len(p.calls))]
+    record = judge(p, outcomes)
+    return isinstance(p, Plan), p.order, p.calls, record.digest(), show(record.judgements)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
 
 
 def names():

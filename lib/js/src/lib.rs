@@ -14,10 +14,10 @@
 //! numbers.
 
 use fastwsp::ground::{edit, gate, net, num, seed, text};
-use fastwsp::host::{protocol, task};
+use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{read, shrink};
 use fastwsp::law::table;
-use fastwsp::make::{data, fault, grow};
+use fastwsp::make::{build, data, fault, grow};
 use fastwsp::measure::{ledger, oracle, stat};
 use fastwsp::search::{arm, choose, repair};
 use js_sys::{Array, BigInt, Object, Reflect, Uint8Array};
@@ -1239,6 +1239,331 @@ pub fn task_score(task: &JsTask, answer: JsValue) -> Out<JsValue> {
     ))
 }
 
+// host.socket
+
+/// A programmer's answer as JavaScript gives it: a text, read as the task's kind asks; a whole
+/// number, a choice; `{recipe}`, a recipe by its text, or nothing when it does not read; anything
+/// else, nothing.
+fn submitted(v: &JsValue, kind: task::Kind) -> socket::Answer {
+    if let Some(t) = v.as_string() {
+        return socket::Answer::text(kind, &t);
+    }
+    if v.is_object() && !Array::is_array(v) {
+        let recipe = Reflect::get(v, &s("recipe")).ok();
+        let text = recipe.as_ref().and_then(|r| text_of(r, "a recipe").ok());
+        return text
+            .and_then(|t| build::Recipe::parse(&t).ok())
+            .map_or(socket::Answer::Nothing, socket::Answer::Recipe);
+    }
+    match answer(v) {
+        task::Reply::Index(i) => socket::Answer::Choice(i),
+        _ => socket::Answer::Nothing,
+    }
+}
+
+/// An answer as JavaScript takes it back: a text, `{recipe}`, a number, or `null`.
+fn answer_out(a: &socket::Answer) -> Out<JsValue> {
+    use socket::Answer as A;
+    Ok(match a {
+        A::Network(t) | A::Edit(t) | A::Reading(t) => s(t),
+        A::Recipe(r) => {
+            let o = Object::new();
+            Reflect::set(&o, &s("recipe"), &s(&r.to_string()))?;
+            o.into()
+        }
+        A::Choice(i) => n(*i),
+        A::Nothing => JsValue::NULL,
+    })
+}
+
+/// An answer read back by its form and value, as `Outcome` gives them.
+fn answer_of(form: &str, v: &JsValue) -> Out<socket::Answer> {
+    use socket::Answer as A;
+    Ok(match form {
+        "network" => A::Network(text_of(v, "a network")?),
+        "edit" => A::Edit(text_of(v, "an edit")?),
+        "reading" => A::Reading(text_of(v, "a reading")?),
+        "recipe" => A::Recipe(
+            build::Recipe::parse(&text_of(&Reflect::get(v, &s("recipe"))?, "a recipe")?)
+                .map_err(refused)?,
+        ),
+        "choice" => A::Choice(count(v)?),
+        "nothing" => A::Nothing,
+        other => {
+            return Err(outside(
+                "an outcome",
+                format!("{other:?} is not an answer's form"),
+            ))
+        }
+    })
+}
+
+/// What a socket gives back: the `answer` as given, its `form`, its `verdict` (an array in the
+/// kind's order, or `["refused", reasons]`), the scored `calls` spent, and the `view`'s digest.
+#[wasm_bindgen(js_name = Outcome)]
+pub struct JsOutcome(socket::Outcome);
+
+#[wasm_bindgen(js_class = Outcome)]
+impl JsOutcome {
+    /// The answer: a text for a network, an edit or a reading, `{recipe}`, a number for a choice,
+    /// or `null`.
+    #[wasm_bindgen(getter)]
+    pub fn answer(&self) -> Out<JsValue> {
+        answer_out(&self.0.answer)
+    }
+
+    /// The answer's form: `network`, `edit`, `recipe`, `reading`, `choice` or `nothing`.
+    #[wasm_bindgen(getter)]
+    pub fn form(&self) -> String {
+        self.0.answer.form().to_string()
+    }
+
+    /// The verdict, exact: an array in the kind's order, or `["refused", reasons]`.
+    #[wasm_bindgen(getter)]
+    pub fn verdict(&self) -> JsValue {
+        verdict(&self.0.verdict)
+    }
+
+    /// The scored calls spent.
+    #[wasm_bindgen(getter)]
+    pub fn calls(&self) -> u32 {
+        self.0.calls
+    }
+
+    /// The digest of the view shown.
+    #[wasm_bindgen(getter)]
+    pub fn view(&self) -> String {
+        self.0.view.clone()
+    }
+}
+
+/// What the reader gives back: the four outcomes (`network`, `twin`, `copy`, `random`), whether
+/// the copy reads the same, whether the random network has a reading within the cap, whether the
+/// answer on it is right, and the order the four were posed in.
+#[wasm_bindgen(js_name = Readings)]
+pub struct JsReadings(socket::Readings);
+
+#[wasm_bindgen(js_class = Readings)]
+impl JsReadings {
+    /// The network's outcome.
+    #[wasm_bindgen(getter)]
+    pub fn network(&self) -> JsOutcome {
+        JsOutcome(self.0.network.clone())
+    }
+
+    /// The relabelled twin's outcome.
+    #[wasm_bindgen(getter)]
+    pub fn twin(&self) -> JsOutcome {
+        JsOutcome(self.0.twin.clone())
+    }
+
+    /// The symmetric copy's outcome.
+    #[wasm_bindgen(getter)]
+    pub fn copy(&self) -> JsOutcome {
+        JsOutcome(self.0.copy.clone())
+    }
+
+    /// The random network's outcome.
+    #[wasm_bindgen(getter)]
+    pub fn random(&self) -> JsOutcome {
+        JsOutcome(self.0.random.clone())
+    }
+
+    /// Whether the copy's reading is the network's.
+    #[wasm_bindgen(getter)]
+    pub fn same(&self) -> bool {
+        self.0.same
+    }
+
+    /// Whether the exact reader finds a reading of the random network within the cap.
+    #[wasm_bindgen(getter)]
+    pub fn exists(&self) -> bool {
+        self.0.exists
+    }
+
+    /// Whether the answer on the random network is right.
+    #[wasm_bindgen(getter, js_name = "randomRight")]
+    pub fn random_right(&self) -> bool {
+        self.0.random_right
+    }
+
+    /// The names of the four, in the order they were posed.
+    #[wasm_bindgen(getter)]
+    pub fn order(&self) -> Vec<String> {
+        self.0
+            .order
+            .iter()
+            .map(|&i| socket::READER_NETWORKS[i].to_string())
+            .collect()
+    }
+}
+
+fn submitted_already() -> JsValue {
+    outside("a session", "the answer has been submitted".into())
+}
+
+/// A task posed in a setting (`"once"`, `"budgeted"`, `"recipe"` or `"healthy"`) on a host of its
+/// own, made from the host's arguments: `new Session(setting, task, table, parts, budget, {batch,
+/// mode, seed, maxParams})`. The caller drives it, with no call outward: show `view` to the
+/// programmer, `offer` the candidates it sends and `score` them in any order or at once, then
+/// `submit` its answer for the `Outcome` the setting's socket gives.
+#[wasm_bindgen(js_name = socket_Session)]
+pub struct JsSocketSession(Option<socket::Session>);
+
+#[wasm_bindgen(js_class = socket_Session)]
+impl JsSocketSession {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        setting: &str,
+        task: &JsTask,
+        table: &JsTable,
+        parts: &JsSplit,
+        budget: &JsBudget,
+        options: JsValue,
+    ) -> Out<JsSocketSession> {
+        let setting: socket::Setting = setting.parse().map_err(refused)?;
+        let host = JsHost::new(table, parts, budget, options)?;
+        let host = Rc::try_unwrap(host.0)
+            .map_err(|_| outside("a session", "its host is held elsewhere".into()))?
+            .into_inner();
+        socket::Session::start(setting, &task.0, host)
+            .map(|s| JsSocketSession(Some(s)))
+            .map_err(refused)
+    }
+
+    fn session(&self) -> Out<&socket::Session> {
+        self.0.as_ref().ok_or_else(submitted_already)
+    }
+
+    /// The setting's name.
+    #[wasm_bindgen(getter)]
+    pub fn setting(&self) -> Out<String> {
+        Ok(self.session()?.setting().name().to_string())
+    }
+
+    /// The view's bytes, for the programmer.
+    #[wasm_bindgen(getter)]
+    pub fn view(&self) -> Out<Vec<u8>> {
+        Ok(self.session()?.view().to_vec())
+    }
+
+    /// The view's digest.
+    #[wasm_bindgen(getter)]
+    pub fn digest(&self) -> Out<String> {
+        Ok(self.session()?.digest().to_string())
+    }
+
+    /// The scored calls spent since the start.
+    #[wasm_bindgen(getter)]
+    pub fn calls(&self) -> Out<u32> {
+        Ok(self.session()?.calls())
+    }
+
+    /// The scored calls left.
+    #[wasm_bindgen(getter)]
+    pub fn remaining(&self) -> Out<u32> {
+        Ok(self.session()?.remaining())
+    }
+
+    /// Offers a candidate (a `Network`, a text, or plain layers) for a call: its gates, its place
+    /// in the budget and its batch are fixed now.
+    pub fn offer(&mut self, candidate: JsValue) -> Out<JsTicket> {
+        let session = self.0.as_mut().ok_or_else(submitted_already)?;
+        Ok(JsTicket::of(session.offer(&self::candidate(&candidate))))
+    }
+
+    /// The answer to an offered call: `[score, failed]`, or its refusal thrown. It changes
+    /// nothing, so tickets may be scored in any order or at once.
+    pub fn score(&self, ticket: &JsTicket) -> Out<JsValue> {
+        let session = self.session()?;
+        evaluated(ticket.answer(|t| session.score(t)))
+    }
+
+    /// Submits the one answer (a text, a number for a choice, `{recipe}`, or `null`), and ends
+    /// the session.
+    pub fn submit(&mut self, answer: JsValue) -> Out<JsOutcome> {
+        let session = self.0.take().ok_or_else(submitted_already)?;
+        let answer = submitted(&answer, session.kind());
+        session.submit(answer).map(JsOutcome).map_err(refused)
+    }
+}
+
+/// The index of a reader's network by its name.
+fn reader_index(name: &str) -> Out<usize> {
+    socket::READER_NETWORKS
+        .iter()
+        .position(|n| *n == name)
+        .ok_or_else(|| {
+            outside(
+                "a socket",
+                format!("{name:?} is not one of network, twin, copy and random"),
+            )
+        })
+}
+
+/// The reader setting driven by the caller: `new Reader(task, seed, cap)`, with the four
+/// networks (`network`, `twin`, `copy`, `random`), the `order` to pose them in, drawn from
+/// `seed`, and whether the random one has a reading within `cap`, all fixed at the start.
+/// `view(name)` gives a network's view, and `submit({network, twin, copy, random})` the
+/// `Readings` for the answers; a name not given is answered with nothing.
+#[wasm_bindgen(js_name = Reader)]
+pub struct JsReader(socket::Reader);
+
+#[wasm_bindgen(js_class = Reader)]
+impl JsReader {
+    #[wasm_bindgen(constructor)]
+    pub fn new(task: &JsTask, seed: JsValue, cap: JsValue) -> Out<JsReader> {
+        let cap = match given(&cap) {
+            None => read::GENERAL_CAP,
+            Some(c) => count(c)?,
+        };
+        socket::Reader::start(&task.0, seed::Seed(count(&seed)?), cap)
+            .map(JsReader)
+            .map_err(refused)
+    }
+
+    /// The names of the four, in the order to pose them.
+    #[wasm_bindgen(getter)]
+    pub fn order(&self) -> Vec<String> {
+        self.0
+            .order()
+            .iter()
+            .map(|&i| socket::READER_NETWORKS[i].to_string())
+            .collect()
+    }
+
+    /// The view of the network named `name`.
+    pub fn view(&self, name: &str) -> Out<Vec<u8>> {
+        self.0.view(reader_index(name)?).map_err(refused)
+    }
+
+    /// The readings for the answers, an object from each network's name to its answer.
+    pub fn submit(&self, answers: JsValue) -> Out<JsReadings> {
+        let mut given_answers = [
+            socket::Answer::Nothing,
+            socket::Answer::Nothing,
+            socket::Answer::Nothing,
+            socket::Answer::Nothing,
+        ];
+        if !answers.is_object() || Array::is_array(&answers) {
+            return Err(outside(
+                "a socket",
+                format!("{} is not an object of answers", show(&answers)),
+            ));
+        }
+        for key in Object::keys(answers.unchecked_ref::<Object>()).iter() {
+            let name = key.as_string().unwrap_or_default();
+            let value = Reflect::get(&answers, &key)?;
+            given_answers[reader_index(&name)?] = submitted(&value, task::Kind::Read);
+        }
+        self.0
+            .clone()
+            .submit(given_answers)
+            .map(JsReadings)
+            .map_err(refused)
+    }
+}
+
 // host.protocol
 
 /// A protocol run, as kept: its seed, the calls declared before it, the order, every call as
@@ -1384,6 +1709,101 @@ pub fn protocol_replay(a: &JsRecord, b: &JsRecord) -> JsValue {
         protocol::Replay::Yes(k) => tuple(&[s("yes"), n(k)]),
         protocol::Replay::No(why) => tuple(&[s("no"), s(&why)]),
     }
+}
+
+/// A protocol run settled before its first call: every refusal of a run, the order, and each
+/// call's place, arm, member and view. `calls` lists them as `[repeat, slot, position, arm, view,
+/// member]`; `start(i)` is call i's `Session`, on a fresh host of its own; `judge(plan, outcomes)`
+/// makes the run's `Record` from one outcome for each call, however they were made.
+#[wasm_bindgen(js_name = Plan)]
+pub struct JsPlan(protocol::Plan);
+
+#[wasm_bindgen(js_class = Plan)]
+impl JsPlan {
+    /// Every call, in the order a run makes them.
+    #[wasm_bindgen(getter)]
+    pub fn calls(&self) -> Array {
+        self.0
+            .calls()
+            .iter()
+            .map(|c| {
+                tuple(&[
+                    n(c.repeat),
+                    n(c.slot),
+                    JsValue::from_f64(c.position as f64),
+                    s(&c.arm),
+                    s(&c.view),
+                    c.member.map_or(JsValue::NULL, s),
+                ])
+            })
+            .collect()
+    }
+
+    /// The arms' order in each repeat.
+    #[wasm_bindgen(getter)]
+    pub fn order(&self) -> Array {
+        self.0.order().iter().map(|row| indices_out(row)).collect()
+    }
+
+    /// Call `call`'s session: its task on a fresh host, in the zero-feedback setting at budget 0
+    /// and the budgeted one otherwise.
+    pub fn start(&self, call: JsValue) -> Out<JsSocketSession> {
+        self.0
+            .start(count(&call)?)
+            .map(|s| JsSocketSession(Some(s)))
+            .map_err(refused)
+    }
+}
+
+/// The plan of a protocol run: a run's refusals, before any call. `arms` are the arms' names;
+/// `rule` is a `SuccessRule` or its text.
+#[wasm_bindgen]
+pub fn protocol_plan(
+    task: &JsTask,
+    rule: JsValue,
+    recorded: &str,
+    arms: JsValue,
+    repeats: JsValue,
+    seed: JsValue,
+    before: JsValue,
+) -> Out<JsPlan> {
+    let names = strings(&arms, "the arms' names")?;
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let before = given(&before).map(count).transpose()?.unwrap_or(0);
+    protocol::plan(
+        &task.0,
+        &rule_of(&rule)?,
+        recorded,
+        &names,
+        count(&repeats)?,
+        seed::Seed(count(&seed)?),
+        before,
+    )
+    .map(JsPlan)
+    .map_err(refused)
+}
+
+/// The record of a planned run from its calls' outcomes, one for each call in `plan.calls`'s
+/// order, each an `Outcome` or an object with its fields: the report pass, the controls and the
+/// judgements, as a run gives them.
+#[wasm_bindgen]
+pub fn protocol_judge(plan: &JsPlan, outcomes: JsValue) -> Out<JsRecord> {
+    let given = list(&outcomes, "a list of outcomes")?;
+    let mut read = Vec::with_capacity(given.len());
+    for (i, o) in given.iter().enumerate() {
+        let form = text_of(&Reflect::get(o, &s("form"))?, "a form")?;
+        let answer = answer_of(&form, &Reflect::get(o, &s("answer"))?)?;
+        let verdict = plan.0.task(i).and_then(|t| t.score(&answer.reply()));
+        read.push(socket::Outcome {
+            verdict: verdict.map_err(refused)?,
+            answer,
+            calls: count(&Reflect::get(o, &s("calls"))?)?,
+            view: text_of(&Reflect::get(o, &s("view"))?, "a view")?,
+        });
+    }
+    protocol::judge(&plan.0, &read)
+        .map(JsRecord)
+        .map_err(refused)
 }
 
 // measure.stat
@@ -1838,6 +2258,58 @@ fn scored(score: Option<Rational>, failed: Vec<gate::Gate>) -> JsValue {
         score.as_ref().map_or(JsValue::NULL, exact_out),
         failed.into(),
     ])
+}
+
+/// What a call answers: `(score, gates failed)`, or its refusal.
+type Evaluated = Result<(Option<Rational>, Vec<gate::Gate>), fastwsp::Error>;
+
+/// A call's answer as JavaScript takes it: `[score, failed]`, or the refusal thrown.
+fn evaluated(result: Evaluated) -> Out<JsValue> {
+    let (score, failed) = result.map_err(refused)?;
+    Ok(scored(score, failed))
+}
+
+/// An offered call, as the host fixed it at the offer: `offer`, its place among the host's
+/// offers, and `call`, its place among the scored calls, or `null` for an offer answered at once.
+/// Scoring it keeps the answer with it, for its commit.
+#[wasm_bindgen(js_name = Ticket)]
+pub struct JsTicket {
+    ticket: oracle::Ticket,
+    result: RefCell<Option<Evaluated>>,
+}
+
+impl JsTicket {
+    fn of(ticket: oracle::Ticket) -> Self {
+        Self {
+            ticket,
+            result: RefCell::new(None),
+        }
+    }
+
+    /// Its answer, scored by `score` the first time and kept.
+    fn answer(&self, score: impl FnOnce(&oracle::Ticket) -> Evaluated) -> Evaluated {
+        self.result
+            .borrow_mut()
+            .get_or_insert_with(|| score(&self.ticket))
+            .clone()
+    }
+}
+
+#[wasm_bindgen(js_class = Ticket)]
+impl JsTicket {
+    /// Its place among the host's offers, from 0.
+    #[wasm_bindgen(getter)]
+    pub fn offer(&self) -> f64 {
+        self.ticket.offer() as f64
+    }
+
+    /// The scored calls when it was offered, itself included, or `null` when it costs nothing.
+    #[wasm_bindgen(getter)]
+    pub fn call(&self) -> JsValue {
+        self.ticket
+            .call()
+            .map_or(JsValue::NULL, |c| JsValue::from_f64(f64::from(c)))
+    }
 }
 
 /// The programmer's view of a host: `evaluate`, `calls` and `remaining`, and nothing else. It
@@ -2478,6 +2950,30 @@ impl JsSession {
         let session = self.0.as_mut().ok_or_else(finished)?;
         let (score, failed) = session.evaluate(answer).map_err(refused)?;
         Ok(scored(score, failed))
+    }
+
+    /// Offers the answer (a text) for a call: its gates, its place in the budget and its batch
+    /// are fixed now, in offer order, and its record waits for `commit`.
+    pub fn offer(&mut self, answer: &str) -> Out<JsTicket> {
+        let session = self.0.as_mut().ok_or_else(finished)?;
+        Ok(JsTicket::of(session.offer(answer)))
+    }
+
+    /// The answer to an offered call, `[score, failed]` as `evaluate` gives it, or its refusal
+    /// thrown. It changes nothing, and the ticket keeps the answer for its commit.
+    pub fn score(&self, ticket: &JsTicket) -> Out<JsValue> {
+        let session = self.0.as_ref().ok_or_else(finished)?;
+        evaluated(ticket.answer(|t| session.score(t)))
+    }
+
+    /// Commits an offered call with the answer its ticket keeps, scoring it now if it was never
+    /// scored, and chains every record that no longer waits, in offer order: how many it chained.
+    /// A ticket that is not an offer of this session waiting for its answer is refused with
+    /// `OutsideDomain`.
+    pub fn commit(&mut self, ticket: &JsTicket) -> Out<usize> {
+        let session = self.0.as_mut().ok_or_else(finished)?;
+        let result = ticket.answer(|t| session.score(t));
+        session.commit(&ticket.ticket, result).map_err(refused)
     }
 
     /// Reads the report part for the answer (a text) and records it.

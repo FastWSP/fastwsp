@@ -518,3 +518,94 @@ test("a ledger chains its records, and a session's ledger replays to the byte", 
   assert.deepEqual([replay(changed), firstBreak(changed)], [[1, "out.score"], 2]);
   assert.throws(() => replay(["not bytes"]), refusal("OutsideDomain"));
 });
+
+test("a session the caller drives writes the ledger and the record of the same answers one by one", async () => {
+  const { Batch, Budget, Ticket } = measure.oracle;
+  const d5 = String(ref);
+  const answers = [d5, String(hot), "not a network", d5, d5];
+  const opened = () => new measure.ledger.Session("D5", SEED, new Budget(2), { batch: new Batch(8) });
+  const plain = opened();
+  for (const a of answers) {
+    try {
+      plain.evaluate(a);
+    } catch (e) {
+      assert.equal(e.name, "BudgetSpent");
+    }
+  }
+  plain.report(d5);
+  const want = plain.finish().bytes();
+  // Many at once: every answer offered, then scored and committed as the waits run out, last first.
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const s = opened();
+  const tickets = answers.map((a) => s.offer(a));
+  assert.ok(tickets[0] instanceof Ticket);
+  assert.deepEqual(tickets.map((t) => [t.offer, t.call]), [[0, 1], [1, 2], [2, null], [3, null], [4, null]]);
+  const chained = await Promise.all(tickets.map(async (t, i) => {
+    await wait(4 * (tickets.length - i));
+    if (i < 3) s.score(t);
+    else assert.throws(() => s.score(t), refusal("BudgetSpent"));
+    return s.commit(t);
+  }));
+  assert.deepEqual(chained, [5, 0, 0, 0, 0]);
+  assert.throws(() => s.commit(tickets[0]), refusal("OutsideDomain"));
+  s.report(d5);
+  assert.deepEqual(s.finish().bytes(), want);
+  // A socket's session: the view, two offers scored in reverse, then the answer.
+  const { Outcome, Reader, Readings, Session } = host.socket;
+  const fix = "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20";
+  const posed = new Session("budgeted", Task.repair(table, hot, 5, parts), table, parts, new Budget(5), { seed: SEED });
+  assert.deepEqual([posed.setting, posed.digest, new TextDecoder().decode(posed.view.slice(0, 13))],
+    ["budgeted", "4f0811ed0fe4ce7d5c6f299e02ca90cb9842d5d3a52b4c4cec6a94ebf5ede14c", "task 6\nrepair"]);
+  const offered = [String(hot), String(ground.edit.apply(hot, fix))].map((c) => posed.offer(c));
+  assert.deepEqual(offered.reverse().map((t) => posed.score(t)).reverse(), [["109/255", []], ["1", []]]);
+  assert.deepEqual([posed.calls, posed.remaining], [2, 3]);
+  const digest = posed.digest;
+  const out = posed.submit(fix);
+  assert.ok(out instanceof Outcome);
+  assert.deepEqual([out.form, out.answer, out.verdict, out.calls, out.view], ["edit", fix, ["1", "2/57", true], 2, digest]);
+  assert.throws(() => posed.offer(d5), refusal("OutsideDomain"));
+  const write = Task.write(table, NAMES, "arch 3-6-3-3 relu relu linear", 57, 0);
+  assert.throws(() => new Session("once", write, table, parts, new Budget(5)), refusal("OutsideDomain"));
+  assert.throws(() => new Session("reader", write, table, parts, new Budget(0)), refusal("OutsideDomain"));
+  const recipe = `compile_rules("${SPEC.replaceAll("\n", "\\n")}", 3, [[0, 7], [0, 7], [0, 7]])`;
+  const byRecipe = new Session("recipe", write, table, parts, new Budget(0)).submit({ recipe });
+  assert.deepEqual([byRecipe.form, byRecipe.answer, byRecipe.verdict], ["recipe", { recipe }, ["1", 26, true]]);
+  assert.deepEqual(new Session("recipe", write, table, parts, new Budget(0)).submit(d5).verdict,
+    ["refused", ["not a recipe"]]);
+  // The reader, answered in any order.
+  const r = new Reader(Task.read(table, ref), SEED, 4);
+  assert.deepEqual(r.order, ["random", "twin", "copy", "network"]);
+  assert.equal(new TextDecoder().decode(r.view("network")).slice(0, 11), "task 4\nread");
+  const TWIN = "if x0 < 2: 2\nelif x1 >= 1 and x0 - x2 >= 1: 0\nelif x1 >= 1: 2\nelse: 1";
+  const readings = r.submit({ random: null, twin: TWIN, copy: SPEC, network: SPEC });
+  assert.ok(readings instanceof Readings);
+  assert.deepEqual([readings.same, readings.exists, readings.randomRight, readings.order, readings.network.verdict],
+    [true, false, true, ["random", "twin", "copy", "network"], ["1", 4]]);
+  assert.throws(() => r.view("weights"), refusal("OutsideDomain"));
+  // A plan, its sessions driven at once with their answers landing in any order, and its judgement.
+  const { judge, plan, Plan } = host.protocol;
+  const fixAll = (rule, task, arms, repeats) => {
+    const p = plan(task, rule, rule.digest, arms.map(([name]) => name), repeats, SEED, 5);
+    assert.ok(p instanceof Plan);
+    const answer = Object.fromEntries(arms);
+    return Promise.all(p.calls.map(async ([, , , arm], i) => {
+      const session = p.start(i);
+      await wait(3 * ((i * 7) % p.calls.length));
+      return session.submit(answer[arm](session));
+    })).then((outcomes) => [p, outcomes]);
+  };
+  const P1 = new measure.stat.SuccessRule("P1", { "size-limit": 57 });
+  const [p1, o1] = await fixAll(P1, write, [["right", () => d5], ["zero", () => "arch 3-6-3-3 relu relu linear"]], 2);
+  assert.deepEqual(p1.calls.map((c) => c.slice(0, 4)), [[0, 0, 5, "zero"], [0, 1, 6, "right"], [1, 0, 7, "right"], [1, 1, 8, "zero"]]);
+  assert.equal(judge(p1, o1).digest(), "b1733cd85fc6932c25dda95bf50c550f58f9506d31011fde0a85be844c1734e8");
+  const P2 = new measure.stat.SuccessRule("P2", { repeats: 3, budget: 2, floor: "1/2", "over-placebo": "1/4", "over-search": 2 });
+  const search = (session) => {
+    for (const c of [String(hot), String(hot)]) session.score(session.offer(c));
+    return fix;
+  };
+  const [p2, o2] = await fixAll(P2, Task.repair(table, hot, 2, parts),
+    [["search", search], ["lazy", () => "L1.W[3, :] *= 1/20"], ["none", () => null]], 3);
+  assert.equal(judge(p2, o2).digest(), "8aa84cdc798114bc9941917c4b8eebae61b9925c79e07d017de8198d12b58262");
+  assert.throws(() => judge(p2, o2.slice(1)), refusal("OutsideDomain"));
+  assert.throws(() => plan(write, P1, P1.digest, ["a", "a"], 2, SEED), refusal("OutsideDomain"));
+});

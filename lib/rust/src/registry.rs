@@ -541,7 +541,7 @@ pub static CAPABILITIES: &[Capability] = {
         // measure
         implemented("ORACLE-BUDGET", Measure, "budget", G::Exact, K::Independent, C::Linear, S::Core, "11.1", "oracle::Budget", ""),
         implemented("ORACLE-FREE-GATES", Measure, "free gates", G::Exact, K::Independent, C::Linear, S::Core, "11.1, 7.3", "oracle::Aim::evaluate (refusals)", "Gross 2026"),
-        implemented("ORACLE-HOST", Measure, "evaluate, keeps, report", G::Exact, K::Independent, C::Linear, S::Core, "11.2", "oracle::Aim::evaluate, Host::keeps, Host::report, Host::record", ""),
+        implemented("ORACLE-HOST", Measure, "evaluate, keeps, report", G::Exact, K::Independent, C::Linear, S::Core, "11.2", "oracle::Aim::evaluate, Host::offer, Host::score, Host::keeps, Host::report, Host::record", ""),
         implemented("ORACLE-BATCH", Measure, "fresh batches with replacement", G::Exact, K::Independent, C::Linear, S::Core, "11.1, 11.2", "oracle::Batch", "Varam, Aminosharieh Najafi & Atienza 2026"),
         implemented("ORACLE-RESCORE", Measure, "two modes, exact re-score", G::Bounded, K::Independent, C::Linear, S::Core, "11.3", "oracle::rescore_exact", ""),
         implemented("STAT-STANDARD-ERROR", Measure, "standard error and paired SE", G::Exact, K::Statistical, C::Linear, S::Core, "8.1", "stat::se, stat::se_paired, stat::se_variance, stat::se_paired_variance", ""),
@@ -567,12 +567,12 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("CHOOSE-BEST-OF-K", Search, "choose among k candidates", G::Bounded, K::Statistical, C::Linear, S::Core, "P6, 8.3", "choose::pick", ""),
         // host
         implemented("TASK-PROBLEMS", Host, "problems P1-P6 as typed values", G::Exact, K::Independent, C::Linear, S::Core, "5", "task::Task", ""),
-        implemented("PROTOCOL-RUN", Host, "arms x controls x repeats", G::Exact, K::Statistical, C::Linear, S::Core, "14.1, 14.2", "protocol::run", "Gross 2026"),
-        implemented("SOCKET-PROGRAMMER", Host, "the programmer interface", G::Open, K::Statistical, C::Open, S::Core, "1.3", "socket::Programmer", "Takehi, Teoh, Zhang & Khattab 2026"),
+        implemented("PROTOCOL-RUN", Host, "arms x controls x repeats", G::Exact, K::Statistical, C::Linear, S::Core, "14.1, 14.2", "protocol::run, protocol::plan, protocol::judge", "Gross 2026"),
+        implemented("SOCKET-PROGRAMMER", Host, "the programmer interface", G::Open, K::Statistical, C::Open, S::Core, "1.3", "socket::Programmer, socket::Session", "Takehi, Teoh, Zhang & Khattab 2026"),
         implemented("SOCKET-ZERO-FEEDBACK", Host, "zero-feedback programmer (B = 0)", G::Open, K::Exhaustive, C::Linear, S::Core, "1.5, 14.1", "socket::once", "Takehi, Teoh, Zhang & Khattab 2026"),
         implemented("SOCKET-BUDGETED", Host, "budgeted programmer (B > 0)", G::Open, K::Statistical, C::Open, S::Core, "14.1", "socket::budgeted", ""),
         implemented("SOCKET-RECIPE", Host, "recipe programmer", G::Open, K::Exhaustive, C::Linear, S::Core, "9.2, 14.5", "socket::recipe", "Takehi, Teoh, Zhang & Khattab 2026"),
-        implemented("SOCKET-READER", Host, "reader programmer with controls", G::Open, K::Exhaustive, C::Exponential, S::Core, "P4, 13", "socket::reader", "Ahmed 2026"),
+        implemented("SOCKET-READER", Host, "reader programmer with controls", G::Open, K::Exhaustive, C::Exponential, S::Core, "P4, 13", "socket::reader, socket::Reader", "Ahmed 2026"),
         implemented("SOCKET-HEALTHY", Host, "healthy-network control", G::Open, K::Exhaustive, C::Linear, S::Core, "P5, 12.3", "socket::healthy", "Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026"),
     ]
 };

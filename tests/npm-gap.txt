@@ -4,8 +4,6 @@
 ground.num.Interval
 ground.num.Rational
 host.protocol.run
-host.socket.Outcome
-host.socket.Readings
 host.socket.budgeted
 host.socket.healthy
 host.socket.once

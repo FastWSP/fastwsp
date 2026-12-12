@@ -3,7 +3,7 @@
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - LEDGER-HASH-CHAIN append-only chained record: [`Ledger::append`], [`Record`], [`sha256`], [`first_break`], implemented
-//! - LEDGER-REPLAY replay to identical bytes: [`replay`], [`Session`], implemented
+//! - LEDGER-REPLAY replay to identical bytes: [`replay`], [`Session`], [`Session::offer`], [`Session::commit`], implemented
 //!
 //! **Bytes.** A record is its fields in a fixed order, each written `<name> SP <byte length> LF
 //! <value> LF`, so a value may hold any bytes, newlines included. The order is `kind`, `prev`,
@@ -19,16 +19,19 @@
 //!
 //! **A session** records an oracle session (NB §11) and [`replay`] recomputes it from the
 //! header's seed and settings and the recorded answers: every byte but the answers is derived
-//! again, and the first field that differs is reported.
+//! again, and the first field that differs is reported. A session may be driven by offers whose
+//! answers are committed in any order: its records are chained in offer order, so its ledger is
+//! the one the same answers give one by one.
 
 use crate::ground::gate::{Candidate, Gate};
 use crate::ground::net::Mode;
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
 use crate::make::data::{from_rule, split, MINIMUM};
-use crate::measure::oracle::{Batch, Budget, Host};
+use crate::measure::oracle::{Batch, Budget, Host, Ticket};
 use crate::measure::stat::SuccessRule;
 use crate::Error;
+use std::collections::VecDeque;
 
 const K: [u32; 64] = [
     0x428a_2f98,
@@ -395,13 +398,14 @@ fn streams(host: &Host, before: Option<u64>) -> String {
     }
 }
 
-type Evaluated = Result<(Option<Rational>, Vec<Gate>), Error>;
+/// What a call answers: `(score, gates failed)`, or its refusal.
+pub type Evaluated = Result<(Option<Rational>, Vec<Gate>), Error>;
 
-fn evaluate_step(host: &mut Host, answer: &str) -> (Record, Evaluated) {
-    let before = host.draws();
-    let result = host.aim().evaluate(&Candidate::read(answer));
+/// The record of a call: the answer verbatim, the streams its offer drew, the scored calls after
+/// its offer, and what it answered.
+fn evaluate_record(answer: &str, streams: &str, calls: u32, result: &Evaluated) -> Record {
     let dash = || "-".to_string();
-    let (score, failed, refused) = match &result {
+    let (score, failed, refused) = match result {
         Ok((s, g)) => {
             let names: Vec<&str> = g.iter().map(|g| g.name()).collect();
             let failed = if names.is_empty() {
@@ -413,18 +417,30 @@ fn evaluate_step(host: &mut Host, answer: &str) -> (Record, Evaluated) {
         }
         Err(e) => (dash(), dash(), e.name().to_string()),
     };
-    let record = Record::new(
+    Record::new(
         "evaluate",
-        &streams(host, before),
+        streams,
         &[
             ("in.candidate", answer.to_string()),
             ("out.score", score),
             ("out.failed", failed),
             ("out.refused", refused),
-            ("out.calls", host.calls().to_string()),
+            ("out.calls", calls.to_string()),
         ],
-    );
-    (record, result)
+    )
+}
+
+/// An offer on `host`: its ticket, and its record's streams and scored calls.
+fn offer_step(host: &mut Host, answer: &str) -> (Ticket, String, u32) {
+    let before = host.draws();
+    let ticket = host.offer(&Candidate::read(answer));
+    (ticket, streams(host, before), host.calls())
+}
+
+fn evaluate_step(host: &mut Host, answer: &str) -> (Record, Evaluated) {
+    let (ticket, streams, calls) = offer_step(host, answer);
+    let result = host.score(&ticket);
+    (evaluate_record(answer, &streams, calls, &result), result)
 }
 
 fn report_step(host: &mut Host, answer: &str) -> (Record, Result<Rational, Error>) {
@@ -471,6 +487,25 @@ pub struct Declared {
 pub struct Session {
     host: Host,
     ledger: Ledger,
+    waiting: VecDeque<Offered>,
+}
+
+/// An offer not yet chained: its ticket, its answer, the streams it drew, the scored calls after
+/// it, and its result once committed.
+#[derive(Debug)]
+struct Offered {
+    ticket: Ticket,
+    answer: String,
+    streams: String,
+    calls: u32,
+    result: Option<Evaluated>,
+}
+
+fn misuse(reason: &str) -> Error {
+    Error::OutsideDomain {
+        operation: "a session",
+        reason: reason.into(),
+    }
 }
 
 impl Session {
@@ -518,18 +553,89 @@ impl Session {
         let (record, host) = header(task, seed, budget, batch, mode, declared)?;
         let mut ledger = Ledger::new();
         ledger.push(&record);
-        Ok(Self { host, ledger })
+        Ok(Self {
+            host,
+            ledger,
+            waiting: VecDeque::new(),
+        })
     }
 
-    /// Scores an answer on the aim part, as the oracle does, and records it.
+    /// Scores an answer on the aim part, as the oracle does, and records it: [`Session::offer`],
+    /// then [`Session::score`], then [`Session::commit`]. Its record is chained after every offer
+    /// before it.
     pub fn evaluate(&mut self, answer: &str) -> Evaluated {
-        let (record, result) = evaluate_step(&mut self.host, answer);
-        self.ledger.push(&record);
+        let ticket = self.offer(answer);
+        let result = self.score(&ticket);
+        // The ticket was offered just now and waits for its answer, so the commit is not refused.
+        let _ = self.commit(&ticket, result.clone());
         result
     }
 
-    /// Reads the report part for an answer, as the oracle does, and records it.
+    /// Offers an answer for a call ([`Host::offer`]): the gates, the budget, the call's count and
+    /// its batch are fixed now, in offer order, and its record waits for [`Session::commit`].
+    pub fn offer(&mut self, answer: &str) -> Ticket {
+        let (ticket, streams, calls) = offer_step(&mut self.host, answer);
+        self.waiting.push_back(Offered {
+            ticket: ticket.clone(),
+            answer: answer.to_string(),
+            streams,
+            calls,
+            result: None,
+        });
+        ticket
+    }
+
+    /// The answer to an offered call ([`Host::score`]). It changes nothing, so tickets may be
+    /// scored in any order, at once, or on the host's side elsewhere.
+    pub fn score(&self, ticket: &Ticket) -> Evaluated {
+        self.host.score(ticket)
+    }
+
+    /// Commits an offered call's answer, and chains every record that no longer waits: records
+    /// are chained in offer order, so the ledger is the one the same answers give one by one. It
+    /// gives how many records it chained. The answer is taken as given; a false one is found by
+    /// [`replay`]. Refused with `OutsideDomain`: a ticket that is not an offer of this session
+    /// waiting for its answer.
+    pub fn commit(&mut self, ticket: &Ticket, result: Evaluated) -> Result<usize, Error> {
+        let first = self.waiting.front().map(|o| o.ticket.offer());
+        let at = first
+            .and_then(|f| ticket.offer().checked_sub(f))
+            .and_then(|i| usize::try_from(i).ok());
+        let slot = at
+            .and_then(|i| self.waiting.get_mut(i))
+            .filter(|o| o.result.is_none() && o.ticket == *ticket)
+            .ok_or_else(|| {
+                misuse("the ticket is not an offer of this session waiting for its answer")
+            })?;
+        slot.result = Some(result);
+        let mut chained = 0;
+        while self.waiting.front().is_some_and(|o| o.result.is_some()) {
+            if let Some(o) = self.waiting.pop_front() {
+                self.chain(o);
+                chained += 1;
+            }
+        }
+        Ok(chained)
+    }
+
+    fn chain(&mut self, o: Offered) {
+        let result = match o.result {
+            Some(r) => r,
+            None => self.host.score(&o.ticket),
+        };
+        let record = evaluate_record(&o.answer, &o.streams, o.calls, &result);
+        self.ledger.push(&record);
+    }
+
+    /// Reads the report part for an answer, as the oracle does, and records it. Refused with
+    /// `OutsideDomain`, and not recorded, while an offer waits for its commit: the report comes
+    /// after every call.
     pub fn report(&mut self, answer: &str) -> Result<Rational, Error> {
+        if !self.waiting.is_empty() {
+            return Err(misuse(
+                "an offered call is not committed yet, and the report comes after every call",
+            ));
+        }
         let (record, result) = report_step(&mut self.host, answer);
         self.ledger.push(&record);
         result
@@ -540,8 +646,12 @@ impl Session {
         &self.ledger
     }
 
-    /// Ends the session, and gives its ledger.
+    /// Ends the session, and gives its ledger. Every offer not yet chained is chained first, in
+    /// offer order, with its committed answer, or scored on the host when none was committed.
     pub fn finish(mut self) -> Ledger {
+        while let Some(o) = self.waiting.pop_front() {
+            self.chain(o);
+        }
         // A session's ledger has not ended before this.
         let _ = self.ledger.end();
         self.ledger
@@ -1058,5 +1168,67 @@ mod tests {
         let mut extra = r.to_vec();
         extra[0].extend_from_slice(&field("in.extra", "x"));
         assert_eq!(replay(&rechain(&extra)), Some(at(0, "in.extra")));
+    }
+
+    /// The answers of [`session`], and a fresh session for them.
+    fn opened() -> (Session, Vec<String>, String) {
+        let (_, answers) = session();
+        let t = from_rule("D5", None).unwrap();
+        let d5 = render(&t.reference, Layout::Dense, Digits::Exact);
+        let s = Session::new(
+            "D5",
+            Seed(20_261_204),
+            Budget(2),
+            Some(Batch::new(8).unwrap()),
+            Mode::Exact,
+        )
+        .unwrap();
+        (s, answers, d5)
+    }
+
+    #[test]
+    fn offers_committed_in_any_order_write_the_sequential_bytes() {
+        let (want, _) = session();
+        let (mut s, answers, d5) = opened();
+        let tickets: Vec<Ticket> = answers.iter().map(|a| s.offer(a)).collect();
+        let results: Vec<Evaluated> = tickets.iter().map(|t| s.score(t)).collect();
+        // A commit chains its record once every offer before it is chained.
+        let mut chained = Vec::new();
+        for i in [4, 2, 0, 3, 1] {
+            chained.push(s.commit(&tickets[i], results[i].clone()).unwrap());
+        }
+        assert_eq!(chained, [0, 0, 1, 0, 4]);
+        assert_eq!(s.report(&d5).unwrap(), Rational::ONE);
+        assert_eq!(s.finish().bytes(), want.bytes());
+        // A ticket is committed once; a report waits for every offer.
+        let (mut s, answers, d5) = opened();
+        let first = s.offer(&answers[0]);
+        let second = s.offer(&answers[1]);
+        assert_eq!(s.report(&d5).unwrap_err().name(), "OutsideDomain");
+        let r = s.score(&second);
+        assert_eq!(s.commit(&second, r.clone()), Ok(0));
+        assert_eq!(s.commit(&second, r).unwrap_err().name(), "OutsideDomain");
+        assert_eq!(s.ledger().records().len(), 1);
+        // Evaluating is offering, scoring and committing: it chains after the offers before it.
+        for a in &answers[2..] {
+            let _ = s.evaluate(a);
+        }
+        assert_eq!(s.ledger().records().len(), 1);
+        let r = s.score(&first);
+        assert_eq!(s.commit(&first, r), Ok(5));
+        s.report(&d5).unwrap();
+        assert_eq!(s.finish().bytes(), want.bytes());
+        // Finishing scores on the host every offer not yet committed.
+        let (mut s, answers, d5) = opened();
+        let tickets: Vec<Ticket> = answers.iter().map(|a| s.offer(a)).collect();
+        let r = s.score(&tickets[3]);
+        s.commit(&tickets[3], r).unwrap();
+        let ended = s.finish();
+        let (mut plain, _, _) = opened();
+        for a in &answers {
+            let _ = plain.evaluate(a);
+        }
+        assert_eq!(ended.bytes(), plain.finish().bytes());
+        let _ = d5;
     }
 }

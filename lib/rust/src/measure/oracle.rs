@@ -4,7 +4,7 @@
 //!
 //! - ORACLE-BUDGET budget: [`Budget`], implemented
 //! - ORACLE-FREE-GATES free gates: [`Aim::evaluate`] (refusals), implemented
-//! - ORACLE-HOST evaluate, keeps, report: [`Aim::evaluate`], [`Host::keeps`], [`Host::report`], [`Host::record`], implemented
+//! - ORACLE-HOST evaluate, keeps, report: [`Aim::evaluate`], [`Host::offer`], [`Host::score`], [`Ticket`], [`Host::keeps`], [`Host::report`], [`Host::record`], implemented
 //! - ORACLE-BATCH fresh batches with replacement: [`Batch`], implemented
 //! - ORACLE-RESCORE two modes, exact re-score: [`rescore_exact`], implemented
 //!
@@ -22,7 +22,12 @@
 //! 2. **Budget.** The call after the `B`th is refused with `BudgetSpent`.
 //! 3. **Score.** On the whole aim part, or on a fresh batch of `n` points drawn **with
 //!    replacement** from it, each `below(|aim|)` on the stream `oracle.batch`, one counter running
-//!    through the host's calls. A refused call draws nothing. A batch score counts repeats.
+//!    through the host's calls. A refused call draws nothing. A batch score counts repeats. A call
+//!    past the gates and the budget is counted, even when its score cannot be computed.
+//!
+//! [`Aim::evaluate`] is [`Host::offer`], which decides steps 1 and 2, counts the call and draws its
+//! batch, then [`Host::score`], which takes step 3 and changes nothing. Offered calls may be scored
+//! in any order, or at once, and answer as the same calls made one by one.
 
 use crate::ground::gate::{check, Candidate, Gate};
 use crate::ground::net::{Mode, Network};
@@ -90,6 +95,7 @@ pub struct Host {
     batch: Option<(usize, Stream)>,
     reference: Network<Rational>,
     generation: u64,
+    offers: u64,
 }
 
 impl Host {
@@ -141,6 +147,7 @@ impl Host {
             batch,
             reference: table.reference.clone(),
             generation: 0,
+            offers: 0,
         })
     }
 
@@ -187,6 +194,92 @@ impl Host {
     /// The batches' draws taken so far on the stream `oracle.batch`, or `None` without batches.
     pub fn draws(&self) -> Option<u64> {
         self.batch.as_ref().map(|(_, s)| s.position())
+    }
+
+    /// Offers a candidate for a call (§6.9): everything that fixes the call is decided here, in
+    /// offer order, and the ticket carries it to [`Host::score`].
+    /// - **Gates.** A candidate that fails them is answered at once with the gates it fails, and
+    ///   costs no call.
+    /// - **Budget.** The offer after the `B`th call is refused at once with `BudgetSpent`, and costs
+    ///   and draws nothing.
+    /// - **The call.** Otherwise the call is counted and its batch drawn from `oracle.batch`, one
+    ///   counter running through the host's offers, whatever its score turns out to be.
+    pub fn offer(&mut self, candidate: &Candidate) -> Ticket {
+        let offer = self.offers;
+        self.offers += 1;
+        let answered = |answer| Ticket {
+            offer,
+            call: None,
+            fixed: Fixed::Answered(answer),
+        };
+        let failed = check(candidate, self.inputs, self.outputs, self.max_params);
+        if !failed.is_empty() {
+            return answered(Ok((None, failed)));
+        }
+        if self.calls >= self.budget {
+            return answered(Err(Error::BudgetSpent {
+                budget: self.budget,
+            }));
+        }
+        let net = match candidate.network() {
+            Ok(net) => net,
+            Err(e) => return answered(Err(e)),
+        };
+        let picks = match &mut self.batch {
+            None => None,
+            Some((n, stream)) => {
+                let size = self.parts.aim.len() as u64;
+                let drawn = (0..*n)
+                    .map(|_| stream.below(size).map(|k| k as usize))
+                    .collect::<Result<Vec<_>, _>>();
+                match drawn {
+                    Ok(picks) => Some(picks),
+                    Err(e) => return answered(Err(e)),
+                }
+            }
+        };
+        self.calls += 1;
+        Ticket {
+            offer,
+            call: Some(self.calls),
+            fixed: Fixed::Score { net, picks },
+        }
+    }
+
+    /// The answer to an offered call: `(Some(score), [])` on the aim part or the ticket's batch,
+    /// or what the offer fixed, `(None, gates)` or its refusal. It reads the aim part and nothing
+    /// else, changes nothing, and gives the same answer whenever and however often it is asked,
+    /// so tickets may be scored in any order or at once. A ticket whose batch does not index this
+    /// host's aim part is refused with `OutsideDomain`.
+    pub fn score(&self, ticket: &Ticket) -> Result<(Option<Rational>, Vec<Gate>), Error> {
+        let (net, picks) = match &ticket.fixed {
+            Fixed::Answered(answer) => return answer.clone(),
+            Fixed::Score { net, picks } => (net, picks),
+        };
+        let aim = &self.parts.aim;
+        let s = match picks {
+            None => share(net, aim, self.mode)?,
+            Some(picks) => {
+                let foreign =
+                    || refuse("a ticket", "its batch does not index this host's aim part");
+                let drawn = match aim {
+                    Points::Classes(p) => Points::Classes(
+                        picks
+                            .iter()
+                            .map(|&k| p.get(k).cloned().ok_or_else(foreign))
+                            .collect::<Result<Vec<Point>, _>>()?,
+                    ),
+                    Points::Values(p) => Points::Values(
+                        picks
+                            .iter()
+                            .map(|&k| p.get(k).cloned().ok_or_else(foreign))
+                            .collect::<Result<Vec<_>, _>>()?,
+                    ),
+                };
+                share(net, &drawn, self.mode)?
+            }
+        };
+        Ok((Some(s), Vec::new()))
     }
 
     /// True when `candidate` is no worse than `incumbent` on the select part (NB §11.2): its
@@ -303,6 +396,41 @@ pub struct Run {
     pub ceiling: Rational,
 }
 
+/// One call as [`Host::offer`] fixed it: its place among the host's offers, its place among the
+/// scored calls, and what [`Host::score`] needs. It holds the candidate and, with batches, the
+/// indices drawn into the aim part; never the select or the report part.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ticket {
+    offer: u64,
+    call: Option<u32>,
+    fixed: Fixed,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Fixed {
+    /// Answered at the offer: the gates it fails, or its refusal.
+    Answered(Result<(Option<Rational>, Vec<Gate>), Error>),
+    /// A scored call: the network, and the batch's indices into the aim part, or `None` for the
+    /// whole aim part.
+    Score {
+        net: Network<Rational>,
+        picks: Option<Vec<usize>>,
+    },
+}
+
+impl Ticket {
+    /// Its place among the host's offers, from 0.
+    pub const fn offer(&self) -> u64 {
+        self.offer
+    }
+
+    /// The scored calls when it was offered, itself included: `Some(n)` for the `n`th call, or
+    /// `None` for an offer answered at once, which costs nothing.
+    pub const fn call(&self) -> Option<u32> {
+        self.call
+    }
+}
+
 /// The programmer's only handle on a [`Host`]: it borrows the host, scores on the aim part, and
 /// reaches nothing else.
 #[derive(Debug)]
@@ -313,41 +441,13 @@ pub struct Aim<'h> {
 impl Aim<'_> {
     /// Scores a candidate on the aim part (NB §11.2): `(Some(score), [])`, or `(None, gates)`
     /// with the gates it fails, which costs nothing. The call after the `B`th is refused with
-    /// `BudgetSpent`.
+    /// `BudgetSpent`. It is [`Host::offer`], then [`Host::score`].
     pub fn evaluate(
         &mut self,
         candidate: &Candidate,
     ) -> Result<(Option<Rational>, Vec<Gate>), Error> {
-        let h = &mut *self.host;
-        let failed = check(candidate, h.inputs, h.outputs, h.max_params);
-        if !failed.is_empty() {
-            return Ok((None, failed));
-        }
-        if h.calls >= h.budget {
-            return Err(Error::BudgetSpent { budget: h.budget });
-        }
-        let net = candidate.network()?;
-        let aim = &h.parts.aim;
-        let s = match &mut h.batch {
-            None => share(&net, aim, h.mode)?,
-            Some((n, stream)) => {
-                let size = aim.len() as u64;
-                let picks = (0..*n)
-                    .map(|_| stream.below(size).map(|k| k as usize))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let drawn = match aim {
-                    Points::Classes(p) => {
-                        Points::Classes(picks.iter().map(|&k| p[k].clone()).collect::<Vec<Point>>())
-                    }
-                    Points::Values(p) => {
-                        Points::Values(picks.iter().map(|&k| p[k].clone()).collect())
-                    }
-                };
-                share(&net, &drawn, h.mode)?
-            }
-        };
-        h.calls += 1;
-        Ok((Some(s), Vec::new()))
+        let ticket = self.host.offer(candidate);
+        self.host.score(&ticket)
     }
 
     /// The scored calls made so far.
@@ -656,5 +756,97 @@ mod tests {
             batched.record(&zero, &zero, &zero, None).unwrap_err(),
             Error::ReportRead
         );
+    }
+
+    /// Batched hosts on D5 at budget 3: one to drive by offers, one by plain calls.
+    fn batched() -> (Table, Host, Host) {
+        let (t, parts) = d5();
+        let new = || {
+            Host::new(
+                &t,
+                parts.clone(),
+                Budget(3),
+                Some(Batch::new(8).unwrap()),
+                Mode::Exact,
+                Some(SEED),
+                None,
+            )
+            .unwrap()
+        };
+        let (a, b) = (new(), new());
+        (t, a, b)
+    }
+
+    #[test]
+    fn offers_scored_in_any_order_answer_as_calls_made_one_by_one() {
+        let (t, mut offered, mut called) = batched();
+        let hot = plant(&t.reference, Fault::HotUnit { unit: 3 }).unwrap();
+        let huge = apply(&t.reference, "L1.W[0, 0] = 10000000").unwrap();
+        let candidates = [
+            c(&t.reference),
+            c(&hot),
+            c(&huge),
+            Candidate::read("not a network"),
+            c(&hot),
+            c(&t.reference),
+        ];
+        let tickets: Vec<Ticket> = candidates.iter().map(|x| offered.offer(x)).collect();
+        // Everything is fixed at the offer: the calls counted, the batches drawn.
+        assert_eq!((offered.calls(), offered.draws()), (3, Some(24)));
+        assert_eq!(
+            tickets.iter().map(Ticket::offer).collect::<Vec<_>>(),
+            [0, 1, 2, 3, 4, 5]
+        );
+        assert_eq!(
+            tickets.iter().map(Ticket::call).collect::<Vec<_>>(),
+            [Some(1), Some(2), None, None, Some(3), None]
+        );
+        let mut backwards: Vec<_> = tickets.iter().rev().map(|k| offered.score(k)).collect();
+        backwards.reverse();
+        let one_by_one: Vec<_> = candidates
+            .iter()
+            .map(|x| called.aim().evaluate(x))
+            .collect();
+        assert_eq!(backwards, one_by_one);
+        assert_eq!(
+            one_by_one[5].clone().unwrap_err(),
+            Error::BudgetSpent { budget: 3 }
+        );
+        assert_eq!((called.calls(), called.draws()), (3, Some(24)));
+        // A ticket scores the same however often it is scored, and on no other host's points.
+        assert_eq!(offered.score(&tickets[1]), one_by_one[1]);
+        let (_, mut whole) = host(3);
+        let elsewhere = whole.offer(&c(&t.reference));
+        assert!(offered.score(&elsewhere).is_ok());
+        let (_, _, mut wide) = batched();
+        let mut tickets = Vec::new();
+        for _ in 0..3 {
+            tickets.push(wide.offer(&c(&t.reference)));
+        }
+        let (small, _) = {
+            let s = from_rule("D1", Some(SEED)).unwrap();
+            let parts = split(&s, SEED, MINIMUM).unwrap();
+            let h = Host::new(&s, parts, Budget(1), None, Mode::Exact, None, None).unwrap();
+            (h, s)
+        };
+        assert_eq!(
+            small.score(&tickets[0]).unwrap_err().name(),
+            "OutsideDomain"
+        );
+    }
+
+    #[test]
+    fn a_call_past_the_gates_and_the_budget_counts_even_when_its_score_overflows() {
+        let (t, mut h) = host(2);
+        // Every weight within the bound, but their denominators overflow an exact score.
+        let edits = "L1.W[0, 0] = 1/170141183460469231731687303715884105727\nL1.W[0, 1] = 1/2305843009213693951\nL1.W[0, 2] = 1/618970019642690137449562111";
+        let tiny = apply(&t.reference, edits).unwrap();
+        let ticket = h.offer(&c(&tiny));
+        assert_eq!((ticket.call(), h.calls()), (Some(1), 1));
+        assert_eq!(h.score(&ticket).unwrap_err().name(), "Overflow");
+        // Called one by one it is the same: the call is counted, and its refusal is its answer.
+        let (_, mut g) = host(2);
+        assert_eq!(g.aim().evaluate(&c(&tiny)).unwrap_err().name(), "Overflow");
+        assert_eq!(g.calls(), 1);
     }
 }

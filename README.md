@@ -91,7 +91,7 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 
 ### In JavaScript
 
-The npm package carries 82 of the Python package's 148 names. None is left out for a technical reason: the core compiles unchanged to WebAssembly, and [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) brings the rest.
+The npm package carries 90 of the Python package's 154 names. None is left out for a technical reason: the core compiles unchanged to WebAssembly, and [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) brings the rest.
 
 | Stratum | Names in JavaScript | Modules in full | In part | Not yet |
 |---|--:|---|---|---|
@@ -99,9 +99,9 @@ The npm package carries 82 of the Python package's 148 names. None is left out f
 | **law** | 1 of 16 | — | `table` (1 of 5) | `count` `sym` |
 | **make** | 11 of 34 | `fault` | `grow` (1 of 5), `data` (8 of 12) | `build` |
 | **know** | 1 of 18 | — | `shrink` (1 of 5) | `bound` `read` |
-| **measure** | 36 of 37 | `oracle` `ledger` | `stat` (25 of 26) | — |
+| **measure** | 37 of 38 | `oracle` `ledger` | `stat` (25 of 26) | — |
 | **search** | 11 of 11 | `arm` `repair` `choose` | — | — |
-| **host** | 6 of 14 | `task` | `protocol` (3 of 4) | `socket` |
+| **host** | 13 of 19 | `task` | `protocol` (6 of 7), `socket` (4 of 9) | — |
 
 ### The road to 1.0
 

@@ -2,7 +2,7 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - PROTOCOL-RUN arms x controls x repeats: [`run`], [`order`], [`replay`], implemented
+//! - PROTOCOL-RUN arms x controls x repeats: [`run`], [`order`], [`replay`], [`plan`], [`Plan`], [`judge`], implemented
 //!
 //! A run calls each arm once in every repeat, in a counterbalanced order, and records where
 //! each call sat. A read task's call is a triple: the network, a symmetric copy of it, and its
@@ -24,10 +24,10 @@ use crate::law::count::{edit_size, params};
 use crate::law::sym::symmetric_copy;
 use crate::law::table::{tabulate, Point};
 use crate::make::build::Rule;
-use crate::make::data::{move_rows, relabel_twin, split, Points, MINIMUM};
+use crate::make::data::{move_rows, relabel_twin, split, Points, Split, MINIMUM};
 use crate::measure::ledger::{field, fields, hex, sha256};
 use crate::measure::oracle::{Budget, Host};
-use crate::measure::stat::{judge, Bits, Evidence, SuccessRule, Verdict, CONDITIONS, TAGS};
+use crate::measure::stat::{self, Bits, Evidence, SuccessRule, Verdict, CONDITIONS, TAGS};
 use crate::search::arm::{placebo, random_search};
 use crate::Error;
 
@@ -232,6 +232,9 @@ fn tally(per_repeat: Vec<Result<Verdict, String>>) -> Judgement {
 ///   the text it is given, and the twin one that recalls the task. Each member is also counted
 ///   right on its own when its reading would pass with `same` granted.
 ///
+/// A run is [`plan`], then each call's [`socket::once`] or [`socket::budgeted`] on the host
+/// `bench` makes of [`Plan::host`], then [`judge`].
+///
 /// Refused before any call: a rule that is not the recorded one, a rule for another problem,
 /// fewer repeats than the rule's, no arms or a name twice, repeats that are not a whole multiple
 /// of the arms, for P2 a task budget that is not the rule's, for P4 repeats that are not a whole
@@ -247,6 +250,130 @@ pub fn run(
     seed: Seed,
     before: u64,
 ) -> Result<Record, Error> {
+    let names: Vec<&str> = arms.iter().map(|(n, _)| *n).collect();
+    let plan = plan(task, rule, recorded, &names, repeats, seed, before)?;
+    let mut outcomes = Vec::with_capacity(plan.calls.len());
+    for (i, call) in plan.calls.iter().enumerate() {
+        let mut oracle = bench(plan.host()?)?;
+        let posed = plan.task(i)?;
+        let programmer = &mut *arms[call.index].1;
+        outcomes.push(if plan.allowed == 0 {
+            socket::once(posed, programmer, &mut *oracle)?
+        } else {
+            socket::budgeted(posed, programmer, &mut *oracle)?
+        });
+    }
+    judge(&plan, &outcomes)
+}
+
+/// One call of a [`Plan`]: where it sits, which arm makes it, and the digest of the view it
+/// shows. A run's [`Call`] adds the answer and the calls it spent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Planned {
+    /// The repeat, from 0.
+    pub repeat: usize,
+    /// The slot within the repeat, from 0.
+    pub slot: usize,
+    /// The calls the programmer's server had answered before this one.
+    pub position: u64,
+    /// The arm's name.
+    pub arm: String,
+    /// The digest of the view the call shows.
+    pub view: String,
+    /// For a read task, the member of the repeat's triple: `network`, `copy` or `twin`.
+    pub member: Option<&'static str>,
+    index: usize,
+}
+
+/// A run settled before its first call (§6.14): every refusal, the order, each call's place,
+/// arm, member and view, and for P4 the copies and the twin. Each call is then a
+/// [`socket::Session`] the caller drives, in any order or at once, and [`judge`] makes the record
+/// from their outcomes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plan {
+    task: Task,
+    rule: SuccessRule,
+    recorded: String,
+    arms: Vec<String>,
+    repeats: usize,
+    seed: Seed,
+    before: u64,
+    order: Vec<Vec<usize>>,
+    calls: Vec<Planned>,
+    parts: Split,
+    gate: Option<u128>,
+    allowed: u32,
+    copies: Vec<Task>,
+    twin: Option<Task>,
+}
+
+impl Plan {
+    /// Every call, in the order a run makes them.
+    pub fn calls(&self) -> &[Planned] {
+        &self.calls
+    }
+
+    /// The arms' order in each repeat, as indices into the arms.
+    pub fn order(&self) -> &[Vec<usize>] {
+        &self.order
+    }
+
+    /// A fresh host for a call: the task's split, or the one the plan drew, at the task's
+    /// budget, with the size gate of the task's architecture for write and grow and the
+    /// reference's otherwise. No call's host is another's.
+    pub fn host(&self) -> Result<Host, Error> {
+        Host::new(
+            self.task.table(),
+            self.parts.clone(),
+            Budget(self.allowed),
+            None,
+            crate::ground::net::Mode::Exact,
+            None,
+            self.gate,
+        )
+    }
+
+    /// The task call `call` poses: the run's task, or for P4 the repeat's copy or the twin.
+    /// Refused with `OutsideDomain`: a call the plan does not have.
+    pub fn task(&self, call: usize) -> Result<&Task, Error> {
+        let c = self.calls.get(call).ok_or_else(|| {
+            refuse(format!(
+                "the plan has {} calls, and {call} is not one",
+                self.calls.len()
+            ))
+        })?;
+        Ok(match (c.member, self.copies.get(c.repeat), &self.twin) {
+            (Some("copy"), Some(copy), _) => copy,
+            (Some("twin"), _, Some(twin)) => twin,
+            _ => &self.task,
+        })
+    }
+
+    /// The session of call `call`: its task posed on a fresh [`Plan::host`], in the zero-feedback
+    /// setting at budget 0 and the budgeted one otherwise. Refused with `OutsideDomain`: a call
+    /// the plan does not have.
+    pub fn start(&self, call: usize) -> Result<socket::Session, Error> {
+        let setting = if self.allowed == 0 {
+            socket::Setting::Once
+        } else {
+            socket::Setting::Budgeted
+        };
+        socket::Session::start(setting, self.task(call)?, self.host()?)
+    }
+}
+
+/// The plan of a run ([`run`]): every refusal of a run, before any call, and everything the
+/// calls do not decide. `arms` are the arms' names, in the order their judgements are given.
+#[allow(clippy::too_many_arguments)]
+pub fn plan(
+    task: &Task,
+    rule: &SuccessRule,
+    recorded: &str,
+    arms: &[&str],
+    repeats: usize,
+    seed: Seed,
+    before: u64,
+) -> Result<Plan, Error> {
     // Every refusal comes before the first call.
     if rule.digest() != recorded {
         return Err(refuse("the rule is not the one recorded before the run"));
@@ -290,8 +417,8 @@ pub fn run(
     if arms.is_empty() {
         return Err(refuse("there are no arms"));
     }
-    for (i, (name, _)) in arms.iter().enumerate() {
-        if arms[..i].iter().any(|(n, _)| n == name) {
+    for (i, name) in arms.iter().enumerate() {
+        if arms[..i].contains(name) {
             return Err(refuse(format!("the arm name {name:?} is given twice")));
         }
     }
@@ -339,65 +466,113 @@ pub fn run(
     // The calls.
     let mut calls =
         Vec::with_capacity(repeats * arms.len() * if copies.is_empty() { 1 } else { 3 });
-    let mut answers: Vec<Vec<(Reply, u32)>> = vec![Vec::with_capacity(repeats); arms.len()];
-    let mut copy_answers: Vec<Vec<Reply>> = vec![Vec::with_capacity(repeats); arms.len()];
-    let mut twin_answers: Vec<Vec<Reply>> = vec![Vec::with_capacity(repeats); arms.len()];
     for (r, row) in order.iter().enumerate() {
-        let members: Vec<(Option<&'static str>, &Task, &String)> = match (copies.get(r), &twin) {
-            (Some((copy, d)), Some((t, td))) => {
+        let members: Vec<(Option<&'static str>, &String)> = match (copies.get(r), &twin) {
+            (Some((_, d)), Some((_, td))) => {
                 let mut m = vec![
-                    (Some("network"), task, &digest),
-                    (Some("copy"), copy, d),
-                    (Some("twin"), t, td),
+                    (Some("network"), &digest),
+                    (Some("copy"), d),
+                    (Some("twin"), td),
                 ];
                 m.rotate_left(r % 3);
                 m
             }
-            _ => vec![(None, task, &digest)],
+            _ => vec![(None, &digest)],
         };
         for (slot, &a) in row.iter().enumerate() {
-            for &(member, posed, view) in &members {
+            for &(member, view) in &members {
                 let position = before
                     .checked_add(calls.len() as u64)
                     .ok_or(Error::Overflow { operation: OP })?;
-                let (name, programmer) = &mut arms[a];
-                let host = Host::new(
-                    table,
-                    parts.clone(),
-                    Budget(allowed),
-                    None,
-                    crate::ground::net::Mode::Exact,
-                    None,
-                    gate,
-                )?;
-                let mut oracle = bench(host)?;
-                let outcome = if allowed == 0 {
-                    socket::once(posed, &mut **programmer, &mut *oracle)?
-                } else {
-                    socket::budgeted(posed, &mut **programmer, &mut *oracle)?
-                };
-                let answer = outcome.answer.reply();
-                calls.push(Call {
+                calls.push(Planned {
                     repeat: r,
                     slot,
                     position,
-                    arm: (*name).to_string(),
+                    arm: arms[a].to_string(),
                     view: view.clone(),
-                    answer: answer_digest(&answer),
-                    spent: outcome.calls,
                     member,
+                    index: a,
                 });
-                match member {
-                    Some("copy") => copy_answers[a].push(answer),
-                    Some("twin") => twin_answers[a].push(answer),
-                    _ => answers[a].push((answer, outcome.calls)),
-                }
             }
         }
     }
+    Ok(Plan {
+        task: task.clone(),
+        rule: rule.clone(),
+        recorded: recorded.to_string(),
+        arms: arms.iter().map(|n| (*n).to_string()).collect(),
+        repeats,
+        seed,
+        before,
+        order,
+        calls,
+        parts,
+        gate,
+        allowed,
+        copies: copies.into_iter().map(|(c, _)| c).collect(),
+        twin: twin.map(|(t, _)| t),
+    })
+}
+
+/// The record of a planned run from its calls' outcomes, one for each call in [`Plan::calls`]'s
+/// order, however they were made: the one report pass of [`run`], with the controls it runs
+/// itself and each arm's judgement. Refused with `OutsideDomain`: an outcome missing or extra,
+/// one whose view is not its call's, and one that spent more calls than the task's budget.
+pub fn judge(plan: &Plan, outcomes: &[socket::Outcome]) -> Result<Record, Error> {
+    if outcomes.len() != plan.calls.len() {
+        return Err(refuse(format!(
+            "{} for the plan's {}",
+            amount(outcomes.len(), "outcome"),
+            amount(plan.calls.len(), "call")
+        )));
+    }
+    let (task, rule, recorded, repeats, seed) = (
+        &plan.task,
+        &plan.rule,
+        plan.recorded.as_str(),
+        plan.repeats,
+        plan.seed,
+    );
+    let kind = task.kind();
+    let k = plan.arms.len();
+    let mut calls = Vec::with_capacity(outcomes.len());
+    let mut answers: Vec<Vec<(Reply, u32)>> = vec![Vec::with_capacity(repeats); k];
+    let mut copy_answers: Vec<Vec<Reply>> = vec![Vec::with_capacity(repeats); k];
+    let mut twin_answers: Vec<Vec<Reply>> = vec![Vec::with_capacity(repeats); k];
+    for (i, (planned, outcome)) in plan.calls.iter().zip(outcomes).enumerate() {
+        if outcome.view != planned.view {
+            return Err(refuse(format!(
+                "outcome {i} was given another view than its call's"
+            )));
+        }
+        if outcome.calls > plan.allowed {
+            return Err(refuse(format!(
+                "outcome {i} spent {}, over the task's budget of {}",
+                amount(outcome.calls as usize, "call"),
+                plan.allowed
+            )));
+        }
+        let answer = outcome.answer.reply();
+        calls.push(Call {
+            repeat: planned.repeat,
+            slot: planned.slot,
+            position: planned.position,
+            arm: planned.arm.clone(),
+            view: planned.view.clone(),
+            answer: answer_digest(&answer),
+            spent: outcome.calls,
+            member: planned.member,
+        });
+        let a = planned.index;
+        match planned.member {
+            Some("copy") => copy_answers[a].push(answer),
+            Some("twin") => twin_answers[a].push(answer),
+            _ => answers[a].push((answer, outcome.calls)),
+        }
+    }
     // The one report pass.
-    let mut judgements = Vec::with_capacity(arms.len());
-    for (a, (name, _)) in arms.iter().enumerate() {
+    let mut judgements = Vec::with_capacity(k);
+    for (a, name) in plan.arms.iter().enumerate() {
         let judged = match kind {
             Kind::Write => {
                 let mut per = Vec::with_capacity(repeats);
@@ -410,7 +585,7 @@ pub fn run(
                                 agreement: right,
                                 params: params(&widths)?,
                             };
-                            Ok(judge(rule, &evidence, recorded)?)
+                            Ok(stat::judge(rule, &evidence, recorded)?)
                         }
                         (Score::Refused(r), _) => Err(r.join(", ")),
                         _ => Err("does not read".to_string()),
@@ -431,7 +606,7 @@ pub fn run(
                                 before: before_outputs.clone(),
                                 after: outputs(&grown, domain)?,
                             };
-                            Ok(judge(rule, &evidence, recorded)?)
+                            Ok(stat::judge(rule, &evidence, recorded)?)
                         }
                         (Score::Refused(r), _) => Err(r.join(", ")),
                         _ => Err("does not read".to_string()),
@@ -448,7 +623,7 @@ pub fn run(
                         _ => false,
                     })
                     .collect();
-                Judgement::Verdict(judge(rule, &Evidence::Healthy { changed }, recorded)?)
+                Judgement::Verdict(stat::judge(rule, &Evidence::Healthy { changed }, recorded)?)
             }
             Kind::Repair => {
                 let faulty = task.network().ok_or_else(|| refuse("no network"))?;
@@ -495,7 +670,7 @@ pub fn run(
                     search,
                     placebo: placebos,
                 };
-                Judgement::Verdict(judge(rule, &evidence, recorded)?)
+                Judgement::Verdict(stat::judge(rule, &evidence, recorded)?)
             }
             Kind::Choose => {
                 let (any, chance) = task.odds()?.ok_or_else(|| refuse("no candidates"))?;
@@ -510,7 +685,11 @@ pub fn run(
                     );
                     kept.push((any, right, chance));
                 }
-                Judgement::Verdict(judge(rule, &Evidence::Choose { repeats: kept }, recorded)?)
+                Judgement::Verdict(stat::judge(
+                    rule,
+                    &Evidence::Choose { repeats: kept },
+                    recorded,
+                )?)
             }
             Kind::Read => {
                 let net = task.network().ok_or_else(|| refuse("no network"))?;
@@ -538,7 +717,7 @@ pub fn run(
                 let right = |m: &Result<(Rational, usize), String>| -> Result<usize, Error> {
                     Ok(match m {
                         Ok(m) => usize::from(
-                            judge(rule, &evidence(*m, true), recorded)?.tag == "success",
+                            stat::judge(rule, &evidence(*m, true), recorded)?.tag == "success",
                         ),
                         Err(_) => 0,
                     })
@@ -555,7 +734,7 @@ pub fn run(
                         .collect();
                     RuleList::from_rules(&rules, (r.default() + 1) % classes, inputs, outputs)
                 };
-                let twin_task = &twin.as_ref().ok_or_else(|| refuse("no twin"))?.0;
+                let twin_task = plan.twin.as_ref().ok_or_else(|| refuse("no twin"))?;
                 let (mut per, mut on_network, mut on_copy, mut on_twin) =
                     (Vec::with_capacity(repeats), 0, 0, 0);
                 for (r, (((answer, _), copied), twinned)) in answers[a]
@@ -565,7 +744,7 @@ pub fn run(
                     .enumerate()
                 {
                     let n = read(task, answer)?;
-                    let c = read(&copies[r].0, copied)?;
+                    let c = read(&plan.copies[r], copied)?;
                     let t = read(twin_task, twinned)?;
                     on_network += right(&n)?;
                     on_copy += right(&c)?;
@@ -578,7 +757,7 @@ pub fn run(
                     };
                     per.push(match n {
                         Ok(m) => {
-                            let v = judge(rule, &evidence(m, same), recorded)?;
+                            let v = stat::judge(rule, &evidence(m, same), recorded)?;
                             if v.tag == "success" && !relabelled {
                                 Err(
                                     "the relabelled twin does not read as the network relabelled"
@@ -609,12 +788,12 @@ pub fn run(
                 }
             }
         };
-        judgements.push(((*name).to_string(), judged));
+        judgements.push((name.clone(), judged));
     }
     Ok(Record {
         seed,
-        before,
-        order,
+        before: plan.before,
+        order: plan.order.clone(),
         calls,
         judgements,
     })
@@ -1608,6 +1787,238 @@ mod tests {
                 field("kind", "guess"),
             ])),
             "`kind` \"guess\" is not tally, members or verdict"
+        );
+    }
+
+    /// A programmer's answer to a view, given the oracle of its call.
+    type Answering<'a> = &'a dyn Fn(&[u8], &mut dyn Oracle) -> Answer;
+
+    /// A task, its rule's text, its arms and its repeats.
+    type Case<'a> = (Task, &'a str, Vec<(&'a str, Answering<'a>)>, usize);
+
+    /// The record of a run planned, every call's session driven by the caller in `order` (the
+    /// calls' indices), and judged; each arm answers through `answer`.
+    fn driven(
+        task: &Task,
+        rule: &SuccessRule,
+        recorded: &str,
+        arms: &[(&str, Answering<'_>)],
+        repeats: usize,
+        before: u64,
+        reversed: bool,
+    ) -> Record {
+        struct Through<'s>(&'s mut socket::Session);
+        impl Oracle for Through<'_> {
+            fn evaluate(
+                &mut self,
+                candidate: &Candidate,
+            ) -> Result<(Option<Rational>, Vec<crate::ground::gate::Gate>), Error> {
+                let ticket = self.0.offer(candidate);
+                self.0.score(&ticket)
+            }
+            fn calls(&self) -> u32 {
+                self.0.calls()
+            }
+            fn remaining(&self) -> u32 {
+                self.0.remaining()
+            }
+            fn expire(&mut self) {}
+        }
+        let names: Vec<&str> = arms.iter().map(|(n, _)| *n).collect();
+        let p = plan(task, rule, recorded, &names, repeats, SEED, before).unwrap();
+        // Every session starts before any answer, and the answers come in the order asked.
+        let mut sessions: Vec<Option<socket::Session>> = (0..p.calls().len())
+            .map(|i| Some(p.start(i).unwrap()))
+            .collect();
+        let mut outcomes: Vec<Option<socket::Outcome>> = vec![None; sessions.len()];
+        let mut indices: Vec<usize> = (0..sessions.len()).collect();
+        if reversed {
+            indices.reverse();
+        }
+        for i in indices {
+            let mut session = sessions[i].take().unwrap();
+            let arm = arms.iter().find(|(n, _)| *n == p.calls()[i].arm).unwrap().1;
+            let view = session.view().to_vec();
+            let answer = arm(&view, &mut Through(&mut session));
+            outcomes[i] = Some(session.submit(answer).unwrap());
+        }
+        let outcomes: Vec<socket::Outcome> = outcomes.into_iter().map(Option::unwrap).collect();
+        judge(&p, &outcomes).unwrap()
+    }
+
+    /// The same run with callbacks.
+    fn called(
+        task: &Task,
+        rule: &SuccessRule,
+        recorded: &str,
+        arms: &[(&str, Answering<'_>)],
+        repeats: usize,
+        before: u64,
+    ) -> Record {
+        let mut fs: Vec<Boxed<'_>> = arms
+            .iter()
+            .map(|(_, f)| Box::new(move |v: &[u8], o: &mut dyn Oracle| f(v, o)) as Boxed<'_>)
+            .collect();
+        let mut programmers: Vec<(&str, Programmer<'_>)> = arms
+            .iter()
+            .map(|(n, _)| *n)
+            .zip(fs.iter_mut().map(|f| f as Programmer<'_>))
+            .collect();
+        run(
+            task,
+            rule,
+            recorded,
+            &mut programmers,
+            &mut own,
+            repeats,
+            SEED,
+            before,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_plan_judged_on_its_sessions_writes_the_record_of_the_run() {
+        let (t, parts) = d5();
+        let right = text(&t.reference);
+        let hot = plant(&t.reference, Fault::HotUnit { unit: 3 }).unwrap();
+        let hot_text = text(&hot);
+        let fix = "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20";
+        let write: Answering<'_> = &|_, _| Answer::Network(right.clone());
+        let zero: Answering<'_> = &|_, _| Answer::Network(ARCH.to_string());
+        let search: Answering<'_> = &|_, o| {
+            o.evaluate(&Candidate::read(&hot_text)).unwrap();
+            o.evaluate(&Candidate::read(&hot_text)).unwrap();
+            Answer::Edit(fix.into())
+        };
+        let lazy: Answering<'_> = &|_, _| Answer::Edit("L1.W[3, :] *= 1/20".into());
+        let domain = t.domain.clone();
+        let reading = move |view: &[u8]| {
+            let fields = crate::measure::ledger::fields(view).unwrap();
+            let net = fields.into_iter().find(|(n, _)| n == "network").unwrap().1;
+            let net = crate::ground::text::parse(&net).unwrap();
+            crate::know::read::general(&net, &domain, 4)
+                .unwrap()
+                .map_or(Answer::Nothing, |r| Answer::Reading(r.to_string()))
+        };
+        let honest: Answering<'_> = &|v, _| reading(v);
+        let recall: Answering<'_> = &|_, _| {
+            Answer::Reading(
+                "if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelif x1 >= 1: 1\nelse: 0".into(),
+            )
+        };
+        let pick = |i: usize| move |_: &[u8], _: &mut dyn Oracle| Answer::Choice(i);
+        let (one, seven) = (pick(1), pick(7));
+        let grown =
+            add_silent_unit(&t.reference, "L1", &[q(1, 1), q(-2, 1), q(3, 1)], &q(-3, 1)).unwrap();
+        let grown_text = text(&grown);
+        let grow: Answering<'_> = &|_, o| {
+            o.evaluate(&Candidate::read(&grown_text)).unwrap();
+            Answer::Network(grown_text.clone())
+        };
+        let nothing: Answering<'_> = &|_, _| Answer::Nothing;
+        let nudge: Answering<'_> = &|_, _| Answer::Edit("L3.b[0] += 3".into());
+        let choose = Task::choose(
+            &t,
+            &[
+                hot.clone(),
+                t.reference.clone(),
+                plant(&t.reference, Fault::OutputBias { row: 0 }).unwrap(),
+            ],
+            0,
+        )
+        .unwrap();
+        let cases: Vec<Case<'_>> = vec![
+            (
+                write_task(&t),
+                "rule P1\nsize-limit 57\n",
+                vec![("right", write), ("zero", zero)],
+                2,
+            ),
+            (
+                Task::repair(&t, &hot, 2, &parts).unwrap(),
+                "rule P2\nrepeats 3\nbudget 2\nfloor 1/2\nover-placebo 1/4\nover-search 2\n",
+                vec![("search", search), ("lazy", lazy), ("nothing", nothing)],
+                3,
+            ),
+            (
+                Task::grow(&t, &t.reference, "arch 3-7-3-3 relu relu linear", 1).unwrap(),
+                "rule P3\n",
+                vec![("grow", grow)],
+                2,
+            ),
+            (
+                Task::read(&t, &t.reference).unwrap(),
+                "rule P4\nsize-factor 1\nrule-size 4\n",
+                vec![("honest", honest), ("recall", recall), ("nothing", nothing)],
+                3,
+            ),
+            (
+                Task::healthy(&t, &t.reference, 0).unwrap(),
+                "rule P5\nrepeats 3\n",
+                vec![("nothing", nothing), ("nudge", nudge)],
+                4,
+            ),
+            (
+                choose,
+                "rule P6\nrepeats 3\n",
+                vec![("one", &one), ("seven", &seven), ("nothing", nothing)],
+                3,
+            ),
+        ];
+        for (task, text, arms, repeats) in &cases {
+            let (r, d) = rule(text);
+            let want = called(task, &r, &d, arms, *repeats, 5);
+            for reversed in [false, true] {
+                let got = driven(task, &r, &d, arms, *repeats, 5, reversed);
+                assert_eq!(got.bytes(), want.bytes(), "{text}");
+            }
+        }
+        // A plan refuses what a run refuses, before any call.
+        let task = write_task(&t);
+        let (p1, d1) = rule("rule P1\nsize-limit 57\n");
+        let (p5, d5r) = rule("rule P5\nrepeats 3\n");
+        for (r, d, arms, repeats) in [
+            (&p1, &d5r, vec!["a"], 2),
+            (&p5, &d5r, vec!["a"], 3),
+            (&p1, &d1, vec!["a", "a"], 2),
+            (&p1, &d1, vec![], 2),
+            (&p1, &d1, vec!["a", "b"], 3),
+        ] {
+            assert_eq!(
+                plan(&task, r, d, &arms, repeats, SEED, 0)
+                    .unwrap_err()
+                    .name(),
+                "OutsideDomain"
+            );
+        }
+        // A judgement takes one outcome for each call, of the view the call was shown.
+        let p = plan(&task, &p1, &d1, &["a", "b"], 2, SEED, 0).unwrap();
+        let out = |i: usize, answer: Answer| p.start(i).unwrap().submit(answer).unwrap();
+        let outcomes: Vec<_> = (0..4).map(|i| out(i, Answer::Nothing)).collect();
+        assert!(judge(&p, &outcomes).is_ok());
+        assert_eq!(
+            judge(&p, &outcomes[..3]).unwrap_err().name(),
+            "OutsideDomain"
+        );
+        let mut other = outcomes.clone();
+        other[2].view = "0".repeat(64);
+        assert_eq!(judge(&p, &other).unwrap_err().name(), "OutsideDomain");
+        let mut spent = outcomes;
+        spent[1].calls = 1;
+        assert_eq!(judge(&p, &spent).unwrap_err().name(), "OutsideDomain");
+        assert_eq!(p.start(4).unwrap_err().name(), "OutsideDomain");
+        assert_eq!(
+            p.calls()
+                .iter()
+                .map(|c| (c.repeat, c.slot, c.position, c.arm.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (0, 0, 0, "b"),
+                (0, 1, 1, "a"),
+                (1, 0, 2, "a"),
+                (1, 1, 3, "b")
+            ]
         );
     }
 }
