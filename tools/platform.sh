@@ -29,11 +29,11 @@ case "${1:-}" in
     if [ -n "${3:-}" ]; then target=(--target "$3"); fi
     cd "$root/lib/rust"
     step "lib/rust: tests ${3:-}"
-    cargo test --all-features --locked "${target[@]}"
+    cargo test --all-features --locked ${target[@]+"${target[@]}"}
     step "lib/rust: the seed sweep ${3:-}"
-    cargo test --profile sweep --all-features --locked "${target[@]}" --test seeds
+    cargo test --profile sweep --all-features --locked ${target[@]+"${target[@]}"} --test seeds
     step "the identity run ${3:-}"
-    cargo test --all-features --locked "${target[@]}" --test identity | grep '^identity ' > "$out/identity.txt"
+    cargo test --all-features --locked ${target[@]+"${target[@]}"} --test identity | grep '^identity ' > "$out/identity.txt"
     grep -qx 'identity [0-9a-f]\{64\}' "$out/identity.txt"
     cat "$out/identity.txt"
     ;;
