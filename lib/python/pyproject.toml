@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "fastwsp"
-description = "fastwsp"
+description = "Weight-space programming without a training loop: small feed-forward networks written, read, grown, repaired and measured directly in their weights, in exact arithmetic. Python bindings to the Rust library."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -13,6 +13,7 @@ requires-python = ">=3.9"
 dynamic = ["version"]
 
 [project.urls]
+Homepage = "https://fastwsp.com"
 Repository = "https://github.com/FastWSP/fastwsp"
 Author = "https://styk.tv"
 
