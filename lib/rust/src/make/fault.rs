@@ -21,6 +21,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::error::amount;
 use crate::ground::net::{Layer, Network};
 use crate::ground::num::Rational;
 use crate::Error;
@@ -150,7 +151,9 @@ fn with(
 fn pair(what: &str, (i, j): (usize, usize), n: usize) -> Result<(), Error> {
     if i >= n || j >= n {
         return Err(refuse(format!(
-            "there are {n} {what}s; {i} and {j} must be among 0..{n}"
+            "{} {}; {i} and {j} must be among 0..{n}",
+            if n == 1 { "there is" } else { "there are" },
+            amount(n, what)
         )));
     }
     if i == j {
@@ -187,7 +190,8 @@ pub fn plant(net: &Network<Rational>, fault: Fault) -> Result<Network<Rational>,
             let rows = last.rows();
             if row >= rows {
                 return Err(refuse(format!(
-                    "the network has {rows} outputs; there is no output {row}"
+                    "the network has {}; there is no output {row}",
+                    amount(rows, "output")
                 )));
             }
             bl[row] = bl[row].checked_add(&Rational::integer(SHIFT))?;
@@ -316,6 +320,39 @@ mod tests {
             .unwrap();
         assert!(!is_invisible(&b, &a) && !is_invisible(&c, &a) && !is_invisible(&tanh, &a));
         assert_eq!(decide(&a, &[q(0, 1), q(0, 1)]).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_refusal_counts_its_inputs_and_outputs_in_the_right_number() {
+        let reason = |f: Fault, net: &Network<Rational>| match plant(net, f) {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, "a planted fault");
+                reason
+            }
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        let one = parse("arch 1-1 linear\nL1.W[:, :] = [1]\nL1.b[:] = [0]").unwrap();
+        let (d5, _) = d5();
+        assert_eq!(
+            reason(Fault::MirroredInputs { columns: (0, 1) }, &one),
+            "there is 1 input; 0 and 1 must be among 0..1"
+        );
+        assert_eq!(
+            reason(Fault::SwappedOutputs { rows: (0, 1) }, &one),
+            "there is 1 output; 0 and 1 must be among 0..1"
+        );
+        assert_eq!(
+            reason(Fault::OutputBias { row: 1 }, &one),
+            "the network has 1 output; there is no output 1"
+        );
+        assert_eq!(
+            reason(Fault::MirroredInputs { columns: (0, 3) }, &d5),
+            "there are 3 inputs; 0 and 3 must be among 0..3"
+        );
+        assert_eq!(
+            reason(Fault::OutputBias { row: 3 }, &d5),
+            "the network has 3 outputs; there is no output 3"
+        );
     }
 
     #[test]

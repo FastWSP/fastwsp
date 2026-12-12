@@ -534,7 +534,10 @@ pub fn feature_twin(table: &Table, i: usize, j: usize) -> Result<Table, Error> {
     if i >= d || j >= d {
         return Err(refuse(
             OP,
-            format!("the table has {d} features; {i} and {j} must be among 0..{d}"),
+            format!(
+                "the table has {}; {i} and {j} must be among 0..{d}",
+                amount(d, "feature")
+            ),
         ));
     }
     if i == j {
@@ -1381,6 +1384,26 @@ mod tests {
                 crate::ground::net::forward(&table.reference, &p.point).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn a_feature_twin_counts_the_features_in_the_right_number() {
+        let one = from_points(
+            &[ints(&[0, 1])],
+            &names_of(2),
+            &obs(&[(&[0], 0), (&[1], 1)]),
+        )
+        .unwrap()
+        .table;
+        assert_eq!(
+            reason(feature_twin(&one, 0, 1), "a feature twin"),
+            "the table has 1 feature; 0 and 1 must be among 0..1"
+        );
+        let d5 = from_rule("D5", None).unwrap();
+        assert_eq!(
+            reason(feature_twin(&d5, 0, 3), "a feature twin"),
+            "the table has 3 features; 0 and 3 must be among 0..3"
+        );
     }
 
     fn ints(v: &[i128]) -> Vec<Rational> {
