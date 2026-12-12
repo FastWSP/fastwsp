@@ -11,8 +11,8 @@ numbers (§) refer to the notebook; codes such as `GROW-NET2WIDER` are capabilit
   Each credit names the author, the repository or the publication, and the link sits on descriptive text.
 - Exact wording, even a short distinctive phrase, is put in quotation marks.
 - When an article summarises a study, both are credited.
-- Every capability of the index carries a credit: the authors and year of the work it rests on, each of whom is listed
-  here. A capability's code is named after its method; after its authors only where the field itself names the method
+- A capability of the index that rests on work that can be named carries a credit: the authors and year of that work,
+  each of whom is listed here. One with no origin that can be named carries none. A capability's code is named after its method; after its authors only where the field itself names the method
   after them (`BUILD-MCCULLOCH-PITTS`); and plainly where no origin can be named. A test confirms that every name in a
   credit appears in this file.
 - Datasets and environments that the notebook names only because a cited study used them are listed below with their
