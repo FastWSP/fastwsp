@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as fastwsp from "@fastwsp/fastwsp";
 
-const { errorNames, ground, host, make, version } = fastwsp;
+const { errorNames, ground, host, know, law, make, version } = fastwsp;
 
 const { Task, score, view } = host.task;
 const SEED = 20261204;
@@ -45,8 +45,9 @@ test("the version is the package's, and the errors are the crate's", () => {
 });
 
 test("every name the namespaces place is a function of the module", () => {
-  assert.deepEqual(Object.keys(fastwsp).sort(), ["errorNames", "ground", "host", "make", "version"]);
-  for (const stratum of ["ground", "make", "host"]) {
+  assert.deepEqual(Object.keys(fastwsp).sort(),
+    ["errorNames", "ground", "host", "know", "law", "make", "version"]);
+  for (const stratum of ["ground", "law", "make", "know", "host"]) {
     for (const [module, names] of Object.entries(fastwsp[stratum])) {
       for (const [name, value] of Object.entries(names)) {
         assert.equal(typeof value, "function", `${stratum}.${module}.${name}`);
@@ -266,4 +267,37 @@ test("a run kept by Python reads back here as the same run", () => {
   ]);
   assert.deepEqual(host.protocol.replay(rec, host.protocol.Record.read(rec.bytes())), ["yes", 4]);
   assert.throws(() => host.protocol.Record.read(new TextEncoder().encode("not a record")), refusal("OutsideDomain"));
+});
+
+test("support counts each part where it lies, the part aimed at first", () => {
+  const net = ground.text.parse("arch 2-1 linear\nL1.W[:, :] = [10, 1]");
+  const aim = [[[0, 0], 0], [[0, 0], 1], [[1, 2], 0]];
+  const [places, reached] = law.table.support(net, [[0, 1], [0, 1, 2]],
+    [aim, [[[0, 1], 0]], [[[1, 2], 1], [[1, 0], 0]]]);
+  assert.deepEqual(places.map(([x]) => x),
+    [["0", "0"], ["0", "1"], ["0", "2"], ["1", "0"], ["1", "1"], ["1", "2"]]);
+  assert.deepEqual(places.map(([, y]) => y), [["0"], ["1"], ["2"], ["10"], ["11"], ["12"]]);
+  assert.deepEqual(places.map(([, , c]) => c),
+    [[2, 0, 0], [0, 1, 0], [0, 0, 0], [0, 0, 1], [0, 0, 0], [1, 0, 1]]);
+  assert.equal(reached, "1/3");
+  const s = make.data.split(table, SEED, 16);
+  const [all] = law.table.support(ref, table.domain, [s.aim, s.select, s.report]);
+  assert.equal(all.length, 512);
+  assert.deepEqual([0, 1, 2].map((k) => all.reduce((n, [, , c]) => n + c[k], 0)),
+    [s.aim.length, s.select.length, s.report.length]);
+  assert.throws(() => law.table.support(net, [[0, 1], [0, 1, 2]], [[], [[[1, 1], 0], [[0, 7], 1]]]),
+    refusal("OutsideDomain", { operation: "a support",
+      reason: "point 1 of part 1 has 7 at input 1, which the domain does not list" }));
+  assert.throws(() => law.table.support(net, [[0, 1], [0, 1, 2]], [[[0, 1]]]),
+    refusal("OutsideDomain", { operation: "a support" }));
+});
+
+test("a silent input comes last, and an unheard input goes again", () => {
+  const grown = make.grow.addSilentInput(ref);
+  assert.deepEqual(grown.widths, [4, ...ref.widths.slice(1)]);
+  assert.deepEqual(ground.net.forward(grown, [1, 2, 3, 7]), ground.net.forward(ref, [1, 2, 3]));
+  assert.ok(know.shrink.dropUnheardInput(grown, 3).equals(ref));
+  assert.throws(() => know.shrink.dropUnheardInput(ref, 3),
+    refusal("OutsideDomain", { operation: "an unheard input",
+      reason: "the network reads 3 inputs; there is no input 3" }));
 });

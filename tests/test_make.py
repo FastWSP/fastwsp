@@ -3,14 +3,19 @@ they claim. A table's domain lists every value of each input, where a recipe tak
 
 A recipe is data: its text is read by the crate and never run. Its length does not grow with the network it
 describes (NB §9.2).
+
+Support says where the points of each part of a table lie on its domain, the part aimed at first, so a place no aim
+point reaches is known to be answered from no data.
 """
 import unittest
+from fractions import Fraction
 
 import fastwsp
 from fastwsp.ground.net import forward
-from fastwsp.ground.text import render
+from fastwsp.ground.text import parse, render
 from fastwsp.make.build import Recipe, parity, realize
-from fastwsp.make.data import from_rule
+from fastwsp.law.table import support
+from fastwsp.make.data import from_rule, split
 
 D5 = "if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0"
 
@@ -63,3 +68,32 @@ class Domains(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Support(unittest.TestCase):
+    def test_each_part_is_counted_where_it_lies(self):
+        net = parse("arch 2-1 linear\nL1.W[:, :] = [10, 1]")
+        aim = [([0, 0], 0), ([0, 0], 1), ([1, 2], 0)]
+        places, reached = support(net, [[0, 1], [0, 1, 2]], [aim, [([0, 1], 0)], [([1, 2], 1), ([1, 0], 0)]])
+        self.assertEqual([x for x, _, _ in places], [[0, 0], [0, 1], [0, 2], [1, 0], [1, 1], [1, 2]])
+        self.assertEqual([y for _, y, _ in places], [[0], [1], [2], [10], [11], [12]])
+        self.assertEqual([c for _, _, c in places], [[2, 0, 0], [0, 1, 0], [0, 0, 0], [0, 0, 1], [0, 0, 0], [1, 0, 1]])
+        self.assertEqual(reached, Fraction(1, 3))
+
+    def test_a_split_table_is_counted_whole(self):
+        table = from_rule("D5")
+        s = split(table, 7)
+        places, reached = support(table.reference, table.domain, [s.aim, s.select, s.report])
+        self.assertEqual(len(places), 512)
+        self.assertEqual([sum(c[k] for _, _, c in places) for k in range(3)], [len(s.aim), len(s.select), len(s.report)])
+        self.assertTrue(all(sum(c) == 1 for _, _, c in places))
+        self.assertEqual(reached, Fraction(len(s.aim), 512))
+
+    def test_a_point_off_the_domain_is_refused(self):
+        net = parse("arch 2-1 linear")
+        with self.assertRaises(fastwsp.OutsideDomain) as e:
+            support(net, [[0, 1], [0, 1, 2]], [[], [([1, 1], 0), ([0, 7], 1)]])
+        self.assertEqual((e.exception.operation, e.exception.reason),
+                         ("a support", "point 1 of part 1 has 7 at input 1, which the domain does not list"))
+        with self.assertRaises(fastwsp.OutsideDomain):
+            support(net, [[0, 1], [0, 1, 2]], [])

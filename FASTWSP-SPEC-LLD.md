@@ -29,13 +29,13 @@
   **ground → law → make → know → measure → search → host**
 
   The 25 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **91 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 67 are exact, 7 certified, 8 bounded, 3 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 15 are extensions derived from one (§7.2).
+- **94 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 70 are exact, 7 certified, 8 bounded, 3 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 18 are extensions derived from one (§7.2).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **87.7**.
-  - The bands are **Law 49 · Proof 26 · Bound 7 · Trial 7 · Frontier 2**.
-  - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 87 or more.
+  - The mean is **87.9**.
+  - The bands are **Law 51 · Proof 27 · Bound 7 · Trial 7 · Frontier 2**.
+  - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 88 or more.
 - **Conformance.** The notebook's **125 checks** are cells that run through fastwsp, each once the capabilities it names are implemented: 125 of 125 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
 - **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries part of the API, stratum by stratum in §6.10. What remains before 1.0.0 is set out in §8.
 - **Build pipeline.** A tag `v<version>` on `main` releases all three packages. The gate runs inside each crate; seven wheel platforms are built, and three of them run the cross-library tests against the installed wheel; the npm package is built once and tested from Node. All three registries are published by trusted publishing, with attestations while the repository is public (§9.3).
@@ -76,7 +76,7 @@ The repository has this shape (§3.3):
   - It publishes to crates.io, PyPI and npm by trusted publishing, with provenance attestations while the repository is public.
   - Once all three have published, it makes the tag's GitHub Release: the changes since the previous tag, the three registries' pages, and the wheels, sdist and npm tarball they received.
 
-The structure is in place. What remains to be built is the content: the 91 capabilities.
+The structure is in place. What remains to be built is the content: the 94 capabilities.
 
 ### 1.2 What it refuses
 
@@ -127,9 +127,9 @@ Each stratum answers one question, and **may use only the strata above it in thi
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
 | 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 13 | 97.0 |
-| 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 13 | 93.9 |
-| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 20 | 94.2 |
-| 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 14 | 87.4 |
+| 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 14 | 93.1 |
+| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 21 | 94.4 |
+| 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 88.2 |
 | 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 13 | 94.2 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 73.2 |
 | 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 54.4 |
@@ -273,8 +273,8 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 49 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 26 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 51 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 27 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 7 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 7 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 2 |
@@ -321,7 +321,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | GATE-VALIDITY | four validity gates, total | `gate::check` | E | 40·25·20·15 | **100** | §7.2 | Gross 2026; Reini 2026 |
 | GATE-SPOT-CHECK | stated-output spot check | `gate::spot_check` | E | 40·25·20·15 | **100** | §7.2 | Gross 2026 |
 
-### 5.2 law: 13 capabilities, mean CDS 93.9
+### 5.2 law: 14 capabilities, mean CDS 93.1
 
 | Code | Capability | Rust entry (`fastwsp::law::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -338,10 +338,11 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | TABLE-EXHAUSTIVE | exhaustive table | `table::tabulate` | E | 40·25·8·10 | **83** | §4.1 |  |
 | TABLE-SAME-FUNCTION | functional equality on a domain | `table::same_function` | E | 40·25·8·10 | **83** | P3, §14.3 |  |
 | TABLE-AGREEMENT | agreement, score, majority floor | `table::agreement, table::score, table::majority_floor` | E | 40·25·8·10 | **83** | P1, §14.1 |  |
+| TABLE-SUPPORT | support: where the points lie | `table::support` | E | 40·25·8·10 | **83** | ext of §4.1 |  |
 
 === §5.3 make
 
-### 5.3 make: 20 capabilities, mean CDS 94.2
+### 5.3 make: 21 capabilities, mean CDS 94.4
 
 | Code | Capability | Rust entry (`fastwsp::make::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -359,6 +360,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | GROW-NET2WIDER | wider: a unit split in two | `grow::split_unit` | E | 40·25·20·15 | **100** | §6.2 | Chen, Goodfellow & Shlens 2015 |
 | GROW-NET2DEEPER | deeper with ReLU | `grow::add_identity_layer` | E | 40·25·20·10 | **95** | §6.3 | Chen, Goodfellow & Shlens 2015 |
 | GROW-DEEPER-TANH | deeper with tanh | `grow::add_near_identity_layer` | B | 24·18·20·10 | **72** | §6.4 |  |
+| GROW-SILENT-INPUT | an input nobody listens to | `grow::add_silent_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 | DATA-RULE-TABLE | rule tables with reference networks | `data::from_rule, data::from_rules` | E | 40·25·15·10 | **90** | §4.1 |  |
 | DATA-EVERY-DRAW | every allowed parameter checked | `data::check_every_draw` | E | 40·25·8·10 | **83** | §4.1 |  |
 | DATA-TWINS | relabelled and feature twins | `data::relabel_twin, data::feature_twin` | E | 40·25·20·15 | **100** | §4.2 | Ahmed 2026 |
@@ -368,7 +370,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 === §5.4 know
 
-### 5.4 know: 14 capabilities, mean CDS 87.4
+### 5.4 know: 15 capabilities, mean CDS 88.2
 
 | Code | Capability | Rust entry (`fastwsp::know::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -386,6 +388,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | SHRINK-MERGE | merge proportional duplicates | `shrink::merge_duplicates` | E | 40·25·15·10 | **90** | ext of §6.2, §2.2 | Chen, Goodfellow & Shlens 2015, run backwards |
 | SHRINK-SILENT | remove units nobody listens to | `shrink::drop_unheard` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 | SHRINK-IDENTITY | remove identity layers | `shrink::drop_identity_layers` | E | 40·25·20·10 | **95** | ext of §6.3 | Chen, Goodfellow & Shlens 2015, run backwards |
+| SHRINK-UNHEARD-INPUT | remove an input nobody listens to | `shrink::drop_unheard_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 
 === §5.5 measure
 ### 5.5 measure: 13 capabilities, mean CDS 94.2
@@ -438,18 +441,18 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 91 capabilities, ordered by CDS.
+These are the same 94 capabilities, ordered by CDS.
 
-- **Law (49)**
-  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, GATE-SPOT-CHECK, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, DATA-TWINS, DATA-SPLIT, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, STAT-GAINS, STAT-PREREGISTERED, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
+- **Law (51)**
+  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, GATE-SPOT-CHECK, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-SILENT-INPUT, DATA-TWINS, DATA-SPLIT, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, STAT-GAINS, STAT-PREREGISTERED, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
   - **95:** NUM-RATIONAL, NET-FORWARD, EDIT-PROJECT, SYM-RESCALE, SYM-SIGN-FLIP, BUILD-SYMMETRIC, GROW-NET2DEEPER, FAULT-INVISIBLE, SHRINK-IDENTITY
-- **Proof (26)**
+- **Proof (27)**
   - **92:** NUM-INTERVAL, COUNT-ROUNDING, BOUND-INTERVAL, BOUND-SAFE-DECISION
   - **90:** SYM-CANONICAL, DATA-RULE-TABLE, SHRINK-MERGE
   - **87:** BOUND-UNIT-STATUS
   - **85:** READ-STRUCTURE, READ-POSITION, STAT-STANDARD-ERROR, STAT-OPTIMIZERS-CURSE, STAT-OFFER, STAT-WIDTH-DEPTH, PROTOCOL-RUN
   - **84:** NUM-FLOAT, ORACLE-RESCORE
-  - **83:** TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT, DATA-EVERY-DRAW, BOUND-BRANCH-AND-BOUND, READ-GRADE
+  - **83:** TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT, TABLE-SUPPORT, DATA-EVERY-DRAW, BOUND-BRANCH-AND-BOUND, READ-GRADE
   - **82:** BOUND-LINEAR-RELAXATION, SHRINK-DEAD
   - **81:** BUILD-TRUTH-TABLE
 - **Bound (7)**
@@ -608,6 +611,14 @@ with ‖d‖ = 1 (NB §7.1).
 - A domain gives each input a finite, non-empty list of exact values.
 - `tabulate(net, domain)` evaluates every point exactly, first input slowest, as `itertools.product` orders them. It returns `(point, outputs)` pairs. In Python a point's integers cross as `int` and its other values as `Fraction`, so a point reads as the domain gave it.
 - `same_function(a, b, domain)` is true when the outputs are equal at every point. It decides equality on that domain only, and says nothing beyond it. Two networks with different numbers of outputs are different functions; two with different numbers of inputs are refused.
+
+**Support (TABLE-SUPPORT).** An extension of NB §4.1. A table built from a rule holds every point of its domain, so its answer is known everywhere. Support says where that holds for the points actually given.
+- `support(net, domain, parts)` gives every point of the domain, first input slowest, with the network's exact outputs there, as `tabulate` gives them, and the number of each part's points equal to it. It also gives `reached`, the exact share of the domain's points that the first part reaches.
+- The parts come in the order a split gives them, the part aimed at first. In Rust a part is a list of inputs. In Python and JavaScript it is a list of `(point, label)` pairs, as `split` returns it, and the labels are not read.
+- A place that no point of the first part reaches is unsupported: whatever the network answers there, it answers from no data.
+- **Law.** For each part, the counts over all places add up to its number of points. On D5 split three ways, each of the 512 places holds exactly one point, and `reached` is the aim part's share of them.
+- **Refused:** what `tabulate` refuses; no parts; a domain that lists a value twice for one input; and a point that does not lie on the domain, for its number of values or for a value its input does not list.
+- The cost is exponential in the number of inputs, as for `tabulate`, and linear in the points.
 
 **The gates (GATE-VALIDITY, GATE-SPOT-CHECK).** NB §7.2: a candidate is scored only if $G_{\text{shape}} \cdot G_{\text{finite}} \cdot G_{\text{bound}} \cdot G_{\text{size}} = 1$.
 - `gate::check(candidate, inputs, outputs, max_params)` returns the gates the candidate fails, in the order shape, finite, bound, size, and is empty when it passes them all. A verdict is a value, never an error.
@@ -808,9 +819,15 @@ It runs in time linear in the certificate, and it gives the reasons it fails, no
 - `add_identity_layer(net, after, paired = false)` (NB §6.3). **Plain**: a relu layer with $W = I$, $b = 0$. It is exact only where its inputs are never negative, so `after` must be a relu layer; after a linear or tanh layer it would clip negative values and is refused. A relu output layer accepts it. **Paired**: a relu layer $[I; -I]$, $b = 0$, of twice the width, using $x = \operatorname{relu}(x) - \operatorname{relu}(-x)$, exact after any layer. When a layer follows, its $W$ becomes $[W, -W]$ with the same bias, and one layer is added; after the last layer a linear $[I, -I]$ with bias 0 is added too, so the outputs keep their width. On the compiled list of §6.4 the plain identity gives 57 → 99 after L1 and 57 → 69 after L2; on the line `arch 1-1 linear` the paired one gives `arch 1-1-2-1 linear relu linear layers L1 L1a L1b`.
 - `add_near_identity_layer(net, after, ε)` (NB §6.4): a tanh layer $\varepsilon I$, $b = 0$, with $1/\varepsilon$ folded exactly into the next layer's $W$, or, after the last layer, a linear $(1/\varepsilon) I$ added. tanh has no exact identity: $|\tanh(\varepsilon h)/\varepsilon - h| \le \varepsilon^2 |h|^3 / 3$, and the next layer carries that error through its weights, $\sum_j |W_{ij}|\, \varepsilon^2 |h_j|^3 / 3$ for output i. After N0's L2 with ε = 1/100 the worst error over the 125 points is 0.024894. ε must be positive.
 
-### 6.6 Shrink: the growth laws run backwards (SHRINK-DEAD, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY)
+**An input nobody listens to (GROW-SILENT-INPUT).** An extension of NB §6.1, moved to the input side.
+- `add_silent_input(net)` gives the first layer one more column, last, all zero: the network reads one more input, and no unit hears it.
+- On the old inputs, with any value of the new one, the outputs do not change, for every activation.
+- The column goes last, so every address survives (L7). Inputs carry no names in the text, so nothing is renamed and nothing can clash, and every network accepts a silent input.
+- A first layer of m units gains m weights: N0 gives 46 → 50.
 
-NB §6 gives four ways to grow a network without changing its function. Each has an inverse that removes what growth, or carelessness, added.
+### 6.6 Shrink: the growth laws run backwards (SHRINK-DEAD, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT)
+
+NB §6 gives four ways to grow a network without changing its function, and GROW-SILENT-INPUT adds a fifth on the input side. Each has an inverse that removes what growth, or carelessness, added.
 
 | Capability | Removes | Inverse of | Guarantee |
 |---|---|---|---|
@@ -818,17 +835,19 @@ NB §6 gives four ways to grow a network without changing its function. Each has
 | SHRINK-MERGE | a unit whose row, weights and bias, is c times an earlier unit's; the earlier unit's outgoing column gains c times the later one's | NB §6.2, with §2.2 | exact, everywhere |
 | SHRINK-IDENTITY | a ReLU layer with W = I and b = 0 after a ReLU layer, and the pair form relu(x) − relu(−x) | NB §6.3 | exact, everywhere |
 | SHRINK-DEAD | units that are dead on the declared domain (BOUND-UNIT-STATUS) | NB §6.1, the dual: a unit that never fires | certified on that domain only |
+| SHRINK-UNHEARD-INPUT | an input whose column in the first layer is all zero | GROW-SILENT-INPUT | exact, on the remaining inputs |
 
 **Shrinking keeps the lower index.** Growth appends last, so removing the later unit gives back the network growth started from, weight for weight and name for name. Only hidden units are removed. A layer whose every unit would go keeps its lowest one, so no layer reaches width 0.
 - `drop_unheard(net)` sweeps from the last hidden layer to the first, so a unit heard only by units it removed goes too. N0 with every output weight 0 shrinks to 3-4-1-2.
 - `merge_duplicates(net)` takes c from the first nonzero entry of the earlier row; two all-zero rows merge with c = 1. The activation decides which c is allowed: relu needs c > 0, since $\operatorname{relu}(cz) = c\operatorname{relu}(z)$ only then; tanh needs c = ±1, since tanh is odd; linear allows any c ≠ 0. N0 with an L1 unit $[-3, 2, 1/2]$, bias −2 and column $[1, -2, 1/2, 3]$ merges into unit 1, whose L2 column becomes $[1, -5/2, 5/4, 13/2]$. The same unit at −2 times under relu is kept.
 - `drop_identity_layers(net)` removes, until none is left, a plain identity directly after a relu layer, and the paired form: the relu $[I; -I]$ with the next layer's $[V, -V]$ folded back to $V$, or at the end the linear $[I, -I]$ removed with it. An identity relu after a linear layer clips, so `arch 1-1-1 linear relu` with both weights 1 is kept. A near identity is not exact and is kept: N0 with one after L2 stays 3-4-4-4-2.
 - `drop_dead(net, box)` removes the relu units BOUND-UNIT-STATUS proves dead on the box. An L1 unit $\operatorname{relu}(x_0 + x_1 + x_2 - 7)$ added to N0 is dead on $[-2, 2]^3$ and goes, giving N0 back; on $[-2, 3]^3$ it is unstable and stays. With −6 its upper bound is exactly 0, and it is dead.
+- `drop_unheard_input(net, input)` removes the named input when no unit of the first layer hears it. The inputs after it move down one, so a table read by the network must drop the same column: it is the one shrink that changes what the network reads. Refused: an input the network does not read; an input some unit hears, naming the first such unit (N0's input 1 is heard by unit 0 of L1); and the network's only input.
 
 **Laws tested.**
 - The function is unchanged everywhere, and for SHRINK-DEAD on the box.
 - P never grows.
-- `shrink(grow(θ))` equals θ exactly, for every growth move: a silent unit, a split unit, a plain and a paired identity layer.
+- `shrink(grow(θ))` equals θ exactly, for every growth move: a silent unit, a split unit, a plain and a paired identity layer, and a silent input.
 
 ### 6.7 The general reader (READ-GENERAL)
 
@@ -1189,9 +1208,9 @@ What it carries, stratum by stratum, counted against the Python package's names:
 | Stratum | Names in JavaScript | Modules in full | In part | Not yet |
 |---|--:|---|---|---|
 | **ground** | 15 of 17 | `seed` `net` `text` `edit` `gate` | `num` (1 of 3) | — |
-| **law** | 0 of 15 | — | — | `count` `sym` `table` |
-| **make** | 6 of 29 | `fault` | `data` (4 of 8) | `build` `grow` |
-| **know** | 0 of 17 | — | — | `bound` `read` `shrink` |
+| **law** | 1 of 16 | — | `table` (1 of 5) | `count` `sym` |
+| **make** | 7 of 30 | `fault` | `grow` (1 of 5), `data` (4 of 8) | `build` |
+| **know** | 1 of 18 | — | `shrink` (1 of 5) | `bound` `read` |
 | **measure** | 0 of 27 | — | — | `oracle` `stat` `ledger` |
 | **search** | 0 of 11 | — | — | `arm` `repair` `choose` |
 | **host** | 6 of 14 | `task` | `protocol` (3 of 4) | `socket` |
@@ -1790,7 +1809,7 @@ A build function's refusal surfaces as it is, and so do an argument of the wrong
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Fifteen extensions
+### 7.2 Eighteen extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
@@ -1804,7 +1823,10 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | BOUND-BRANCH-AND-BOUND | The complete bound | NB §4.1's exhaustive check, for domains too large to enumerate |
 | BOUND-UNIT-STATUS | Unit status | NB §6.1: a unit that never fires is the dual of one that nobody hears |
 | READ-GENERAL | The general reader | P4 for networks the compiler did not write (NB §15.2) |
+| TABLE-SUPPORT | Where the given points lie | NB §4.1: a built table knows its answer everywhere; support says where the points given reach |
+| GROW-SILENT-INPUT | An input nobody listens to | NB §6.1's silent unit, moved to the input side |
 | SHRINK-DEAD, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY | Four ways to shrink | NB §6's four growth moves, run backwards |
+| SHRINK-UNHEARD-INPUT | Removing an input nobody listens to | GROW-SILENT-INPUT, run backwards |
 | REPAIR-VISIBLE, REPAIR-INVISIBLE, REPAIR-BY-READING | Three repair arms | P2 solved by structure; NB §13, takeaway 6 (a reading shows the fault); NB §12's arms as the bar |
 
 ### 7.3 What fastwsp deliberately leaves out
@@ -1845,7 +1867,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | Where | What it holds | State |
 |---|---|---|
 | `lib/rust/src/error.rs` | `Error::NAMES` lists every variant once, in order; every error has a message. | in place |
-| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (91 capabilities; 67, 7, 8, 3 and 6 by guarantee; 15 extensions; mean 87.7; bands 49, 26, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
+| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (94 capabilities; 70, 7, 8, 3 and 6 by guarantee; 18 extensions; mean 87.9; bands 51, 27, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). | in place |
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. | in place |
 | `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | in place |

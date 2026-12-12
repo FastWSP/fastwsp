@@ -40,6 +40,12 @@ export declare namespace ground {
   }
 }
 
+export declare namespace law {
+  namespace table {
+    const support: typeof m.table_support;
+  }
+}
+
 export declare namespace make {
   namespace data {
     const Split: typeof m.Split;
@@ -52,6 +58,15 @@ export declare namespace make {
   namespace fault {
     const isInvisible: typeof m.fault_is_invisible;
     const plant: typeof m.fault_plant;
+  }
+  namespace grow {
+    const addSilentInput: typeof m.grow_add_silent_input;
+  }
+}
+
+export declare namespace know {
+  namespace shrink {
+    const dropUnheardInput: typeof m.shrink_drop_unheard_input;
   }
 }
 

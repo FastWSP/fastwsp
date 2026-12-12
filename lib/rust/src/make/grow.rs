@@ -1,4 +1,4 @@
-//! `grow`: wider: a unit nobody listens to; wider: a unit split in two; deeper with ReLU; deeper with tanh.
+//! `grow`: wider: a unit nobody listens to; wider: a unit split in two; deeper with ReLU; deeper with tanh; an input nobody listens to.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -6,6 +6,7 @@
 //! - GROW-NET2WIDER wider: a unit split in two: [`split_unit`], implemented
 //! - GROW-NET2DEEPER deeper with ReLU: [`add_identity_layer`], implemented
 //! - GROW-DEEPER-TANH deeper with tanh: [`add_near_identity_layer`], implemented
+//! - GROW-SILENT-INPUT an input nobody listens to: [`add_silent_input`], implemented
 //!
 //! A move that widens a layer appends its new unit **last**, so every unit keeps its row and
 //! every address survives the growth (NB §2.4). Only a hidden layer is widened: a new unit in the
@@ -157,6 +158,35 @@ pub fn add_silent_unit(
     }
     let zeros = vec![Rational::ZERO; net.layers()[i + 1].rows()];
     widen(net, i, incoming, *bias, &zeros, |_, w| Ok(*w))
+}
+
+/// An input nobody listens to (NB §6.1, moved to the input side): the network reads one more
+/// input, last, and every unit of the first layer gives it weight 0. On the old inputs, with any
+/// value of the new one, the outputs do not change, for every activation. A first layer of `m`
+/// units gains `m` weights.
+///
+/// The input goes last so that every address survives (L7): a weight is addressed by layer, row
+/// and column, and the new column comes after every old one. Inputs carry no names in the text,
+/// so nothing is renamed and nothing can clash. Every network accepts a silent input.
+pub fn add_silent_input(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
+    let first = &net.layers()[0];
+    let cols = first.cols();
+    let mut w = Vec::with_capacity(first.rows() * (cols + 1));
+    for r in 0..first.rows() {
+        w.extend_from_slice(&first.w_all()[r * cols..(r + 1) * cols]);
+        w.push(Rational::ZERO);
+    }
+    let wider = Layer::new(
+        first.name(),
+        first.rows(),
+        cols + 1,
+        w,
+        first.b_all().to_vec(),
+        first.act(),
+    )?;
+    let mut layers = net.layers().to_vec();
+    layers[0] = wider;
+    Network::new(layers)
 }
 
 /// A unit split in two (NB §6.2; Chen, Goodfellow & Shlens 2015): `unit` of `layer` is copied,
@@ -414,6 +444,57 @@ mod tests {
             assert_eq!(size(&w), 67);
             assert!(same_function(&w, &list, &domain).unwrap());
         }
+    }
+
+    #[test]
+    fn a_silent_input_changes_nothing_on_the_old_inputs() {
+        let n0 = parse(N0).unwrap();
+        let wider = add_silent_input(&n0).unwrap();
+        assert_eq!(
+            render(&wider, Layout::Dense, Digits::Exact),
+            "arch 4-4-4-2 relu relu linear\n\
+             L1.W[:, :] = [1, -1/2, 3/4, 0, -3/2, 1, 1/4, 0, 1/2, 2, -1, 0, -1/4, -3/4, 3/2, 0]\n\
+             L1.b[:] = [1/2, -1, 1/4, 0]\n\
+             L2.W[:, :] = [3/4, -1, 1/2, 1, -1/2, 3/2, -3/4, 1/4, 1, 1/4, -2, -1/2, -1, 1/2, 1, -3/2]\n\
+             L2.b[:] = [-1/4, 1/2, 0, 3/4]\n\
+             L3.W[:, :] = [1, -3/4, 1/2, -1, -1/2, 1, -1/4, 3/2]\n\
+             L3.b[:] = [0, 1/4]"
+        );
+        assert_eq!((size(&n0), size(&wider)), (46, 50));
+        // Every old address keeps its weight, and every name stays.
+        assert_eq!(wider.names(), n0.names());
+        for (old, new) in n0.layers().iter().zip(wider.layers()) {
+            for r in 0..old.rows() {
+                for c in 0..old.cols() {
+                    assert_eq!(old.w(r, c), new.w(r, c));
+                }
+            }
+            assert_eq!(old.b_all(), new.b_all());
+        }
+        // On the old domain, extended by any value of the new input, the function is unchanged.
+        for x in grid(&[range(-2, 2), range(-2, 2), range(-2, 2), range(-3, 3)], 4).unwrap() {
+            assert_eq!(
+                evaluate(&wider, &x, Mode::Exact).unwrap(),
+                evaluate(&n0, &x[..3], Mode::Exact).unwrap()
+            );
+        }
+        // Twice gives two silent inputs, last.
+        let twice = add_silent_input(&wider).unwrap();
+        assert_eq!(twice.widths(), [5, 4, 4, 2]);
+        let one = parse("arch 1-1 linear\nL1.W[:, :] = [3]\nL1.b[:] = [1]").unwrap();
+        assert_eq!(
+            render(
+                &add_silent_input(&one).unwrap(),
+                Layout::Dense,
+                Digits::Exact
+            ),
+            "arch 2-1 linear\nL1.W[:, :] = [3, 0]\nL1.b[:] = [1]"
+        );
+        let tanh = parse("arch 2-2-1 tanh linear\nL1.W[:, :] = [1, 2, 3, 4]").unwrap();
+        let grown = add_silent_input(&tanh).unwrap();
+        assert_eq!(grown.widths(), [3, 2, 1]);
+        assert_eq!(grown.layers()[0].w_all()[2], Rational::ZERO);
+        assert_eq!(grown.layers()[0].w_all()[5], Rational::ZERO);
     }
 
     #[test]

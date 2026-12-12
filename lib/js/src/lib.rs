@@ -15,7 +15,9 @@
 
 use fastwsp::ground::{edit, gate, net, num, seed, text};
 use fastwsp::host::{protocol, task};
-use fastwsp::make::{data, fault};
+use fastwsp::know::shrink;
+use fastwsp::law::table;
+use fastwsp::make::{data, fault, grow};
 use js_sys::{Array, BigInt, Object, Reflect};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -694,6 +696,63 @@ pub fn edit_project_out(net: &JsNetwork, layer: &str, d: JsValue, columns: JsVal
         .map_err(refused)
 }
 
+// law.table
+
+/// The inputs of one part: each item is `[x, label]`, as a split's `aim`, `select` and `report`
+/// give them. The label is not read.
+fn part_inputs(v: &JsValue) -> Out<Vec<Vec<Rational>>> {
+    list(v, "a part")?
+        .iter()
+        .map(|item| {
+            let pair = list(item, "a point of a part")?;
+            match pair.as_slice() {
+                [x, _] if Array::is_array(x) => exacts(x),
+                _ => Err(outside(
+                    "a support",
+                    format!("{} is not [x, label]", show(item)),
+                )),
+            }
+        })
+        .collect()
+}
+
+/// Where the points of each part lie on the domain: `[places, reached]`. Each part is an array of
+/// `[x, label]`, as a split's `aim`, `select` and `report` give them, the part aimed at first; the
+/// labels are not read. `places` holds every point of the domain, first input slowest, as
+/// `[point, outputs, counts]` with one count per part, and `reached` is the share of the domain
+/// the first part reaches, as exact text.
+#[wasm_bindgen]
+pub fn table_support(net: &JsNetwork, domain: JsValue, parts: JsValue) -> Out<JsValue> {
+    let parts = list(&parts, "the parts")?
+        .iter()
+        .map(part_inputs)
+        .collect::<Out<Vec<_>>>()?;
+    let s = table::support(&net.0, &self::domain(&domain)?, &parts).map_err(refused)?;
+    let places: Vec<JsValue> = s
+        .places
+        .iter()
+        .map(|p| {
+            tuple(&[
+                exacts_out(&p.point),
+                exacts_out(&p.outputs),
+                indices_out(&p.counts),
+            ])
+        })
+        .collect();
+    Ok(tuple(&[tuple(&places), exact_out(&s.reached)]))
+}
+
+// make.grow
+
+/// The network reads one more input, last, and every unit of the first layer gives it weight 0,
+/// so on the old inputs the outputs do not change, whatever the new input holds.
+#[wasm_bindgen]
+pub fn grow_add_silent_input(net: &JsNetwork) -> Out<JsNetwork> {
+    grow::add_silent_input(&net.0)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
 // make.data
 
 fn points_out(p: &data::Points) -> JsValue {
@@ -872,6 +931,17 @@ pub fn fault_plant(net: &JsNetwork, kind: &str, place: JsValue) -> Out<JsNetwork
 #[wasm_bindgen]
 pub fn fault_is_invisible(faulty: &JsNetwork, healthy: &JsNetwork) -> bool {
     fault::is_invisible(&faulty.0, &healthy.0)
+}
+
+// know.shrink
+
+/// The network without `input`, which no unit of the first layer hears: the later inputs move
+/// down one, and on the remaining inputs the function is unchanged.
+#[wasm_bindgen]
+pub fn shrink_drop_unheard_input(net: &JsNetwork, input: JsValue) -> Out<JsNetwork> {
+    shrink::drop_unheard_input(&net.0, count(&input)?)
+        .map(JsNetwork)
+        .map_err(refused)
 }
 
 // host.task

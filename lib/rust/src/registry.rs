@@ -497,6 +497,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("TABLE-EXHAUSTIVE", Law, "exhaustive table", G::Exact, K::Independent, C::Exponential, S::Subclass, "4.1", "table::tabulate", ""),
         implemented("TABLE-SAME-FUNCTION", Law, "functional equality on a domain", G::Exact, K::Independent, C::Exponential, S::Subclass, "P3, 14.3", "table::same_function", ""),
         implemented("TABLE-AGREEMENT", Law, "agreement, score, majority floor", G::Exact, K::Independent, C::Exponential, S::Subclass, "P1, 14.1", "table::agreement, table::score, table::majority_floor", ""),
+        implemented("TABLE-SUPPORT", Law, "support: where the points lie", G::Exact, K::Independent, C::Exponential, S::Subclass, "ext 4.1", "table::support", ""),
         // make
         implemented("BUILD-STEP", Make, "step on an integer form", G::Exact, K::Independent, C::Linear, S::Core, "3.1", "build::step", "Gross 2026"),
         implemented("BUILD-MCCULLOCH-PITTS", Make, "AND, OR, NOT, XOR", G::Exact, K::Independent, C::Linear, S::Core, "3.2", "build::conj, disj, neg, xor", "McCulloch & Pitts 1943; Minsky & Papert 1969"),
@@ -512,6 +513,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("GROW-NET2WIDER", Make, "wider: a unit split in two", G::Exact, K::Independent, C::Linear, S::Core, "6.2", "grow::split_unit", "Chen, Goodfellow & Shlens 2015"),
         implemented("GROW-NET2DEEPER", Make, "deeper with ReLU", G::Exact, K::Independent, C::Linear, S::Subclass, "6.3", "grow::add_identity_layer", "Chen, Goodfellow & Shlens 2015"),
         implemented("GROW-DEEPER-TANH", Make, "deeper with tanh", G::Bounded, K::Exhaustive, C::Linear, S::Subclass, "6.4", "grow::add_near_identity_layer", ""),
+        implemented("GROW-SILENT-INPUT", Make, "an input nobody listens to", G::Exact, K::Independent, C::Linear, S::Core, "ext 6.1", "grow::add_silent_input", ""),
         implemented("DATA-RULE-TABLE", Make, "rule tables with reference networks", G::Exact, K::Independent, C::Polynomial, S::Subclass, "4.1", "data::from_rule, data::from_rules", ""),
         implemented("DATA-EVERY-DRAW", Make, "every allowed parameter checked", G::Exact, K::Independent, C::Exponential, S::Subclass, "4.1", "data::check_every_draw", ""),
         implemented("DATA-TWINS", Make, "relabelled and feature twins", G::Exact, K::Independent, C::Linear, S::Core, "4.2", "data::relabel_twin, data::feature_twin", "Ahmed 2026"),
@@ -533,6 +535,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("SHRINK-MERGE", Know, "merge proportional duplicates", G::Exact, K::Independent, C::Polynomial, S::Subclass, "ext 6.2, 2.2", "shrink::merge_duplicates", "Chen, Goodfellow & Shlens 2015, run backwards"),
         implemented("SHRINK-SILENT", Know, "remove units nobody listens to", G::Exact, K::Independent, C::Linear, S::Core, "ext 6.1", "shrink::drop_unheard", ""),
         implemented("SHRINK-IDENTITY", Know, "remove identity layers", G::Exact, K::Independent, C::Linear, S::Subclass, "ext 6.3", "shrink::drop_identity_layers", "Chen, Goodfellow & Shlens 2015, run backwards"),
+        implemented("SHRINK-UNHEARD-INPUT", Know, "remove an input nobody listens to", G::Exact, K::Independent, C::Linear, S::Core, "ext 6.1", "shrink::drop_unheard_input", ""),
         // measure
         implemented("ORACLE-BUDGET", Measure, "budget", G::Exact, K::Independent, C::Linear, S::Core, "11.1", "oracle::Budget", ""),
         implemented("ORACLE-FREE-GATES", Measure, "free gates", G::Exact, K::Independent, C::Linear, S::Core, "11.1, 7.3", "oracle::Aim::evaluate (refusals)", "Gross 2026"),

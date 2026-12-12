@@ -1049,4 +1049,37 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn support_adds_up_to_each_part_of_a_split_table() {
+        let table = from_rule("D5", None).unwrap();
+        let split = split(&table, Seed(7), MINIMUM).unwrap();
+        let inputs = |p: &Points| -> Vec<Vec<Rational>> {
+            match p {
+                Points::Classes(p) => p.iter().map(|(x, _)| x.clone()).collect(),
+                Points::Values(p) => p.iter().map(|(x, _)| x.clone()).collect(),
+            }
+        };
+        let parts = [
+            inputs(&split.aim),
+            inputs(&split.select),
+            inputs(&split.report),
+        ];
+        let s = crate::law::table::support(&table.reference, &table.domain, &parts).unwrap();
+        assert_eq!(s.places.len(), 512);
+        for (k, part) in parts.iter().enumerate() {
+            let total: usize = s.places.iter().map(|p| p.counts[k]).sum();
+            assert_eq!(total, part.len());
+        }
+        // A rule table holds each point once, so each place is in exactly one part.
+        assert!(s.places.iter().all(|p| p.counts.iter().sum::<usize>() == 1));
+        let aim = i128::try_from(parts[0].len()).unwrap();
+        assert_eq!(s.reached, Rational::new(aim, 512).unwrap());
+        for p in &s.places {
+            assert_eq!(
+                p.outputs,
+                crate::ground::net::forward(&table.reference, &p.point).unwrap()
+            );
+        }
+    }
 }

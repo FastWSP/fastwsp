@@ -1,10 +1,11 @@
-//! `table`: exhaustive table; functional equality on a domain; agreement, score, majority floor.
+//! `table`: exhaustive table; functional equality on a domain; agreement, score, majority floor; support: where the points lie.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - TABLE-EXHAUSTIVE exhaustive table: [`tabulate`], implemented
 //! - TABLE-SAME-FUNCTION functional equality on a domain: [`same_function`], implemented
 //! - TABLE-AGREEMENT agreement, score, majority floor: [`agreement`], [`score`], [`majority_floor`], implemented
+//! - TABLE-SUPPORT support: where the points lie: [`support`], implemented
 //!
 //! A domain gives each input a finite list of values. Its points are every combination, in
 //! lexicographic order: the first input changes slowest, as in Python's `itertools.product`. Every
@@ -137,6 +138,126 @@ pub fn majority_floor(points: &[Point]) -> Result<Rational, Error> {
     share(most, points.len(), "the majority floor")
 }
 
+/// One point of a domain in a [`Support`]: the network's exact outputs there, and how many of the
+/// given points fall on it in each part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The point of the domain.
+    pub point: Vec<Rational>,
+    /// The network's exact outputs there, as [`tabulate`] gives them.
+    pub outputs: Vec<Rational>,
+    /// For each part, in the order given, the number of its points equal to this one.
+    pub counts: Vec<usize>,
+}
+
+impl Place {
+    /// True when the first part, the one aimed at, has a point here. An unsupported place is
+    /// answered from no data.
+    pub fn supported(&self) -> bool {
+        self.counts.first().is_some_and(|&n| n > 0)
+    }
+}
+
+/// Where a table's points lie on a domain (an extension of NB §4.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Support {
+    /// Every point of the domain, first input slowest, as [`tabulate`] orders them.
+    pub places: Vec<Place>,
+    /// The share of the domain's points that the first part reaches, exactly.
+    pub reached: Rational,
+}
+
+/// Where the points of each part lie on the domain: every point of the domain with the network's
+/// exact outputs there and the number of each part's points at it, and the share of the domain
+/// the first part reaches. The parts are given as their inputs, the part aimed at first, as a
+/// split orders them (NB §1.5, §4.3).
+///
+/// A table built from a rule holds every point of its domain, so its answer is known everywhere
+/// (NB §4.1). Support says where that holds for the points actually given: a place no point of
+/// the first part reaches is answered from no data.
+///
+/// **Law.** For each part, the counts over all places add up to its number of points.
+///
+/// Refused: what [`tabulate`] refuses; no parts at all; a domain that lists a value twice for one
+/// input; and a point that does not lie on the domain, either for its number of values or for a
+/// value its input does not list.
+///
+/// ```
+/// use fastwsp::ground::{num::Rational, text::parse};
+/// use fastwsp::law::table::support;
+/// let net = parse("arch 1-1 linear\nL1.W[:, :] = [2]")?;
+/// let i = |n| Rational::integer(n);
+/// let s = support(&net, &[vec![i(0), i(1), i(2)]], &[vec![vec![i(0)], vec![i(0)]], vec![vec![i(2)]]])?;
+/// let counts: Vec<Vec<usize>> = s.places.iter().map(|p| p.counts.clone()).collect();
+/// assert_eq!(counts, [[2, 0], [0, 0], [0, 1]]);
+/// assert_eq!(s.reached, Rational::new(1, 3)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn support(
+    net: &Network<Rational>,
+    domain: &[Vec<Rational>],
+    parts: &[Vec<Vec<Rational>>],
+) -> Result<Support, Error> {
+    const OP: &str = "a support";
+    let refuse = |reason: String| Error::OutsideDomain {
+        operation: OP,
+        reason,
+    };
+    if parts.is_empty() {
+        return Err(refuse("there are no parts".into()));
+    }
+    let grid = points(domain, net.widths()[0])?;
+    let mut at: Vec<std::collections::BTreeMap<Rational, usize>> = Vec::new();
+    for (i, values) in domain.iter().enumerate() {
+        let mut place = std::collections::BTreeMap::new();
+        for (k, v) in values.iter().enumerate() {
+            if place.insert(*v, k).is_some() {
+                return Err(refuse(format!("input {i} lists {v} twice")));
+            }
+        }
+        at.push(place);
+    }
+    let mut counts = vec![vec![0usize; parts.len()]; grid.len()];
+    for (p, part) in parts.iter().enumerate() {
+        for (j, x) in part.iter().enumerate() {
+            if x.len() != domain.len() {
+                return Err(refuse(format!(
+                    "point {j} of part {p} gives {} and the domain has {}",
+                    amount(x.len(), "value"),
+                    amount(domain.len(), "input")
+                )));
+            }
+            let mut index = 0usize;
+            for (i, (v, place)) in x.iter().zip(&at).enumerate() {
+                let Some(k) = place.get(v) else {
+                    return Err(refuse(format!(
+                        "point {j} of part {p} has {v} at input {i}, which the domain does not list"
+                    )));
+                };
+                index = index * domain[i].len() + k;
+            }
+            counts[index][p] += 1;
+        }
+    }
+    let total = grid.len();
+    let reached = counts.iter().filter(|c| c[0] > 0).count();
+    let places = grid
+        .into_iter()
+        .zip(counts)
+        .map(|(point, counts)| {
+            forward(net, &point).map(|outputs| Place {
+                point,
+                outputs,
+                counts,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Support {
+        places,
+        reached: share(reached, total, OP)?,
+    })
+}
+
 fn share(k: usize, n: usize, operation: &'static str) -> Result<Rational, Error> {
     let to = |v: usize| i128::try_from(v).map_err(|_| Error::Overflow { operation });
     Rational::new(to(k)?, to(n)?)
@@ -252,6 +373,86 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    fn counts(s: &Support) -> Vec<Vec<usize>> {
+        s.places.iter().map(|p| p.counts.clone()).collect()
+    }
+
+    fn reason(r: Result<Support, Error>, op: &str) -> String {
+        match r {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, op);
+                reason
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn support_counts_each_parts_points_where_they_lie() {
+        let net = parse("arch 2-1 linear\nL1.W[:, :] = [10, 1]").unwrap();
+        let domain = [ints(&[0, 1]), ints(&[0, 1, 2])];
+        let parts = [
+            vec![ints(&[0, 0]), ints(&[0, 0]), ints(&[1, 2])],
+            vec![ints(&[0, 1])],
+            vec![ints(&[1, 2]), ints(&[1, 0])],
+        ];
+        let s = support(&net, &domain, &parts).unwrap();
+        let points: Vec<Vec<Rational>> = s.places.iter().map(|p| p.point.clone()).collect();
+        let outs: Vec<Rational> = s.places.iter().map(|p| p.outputs[0]).collect();
+        let t = tabulate(&net, &domain).unwrap();
+        assert_eq!(points, t.iter().map(|(x, _)| x.clone()).collect::<Vec<_>>());
+        assert_eq!(outs, ints(&[0, 1, 2, 10, 11, 12]));
+        assert_eq!(
+            counts(&s),
+            [
+                [2, 0, 0],
+                [0, 1, 0],
+                [0, 0, 0],
+                [0, 0, 1],
+                [0, 0, 0],
+                [1, 0, 1]
+            ]
+        );
+        let supported: Vec<bool> = s.places.iter().map(Place::supported).collect();
+        assert_eq!(supported, [true, false, false, false, false, true]);
+        assert_eq!(s.reached, Rational::new(1, 3).unwrap());
+    }
+
+    #[test]
+    fn what_support_refuses() {
+        let net = parse("arch 2-1 linear").unwrap();
+        let domain = [ints(&[0, 1]), ints(&[0, 1, 2])];
+        assert_eq!(
+            reason(support(&net, &domain, &[]), "a support"),
+            "there are no parts"
+        );
+        assert_eq!(
+            reason(
+                support(&net, &[ints(&[0, 1, 0]), ints(&[0])], &[vec![]]),
+                "a support"
+            ),
+            "input 0 lists 0 twice"
+        );
+        assert_eq!(
+            reason(support(&net, &domain, &[vec![ints(&[0])]]), "a support"),
+            "point 0 of part 0 gives 1 value and the domain has 2 inputs"
+        );
+        assert_eq!(
+            reason(
+                support(&net, &domain, &[vec![], vec![ints(&[1, 1]), ints(&[0, 7])]]),
+                "a support"
+            ),
+            "point 1 of part 1 has 7 at input 1, which the domain does not list"
+        );
+        assert_eq!(
+            reason(
+                support(&net, &[ints(&[0, 1])], &[vec![ints(&[0])]]),
+                "a table"
+            ),
+            "the domain gives 1 input and the network reads 2"
+        );
     }
 
     #[test]

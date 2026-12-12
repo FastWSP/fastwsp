@@ -25,6 +25,7 @@ SYM-COPY,law,sym,symmetric copy,sym::symmetric_copy,E,40,25,20,15,100,Law,"2.4, 
 TABLE-EXHAUSTIVE,law,table,exhaustive table,table::tabulate,E,40,25,8,10,83,Proof,4.1,implemented,
 TABLE-SAME-FUNCTION,law,table,functional equality on a domain,table::same_function,E,40,25,8,10,83,Proof,"P3, 14.3",implemented,
 TABLE-AGREEMENT,law,table,"agreement, score, majority floor","table::agreement, table::score, table::majority_floor",E,40,25,8,10,83,Proof,"P1, 14.1",implemented,
+TABLE-SUPPORT,law,table,support: where the points lie,table::support,E,40,25,8,10,83,Proof,ext 4.1,implemented,
 BUILD-STEP,make,build,step on an integer form,build::step,E,40,25,20,15,100,Law,3.1,implemented,Gross 2026
 BUILD-MCCULLOCH-PITTS,make,build,"AND, OR, NOT, XOR","build::conj, disj, neg, xor",E,40,25,20,15,100,Law,3.2,implemented,McCulloch & Pitts 1943; Minsky & Papert 1969
 BUILD-PARITY,make,build,parity with n units,build::parity,E,40,25,20,15,100,Law,3.3,implemented,"Rumelhart, Hinton & Williams 1986"
@@ -39,6 +40,7 @@ GROW-SILENT-UNIT,make,grow,wider: a unit nobody listens to,grow::add_silent_unit
 GROW-NET2WIDER,make,grow,wider: a unit split in two,grow::split_unit,E,40,25,20,15,100,Law,6.2,implemented,"Chen, Goodfellow & Shlens 2015"
 GROW-NET2DEEPER,make,grow,deeper with ReLU,grow::add_identity_layer,E,40,25,20,10,95,Law,6.3,implemented,"Chen, Goodfellow & Shlens 2015"
 GROW-DEEPER-TANH,make,grow,deeper with tanh,grow::add_near_identity_layer,B,24,18,20,10,72,Bound,6.4,implemented,
+GROW-SILENT-INPUT,make,grow,an input nobody listens to,grow::add_silent_input,E,40,25,20,15,100,Law,ext 6.1,implemented,
 DATA-RULE-TABLE,make,data,rule tables with reference networks,"data::from_rule, data::from_rules",E,40,25,15,10,90,Proof,4.1,implemented,
 DATA-EVERY-DRAW,make,data,every allowed parameter checked,data::check_every_draw,E,40,25,8,10,83,Proof,4.1,implemented,
 DATA-TWINS,make,data,relabelled and feature twins,"data::relabel_twin, data::feature_twin",E,40,25,20,15,100,Law,4.2,implemented,Ahmed 2026
@@ -59,6 +61,7 @@ SHRINK-DEAD,know,shrink,remove dead units,shrink::drop_dead,C,32,25,15,10,82,Pro
 SHRINK-MERGE,know,shrink,merge proportional duplicates,shrink::merge_duplicates,E,40,25,15,10,90,Proof,"ext 6.2, 2.2",implemented,"Chen, Goodfellow & Shlens 2015, run backwards"
 SHRINK-SILENT,know,shrink,remove units nobody listens to,shrink::drop_unheard,E,40,25,20,15,100,Law,ext 6.1,implemented,
 SHRINK-IDENTITY,know,shrink,remove identity layers,shrink::drop_identity_layers,E,40,25,20,10,95,Law,ext 6.3,implemented,"Chen, Goodfellow & Shlens 2015, run backwards"
+SHRINK-UNHEARD-INPUT,know,shrink,remove an input nobody listens to,shrink::drop_unheard_input,E,40,25,20,15,100,Law,ext 6.1,implemented,
 ORACLE-BUDGET,measure,oracle,budget,oracle::Budget,E,40,25,20,15,100,Law,11.1,implemented,
 ORACLE-FREE-GATES,measure,oracle,free gates,oracle::Aim::evaluate (refusals),E,40,25,20,15,100,Law,"11.1, 7.3",implemented,Gross 2026
 ORACLE-HOST,measure,oracle,"evaluate, keeps, report","oracle::Aim::evaluate, Host::keeps, Host::report, Host::record",E,40,25,20,15,100,Law,11.2,implemented,

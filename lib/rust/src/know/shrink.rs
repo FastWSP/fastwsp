@@ -1,4 +1,4 @@
-//! `shrink`: remove dead units; merge proportional duplicates; remove units nobody listens to; remove identity layers.
+//! `shrink`: remove dead units; merge proportional duplicates; remove units nobody listens to; remove identity layers; remove an input nobody listens to.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -6,12 +6,14 @@
 //! - SHRINK-MERGE merge proportional duplicates: [`merge_duplicates`], implemented
 //! - SHRINK-SILENT remove units nobody listens to: [`drop_unheard`], implemented
 //! - SHRINK-IDENTITY remove identity layers: [`drop_identity_layers`], implemented
+//! - SHRINK-UNHEARD-INPUT remove an input nobody listens to: [`drop_unheard_input`], implemented
 //!
 //! The growth laws of NB §6, run backwards. **Shrinking keeps the lower index**, and growth
 //! appends last, so shrinking what growth added gives back the network it grew from, exactly,
 //! weight for weight and name for name. Only hidden units are removed: an output is never
 //! dropped, and a layer never goes to width 0, keeping its lowest unit when every unit would go.
 
+use crate::error::amount;
 use crate::ground::net::{Act, Layer, Network};
 use crate::ground::num::Rational;
 use crate::know::bound::{unit_status, Range, Status};
@@ -78,6 +80,53 @@ pub fn drop_unheard(net: &Network<Rational>) -> Result<Network<Rational>, Error>
         }
     }
     Ok(out)
+}
+
+/// Removes `input` when nothing hears it: every unit of the first layer gives it weight 0 (NB §6.1
+/// on the input side, run backwards). The inputs after it move down one, so a table read by the
+/// network drops the same column. On the remaining inputs the function is unchanged, whatever
+/// value the removed input held. Dropping the input [`crate::make::grow::add_silent_input`]
+/// added gives back the network it grew from, weight for weight and name for name.
+///
+/// Refused: an input the network does not read, an input some unit listens to (the first such unit
+/// is named), and the network's only input.
+pub fn drop_unheard_input(
+    net: &Network<Rational>,
+    input: usize,
+) -> Result<Network<Rational>, Error> {
+    let refuse = |reason: String| Error::OutsideDomain {
+        operation: "an unheard input",
+        reason,
+    };
+    let first = &net.layers()[0];
+    let cols = first.cols();
+    if input >= cols {
+        return Err(refuse(format!(
+            "the network reads {}; there is no input {input}",
+            amount(cols, "input")
+        )));
+    }
+    if let Some(r) = (0..first.rows()).find(|&r| *first.w(r, input) != Rational::ZERO) {
+        return Err(refuse(format!(
+            "unit {r} of {} listens to input {input}",
+            first.name()
+        )));
+    }
+    if cols == 1 {
+        return Err(refuse(format!(
+            "input {input} is the network's only input, and a network reads at least one"
+        )));
+    }
+    let w = (0..first.rows())
+        .flat_map(|r| {
+            (0..cols)
+                .filter(|&c| c != input)
+                .map(move |c| *first.w(r, c))
+        })
+        .collect();
+    let mut layers = net.layers().to_vec();
+    layers[0] = with_layer(first, first.rows(), cols - 1, w, first.b_all().to_vec())?;
+    Network::new(layers)
 }
 
 fn row(l: &Layer<Rational>, r: usize) -> Vec<Rational> {
@@ -275,7 +324,7 @@ mod tests {
     use crate::make::build::compile_rules;
     use crate::make::data::from_rule;
     use crate::make::grow::{
-        add_identity_layer, add_near_identity_layer, add_silent_unit, split_unit,
+        add_identity_layer, add_near_identity_layer, add_silent_input, add_silent_unit, split_unit,
     };
 
     const N0: &str = "arch 3-4-4-2 relu relu linear\n\
@@ -501,5 +550,72 @@ mod tests {
             assert!(same(&s, &grown));
             assert_eq!(s, n0);
         }
+    }
+
+    fn refused<T: std::fmt::Debug>(r: Result<T, Error>) -> String {
+        match r {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, "an unheard input");
+                reason
+            }
+            other => panic!("expected OutsideDomain, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_unheard_input_goes_and_the_later_ones_move_down() {
+        let n0 = n0();
+        // Growth appends a silent input; dropping it gives N0 back, weight for weight and name
+        // for name.
+        let grown = add_silent_input(&n0).unwrap();
+        assert_eq!(drop_unheard_input(&grown, 3).unwrap(), n0);
+        let mid = parse(
+            "arch 3-2-1 relu linear\nL1.W[:, :] = [1, 0, 2, -1, 0, 3]\nL1.b[:] = [1, 0]\n\
+             L2.W[:, :] = [1, 1]",
+        )
+        .unwrap();
+        let less = drop_unheard_input(&mid, 1).unwrap();
+        assert_eq!(
+            less,
+            parse(
+                "arch 2-2-1 relu linear\nL1.W[:, :] = [1, 2, -1, 3]\nL1.b[:] = [1, 0]\n\
+                 L2.W[:, :] = [1, 1]"
+            )
+            .unwrap()
+        );
+        // The function on the remaining inputs is unchanged, whatever the dropped input holds.
+        for x in points() {
+            assert_eq!(
+                forward(&mid, &x).unwrap(),
+                forward(&less, &[x[0], x[2]]).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn what_dropping_an_input_refuses() {
+        let n0 = n0();
+        assert_eq!(
+            refused(drop_unheard_input(&n0, 3)),
+            "the network reads 3 inputs; there is no input 3"
+        );
+        assert_eq!(
+            refused(drop_unheard_input(&n0, 1)),
+            "unit 0 of L1 listens to input 1"
+        );
+        let late = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 0, 0, 5]").unwrap();
+        assert_eq!(
+            refused(drop_unheard_input(&late, 1)),
+            "unit 1 of L1 listens to input 1"
+        );
+        let alone = parse("arch 1-1 linear").unwrap();
+        assert_eq!(
+            refused(drop_unheard_input(&alone, 0)),
+            "input 0 is the network's only input, and a network reads at least one"
+        );
+        assert_eq!(
+            refused(drop_unheard_input(&alone, 1)),
+            "the network reads 1 input; there is no input 1"
+        );
     }
 }

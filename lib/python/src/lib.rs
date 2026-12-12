@@ -501,6 +501,45 @@ fn table_majority_floor<'py>(
     )
 }
 
+/// One place of a support in Python: a point of the domain, the network's outputs there, and one
+/// count per part.
+type Place<'py> = (Vec<Bound<'py, PyAny>>, Vec<Bound<'py, PyAny>>, Vec<usize>);
+
+/// Where the points of each part lie on the domain: `(places, reached)`. Each part is a list of
+/// `(point, label)`, as a split's `aim`, `select` and `report` give them, the part aimed at first;
+/// the labels are not read. `places` holds every point of the domain, first input slowest, as
+/// `(point, outputs, counts)` with one count per part, and `reached` is the share of the domain
+/// the first part reaches, as an exact `Fraction`.
+#[pyfunction]
+fn table_support<'py>(
+    py: Python<'py>,
+    net: &PyNetwork,
+    domain: Vec<Vec<Exact>>,
+    parts: Vec<Vec<(Vec<Exact>, Bound<'py, PyAny>)>>,
+) -> PyResult<(Vec<Place<'py>>, Bound<'py, PyAny>)> {
+    let parts: Vec<Vec<Vec<num::Rational>>> = parts
+        .into_iter()
+        .map(|part| {
+            part.into_iter()
+                .map(|(x, _)| x.into_iter().map(|v| v.0).collect())
+                .collect()
+        })
+        .collect();
+    let s = table::support(&net.0, &self::domain(domain), &parts).map_err(refused)?;
+    let places = s
+        .places
+        .iter()
+        .map(|p| {
+            Ok((
+                point(py, &p.point)?,
+                fractions(py, &p.outputs)?,
+                p.counts.clone(),
+            ))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok((places, fraction(py, &s.reached)?))
+}
+
 fn labelled(points: Vec<(Vec<Exact>, Count<usize>)>) -> Vec<table::Point> {
     points
         .into_iter()
@@ -695,6 +734,15 @@ fn grow_add_silent_unit(
 ) -> PyResult<PyNetwork> {
     let incoming: Vec<num::Rational> = incoming.into_iter().map(|v| v.0).collect();
     grow::add_silent_unit(&net.0, layer, &incoming, &bias.0)
+        .map(PyNetwork)
+        .map_err(refused)
+}
+
+/// The network reads one more input, last, and every unit of the first layer gives it weight 0, so
+/// on the old inputs the outputs do not change, whatever the new input holds.
+#[pyfunction]
+fn grow_add_silent_input(net: &PyNetwork) -> PyResult<PyNetwork> {
+    grow::add_silent_input(&net.0)
         .map(PyNetwork)
         .map_err(refused)
 }
@@ -1105,6 +1153,15 @@ fn bound_unit_status(
 #[pyfunction]
 fn shrink_drop_unheard(net: &PyNetwork) -> PyResult<PyNetwork> {
     shrink::drop_unheard(&net.0).map(PyNetwork).map_err(refused)
+}
+
+/// The network without `input`, which no unit of the first layer hears; the later inputs move down
+/// one, and on the remaining inputs the function is unchanged.
+#[pyfunction]
+fn shrink_drop_unheard_input(net: &PyNetwork, input: Count<usize>) -> PyResult<PyNetwork> {
+    shrink::drop_unheard_input(&net.0, input.0)
+        .map(PyNetwork)
+        .map_err(refused)
 }
 
 /// The network with proportional duplicate units merged into the earlier one.
@@ -3936,6 +3993,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(edit_project_out, m)?)?;
     m.add_function(wrap_pyfunction!(table_tabulate, m)?)?;
     m.add_function(wrap_pyfunction!(table_same_function, m)?)?;
+    m.add_function(wrap_pyfunction!(table_support, m)?)?;
     m.add_function(wrap_pyfunction!(table_agreement, m)?)?;
     m.add_function(wrap_pyfunction!(table_majority_floor, m)?)?;
     m.add_function(wrap_pyfunction!(sym_permute, m)?)?;
@@ -3960,6 +4018,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(build_compile_symmetric, m)?)?;
     m.add_function(wrap_pyfunction!(build_compile_truth_table, m)?)?;
     m.add_function(wrap_pyfunction!(grow_add_silent_unit, m)?)?;
+    m.add_function(wrap_pyfunction!(grow_add_silent_input, m)?)?;
     m.add_function(wrap_pyfunction!(grow_split_unit, m)?)?;
     m.add_function(wrap_pyfunction!(grow_add_identity_layer, m)?)?;
     m.add_function(wrap_pyfunction!(grow_add_near_identity_layer, m)?)?;
@@ -3971,6 +4030,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bound_query, m)?)?;
     m.add_function(wrap_pyfunction!(bound_verify, m)?)?;
     m.add_function(wrap_pyfunction!(shrink_drop_unheard, m)?)?;
+    m.add_function(wrap_pyfunction!(shrink_drop_unheard_input, m)?)?;
     m.add_function(wrap_pyfunction!(shrink_merge_duplicates, m)?)?;
     m.add_function(wrap_pyfunction!(shrink_drop_identity_layers, m)?)?;
     m.add_function(wrap_pyfunction!(shrink_drop_dead, m)?)?;

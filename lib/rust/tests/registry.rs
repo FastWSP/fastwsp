@@ -144,25 +144,25 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 91);
+    assert_eq!(CAPABILITIES.len(), 94);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [67, 7, 8, 3, 6],
+        [70, 7, 8, 3, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 15);
-    assert_eq!(mean_cds(CAPABILITIES.iter()), "87.7");
+    assert_eq!(count(Capability::is_extension), 18);
+    assert_eq!(mean_cds(CAPABILITIES.iter()), "87.9");
     let by_band: Vec<usize> = Band::ALL
         .iter()
         .map(|b| count(|c| c.band() == *b))
         .collect();
     assert_eq!(
         by_band,
-        [49, 26, 7, 7, 2],
+        [51, 27, 7, 7, 2],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -171,9 +171,9 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     let want = [
         (13, "97.0"),
-        (13, "93.9"),
-        (20, "94.2"),
-        (14, "87.4"),
+        (14, "93.1"),
+        (21, "94.4"),
+        (15, "88.2"),
         (13, "94.2"),
         (10, "73.2"),
         (8, "54.4"),
@@ -220,6 +220,7 @@ fn exactly_these_capabilities_are_implemented() {
             "TABLE-EXHAUSTIVE",
             "TABLE-SAME-FUNCTION",
             "TABLE-AGREEMENT",
+            "TABLE-SUPPORT",
             "BUILD-STEP",
             "BUILD-MCCULLOCH-PITTS",
             "BUILD-PARITY",
@@ -234,6 +235,7 @@ fn exactly_these_capabilities_are_implemented() {
             "GROW-NET2WIDER",
             "GROW-NET2DEEPER",
             "GROW-DEEPER-TANH",
+            "GROW-SILENT-INPUT",
             "DATA-RULE-TABLE",
             "DATA-EVERY-DRAW",
             "DATA-TWINS",
@@ -254,6 +256,7 @@ fn exactly_these_capabilities_are_implemented() {
             "SHRINK-MERGE",
             "SHRINK-SILENT",
             "SHRINK-IDENTITY",
+            "SHRINK-UNHEARD-INPUT",
             "ORACLE-BUDGET",
             "ORACLE-FREE-GATES",
             "ORACLE-HOST",

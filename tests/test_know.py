@@ -2,7 +2,7 @@
 readings of networks no compiler wrote, and the smallest reading proved within a class of comparisons.
 
 The network N0 is a fixed 3-4-4-2 relu network with small rational weights. Each shrink is checked against the growth
-move it undoes, which must come back weight for weight and name for name, and `drop_dead` against a unit that is dead
+move it undoes, a silent input among them, which must come back weight for weight and name for name, and `drop_dead` against a unit that is dead
 on one box and unstable on a larger one.
 """
 import unittest
@@ -13,10 +13,11 @@ from fastwsp.ground.edit import apply
 from fastwsp.ground.text import parse, render
 from fastwsp.know.bound import complete, decision_safe, interval, linear, query, unit_status, verify
 from fastwsp.know.read import general, grade, smallest
-from fastwsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, merge_duplicates
+from fastwsp.ground.net import forward
+from fastwsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, drop_unheard_input, merge_duplicates
 from fastwsp.make.data import from_rule
 from fastwsp.make.fault import plant
-from fastwsp.make.grow import add_identity_layer, add_silent_unit, split_unit
+from fastwsp.make.grow import add_identity_layer, add_silent_input, add_silent_unit, split_unit
 
 N0 = ("arch 3-4-4-2 relu relu linear\n"
       "L1.W[:, :] = [1, -1/2, 3/4, -3/2, 1, 1/4, 1/2, 2, -1, -1/4, -3/4, 3/2]\n"
@@ -100,6 +101,23 @@ class Shrinks(unittest.TestCase):
         ]
         for net, shrink in grown:
             self.assertEqual(render(shrink(net)), render(self.n0), shrink.__name__)
+
+    def test_a_silent_input_comes_last_and_goes_again(self):
+        grown = add_silent_input(self.n0)
+        self.assertEqual(grown.widths, [4, 4, 4, 2])
+        for x in ([F(1), F(-2), F(2)], [F(0), F(1, 2), F(-1)]):
+            for v in (F(-3), F(5, 2)):
+                self.assertEqual(forward(grown, x + [v]), forward(self.n0, x))
+        self.assertEqual(render(drop_unheard_input(grown, 3)), render(self.n0))
+
+    def test_an_input_something_hears_stays(self):
+        with self.assertRaises(fastwsp.OutsideDomain) as e:
+            drop_unheard_input(self.n0, 1)
+        self.assertEqual((e.exception.operation, e.exception.reason),
+                         ("an unheard input", "unit 0 of L1 listens to input 1"))
+        with self.assertRaises(fastwsp.OutsideDomain) as e:
+            drop_unheard_input(self.n0, 3)
+        self.assertEqual(e.exception.reason, "the network reads 3 inputs; there is no input 3")
 
     def test_a_dead_unit_goes_on_its_box_only(self):
         dead = apply(add_silent_unit(self.n0, "L1", [F(1)] * 3, F(-7)), "L2.W[:, 4] = [9, -9, 9, -9]")
