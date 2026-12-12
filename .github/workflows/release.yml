@@ -75,7 +75,9 @@ jobs:
         run: cargo fmt --check
       - name: rust clippy
         working-directory: lib/rust
-        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+        run: |
+          cargo clippy --all-targets --all-features --locked -- -D warnings
+          cargo clippy --test seeds --test identity --all-features --locked -- -D warnings
       - name: rust test
         working-directory: lib/rust
         run: cargo test --all-features --locked
@@ -104,64 +106,17 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo clippy --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
 
+  # Each of the seven wheels is built on its own platform, which then runs lib/rust's tests and the seed sweep, the
+  # identity run, the cross-library tests against the wheel, and the regression suite against the last release; and
+  # the identities of all seven and WebAssembly must agree (platforms.yml). check.yml runs the same on every push.
   wheels:
-    name: wheel ${{ matrix.platform.name }}
+    name: platforms
     needs: gate
-    runs-on: ${{ matrix.platform.runner }}
     permissions:
       contents: read
-    strategy:
-      fail-fast: true
-      matrix:
-        platform:
-          - { name: linux-x86_64, runner: ubuntu-latest, target: x86_64, manylinux: auto, smoke: true }
-          - { name: linux-aarch64, runner: ubuntu-latest, target: aarch64, manylinux: auto, smoke: false }
-          - { name: musllinux-x86_64, runner: ubuntu-latest, target: x86_64, manylinux: musllinux_1_2, smoke: false }
-          - { name: musllinux-aarch64, runner: ubuntu-latest, target: aarch64, manylinux: musllinux_1_2, smoke: false }
-          - { name: windows-x64, runner: windows-latest, target: x64, manylinux: auto, smoke: true }
-          - { name: macos-x86_64, runner: macos-latest, target: x86_64, manylinux: auto, smoke: false }
-          - { name: macos-aarch64, runner: macos-latest, target: aarch64, manylinux: auto, smoke: true }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.x"
-
-      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          working-directory: lib/python
-          target: ${{ matrix.platform.target }}
-          manylinux: ${{ matrix.platform.manylinux }}
-          args: --release --locked --out dist
-
-      - name: Install and import the wheel
-        if: matrix.platform.smoke
-        shell: bash
-        env:
-          WANT: ${{ needs.gate.outputs.version }}
-        run: |
-          python -m pip install --no-index --find-links lib/python/dist fastwsp
-          python -c "import os, fastwsp; assert fastwsp.__version__ == os.environ['WANT'], fastwsp.__version__; print('fastwsp', fastwsp.__version__)"
-
-      # The repository's cross-library tests (tests/), run against the installed wheel rather than a source
-      # build: the same shape in both languages, Python files that only carry calls, one version, the README
-      # and the spec generated from the crate. From the repository root, `import fastwsp` finds the wheel,
-      # because the package's source lives under lib/python/.
-      - name: Cross-library tests against the installed wheel
-        if: matrix.platform.smoke
-        shell: bash
-        run: |
-          python -c "import fastwsp, pathlib; p = pathlib.Path(fastwsp.__file__).resolve(); assert 'site-packages' in p.parts, p; print('testing', p)"
-          python -m unittest discover -s tests -v
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: python-wheel-${{ matrix.platform.name }}
-          path: lib/python/dist/*.whl
-          if-no-files-found: error
+    uses: ./.github/workflows/platforms.yml
+    with:
+      version: ${{ needs.gate.outputs.version }}
 
   sdist:
     name: sdist

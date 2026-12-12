@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# tools/platform.sh: what every wheel platform must pass, run on that platform (LLD §8, §9.3).
+#
+#   tools/platform.sh rust <out-dir> [<target>]
+#       lib/rust's tests, with the notebook's 125 checks, then the seed sweep, then the identity run, whose one line
+#       goes to <out-dir>/identity.txt. A <target> such as x86_64-unknown-linux-musl builds for it; its tests must
+#       run on this machine.
+#
+#   tools/platform.sh python <wheel-dir> <previous-version> <out-dir>
+#       The wheel in <wheel-dir>, installed into a fresh virtualenv, and the cross-library tests in tests/ against
+#       it. Then the regression suite (tools/regress.py) against that wheel and against <previous-version> from
+#       PyPI, each in its own virtualenv, compared: the new build must give what the last release gave, except where
+#       tests/regress-declared.txt says why not.
+#
+# The release and check workflows run both parts on each of the seven wheel platforms. The Python is $PYTHON, or
+# python3; it must be 3.9 or later and have venv and pip.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+py=${PYTHON:-python3}
+step() { printf '\n== %s\n' "$*"; }
+here() { mkdir -p "$1" && (cd "$1" && pwd); }
+python_in() { if [ -x "$1/bin/python" ]; then echo "$1/bin/python"; else echo "$1/Scripts/python.exe"; fi; }
+
+case "${1:-}" in
+  rust)
+    out=$(here "${2:?usage: tools/platform.sh rust <out-dir> [<target>]}")
+    target=()
+    if [ -n "${3:-}" ]; then target=(--target "$3"); fi
+    cd "$root/lib/rust"
+    step "lib/rust: tests ${3:-}"
+    cargo test --all-features --locked "${target[@]}"
+    step "lib/rust: the seed sweep ${3:-}"
+    cargo test --profile sweep --all-features --locked "${target[@]}" --test seeds
+    step "the identity run ${3:-}"
+    cargo test --all-features --locked "${target[@]}" --test identity | grep '^identity ' > "$out/identity.txt"
+    grep -qx 'identity [0-9a-f]\{64\}' "$out/identity.txt"
+    cat "$out/identity.txt"
+    ;;
+  python)
+    wheels=$(here "${2:?usage: tools/platform.sh python <wheel-dir> <previous-version> <out-dir>}")
+    previous=${3:?usage: tools/platform.sh python <wheel-dir> <previous-version> <out-dir>}
+    out=$(here "${4:?usage: tools/platform.sh python <wheel-dir> <previous-version> <out-dir>}")
+    pip=(-m pip install -q --disable-pip-version-check)
+
+    step "the wheel, in a fresh virtualenv"
+    "$py" -m venv "$out/new"
+    new=$(python_in "$out/new")
+    "$new" "${pip[@]}" --no-index --find-links "$wheels" fastwsp
+    # From the repository root, `import fastwsp` finds the installed wheel: the package's source is under lib/python/.
+    cd "$root"
+    "$new" -c "import fastwsp, pathlib; p = pathlib.Path(fastwsp.__file__).resolve(); assert 'site-packages' in p.parts, p; print('testing fastwsp', fastwsp.__version__, 'at', p)"
+
+    step "tests/, against the wheel"
+    "$new" -m unittest discover -s tests
+
+    step "the regression suite, against fastwsp $previous from PyPI"
+    "$py" -m venv "$out/old"
+    old=$(python_in "$out/old")
+    "$old" "${pip[@]}" --only-binary :all: "fastwsp==$previous"
+    "$old" tools/regress.py > "$out/regress-old.txt"
+    "$new" tools/regress.py > "$out/regress-new.txt"
+    "$new" tools/regress.py --compare "$out/regress-old.txt" "$out/regress-new.txt"
+    ;;
+  *)
+    echo "usage: tools/platform.sh rust <out-dir> [<target>] | python <wheel-dir> <previous-version> <out-dir>" >&2
+    exit 2
+    ;;
+esac

@@ -3,6 +3,7 @@
 #
 #   1. lib/rust, on its own: fmt, clippy (warnings denied), tests,       the same steps release.yml runs
 #      then the seed sweep (tests/seeds.rs under the sweep profile)
+#   1b. the identity run (tests/identity.rs), here and as WebAssembly    the two must print the same digest
 #   2. lib/python, on its own: fmt, clippy (warnings denied), tests      linked against the Python below
 #   3. lib/js, on its own: fmt, clippy for wasm32 (warnings denied)
 #   4. build lib/python into the local virtualenv (maturin develop)
@@ -11,7 +12,7 @@
 #   7. the README's generated index section is current (tools/cds.py)
 #
 # The Python is the one pyenv selects here (.python-version), or $PYTHON. It must be a virtualenv with maturin.
-# lib/js needs the wasm32-unknown-unknown target, wasm-pack and Node with npm.
+# lib/js needs the wasm32-unknown-unknown target, wasm-pack and Node with npm; the identity run, wasm32-wasip1 and Node.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -31,8 +32,19 @@ step() { printf '\n== %s\n' "$*"; }
 
 step "lib/rust"
 (cd lib/rust && cargo fmt --check && cargo clippy --all-targets --all-features --locked -q -- -D warnings \
+  && cargo clippy --test seeds --test identity --all-features --locked -q -- -D warnings \
   && cargo test --all-features --locked -q \
   && cargo test --profile sweep --all-features --locked -q --test seeds)
+
+step "the identity run, here and as WebAssembly"
+native=$(cd lib/rust && cargo test --all-features --locked -q --test identity | grep '^identity ')
+wasm=$(cd lib/rust && CARGO_TARGET_WASM32_WASIP1_RUNNER="node $root/tools/wasi.mjs" \
+  cargo test --all-features --locked -q --target wasm32-wasip1 --test identity 2>/dev/null | grep '^identity ')
+echo "$native"
+if [ "$native" != "$wasm" ]; then
+  echo "gate: as WebAssembly the identity run printed '$wasm'" >&2
+  exit 1
+fi
 
 step "lib/python"
 (cd lib/python && cargo fmt --check && cargo clippy --all-targets --locked -q -- -D warnings \

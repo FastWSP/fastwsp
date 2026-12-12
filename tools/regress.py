@@ -1,0 +1,759 @@
+"""The regression suite: fixed calls through every name the Python package carries, and what each gives.
+
+    python tools/regress.py                       print one line per case, from the installed fastwsp
+    python tools/regress.py --compare OLD NEW     NEW must give what OLD gives, for every case both ran
+
+Each case names the package's names it calls. It runs only when the installed fastwsp carries every one of them, so
+the same suite runs on an earlier release, which leaves out what it does not have. A line is `<case> <text>`: what
+the calls gave, written exactly. A Fraction is written p/q, a float by its repr, a string as JSON, a fastwsp value by
+its text or, without one, by its public attributes, and a refusal by its class and message. A text longer than 400
+characters is written as its SHA-256 and length. Anything other than a fastwsp refusal stops the suite: a case that
+does not run is a fault of the suite, not a result.
+
+The release workflow runs this suite against the new build and against the last release installed from PyPI, on every
+wheel platform, and compares the two (LLD §8). A difference made on purpose is declared in tests/regress-declared.txt
+by the change that makes it: `<case> <why>`. A declared case must differ, so a declaration does not outlive its
+release. tests/test_regress.py holds the suite to every name the package carries.
+"""
+import argparse
+import functools
+import hashlib
+import importlib
+import json
+import pathlib
+import sys
+from fractions import Fraction as F
+
+import fastwsp
+
+SEED = 20261204
+ARCH = "arch 3-6-3-3 relu relu linear"
+NAMES = (["fuel", "load", "dist"], ["wait", "refuel", "deliver"])
+N0 = ("arch 3-4-4-2 relu relu linear\n"
+      "L1.W[:, :] = [1, -1/2, 3/4, -3/2, 1, 1/4, 1/2, 2, -1, -1/4, -3/4, 3/2]\n"
+      "L1.b[:] = [1/2, -1, 1/4, 0]\n"
+      "L2.W[:, :] = [3/4, -1, 1/2, 1, -1/2, 3/2, -3/4, 1/4, 1, 1/4, -2, -1/2, -1, 1/2, 1, -3/2]\n"
+      "L2.b[:] = [-1/4, 1/2, 0, 3/4]\n"
+      "L3.W[:, :] = [1, -3/4, 1/2, -1, -1/2, 1, -1/4, 3/2]\n"
+      "L3.b[:] = [0, 1/4]")
+TANH = ("arch 2-2-1 tanh linear\n"
+        "L1.W[:, :] = [1, -1/2, 1/4, 2]\n"
+        "L1.b[:] = [0, 1/2]\n"
+        "L2.W[:, :] = [1, -1]\n"
+        "L2.b[:] = [1/4]")
+CUBE = [(F(-2), F(2))] * 3
+Y0 = ([F(1), F(0)], F(0))
+LONG = 400
+
+CASES = []
+
+
+def case(*names, since=None):
+    """Register the next case: it calls `names` (each `stratum.module.name`), and runs from release `since` on."""
+    def register(body):
+        CASES.append((body.__name__, names, since, body))
+        return body
+    return register
+
+
+def the(name):
+    """The object a dotted package name names, or None when the installed fastwsp does not carry it."""
+    stratum, module, attr = name.split(".")
+    try:
+        return getattr(importlib.import_module(f"fastwsp.{stratum}.{module}"), attr)
+    except (ImportError, AttributeError):
+        return None
+
+
+def show(v, depth=0):
+    """The exact text of a value."""
+    if v is None or isinstance(v, (bool, int)):
+        return repr(v)
+    if isinstance(v, float):
+        return repr(v)
+    if isinstance(v, F):
+        return f"{v.numerator}/{v.denominator}"
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, (bytes, bytearray)):
+        return "b" + json.dumps(bytes(v).decode("latin-1"), ensure_ascii=True)
+    if isinstance(v, (list, tuple, range)):
+        inner = ", ".join(show(x, depth) for x in v)
+        return f"({inner})" if isinstance(v, tuple) else f"[{inner}]"
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{show(k, depth)}: {show(x, depth)}" for k, x in v.items()) + "}"
+    name = type(v).__name__
+    text = str(v)
+    if " object at 0x" not in text and type(v).__str__ is not object.__str__:
+        return f"{name}({json.dumps(text, ensure_ascii=False)})"
+    if depth > 4:
+        raise TypeError(f"{name} nests too deeply to write")
+    parts = []
+    for attr in sorted(a for a in dir(v) if not a.startswith("_")):
+        try:
+            got = getattr(v, attr)
+        except fastwsp.Refused as e:
+            parts.append(f"{attr}=!{type(e).__name__}: {e}")
+            continue
+        if callable(got):
+            continue
+        parts.append(f"{attr}={show(got, depth + 1)}")
+    return name + "{" + ", ".join(parts) + "}"
+
+
+def line(text):
+    """A text short enough to read, or its SHA-256 and length."""
+    if len(text) <= LONG:
+        return text
+    return f"sha256:{hashlib.sha256(text.encode()).hexdigest()} ({len(text)} chars)"
+
+
+def run(body):
+    """What a case gives: its value's text, or its refusal's class and message."""
+    try:
+        return line(show(body()))
+    except fastwsp.Refused as e:
+        return line(f"!{type(e).__name__}: {json.dumps(str(e), ensure_ascii=False)}")
+
+
+def version(text):
+    return tuple(int(p) for p in text.split(".")[:3])
+
+
+def suite():
+    """Every case the installed fastwsp can run, as `(case, text)`, in order."""
+    have = version(fastwsp.__version__)
+    out = []
+    for label, names, since, body in CASES:
+        if any(the(n) is None for n in names) or (since and have < version(since)):
+            continue
+        out.append((label, run(body)))
+    return out
+
+
+# Shared values, built once. Each case that needs a host builds its own, because a host spends.
+
+@functools.lru_cache(None)
+def d5():
+    from fastwsp.make.data import from_rule
+    return from_rule("D5", SEED)
+
+
+@functools.lru_cache(None)
+def parts():
+    from fastwsp.make.data import split
+    return split(d5(), SEED, 16)
+
+
+@functools.lru_cache(None)
+def n0():
+    from fastwsp.ground.text import parse
+    return parse(N0)
+
+
+@functools.lru_cache(None)
+def hot():
+    from fastwsp.make.fault import plant
+    return plant(d5().reference, "hot_unit", unit=3)
+
+
+@functools.lru_cache(None)
+def spec():
+    from fastwsp.know.read import RuleList
+    t = d5()
+    return RuleList.from_rules(t.rules, t.default, len(t.features), len(t.classes))
+
+
+def host(budget=0, **kw):
+    from fastwsp.measure.oracle import Budget, Host
+    return Host(d5(), parts(), Budget(budget), **kw)
+
+
+def text(net):
+    from fastwsp.ground.text import render
+    return render(net)
+
+
+# ground
+
+@case("ground.edit.Edit")
+def edit_text():
+    from fastwsp.ground.edit import Edit
+    e = Edit("L1.b[0] += 1\nL1.W[1, 2] = 1/2")
+    return len(e), str(e)
+
+
+@case("ground.edit.apply", "ground.edit.diff")
+def edit_apply_and_diff():
+    from fastwsp.ground.edit import apply, diff
+    moved = apply(d5().reference, "L1.b[0] += 1")
+    return text(moved), str(diff(hot(), d5().reference)), text(apply(hot(), diff(hot(), d5().reference)))
+
+
+@case("ground.edit.project_out")
+def edit_project_out():
+    from fastwsp.ground.edit import project_out
+    return str(project_out(n0(), "L1", d=[1, 1, 1, 1], columns=[0, 2]))
+
+
+@case("ground.gate.check")
+def gate_check():
+    from fastwsp.ground.gate import check
+    return check(text(d5().reference), 3, 3, 100), check(text(d5().reference), 3, 3, 10), check("arch 3", 3, 3, 9)
+
+
+@case("ground.gate.spot_check")
+def gate_spot_check():
+    from fastwsp.ground.gate import spot_check
+    cases = list(d5().points[:64])
+    return spot_check(d5().reference, cases), spot_check(hot(), cases)
+
+
+@case("ground.net.Address", "ground.net.Network")
+def net_address_and_network():
+    from fastwsp.ground.net import Address, Network
+    net = n0()
+    return (isinstance(net, Network), net.widths, net.acts, net.get(Address("L1", 0, 1)), net.get(Address("L2", 3)),
+            text(Network.zeros_like(net)), text(Network.random([3, 4, 2], SEED)), show(Address("L3", 1, 0)))
+
+
+@case("ground.net.decide", "ground.net.decide_or_abstain")
+def net_decide():
+    from fastwsp.ground.net import decide, decide_or_abstain
+    xs = [[0, 0, 0], [1, 2, 3], [7, 7, 7], [3, 0, 5]]
+    return ([decide(d5().reference, x) for x in xs],
+            [decide_or_abstain(d5().reference, x, m) for x in xs for m in (F(0), F(1, 4), F(4))])
+
+
+@case("ground.net.forward")
+def net_forward():
+    from fastwsp.ground.net import forward
+    x = [F(1), F(-1), F(1, 2)]
+    return forward(n0(), x), forward(n0(), x, mode="float")
+
+
+@case("ground.num.Rational")
+def num_rational():
+    from fastwsp.ground.num import Rational
+    r = Rational(3, 6)
+    return show(r), r.numerator, r.denominator, show(Rational.parse("-2.5")), show(Rational.parse("7/21"))
+
+
+@case("ground.num.Interval")
+def num_interval():
+    from fastwsp.ground.num import Interval
+    i = Interval.of(F(1, 3))
+    a = Interval.around(F(1, 3), F(1, 8))
+    return (i.lo, i.hi, a.lo, a.hi, a.contains(F(1, 3)), Interval(1.0, 2.0).contains(F(5, 2)))
+
+
+@case("ground.num.float_error")
+def num_float_error():
+    from fastwsp.ground.num import float_error
+    return float_error(n0(), [range(-2, 3)] * 3)
+
+
+@case("ground.seed.Seed")
+def seed_draws():
+    from fastwsp.ground.seed import Seed
+    s = Seed(SEED)
+    return s.value, [s.draw("protocol.order", k) for k in range(4)], s.draw("data.split", 0)
+
+
+@case("ground.text.parse", "ground.text.render", "ground.text.length")
+def text_round_trip():
+    from fastwsp.ground.text import length, parse, render
+    net = parse(N0)
+    return render(net), render(net, decimals=3), length(net), length(net, decimals=2), render(parse(render(net))) == N0
+
+
+# law
+
+@case("law.count.compiled_size", "law.count.edit_share", "law.count.edit_size", "law.count.params")
+def count_sizes():
+    from fastwsp.law.count import compiled_size, edit_share, edit_size, params
+    return (compiled_size(3, 8, 4, 3), edit_share(131_072, 800_000_000), edit_size(hot(), d5().reference),
+            params([500, 32, 32, 5]))
+
+
+@case("law.count.rounding_shift", "law.count.signature")
+def count_shift_and_signature():
+    from fastwsp.law.count import rounding_shift, signature
+    return rounding_shift([F(1), F(-2), F(3)], 2), signature(d5().reference)
+
+
+@case("law.sym.canonical", "law.sym.flip", "law.sym.permute", "law.sym.rescale", "law.sym.symmetric_copy")
+def sym_moves():
+    from fastwsp.ground.text import parse
+    from fastwsp.law.sym import canonical, flip, permute, rescale, symmetric_copy
+    net = n0()
+    return (text(canonical(net)), text(flip(parse(TANH), "L1", unit=1)), text(permute(net, "L1", [2, 0, 3, 1])),
+            text(rescale(net, "L2", unit=0, c=F(7, 3))), text(symmetric_copy(d5().reference, seed=SEED)))
+
+
+@case("law.table.agreement", "law.table.majority_floor", "law.table.same_function", "law.table.tabulate")
+def table_counts():
+    from fastwsp.law.sym import permute
+    from fastwsp.law.table import agreement, majority_floor, same_function, tabulate
+    from fastwsp.make.build import conj
+    t = d5()
+    return (agreement(hot(), t.points), agreement(hot(), t.points, mode="float"), majority_floor(t.points),
+            same_function(permute(n0(), "L1", [2, 0, 3, 1]), n0(), [range(-2, 3)] * 3),
+            tabulate(conj(2), [range(2)] * 2))
+
+
+@case("law.table.support")
+def table_support():
+    from fastwsp.law.table import support
+    from fastwsp.make.build import compile_truth_table
+    net = compile_truth_table([0, 1, 1, 0], 0, 2)
+    return support(net, [[0, 1], [0, 1]], [[([0, 0], 0)], [([0, 1], 1)], [([1, 1], 0), ([1, 0], 1)]])
+
+
+# make
+
+@case("make.build.Recipe", "make.build.realize")
+def build_recipe():
+    from fastwsp.make.build import Recipe, realize
+    r = Recipe("then( beside(step([1,0],2),step([0,1],2)) ,xor( ))")
+    return r.name, r.length, text(realize(r)), text(realize(Recipe("parity(3)")))
+
+
+@case("make.build.compile_rules")
+def build_compile_rules():
+    from fastwsp.make.build import compile_rules
+    rules = [([([1], ">=", 10)], 1)]
+    two = [([([1, 0], "<", 2)], 1), ([([0, 1], ">=", 1), ([1, -1], ">=", 1)], 2), ([([0, 1], ">=", 1)], 1)]
+    return (text(compile_rules(rules, 0, 2, [range(16)])),
+            text(compile_rules(two, 0, 3, [range(4), range(3)], layout="layered")))
+
+
+@case("make.build.compile_symmetric", "make.build.compile_truth_table")
+def build_compile_tables():
+    from fastwsp.make.build import compile_symmetric, compile_truth_table
+    return text(compile_symmetric([0, 1, 0, 1])), text(compile_truth_table([0, 1, 1, 0], 0, 2))
+
+
+@case("make.build.conj", "make.build.disj", "make.build.neg", "make.build.xor", "make.build.parity")
+def build_gates():
+    from fastwsp.make.build import conj, disj, neg, parity, xor
+    return text(conj(3)), text(disj(2)), text(neg()), text(xor()), text(parity(4))
+
+
+@case("make.build.priority", "make.build.priority_layer", "make.build.step", "make.build.soft_step",
+      "make.build.curve")
+def build_shapes():
+    from fastwsp.make.build import curve, priority, priority_layer, soft_step, step
+    return (priority(4), text(priority_layer(3)), text(step([1, -1], 2)), text(soft_step(0, 4)),
+            text(curve([(F(0), F(0)), (F(1), F(1)), (F(2), F(4))])))
+
+
+@case("make.data.Table", "make.data.from_rule")
+def data_from_rule():
+    from fastwsp.make.data import Table, from_rule
+    t = d5()
+    d1 = from_rule("D1", 1)
+    return (isinstance(t, Table), t.name, t.features, t.classes, t.default, t.domain, show(t.rules), len(t.points),
+            show(t.points), text(t.reference), d1.name, show(d1.rules), show(from_rule([([([1], ">=", 2)], 1)], default=0, actions=2,
+                                                                                        domain=[range(4)])))
+
+
+@case("make.data.Draws", "make.data.check_every_draw")
+def data_draws():
+    from fastwsp.make.data import Draws, check_every_draw
+    d = check_every_draw("D1")
+    return isinstance(d, Draws), show(d)
+
+
+@case("make.data.Split", "make.data.split")
+def data_split():
+    from fastwsp.make.data import Split, split
+    s = split(d5(), SEED, 16)
+    return isinstance(s, Split), show(s)
+
+
+@case("make.data.Observed", "make.data.SplitGiven", "make.data.from_points", "make.data.split_given")
+def data_observed():
+    from fastwsp.make.data import Observed, SplitGiven, from_points, split_given
+    points = [([x], x % 2) for x in range(96)] + [([3], 0), ([5], 0), ([5], 1)]
+    o = from_points([list(range(96))], ["even", "odd"], points)
+    g = split_given(o.table, [([x], x % 2) for x in range(0, 40, 2)] + [([5], 1)], SEED)
+    return isinstance(o, Observed), isinstance(g, SplitGiven), o.ceiling, o.conflicts, show(o.table), show(g)
+
+
+@case("make.data.feature_twin", "make.data.relabel_twin")
+def data_twins():
+    from fastwsp.make.data import feature_twin, relabel_twin
+    return show(feature_twin(d5(), 0, 2)), show(relabel_twin(d5())), show(relabel_twin(d5(), [2, 0, 1]))
+
+
+@case("make.fault.plant", "make.fault.is_invisible")
+def fault_plant():
+    from fastwsp.make.data import relabel_twin
+    from fastwsp.make.fault import is_invisible, plant
+    ref = d5().reference
+    swapped = plant(ref, "swapped_outputs", rows=(0, 1))
+    return (text(hot()), text(plant(ref, "output_bias", row=0)), text(swapped),
+            text(plant(ref, "mirrored_inputs", columns=(0, 2))), is_invisible(swapped, ref),
+            is_invisible(hot(), ref), is_invisible(relabel_twin(d5()).reference, ref))
+
+
+@case("make.grow.add_identity_layer", "make.grow.add_near_identity_layer", "make.grow.add_silent_input",
+      "make.grow.add_silent_unit", "make.grow.split_unit")
+def grow_moves():
+    from fastwsp.make.grow import (add_identity_layer, add_near_identity_layer, add_silent_input, add_silent_unit,
+                                   split_unit)
+    net = n0()
+    return (text(add_identity_layer(net, "L1")), text(add_identity_layer(net, "L2", paired=True)),
+            text(add_near_identity_layer(net, after="L1", eps=F(1, 100))), text(add_silent_input(net)),
+            text(add_silent_unit(d5().reference, "L1", [1, -2, 3], -3)), text(split_unit(net, "L2", 2)))
+
+
+# measure
+
+@case("measure.ledger.Ledger", "measure.ledger.first_break", "measure.ledger.replay", "measure.ledger.sha256")
+def ledger_chain():
+    from fastwsp.measure.ledger import Ledger, first_break, replay, sha256
+    ledger = Ledger()
+    ledger.append("evaluate", [("in.candidate", "x"), ("out.score", "5/8")], streams="oracle.batch@0..8")
+    ledger.append("report", [("out.score", "1")])
+    records = list(ledger.records)
+    broken = records[:1] + [records[1].replace(b"1", b"2")]
+    return (ledger.head, ledger.bytes(), records, first_break(records), first_break(broken), replay(records),
+            sha256(b"fastwsp"))
+
+
+@case("measure.ledger.Session", "measure.oracle.Budget", "measure.oracle.Batch")
+def ledger_session():
+    from fastwsp.measure.ledger import Session
+    from fastwsp.measure.oracle import Batch, Budget
+    s = Session("D5", SEED, Budget(2), batch=Batch(8))
+    got = [s.evaluate(text(d5().reference)), s.evaluate("not a network"), s.report(text(d5().reference))]
+    done = s.finish()
+    return got, Budget(2).calls, Batch(8).size, show(done)
+
+
+@case("measure.oracle.Host", "measure.oracle.Aim", "measure.oracle.rescore_exact")
+def oracle_host():
+    from fastwsp.measure.oracle import Aim, rescore_exact
+    h = host(2, seed=SEED)
+    aim = h.aim
+    got = [isinstance(aim, Aim), aim.evaluate(text(hot())), aim.evaluate(text(d5().reference)), aim.calls,
+           aim.remaining, h.calls, h.remaining]
+    got.append(h.report(d5().reference))
+    return got, rescore_exact(hot(), d5().points)
+
+
+@case("measure.oracle.Run", "search.arm.no_edit", "search.arm.majority", "measure.stat.Gains", "measure.stat.gains")
+def arm_floors():
+    from fastwsp.measure.oracle import Run
+    from fastwsp.measure.stat import Gains, gains
+    from fastwsp.search.arm import majority, no_edit
+    a, b = no_edit(host(), hot()), majority(host(), hot())
+    return isinstance(a, Run), show(a), show(b), isinstance(gains(a), Gains), show(gains(a))
+
+
+@case("measure.stat.se", "measure.stat.se_variance", "measure.stat.se_paired", "measure.stat.se_paired_variance")
+def stat_errors():
+    from fastwsp.measure.stat import se, se_paired, se_paired_variance, se_variance
+    return se(F(3, 4), 128), se_variance(F(3, 4), 128), se_paired(2, 1, 5), se_paired_variance(2, 1, 5)
+
+
+@case("measure.stat.offer", "measure.stat.width", "measure.stat.depth", "measure.stat.random_pick",
+      "measure.stat.random_pick_cases", "measure.stat.above")
+def stat_choice():
+    from fastwsp.measure.stat import above, depth, offer, random_pick, random_pick_cases, width
+    q = F(1, 5)
+    return (offer(q, 4), width(q, 4), depth(q, F(1, 2), 4), random_pick(q, 4), random_pick_cases([(1, 4), (2, 4)]),
+            above([F(3, 10), F(1, 10)], 2), above([F(3, 10), F(1, 10), F(1, 5)], 1))
+
+
+@case("measure.stat.selection_gain")
+def stat_selection_gain():
+    from fastwsp.measure.stat import selection_gain
+    return show(selection_gain(4, F(3, 4), 128, trials=50, seed=SEED))
+
+
+@case("measure.stat.SuccessRule", "measure.stat.Evidence", "measure.stat.judge")
+def stat_judge():
+    from fastwsp.measure.stat import Evidence, SuccessRule, judge
+    rule = SuccessRule("P2", budget=5)
+    evidence = Evidence.repair(4, 1, 4, [([1, 1, 1, 1], 5), ([1, 1, 1, 0], 4), ([1, 1, 1, 0], 5)],
+                               [([1, 1, 0, 0], 5)] * 3, [[1, 0, 0, 0], [0, 1, 0, 0]])
+    return (rule.problem, rule.text, rule.digest, show(rule.values), judge(rule, evidence, rule.digest),
+            SuccessRule("P1", size_limit=57).digest, show(evidence))
+
+
+@case("measure.stat.Selective", "measure.stat.selective", "measure.stat.selective_paired")
+def stat_selective():
+    from fastwsp.measure.stat import Selective, selective, selective_paired
+    s = selective([0, 1, None, 2, None], [0, 0, 1, 2, 2])
+    return isinstance(s, Selective), show(s), selective_paired([0, None, 2, 1], [0, 1, None, 0], [0, 1, 2, 1])
+
+
+@case("measure.stat.Reply", "measure.stat.reply", "measure.stat.SelectiveLean", "measure.stat.selective_lean",
+      "measure.stat.SelectiveLeanFold", "measure.stat.SelectiveLeanPaired", "measure.stat.selective_lean_paired")
+def stat_selective_lean():
+    from fastwsp.measure.stat import (Reply, SelectiveLean, SelectiveLeanFold, SelectiveLeanPaired, reply,
+                                      selective_lean, selective_lean_paired)
+    replies = [Reply("answer", 0), Reply("answer", 1), Reply("ask", 1), Reply("ask", 2, tie=True), Reply("ask"),
+               Reply("nothing"), Reply("answer", 2)]
+    key = [0, 0, 1, 1, 2, 0, 2]
+    fold = SelectiveLeanFold()
+    for r, k in zip(replies, key):
+        fold.add(r, k)
+    s = selective_lean(replies, key)
+    p = selective_lean_paired(replies, list(reversed(replies)), key, "right-asked-wrong")
+    return ([show(r) for r in replies], [show(reply(d5().reference, x, m)) for x in ([1, 2, 3], [7, 7, 7])
+                                         for m in (F(0), F(4))],
+            isinstance(s, SelectiveLean), show(s), show(fold.result()), fold.items,
+            isinstance(p, SelectiveLeanPaired), show(p),
+            show(selective_lean_paired(replies, list(reversed(replies)), key, "right-or-not")))
+
+
+# know
+
+@case("know.bound.interval", "know.bound.linear", "know.bound.unit_status")
+def bound_boxes():
+    from fastwsp.know.bound import interval, linear, unit_status
+    return interval(n0(), CUBE), linear(n0(), CUBE), unit_status(n0(), CUBE), len(interval(n0(), CUBE, layers=True))
+
+
+@case("know.bound.complete", "know.bound.query", "know.bound.verify", "know.bound.decision_safe")
+def bound_proofs():
+    from fastwsp.ground.text import parse
+    from fastwsp.know.bound import complete, decision_safe, query, verify
+    cert = complete(n0(), CUBE, Y0)
+    line = parse("arch 1-2 linear\nL1.W[:, 0] = [1, 0]\nL1.b[:] = [0, 1]")
+    return (show(cert), verify(n0(), CUBE, Y0, cert), query(n0(), CUBE, Y0, F(9)), query(n0(), CUBE, Y0, F(1)),
+            decision_safe(line, [F(1)], F(0)), decision_safe(line, [F(3)], F(1, 2)))
+
+
+@case("know.read.RuleList", "know.read.by_position", "know.read.by_structure", "know.read.grade")
+def read_rules():
+    from fastwsp.know.read import RuleList, by_position, by_structure, grade
+    ref = d5().reference
+    r = by_position(ref)
+    back = RuleList(str(r), 3, 3)
+    return (show(r), show(by_structure(ref)), back.rules == r.rules, back.size, back.decide([1, 2, 3]),
+            str(back.normal_form()), grade(r, hot(), d5().domain), show(spec()))
+
+
+@case("know.read.general", "know.read.smallest")
+def read_general():
+    from fastwsp.know.read import general, smallest
+    from fastwsp.make.build import compile_truth_table
+    net = compile_truth_table([0, 1, 1, 1], 0, 2)
+    return show(general(net, [[0, 1], [0, 1]], 4)), show(smallest(net, [[0, 1], [0, 1]], weight=1, cap=4))
+
+
+@case("know.shrink.drop_dead", "know.shrink.drop_identity_layers", "know.shrink.drop_unheard",
+      "know.shrink.drop_unheard_input", "know.shrink.merge_duplicates")
+def shrink_moves():
+    from fastwsp.ground.edit import apply
+    from fastwsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, drop_unheard_input, merge_duplicates
+    from fastwsp.make.grow import add_identity_layer, add_silent_input, add_silent_unit, split_unit
+    net = n0()
+    dead = apply(add_silent_unit(net, "L1", [F(1)] * 3, F(-7)), "L2.W[:, 4] = [9, -9, 9, -9]")
+    return (text(drop_dead(dead, CUBE)), text(drop_identity_layers(add_identity_layer(net, "L1"))),
+            text(drop_unheard(add_silent_unit(net, "L1", [1, 1, 1], 0))),
+            text(drop_unheard_input(add_silent_input(net), 3)), text(merge_duplicates(split_unit(net, "L2", 2))))
+
+
+# search
+
+@case("search.arm.placebo", "search.arm.random_search", "search.arm.reference")
+def arm_runs():
+    from fastwsp.measure.oracle import Batch
+    from fastwsp.search.arm import placebo, random_search, reference
+    return (show(placebo(host(), hot(), size=2, seed=1)),
+            show(random_search(host(4, batch=Batch(8), seed=1), hot(), size=2, seed=1)),
+            show(reference(host(), hot(), d5().reference)))
+
+
+@case("search.arm.trained")
+def arm_trained():
+    from fastwsp.search.arm import trained
+    return show(trained(host(), d5().reference, 64, 20, F(1, 10), 0))
+
+
+@case("search.choose.pick")
+def choose_pick():
+    from fastwsp.search.choose import pick
+    return pick(host(), [text(hot()), text(d5().reference)]), pick(host(), ["not a network", "arch 3-2 linear"])
+
+
+@case("search.repair.visible", "search.repair.invisible", "search.repair.invisible_candidates",
+      "search.repair.from_reading")
+def repairs():
+    from fastwsp.make.fault import plant
+    from fastwsp.search.repair import from_reading, invisible, invisible_candidates, visible
+    ref, dom = d5().reference, d5().domain
+    swapped = plant(ref, "swapped_outputs", rows=(0, 1))
+    return (show(visible(plant(ref, "output_bias", row=0), spec(), dom)), show(invisible(swapped, spec(), dom)),
+            show(invisible_candidates(swapped)), show(from_reading(swapped, spec(), dom)))
+
+
+# host
+
+@functools.lru_cache(None)
+def tasks():
+    from fastwsp.host.task import Task
+    from fastwsp.make.fault import plant
+    from fastwsp.make.grow import add_silent_unit
+    t, ref = d5(), d5().reference
+    return {
+        "write": Task.write(t, NAMES, ARCH, 57, 10),
+        "repair": Task.repair(t, hot(), 10, parts()),
+        "grow": Task.grow(t, ref, "arch 3-7-3-3 relu relu linear", 10),
+        "read": Task.read(t, ref),
+        "healthy": Task.healthy(t, ref, 10),
+        "choose": Task.choose(t, [hot(), ref, plant(ref, "output_bias", row=0)], 0),
+        "grown": add_silent_unit(ref, "L1", [1, -2, 3], -3),
+    }
+
+
+@case("host.task.Task", "host.task.view", "host.task.score")
+def task_problems():
+    from fastwsp.host.task import Task, score, view
+    t = tasks()
+    kinds = ["write", "repair", "grow", "read", "healthy", "choose"]
+    ref = text(d5().reference)
+    return ([(k, isinstance(t[k], Task), t[k].kind, t[k].problem, t[k].digest()) for k in kinds],
+            [view(t[k]) for k in kinds], t["write"].bytes(),
+            [score(t["write"], ref), score(t["write"], ARCH), score(t["write"], "not a network"),
+             score(t["repair"], "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"), score(t["grow"], text(t["grown"])),
+             score(t["read"], "else: 0"), score(t["healthy"], ""), score(t["healthy"], "L3.b[0] += 3"),
+             score(t["choose"], 1), score(t["choose"], 3)])
+
+
+@case("host.protocol.order", "host.protocol.run", "host.protocol.Record", "host.protocol.replay")
+def protocol_run():
+    from fastwsp.host.protocol import Record, order, replay, run
+    from fastwsp.host.task import Task
+    from fastwsp.measure.stat import SuccessRule
+    task = Task.write(d5(), NAMES, ARCH, 57, 0)
+    rule = SuccessRule("P1", size_limit=57)
+    right = text(d5().reference)
+
+    def served(names, before, repeats=4):
+        count = [before]
+
+        def server(view, aim):
+            count[0] += 1
+            return right if (count[0] - 1) % 2 == 0 else ARCH
+
+        return run(task, rule, rule.digest, [(n, server) for n in names], repeats, SEED, before)
+
+    a, b = served(["A", "B"], 0), served(["A", "B"], 1)
+    back = Record.read(a.bytes())
+    return (order(SEED, 3, 3), isinstance(a, Record), a.digest(), show(a.judgements), b.digest(),
+            replay(a, served(["A", "B"], 0)), replay(a, b), back.digest() == a.digest())
+
+
+@case("host.socket.once", "host.socket.budgeted", "host.socket.Outcome")
+def socket_calls():
+    from fastwsp.host.socket import Outcome, budgeted, once
+    from fastwsp.host.task import Task
+    t = tasks()
+    ref = text(d5().reference)
+    a = once(Task.write(d5(), NAMES, ARCH, 57, 0), lambda view, aim: ref, host())
+
+    def spender(view, aim):
+        aim.evaluate(text(hot()))
+        return ref
+
+    b = budgeted(t["write"], spender, host(10))
+    return isinstance(a, Outcome), show(a), show(b)
+
+
+@case("host.socket.healthy", "host.socket.recipe")
+def socket_healthy_and_recipe():
+    from fastwsp.host.socket import healthy, recipe
+    from fastwsp.make.build import Recipe
+    t = tasks()
+    rules = "if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0"
+    return (show(healthy(t["healthy"], lambda view, aim: None, host(10))),
+            show(healthy(t["healthy"], lambda view, aim: "L3.b[0] += 3", host(10))),
+            show(recipe(t["write"], lambda view, aim: Recipe(f'compile_rules("{rules}", 0, [[0, 7], [0, 7], [0, 7]])'),
+                        host(10))))
+
+
+@case("host.socket.reader", "host.socket.Readings")
+def socket_reader():
+    from fastwsp.host.socket import Readings, reader
+    rule = str(spec())
+    r = reader(tasks()["read"], lambda view, aim: rule, SEED, 4)
+    return isinstance(r, Readings), show(r)
+
+
+def names():
+    """Every name the installed package carries, as `stratum.module.name`."""
+    import pkgutil
+    out = set()
+    for stratum in ("ground", "law", "make", "measure", "know", "search", "host"):
+        pkg = importlib.import_module(f"fastwsp.{stratum}")
+        for info in pkgutil.iter_modules(pkg.__path__):
+            out |= {f"{stratum}.{info.name}.{n}" for n in importlib.import_module(f"fastwsp.{stratum}.{info.name}").__all__}
+    return out
+
+
+def read_lines(path):
+    out = {}
+    for raw in pathlib.Path(path).read_text().splitlines():
+        label, _, got = raw.partition(" ")
+        if label in out:
+            raise SystemExit(f"{path}: case {label} appears twice")
+        out[label] = got
+    return out
+
+
+def read_declared(path):
+    out = {}
+    for raw in pathlib.Path(path).read_text().splitlines():
+        if not raw.strip() or raw.startswith("#"):
+            continue
+        label, _, why = raw.partition(" ")
+        if not why.strip():
+            raise SystemExit(f"{path}: {label} is declared without a reason")
+        out[label] = why.strip()
+    return out
+
+
+def compare(old, new, declared):
+    """The faults of NEW against OLD: each case OLD ran that NEW does not run or gives differently, undeclared, and
+    each declaration that names no difference."""
+    faults = []
+    for label, got in old.items():
+        if label not in new:
+            if label not in declared:
+                faults.append(f"{label}: no longer runs")
+        elif new[label] != got and label not in declared:
+            faults.append(f"{label}: gave {got}\n{' ' * len(label)}  now {new[label]}")
+    for label in declared:
+        if label not in old or (label in new and new[label] == old[label]):
+            faults.append(f"{label}: declared, but gives what it gave")
+    return faults
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--compare", nargs=2, metavar=("OLD", "NEW"))
+    p.add_argument("--declared", default=str(pathlib.Path(__file__).resolve().parent.parent / "tests" /
+                                             "regress-declared.txt"))
+    a = p.parse_args(argv)
+    if a.compare:
+        old, new = read_lines(a.compare[0]), read_lines(a.compare[1])
+        faults = compare(old, new, read_declared(a.declared))
+        for f in faults:
+            print(f)
+        both = sum(label in new for label in old)
+        print(f"regress: {both} cases in both, {len(new) - both} new, {len(faults)} faults")
+        return 1 if faults else 0
+    for label, got in suite():
+        print(f"{label} {got}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

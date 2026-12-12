@@ -70,7 +70,7 @@ The repository has this shape (§3.3):
 - **A release workflow:**
   - It runs only on a `v*` tag of a commit on `main`.
   - Every crate version, and the npm package's, must equal the tag.
-  - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature, the seed sweep and a publish dry run; for `lib/python`, fmt and clippy; for `lib/js`, fmt and clippy for `wasm32-unknown-unknown`.
+  - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature (clippy also on the seed sweep and the identity run, which `--all-targets` leaves out), the seed sweep and a publish dry run; for `lib/python`, fmt and clippy; for `lib/js`, fmt and clippy for `wasm32-unknown-unknown`.
   - It builds wheels for seven platforms and an sdist. Three of the wheels are installed and run the cross-library tests.
   - It builds the npm package once, checks that its tarball holds exactly its files, and runs `tests/test_js.mjs` against the package installed from it.
   - It publishes to crates.io, PyPI and npm by trusted publishing, with provenance attestations while the repository is public.
@@ -180,6 +180,7 @@ fastwsp/                               the repository; no Cargo workspace
 ├── FASTWSP-DETERMINISM-SCORE-INDEX.csv  the index as data, generated (tools/cds.py --csv)
 ├── .github/workflows/release.yml      a tag on main releases to crates.io, PyPI and npm
 ├── .github/workflows/check.yml        every pull request and push to main runs the gate; it publishes nothing
+├── .github/workflows/platforms.yml    both run it: each wheel built and proven on its own platform, one identity
 ├── lib/
 │   ├── rust/                          crate `fastwsp`, published to crates.io
 │   │   ├── Cargo.toml  Cargo.lock     standalone; no dependency table
@@ -197,7 +198,9 @@ fastwsp/                               the repository; no Cargo workspace
 │   │   └── tests/
 │   │       ├── registry.rs            the index is consistent and reproduces this document's figures
 │   │       ├── architecture.rs        files, strata order, module docs, no unsafe code, no dependencies
-│   │       └── nb01_count.rs …        the notebook's 125 checks, added as each group's modules ship (§9.1)
+│   │       ├── nb01_count.rs …        the notebook's 125 checks, added as each group's modules ship (§9.1)
+│   │       ├── seeds.rs               every seeded check under seeds 0 … 99
+│   │       └── identity.rs            one fixed run, whose digest every platform must print alike
 │   ├── python/                        crate `fastwsp-py` (publish = false), built into the PyPI wheel `fastwsp`
 │   │   ├── Cargo.toml  Cargo.lock  pyproject.toml
 │   │   ├── src/lib.rs                 #[pymodule] _fastwsp: the carrier, and nothing else (§6.10)
@@ -214,14 +217,18 @@ fastwsp/                               the repository; no Cargo workspace
 │           ├── api.js  index.d.ts     the names, placed in their strata and modules, and their types
 │           └── web.js  node.js        the entries: each loads the one WebAssembly module
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_js.mjs
-│   └── npm-gap.txt                    the Python names the npm package does not carry yet; the list only shrinks
+│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_js.mjs
+│   ├── npm-gap.txt                    the Python names the npm package does not carry yet; the list only shrinks
+│   └── regress-declared.txt           the differences from the last release a change makes on purpose
 └── tools/
     ├── cds.py                         renders the index and its CDS from the crate; writes the CSV; checks the README,
     │                                  this document and the CSV
     ├── notebook.py                    runs the notebook's cells and stores their output; checks it is current
     ├── gate.sh                        the whole local gate
     ├── npm.sh                         builds, packs, checks and tests the npm package
+    ├── platform.sh                    what each wheel platform must pass (§9.3)
+    ├── regress.py                     the regression suite, and its comparison with the last release
+    ├── wasi.mjs                       runs a wasm32-wasip1 build under Node's WASI
     └── bump.py                        one version for every crate, lockfile and the npm package
 ```
 
@@ -1896,11 +1903,10 @@ Each extension has no notebook section of its own. Each is derived from a stated
 
 ## 8. The road to 1.0
 
-Every capability in the index is implemented, every notebook check is green, and each is proven in Rust beside the crate (§0, §9.1). What stands between that and 1.0.0 is platforms and the surface. Each release below has one objective and is done when its test is met. A release that ships takes its row out of this table. The list up to 0.4.0 is closed: nothing joins it, and what is found on the way waits until after 0.4.0, except the fix for a defect in something released.
+Every capability in the index is implemented, every notebook check is green, and each is proven in Rust beside the crate (§0, §9.1). Every wheel platform gives the same results, and each release gives what the one before it gave (§9.3). What stands between that and 1.0.0 is the surface. Each release below has one objective and is done when its test is met. A release that ships takes its row out of this table. The list up to 0.4.0 is closed: nothing joins it, and what is found on the way waits until after 0.4.0, except the fix for a defect in something released.
 
 | Release | Objective | Done when |
 |---|---|---|
-| **0.3.9** | **The same everywhere.** No result depends on the machine, and no release changes a result the one before it gave. | The release workflow runs the 125 checks, the seed sweep and the Python tests on all seven wheel platforms. An identity job runs one fixed protocol in exact mode on Linux, macOS, Windows and WebAssembly, the last as the Rust core compiled to WebAssembly, and requires their ledger digests to be equal. A regression job runs one fixed suite against the new build and against the last release installed from its registries, and requires the same output for every name both carry; a difference made on purpose is declared in the change that makes it. No digest is typed into the repository: the platforms are checked against each other, and each release against the one before it (NB §15.2). |
 | **0.3.10** | **Measure and search in JavaScript.** | The npm package carries every name of `measure` and `search`, and the ratchet of §9.2 holds the new count. |
 | **0.3.11** | **The call-free session.** A programmer may answer asynchronously, and nothing breaks. | A session the caller drives (start, offer, submit, then plan and judge) is added beside the programmer callbacks. Driven in any order of offers and answers, it writes the same ledger bytes as the same answers given in sequence, and plan then judge writes the same record bytes as `run`, in all three languages, one call at a time and many at once. |
 | **0.3.12** | **Tables and runs as bytes.** | A table with its parts, and the results of a run, are written as ledger fields and read back to the same bytes, in all three languages. A chain keeps only a ledger's head, count and end, with the ledger's checks. |
@@ -1931,6 +1937,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. | in place |
 | `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | in place |
 | `lib/rust/tests/seeds.rs` | Every seed-dependent claim under seeds 0 … 99. NB §15.2 asks that a seeded claim hold for every seed; this test is that sweep, inside the gate. A check that names `SEED-STREAMS` is ported as a function of the seed, which its test runs under the notebook's seed; `seeds.rs` runs each such function under every seed. `cargo test` leaves it out; the gate runs it under the `sweep` profile, optimised, with a test build's overflow checks and debug assertions kept on. | in place |
+| `lib/rust/tests/identity.rs` | **The identity run**: P1 on D5 with two arms over four repeats, in exact mode, under one seed. It prints `identity <digest>`, the SHA-256 of the record's bytes, and requires only that the run is one run: written twice it writes the same bytes, read back it writes them again, and each replays the other. No digest is typed into the repository; CI requires every platform's to be equal (§9.3). `cargo test` leaves it out; the gate runs it here and as `wasm32-wasip1` under `tools/wasi.mjs` and requires the two to agree. | in place |
 | `lib/rust/tests/refusals.rs` | Every variant of `Error` is returned by a public function (L5). One test for each variant holds a refusal to its exact error, fields included; one more holds the refusals to `Error::NAMES`, so a variant without a refusal fails it. | in place |
 | each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). | in place |
 
@@ -1938,7 +1945,7 @@ Every capability in the index is implemented, every notebook check is green, and
 
 ### 9.2 Tests across the libraries
 
-`tests/` holds what spans the languages. These tests run against the built package, never a source tree: locally in the project's virtualenv (`tools/gate.sh`), and in CI against the installed wheel on three platforms (§9.3). `test_js.mjs` runs in Node against the npm package installed from its tarball (`tools/npm.sh`).
+`tests/` holds what spans the languages. These tests run against the built package, never a source tree: locally in the project's virtualenv (`tools/gate.sh`), and in CI against the installed wheel on each of the seven wheel platforms (§9.3). `test_js.mjs` runs in Node against the npm package installed from its tarball (`tools/npm.sh`).
 
 | Test file | What it holds |
 |---|---|
@@ -1959,13 +1966,19 @@ Every capability in the index is implemented, every notebook check is green, and
 | `test_abstain.py` | A decision that may abstain answers as `decide` does or abstains within its margin, in exact and float mode; the selective counts and the paired wins and losses; their refusals. |
 | `test_observed.py` | An observed table has its ceiling and conflicts, a recount gives them again, and what it refuses; a split keeps every observation of an input in one part, and a report part given from outside is kept apart with its shared inputs named. |
 | `test_lean.py` | A reply is an answer, an ask that may lean or nothing, and a network's reply keeps its lean; the four cases with the lean and its divisor, which without nothing are the selective counts; a fold gives the list form however the items are split; in a pair nothing is never right, what it touches is counted, and an order is declared by name. |
+| `test_regress.py` | The regression suite (`tools/regress.py`) calls every name the Python package carries, each case has one label, every case runs and gives the same text twice with no address in it, and nothing is declared that the suite does not hold; its comparison passes the same text and new cases, finds a changed or dropped case, takes a declared change, and refuses a declaration that names no change. |
 
 ### 9.3 CI
 
 `.github/workflows/release.yml` runs on a `v*` tag of a commit on `main`, and at no other time:
 
-1. **Gate**, inside each crate. Every crate version and the npm package's equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature, then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
-2. **Wheels** for seven platforms, and an **sdist**. On Linux x86_64, Windows x64 and macOS arm64 the wheel is installed, the job asserts that `import fastwsp` resolves to the installed wheel, and **the cross-library tests run against it** (§9.2).
+1. **Gate**, inside each crate. Every crate version and the npm package's equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature (clippy also on `seeds.rs` and `identity.rs` by name, since `--all-targets` leaves out a target `cargo test` skips), then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
+2. **Wheels** for seven platforms, each built and proven on its own platform by `platforms.yml`, and an **sdist**. On Linux x86_64 and arm64, musllinux x86_64 and arm64, Windows x64, and macOS x86_64 and arm64, `tools/platform.sh` runs:
+   - `lib/rust`'s tests with the 125 checks, the seed sweep, and the identity run (§9.1);
+   - the wheel, which must carry the tag's version, installed into a fresh virtualenv, with `import fastwsp` resolving to it, and **the cross-library tests against it** (§9.2);
+   - **the regression suite** against that wheel and against the last release installed from PyPI, each in its own virtualenv, compared.
+
+   A musllinux wheel's Rust half runs as a static musl build on the runner, and its Python half in an Alpine container. The identity run also runs as `wasm32-wasip1` under Node's WASI, and **the eight identities must be equal**. No digest is typed into the repository: the platforms are checked against each other, and each release against the one before it.
 3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files and runs `tests/test_js.mjs` against the package installed from it (`tools/npm.sh`).
 4. **Publish**, once every build has passed: to crates.io, PyPI and npm by trusted publishing. While the repository is public, all three are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them. A re-run skips a registry that already serves the version, but attests the crate crates.io serves again, so an attestation that failed after its upload is made good by re-running.
 5. **The GitHub Release**, once all three registries serve the version. Its notes are the commit subjects since the previous tag and the registries' pages, and it carries the wheels, the sdist and the npm tarball. A re-run leaves an existing release as it is.
@@ -1973,8 +1986,10 @@ Every capability in the index is implemented, every notebook check is green, and
 `.github/workflows/check.yml` runs on every pull request and every push to `main`, unless the change is only under `host/`, and publishes nothing. Its token can only read:
 
 1. **Gate**, inside each crate, as the release's, without the version check and the publish dry run.
-2. **A Linux x86_64 wheel**, built and installed, and **the cross-library tests run against it** (§9.2).
+2. **The seven wheel platforms and the identity**, as the release's (`platforms.yml`), without the version check.
 3. **The npm package**, built, packed, checked and tested by `tools/npm.sh`, as the release's.
+
+**The regression suite** (`tools/regress.py`) makes fixed calls through every name the Python package carries and writes what each gives, exactly: a Fraction as p/q, a fastwsp value by its text or its public attributes, a refusal by its class and message, a long text as its SHA-256. A case runs only where the installed fastwsp carries every name it calls, so the same suite runs on the last release, which leaves out what it lacks. The new build must give what the last release gave in every case both ran. A difference made on purpose is declared in `tests/regress-declared.txt`, with its reason, by the change that makes it; a declared case must differ, so the list is emptied after each release.
 
 The dependency check is a test, not a workflow step: `architecture.rs` refuses any dependency table in the manifest (L2), inside the existing `cargo test`.
 

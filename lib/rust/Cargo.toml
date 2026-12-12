@@ -22,6 +22,11 @@ name = "seeds"
 harness = false
 test = false
 
+[[test]]
+name = "identity"
+harness = false
+test = false
+
 # The sweep's profile: optimised, with the overflow checks and debug assertions of a test build kept on.
 [profile.sweep]
 inherits = "release"
