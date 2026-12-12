@@ -35,13 +35,21 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Before this commit, so that a tag's own run compares it with the release before it.
+      # Before this commit, so that a tag's own run compares it with the release before it; and the newest that PyPI
+      # serves, so that a tag whose release is still publishing, or never published, is passed over.
       - name: The last release before this commit
         id: previous
         run: |
-          tag=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^")
-          echo "the last release before $GITHUB_SHA is $tag"
-          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          for tag in $(git tag --merged "$GITHUB_SHA^" --sort=-v:refname --list 'v*'); do
+            if curl -sfo /dev/null -A fastwsp-release-check "https://pypi.org/pypi/fastwsp/${tag#v}/json"; then
+              echo "the last release before $GITHUB_SHA that PyPI serves is $tag"
+              echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "$tag is not on PyPI, so it is passed over"
+          done
+          echo "no release before $GITHUB_SHA is on PyPI" >&2
+          exit 1
 
   wheels:
     name: wheel ${{ matrix.platform.name }}

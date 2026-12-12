@@ -1976,7 +1976,7 @@ Every capability in the index is implemented, every notebook check is green, and
 2. **Wheels** for seven platforms, each built and proven on its own platform by `platforms.yml`, and an **sdist**. On Linux x86_64 and arm64, musllinux x86_64 and arm64, Windows x64, and macOS x86_64 and arm64, `tools/platform.sh` runs:
    - `lib/rust`'s tests with the 125 checks, the seed sweep, and the identity run (§9.1);
    - the wheel, which must carry the tag's version, installed into a fresh virtualenv, with `import fastwsp` resolving to it, and **the cross-library tests against it** (§9.2);
-   - **the regression suite** against that wheel and against the last release installed from PyPI, each in its own virtualenv, compared.
+   - **the regression suite** against that wheel and against the last release installed from PyPI, each in its own virtualenv, compared. The last release is the newest tag before the commit that PyPI serves, so a tag whose release is still publishing, or never published, is passed over.
 
    A musllinux wheel's Rust half runs as a static musl build on the runner, and its Python half in an Alpine container. The identity run also runs as `wasm32-wasip1` under Node's WASI, and **the eight identities must be equal**. No digest is typed into the repository: the platforms are checked against each other, and each release against the one before it.
 3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files and runs `tests/test_js.mjs` against the package installed from it (`tools/npm.sh`).
