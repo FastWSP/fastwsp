@@ -2,7 +2,8 @@
 
 Every module exists in both languages under the same stratum, every crate and the npm package carry one version, every
 Rust error is a Python exception of the same name, the registry reads the same from Python as the crate holds it, and
-each name the JavaScript package places is a Python name of the same module, in camelCase.
+each name the JavaScript package places is a Python name of the same module, in camelCase. The npm package's share of the
+Python names only grows: tests/npm-gap.txt lists exactly the names it does not carry yet.
 """
 import importlib
 import json
@@ -21,11 +22,20 @@ JS = ROOT / "lib" / "js"
 # A capability code: a module prefix, then capital words joined by dashes (GROW-NET2WIDER).
 _PREFIXES = "|".join(sorted({c.module.upper() for c in registry.capabilities()}, key=len, reverse=True))
 CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
+# The ratchet on the npm package: it carries at least this many names, and leaves at most this many Python names out.
+# Raise the first and lower the second as names land in npm; never the other way.
+NPM_AT_LEAST = 44
+NPM_GAP_AT_MOST = 104
 
 
 def crate_version(manifest):
     match = re.search(r'(?m)^\[package\]$(?:\n(?!\[).*)*?\nversion = "([^"]+)"', manifest.read_text(encoding="utf-8"))
     return match.group(1) if match else None
+
+
+def python_name(name):
+    """The Python name of a JavaScript name: a class keeps its name, and a function's camel case is snake case."""
+    return name if name[0].isupper() else re.sub(r"(?<=[a-z0-9])([A-Z])", lambda c: "_" + c.group(1).lower(), name)
 
 
 def js_names(text, pattern):
@@ -59,10 +69,29 @@ class Layout(unittest.TestCase):
         self.assertTrue(placed)
         for stratum, module, name, flat in sorted(placed):
             with self.subTest(name=f"{stratum}.{module}.{name}"):
-                # A class keeps its name in both languages; a function's camel case is Python's snake case.
-                snake = name if name[0].isupper() else re.sub(r"(?<=[a-z0-9])([A-Z])", lambda c: "_" + c.group(1).lower(), name)
+                snake = python_name(name)
                 self.assertIn(snake, importlib.import_module(f"fastwsp.{stratum}.{module}").__all__)
                 self.assertEqual(flat, name if name[0].isupper() else f"{module}_{snake}")
+
+    def test_the_npm_package_only_ever_carries_more_of_the_python_names(self):
+        placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")
+        carried = {f"{stratum}.{module}.{python_name(name)}" for stratum, module, name, _ in placed}
+        python = {
+            f"{s.name}.{m}.{name}"
+            for s in registry.strata()
+            for m in s.modules
+            for name in importlib.import_module(f"fastwsp.{s.name}.{m}").__all__
+        }
+        lines = (ROOT / "tests" / "npm-gap.txt").read_text(encoding="utf-8").splitlines()
+        listed = [line for line in lines if line and not line.startswith("#")]
+        self.assertEqual(listed, sorted(set(listed)), "tests/npm-gap.txt lists each name once, in order")
+        self.assertEqual(
+            sorted(python - carried),
+            listed,
+            "a name new to Python lands in npm in the same change, and a name npm now carries leaves tests/npm-gap.txt",
+        )
+        self.assertGreaterEqual(len(carried), NPM_AT_LEAST)
+        self.assertLessEqual(len(listed), NPM_GAP_AT_MOST)
 
     def test_each_stratum_holds_the_same_modules_in_both_languages(self):
         for s in registry.strata():

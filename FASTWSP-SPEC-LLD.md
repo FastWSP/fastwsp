@@ -75,6 +75,7 @@ The repository has this shape (§3.3):
   - It builds the npm package once, checks that its tarball holds exactly its files, and runs `tests/test_js.mjs` against the package installed from it.
   - It publishes to crates.io, PyPI and npm by trusted publishing, with provenance attestations while the repository is public.
   - Once all three have published, it makes the tag's GitHub Release: the changes since the previous tag, the three registries' pages, and the wheels, sdist and npm tarball they received.
+- **A check workflow:** every pull request and every push to `main` runs the same gate, the cross-library tests against a Linux wheel and the npm package's test, and publishes nothing. A change only under `host/` does not run it.
 
 The structure is in place. What remains to be built is the content: the 98 capabilities.
 
@@ -178,6 +179,7 @@ fastwsp/                               the repository; no Cargo workspace
 ├── ATTRIBUTIONS.md                    the sources
 ├── FASTWSP-DETERMINISM-SCORE-INDEX.csv  the index as data, generated (tools/cds.py --csv)
 ├── .github/workflows/release.yml      a tag on main releases to crates.io, PyPI and npm
+├── .github/workflows/check.yml        every pull request and push to main runs the gate; it publishes nothing
 ├── lib/
 │   ├── rust/                          crate `fastwsp`, published to crates.io
 │   │   ├── Cargo.toml  Cargo.lock     standalone; no dependency table
@@ -212,7 +214,8 @@ fastwsp/                               the repository; no Cargo workspace
 │           ├── api.js  index.d.ts     the names, placed in their strata and modules, and their types
 │           └── web.js  node.js        the entries: each loads the one WebAssembly module
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   └── test_carrier.py  test_refusals.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_js.mjs
+│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_js.mjs
+│   └── npm-gap.txt                    the Python names the npm package does not carry yet; the list only shrinks
 └── tools/
     ├── cds.py                         renders the index and its CDS from the crate; writes the CSV; checks the README,
     │                                  this document and the CSV
@@ -1936,7 +1939,7 @@ Every capability in the index is implemented, every notebook check is green, and
 |---|---|
 | `test_carrier.py` | L1: every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports; every name resolves; no public name is a Python keyword or builtin; no stratum star-exports a standard-library name. |
 | `test_refusals.py` | L13: every error variant reaches Python with its fields. A number given where a whole number is meant is read as one, or refused as `OutsideDomain` or `Overflow`; a float given for an exact number is `InexactRefused`. None of them is a builtin error. |
-| `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; each name the JavaScript package places is a Python name of the same module in camelCase, and its types declare the same names; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
+| `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; each name the JavaScript package places is a Python name of the same module in camelCase, and its types declare the same names; the npm package only ever carries more of the Python names: `npm-gap.txt` lists exactly the ones it does not carry, so a name new to Python lands in npm in the same change, and the test pins how many npm carries at least and leaves out at most; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
 | `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what `tools/cds.py` renders from the crate and `lib/js/js/api.js`. |
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here, and a heading there when it names one; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
@@ -1961,6 +1964,12 @@ Every capability in the index is implemented, every notebook check is green, and
 3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files and runs `tests/test_js.mjs` against the package installed from it (`tools/npm.sh`).
 4. **Publish**, once every build has passed: to crates.io, PyPI and npm by trusted publishing. While the repository is public, all three are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them. A re-run skips a registry that already serves the version, but attests the crate crates.io serves again, so an attestation that failed after its upload is made good by re-running.
 5. **The GitHub Release**, once all three registries serve the version. Its notes are the commit subjects since the previous tag and the registries' pages, and it carries the wheels, the sdist and the npm tarball. A re-run leaves an existing release as it is.
+
+`.github/workflows/check.yml` runs on every pull request and every push to `main`, unless the change is only under `host/`, and publishes nothing. Its token can only read:
+
+1. **Gate**, inside each crate, as the release's, without the version check and the publish dry run.
+2. **A Linux x86_64 wheel**, built and installed, and **the cross-library tests run against it** (§9.2).
+3. **The npm package**, built, packed, checked and tested by `tools/npm.sh`, as the release's.
 
 The dependency check is a test, not a workflow step: `architecture.rs` refuses any dependency table in the manifest (L2), inside the existing `cargo test`.
 

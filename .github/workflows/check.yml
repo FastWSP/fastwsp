@@ -1,0 +1,115 @@
+# Check every pull request and every push to main with the gate a release runs, and publish nothing.
+#
+# The core's gate covers lib/, tests/, tools/ and the documents the tests check, so any change outside host/ runs
+# it. The host packages will live in host/ with a gate of their own; a change only there does not run this one.
+# lib/rust/, lib/python/ and lib/js/ are standalone crates, each with its own Cargo.toml, Cargo.lock and target/.
+name: check
+
+on:
+  pull_request:
+    paths-ignore: ["host/**"]
+  push:
+    branches: [main]
+    paths-ignore: ["host/**"]
+
+permissions: {}
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # lib/rust/: the library published to crates.io
+      - name: rust fmt
+        working-directory: lib/rust
+        run: cargo fmt --check
+      - name: rust clippy
+        working-directory: lib/rust
+        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+      - name: rust test
+        working-directory: lib/rust
+        run: cargo test --all-features --locked
+      - name: rust seed sweep
+        working-directory: lib/rust
+        run: cargo test --profile sweep --all-features --locked --test seeds
+
+      # lib/python/: the bindings maturin builds into the PyPI wheel
+      - name: python fmt
+        working-directory: lib/python
+        run: cargo fmt --check
+      - name: python clippy
+        working-directory: lib/python
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # lib/js/: the bindings wasm-pack builds into the npm package
+      - name: js fmt
+        working-directory: lib/js
+        run: cargo fmt --check
+      - name: js clippy
+        working-directory: lib/js
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo clippy --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
+
+  # The cross-library tests (tests/) against an installed wheel, as the release runs them on Linux.
+  wheel:
+    name: wheel and cross-library tests
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          working-directory: lib/python
+          target: x86_64
+          manylinux: auto
+          args: --release --locked --out dist
+
+      - name: Cross-library tests against the installed wheel
+        run: |
+          python -m pip install --no-index --find-links lib/python/dist fastwsp
+          python -c "import fastwsp, pathlib; p = pathlib.Path(fastwsp.__file__).resolve(); assert 'site-packages' in p.parts, p; print('testing', p)"
+          python -m unittest discover -s tests -v
+
+  # tools/npm.sh builds the WebAssembly package, packs it, checks the tarball's files and runs tests/test_js.mjs.
+  npm-package:
+    name: npm package
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: wasm32 target and wasm-pack
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-pack --version 0.15.1 --locked
+
+      - name: Build, pack, check and test
+        run: tools/npm.sh
