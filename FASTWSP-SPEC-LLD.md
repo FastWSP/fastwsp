@@ -515,6 +515,7 @@ pub trait Scalar: Clone + PartialOrd {
 - A numerator and a non-zero denominator, both `i128`, always reduced, with a positive denominator.
 - Arithmetic is checked: an overflow is refused, never wrapped. That is L3 applied to integer width.
 - Multiplication cross-reduces before it multiplies, so it refuses with `Overflow` only when the reduced result leaves the 128-bit range: $(2^{126}/3)\cdot(3/2^{126}) = 1$. Division is multiplication by the reciprocal. Addition divides out the common factor of the denominators first. It can still refuse when an intermediate leaves the range although the reduced sum would fit.
+- Where one number is zero or both are whole, addition and multiplication take a short path without a gcd. It gives the reduced value and the overflow the general path gives, and a test holds the two paths to each other over zeros, whole numbers and fractions out to the ends of `i128`. A network whose weights and inputs are all whole numbers runs its whole exact forward pass on that path, since its sums, products and relus stay whole.
 - Its text is `-?\d+(/\d+|\.\d+)?`, read exactly: `-1/2`, `2.50` (= 5/2), `007` (= 7). `+3`, `.5`, `3.`, `1/-2`, `1e9`, `nan` and `inf` are `GrammarError`. A zero denominator is `OutsideDomain`, and a number past the range is `Overflow`.
 - `round(digits)` rounds to `digits` decimal places with a tie to the even neighbour, as Python's `round` does: `round(5/2) = 2`, `round(7/2) = 4`, `round(-5/2) = -2`, `round(1/4, 1) = 1/5`, `round(256/15625, 3) = 2/125`. Negative `digits` round to tens, hundreds and so on. In Python, `round(r)` gives an `int` and `round(r, n)` a `Rational`. The text's decimals (§6.2) round a half away from zero instead; the rounding law (COUNT-ROUNDING) holds under either rule.
 - Networks of the notebook's size stay far inside `i128`. An in-crate big integer is an open question (§10).
@@ -2127,7 +2128,6 @@ Every capability in the index is implemented, every notebook check is green, and
 
 | Release | Objective | Done when |
 |---|---|---|
-| **0.4.11** | **Whole numbers at full speed.** | Exact addition and multiplication take a short path when both numbers are whole or one is zero, giving the same reduced value and the same overflow as the general path. Every test and the identity run are unchanged, and a whole-number network's forward pass is measured faster. |
 | **0.4.12** | **The notebook runs every capability.** | Each capability the notebook only describes runs in a check cell beside its law, the protocol (NB §14) gains a check group, and each new check is ported to Rust one for one. |
 | **0.5.0** | **The surface settled.** Nothing is left to rename. | The names of Rust, Python and JavaScript are reviewed together. A programmer may answer asynchronously. The open questions that touch the API (§10) are decided. A registry entry is a list of paths that `architecture.rs` resolves against the crate's public items. Each capability's CDS is re-scored on its implementation. |
 | **1.0.0-rc.1** | **The freeze candidate.** | It is published to crates.io, PyPI and npm, and a second, independent scoring of the capabilities is published with its disagreements. |

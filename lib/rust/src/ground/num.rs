@@ -107,9 +107,20 @@ impl Rational {
         self.den == 1
     }
 
-    /// `self + o`.
+    /// `self + o`. A zero, or two whole numbers, take a short path without a gcd, which gives
+    /// the reduced value and the overflow the general path gives.
     pub fn checked_add(&self, o: &Self) -> Result<Self, Error> {
         let op = "rational addition";
+        if o.num == 0 {
+            return Ok(*self);
+        }
+        if self.num == 0 {
+            return Ok(*o);
+        }
+        if self.den == 1 && o.den == 1 {
+            let num = self.num.checked_add(o.num).ok_or(overflow(op))?;
+            return Ok(Self::integer(num));
+        }
         let g = gcd(self.den, o.den) as i128; // both positive, so g ≤ min of them
         let (b, d) = (self.den / g, o.den / g);
         let num = self
@@ -137,9 +148,17 @@ impl Rational {
         self.checked_add(&o.checked_neg()?)
     }
 
-    /// `self × o`.
+    /// `self × o`. A zero, or two whole numbers, take a short path without a gcd, which gives
+    /// the reduced value and the overflow the general path gives.
     pub fn checked_mul(&self, o: &Self) -> Result<Self, Error> {
         let op = "rational multiplication";
+        if self.num == 0 || o.num == 0 {
+            return Ok(Self::ZERO);
+        }
+        if self.den == 1 && o.den == 1 {
+            let num = self.num.checked_mul(o.num).ok_or(overflow(op))?;
+            return Ok(Self::integer(num));
+        }
         let g1 = gcd(self.num, o.den) as i128;
         let g2 = gcd(o.num, self.den) as i128;
         // gcd(0, d) = d for the positive d, so a zero factor still divides cleanly.
@@ -838,6 +857,73 @@ mod tests {
 
     fn q(n: i128, d: i128) -> Rational {
         Rational::new(n, d).unwrap()
+    }
+
+    /// Addition by the general path alone, the reference its short paths are held to.
+    fn general_add(a: &Rational, o: &Rational) -> Result<Rational, Error> {
+        let op = "rational addition";
+        let g = gcd(a.den, o.den) as i128;
+        let (b, d) = (a.den / g, o.den / g);
+        let num = a
+            .num
+            .checked_mul(d)
+            .and_then(|x| o.num.checked_mul(b).and_then(|y| x.checked_add(y)))
+            .ok_or(overflow(op))?;
+        let den = a.den.checked_mul(d).ok_or(overflow(op))?;
+        Rational::new(num, den)
+    }
+
+    /// Multiplication by the general path alone, the reference its short paths are held to.
+    fn general_mul(a: &Rational, o: &Rational) -> Result<Rational, Error> {
+        let op = "rational multiplication";
+        let (g1, g2) = (gcd(a.num, o.den) as i128, gcd(o.num, a.den) as i128);
+        let (g1, g2) = (g1.max(1), g2.max(1));
+        let num = (a.num / g1).checked_mul(o.num / g2).ok_or(overflow(op))?;
+        let den = (a.den / g2).checked_mul(o.den / g1).ok_or(overflow(op))?;
+        Rational::new(num, den)
+    }
+
+    #[test]
+    fn addition_and_multiplication_give_what_the_general_path_gives() {
+        // Zeros, whole numbers and fractions, up to the ends of i128, so that every short path
+        // meets the overflow the general path meets.
+        let nums = [
+            0,
+            1,
+            -1,
+            2,
+            -3,
+            7,
+            -12,
+            1 << 63,
+            -(1 << 64),
+            3 << 62,
+            i128::MAX / 2,
+            i128::MIN / 2,
+            i128::MAX - 1,
+            i128::MAX,
+            i128::MIN + 1,
+            i128::MIN,
+        ];
+        let dens = [1, 2, 3, 6, 7, 1 << 64, i128::MAX];
+        let values: Vec<Rational> = nums
+            .iter()
+            .flat_map(|&n| dens.iter().filter_map(move |&d| Rational::new(n, d).ok()))
+            .collect();
+        let (mut whole, mut overflows) = (0, 0);
+        for a in &values {
+            for b in &values {
+                let (sum, product) = (a.checked_add(b), a.checked_mul(b));
+                assert_eq!(sum, general_add(a, b), "{a} + {b}");
+                assert_eq!(product, general_mul(a, b), "{a} × {b}");
+                whole += usize::from(a.is_integer() && b.is_integer());
+                overflows += usize::from(sum.is_err()) + usize::from(product.is_err());
+            }
+        }
+        assert!(
+            whole > 200 && overflows > 200,
+            "{whole} whole pairs, {overflows} overflows"
+        );
     }
 
     #[test]
