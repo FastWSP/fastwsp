@@ -5424,6 +5424,16 @@ fn error_names() -> Vec<&'static str> {
 fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add("__version__", fastwsp::VERSION)?;
+    // The profile the module was built with: a release build runs with debug assertions off.
+    // Every wheel CI publishes is a release build, and tests/test_layout.py holds it to that.
+    m.add(
+        "__profile__",
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+    )?;
     m.add("Refused", py.get_type::<Refused>())?;
     m.add("GrammarError", py.get_type::<GrammarError>())?;
     m.add("BudgetSpent", py.get_type::<BudgetSpent>())?;

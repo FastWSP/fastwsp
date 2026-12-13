@@ -67,6 +67,11 @@ class Layout(unittest.TestCase):
         self.assertEqual(crate_version(JS / "Cargo.toml"), fastwsp.__version__)
         self.assertEqual(json.loads((JS / "package.json").read_text(encoding="utf-8"))["version"], fastwsp.__version__)
 
+    def test_the_binary_module_is_a_release_build(self):
+        """The module these tests run against is built with the release profile, as every wheel CI tests and publishes
+        is. A debug build gives the same results several times slower, so a wheel built without it never ships."""
+        self.assertEqual(_fastwsp.__profile__, "release")
+
     def test_each_javascript_name_is_a_python_name_of_the_same_module_in_camel_case(self):
         placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")
         typed = js_names((JS / "js" / "index.d.ts").read_text(encoding="utf-8"), r"const (\w+): typeof m\.(\w+);")

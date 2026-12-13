@@ -6,7 +6,7 @@
 #   1b. the identity run (tests/identity.rs), here and as WebAssembly    the two must print the same digest
 #   2. lib/python, on its own: fmt, clippy (warnings denied), tests      linked against the Python below
 #   3. lib/js, on its own: fmt, clippy for wasm32 (warnings denied)
-#   4. build lib/python into the local virtualenv (maturin develop)
+#   4. build lib/python into the local virtualenv (maturin develop --release), as CI builds every wheel
 #   5. the cross-library tests in tests/, against that build
 #   6. the npm package: built, packed, checked and tested from Node (tools/npm.sh)
 #   7. the README's generated index section is current (tools/cds.py)
@@ -55,7 +55,7 @@ step "lib/js"
   && cargo clippy --target wasm32-unknown-unknown --all-targets --locked -q -- -D warnings)
 
 step "build lib/python into $venv"
-(cd lib/python && VIRTUAL_ENV="$venv" "$py" -m maturin develop --locked -q)
+(cd lib/python && VIRTUAL_ENV="$venv" "$py" -m maturin develop --release --locked -q)
 
 step "tests/"
 "$py" -m unittest discover -s tests

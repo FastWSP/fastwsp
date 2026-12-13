@@ -1233,7 +1233,7 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 8. Errors (L13): `fastwsp.Refused` is the base class, and there is one subclass for each `Error` variant, with the same name. Each variant's fields cross with the first function that returns it.
 
 **What the binary module carries.**
-- `__version__`;
+- `__version__`, and `__profile__`, `"release"` or `"debug"`, the profile it was built with;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
 - the value classes, one for each Rust type that crosses, among them `data_Table`, `data_Split`, `data_Draws`, `build_Recipe`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `oracle_Ticket`, `socket_Session`, `socket_Reader`, `protocol_Plan`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `task_Task`, `protocol_Record`, `socket_Outcome`, `socket_Readings`, `ledger_Ledger`, `ledger_Session` and `ledger_Chain`;
 - the functions of the capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading`, `protocol_plan`, `protocol_judge` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
@@ -2121,7 +2121,10 @@ Every capability in the index is implemented, every notebook check is green, and
 
 | Release | Objective | Done when |
 |---|---|---|
-| **0.4.8** | **JavaScript reads what it writes.** | A `u128` goes in as the decimal text it comes out as, wherever one goes in. Every attribute of a Python class is a property of its JavaScript class, and every setting Python takes by keyword is a field of the JavaScript settings object, each held by a guard in `tests/test_layout.py`. |
+| **0.4.9** | **JavaScript reads what it writes.** | A `u128` goes in as the decimal text it comes out as, wherever one goes in. Every attribute of a Python class is a property of its JavaScript class, and every setting Python takes by keyword is a field of the JavaScript settings object, each held by a guard in `tests/test_layout.py`. |
+| **0.4.10** | **A decision among the legal outputs.** | A decision that may abstain takes the outputs legal at the point: with none it abstains, with one it gives that one, and with more it decides among them by the margin, as `decide_or_abstain` does over every output. It is in Rust, Python and JavaScript, with its refusals. |
+| **0.4.11** | **Whole numbers at full speed.** | Exact addition and multiplication take a short path when both numbers are whole or one is zero, giving the same reduced value and the same overflow as the general path. Every test and the identity run are unchanged, and a whole-number network's forward pass is measured faster. |
+| **0.4.12** | **The notebook runs every capability.** | Each capability the notebook only describes runs in a check cell beside its law, the protocol (NB §14) gains a check group, and each new check is ported to Rust one for one. |
 | **0.5.0** | **The surface settled.** Nothing is left to rename. | The names of Rust, Python and JavaScript are reviewed together. A programmer may answer asynchronously. The open questions that touch the API (§10) are decided. A registry entry is a list of paths that `architecture.rs` resolves against the crate's public items. Each capability's CDS is re-scored on its implementation. |
 | **1.0.0-rc.1** | **The freeze candidate.** | It is published to crates.io, PyPI and npm, and a second, independent scoring of the capabilities is published with its disagreements. |
 | **1.0.0** | **The API frozen.** | The release candidate, unchanged or with fixes only. |
@@ -2155,13 +2158,13 @@ Every capability in the index is implemented, every notebook check is green, and
 
 ### 9.2 Tests across the libraries
 
-`tests/` holds what spans the languages. These tests run against the built package, never a source tree: locally in the project's virtualenv (`tools/gate.sh`), and in CI against the installed wheel on each of the seven wheel platforms (§9.3). `test_js.mjs` runs in Node against the npm package installed from its tarball (`tools/npm.sh`). `tests/test_spec.py` holds this list to the files of `tests/`, one entry each.
+`tests/` holds what spans the languages. These tests run against the built package, never a source tree: locally in the project's virtualenv (`tools/gate.sh`), and in CI against the installed wheel on each of the seven wheel platforms (§9.3). Both are release builds, and `test_layout.py` requires it. `test_js.mjs` runs in Node against the npm package installed from its tarball (`tools/npm.sh`). `tests/test_spec.py` holds this list to the files of `tests/`, one entry each.
 
 **The carrier and the surface.**
 - `test_carrier.py` (L1): every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports. Every name resolves. No public name is a Python keyword, none but a method is a builtin, and no stratum star-exports a standard-library name.
 - `test_refusals.py` (L13): every error variant reaches Python with its fields. A number given where a whole number is meant is read as one, or refused as `OutsideDomain` or `Overflow`; a float given for an exact number is `InexactRefused`. None of them is a builtin error.
 - `test_layout.py`: the shape of the packages, and the guards that keep every name tested.
-  - Shape: each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; the registry reads the same from Python; every Rust error is a Python exception of the same name (L13).
+  - Shape: the binary module is a release build, as every wheel CI tests and publishes is, since a debug build gives the same results several times slower; each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; the registry reads the same from Python; every Rust error is a Python exception of the same name (L13).
   - JavaScript: each name the npm package places is a Python name of the same module in camelCase, and its types declare the same names. The package carries every Python name, a record a module gives as a type its declarations name, so a name new to Python lands in npm in the same change. Each placed name is named by a Node test in `test_js.mjs`, called or checked as a result's class.
   - Python: each Python name is named by a test in `tests/`, imported from its module or reached as `<module>.<name>`.
   - Rust: each public function of the crate is called by a Rust test, in `lib/rust/tests` or in its file's own test module, by name or by a path passed as a value.
