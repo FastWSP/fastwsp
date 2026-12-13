@@ -2,7 +2,7 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - LEDGER-HASH-CHAIN append-only chained record: [`Ledger::append`], [`Record`], [`sha256`], [`first_break`], implemented
+//! - LEDGER-HASH-CHAIN append-only chained record: [`Ledger::append`], [`Chain`], [`Record`], [`sha256`], [`first_break`], implemented
 //! - LEDGER-REPLAY replay to identical bytes: [`replay`], [`Session`], [`Session::offer`], [`Session::commit`], implemented
 //!
 //! **Bytes.** A record is its fields in a fixed order, each written `<name> SP <byte length> LF
@@ -27,138 +27,21 @@ use crate::ground::gate::{Candidate, Gate};
 use crate::ground::net::Mode;
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
+use crate::ground::text;
 use crate::make::data::{from_rule, split, MINIMUM};
 use crate::measure::oracle::{Batch, Budget, Host, Ticket};
 use crate::measure::stat::SuccessRule;
 use crate::Error;
 use std::collections::VecDeque;
 
-const K: [u32; 64] = [
-    0x428a_2f98,
-    0x7137_4491,
-    0xb5c0_fbcf,
-    0xe9b5_dba5,
-    0x3956_c25b,
-    0x59f1_11f1,
-    0x923f_82a4,
-    0xab1c_5ed5,
-    0xd807_aa98,
-    0x1283_5b01,
-    0x2431_85be,
-    0x550c_7dc3,
-    0x72be_5d74,
-    0x80de_b1fe,
-    0x9bdc_06a7,
-    0xc19b_f174,
-    0xe49b_69c1,
-    0xefbe_4786,
-    0x0fc1_9dc6,
-    0x240c_a1cc,
-    0x2de9_2c6f,
-    0x4a74_84aa,
-    0x5cb0_a9dc,
-    0x76f9_88da,
-    0x983e_5152,
-    0xa831_c66d,
-    0xb003_27c8,
-    0xbf59_7fc7,
-    0xc6e0_0bf3,
-    0xd5a7_9147,
-    0x06ca_6351,
-    0x1429_2967,
-    0x27b7_0a85,
-    0x2e1b_2138,
-    0x4d2c_6dfc,
-    0x5338_0d13,
-    0x650a_7354,
-    0x766a_0abb,
-    0x81c2_c92e,
-    0x9272_2c85,
-    0xa2bf_e8a1,
-    0xa81a_664b,
-    0xc24b_8b70,
-    0xc76c_51a3,
-    0xd192_e819,
-    0xd699_0624,
-    0xf40e_3585,
-    0x106a_a070,
-    0x19a4_c116,
-    0x1e37_6c08,
-    0x2748_774c,
-    0x34b0_bcb5,
-    0x391c_0cb3,
-    0x4ed8_aa4a,
-    0x5b9c_ca4f,
-    0x682e_6ff3,
-    0x748f_82ee,
-    0x78a5_636f,
-    0x84c8_7814,
-    0x8cc7_0208,
-    0x90be_fffa,
-    0xa450_6ceb,
-    0xbef9_a3f7,
-    0xc671_78f2,
-];
-
 /// SHA-256 (FIPS 180-4), implemented in the crate.
 pub fn sha256(bytes: &[u8]) -> [u8; 32] {
-    let mut h: [u32; 8] = [
-        0x6a09_e667,
-        0xbb67_ae85,
-        0x3c6e_f372,
-        0xa54f_f53a,
-        0x510e_527f,
-        0x9b05_688c,
-        0x1f83_d9ab,
-        0x5be0_cd19,
-    ];
-    let mut message = bytes.to_vec();
-    let bits = (bytes.len() as u64).wrapping_mul(8);
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bits.to_be_bytes());
-    for chunk in message.chunks(64) {
-        let mut w = [0u32; 64];
-        for (i, word) in chunk.chunks(4).enumerate() {
-            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-        for (k, wi) in K.iter().zip(w) {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ (!e & g);
-            let t1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(*k)
-                .wrapping_add(wi);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let t2 = s0.wrapping_add((a & b) ^ (a & c) ^ (b & c));
-            (hh, g, f, e, d, c, b, a) = (g, f, e, d.wrapping_add(t1), c, b, a, t1.wrapping_add(t2));
-        }
-        for (x, y) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
-            *x = x.wrapping_add(y);
-        }
-    }
-    let mut out = [0u8; 32];
-    for (i, word) in h.iter().enumerate() {
-        out[4 * i..4 * i + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
+    text::sha256(bytes)
 }
 
 /// A digest in lowercase hex.
 pub fn hex(digest: &[u8; 32]) -> String {
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    text::hex(digest)
 }
 
 /// The `prev` of the first record: 64 zeros.
@@ -166,10 +49,7 @@ pub const ZERO: &str = "00000000000000000000000000000000000000000000000000000000
 
 /// One field's bytes: `<name> SP <byte length> LF <value> LF`.
 pub fn field(name: &str, value: &str) -> Vec<u8> {
-    let mut out = format!("{name} {}\n", value.len()).into_bytes();
-    out.extend_from_slice(value.as_bytes());
-    out.push(b'\n');
-    out
+    text::field(name, value)
 }
 
 /// A record before it is chained: its kind, the streams its step drew, and its `in.*` and
@@ -219,45 +99,65 @@ impl Record {
 
 /// The fields of a record's bytes, or `None` when they do not read.
 pub fn fields(bytes: &[u8]) -> Option<Vec<(String, String)>> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        let space = at + bytes[at..].iter().position(|&b| b == b' ')?;
-        let lf = space + bytes[space..].iter().position(|&b| b == b'\n')?;
-        let name = std::str::from_utf8(&bytes[at..space]).ok()?;
-        let digits = std::str::from_utf8(&bytes[space + 1..lf]).ok()?;
-        if name.is_empty() || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let n: usize = digits.parse().ok()?;
-        let end = lf.checked_add(1)?.checked_add(n)?;
-        if bytes.get(end) != Some(&b'\n') {
-            return None;
-        }
-        let value = std::str::from_utf8(&bytes[lf + 1..end]).ok()?;
-        out.push((name.to_string(), value.to_string()));
-        at = end + 1;
-    }
-    Some(out)
+    text::fields(bytes)
 }
 
-/// An append-only chain of records.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Ledger {
-    records: Vec<Vec<u8>>,
+/// A ledger passing through: it keeps only its head, the number of records chained and whether
+/// it has ended, and hands back each record's bytes for the caller to keep where it likes.
+///
+/// **Law.** The bytes it hands back, joined, are [`Ledger::bytes`] for the same records, and its
+/// head is the ledger's [`Ledger::head`]. It refuses what [`Ledger::append`] and [`Ledger::end`]
+/// refuse, in the same words; a [`Ledger`] is this chain keeping every record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chain {
+    head: String,
+    count: usize,
     ended: bool,
 }
 
-impl Ledger {
-    /// An empty ledger.
+impl Default for Chain {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Chain {
+    /// A chain of no records: its head is [`ZERO`].
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            head: ZERO.into(),
+            count: 0,
+            ended: false,
+        }
     }
 
-    /// Appends a record, chained to the one before. Refused with `OutsideDomain` once the ledger
-    /// has ended, for the kind `end` (see [`Ledger::end`]), and for a kind or a field name that is
-    /// empty or holds a space or a line break.
-    pub fn append(&mut self, record: &Record) -> Result<(), Error> {
+    /// A chain that goes on from `count` records whose last has the hash `head`, as a chain's
+    /// [`Chain::head`] and [`Chain::count`] give them. Refused with `OutsideDomain`: a head that
+    /// is not 64 lowercase hex digits, and a count of 0 with a head that is not [`ZERO`], or the
+    /// reverse.
+    pub fn resume(head: &str, count: usize) -> Result<Self, Error> {
+        let refuse = |reason: &str| Error::OutsideDomain {
+            operation: "a chain",
+            reason: reason.into(),
+        };
+        if head.len() != 64 || !head.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(refuse("a head is 64 lowercase hex digits"));
+        }
+        if (count == 0) != (head == ZERO) {
+            return Err(refuse(
+                "a chain of no records has the head of 64 zeros, and only it",
+            ));
+        }
+        Ok(Self {
+            head: head.into(),
+            count,
+            ended: false,
+        })
+    }
+
+    /// Chains a record to the one before and gives its bytes. Refused as [`Ledger::append`]
+    /// refuses.
+    pub fn append(&mut self, record: &Record) -> Result<Vec<u8>, Error> {
         let refuse = |reason: String| Error::OutsideDomain {
             operation: "a ledger record",
             reason,
@@ -274,27 +174,80 @@ impl Ledger {
                 "a kind or a field name is empty or holds a space or a line break".into(),
             ));
         }
-        self.push(record);
-        Ok(())
+        Ok(self.push(record))
     }
 
-    fn push(&mut self, record: &Record) {
-        let prev = self.head();
-        self.records.push(record.bytes(&prev));
+    fn push(&mut self, record: &Record) -> Vec<u8> {
+        let bytes = record.bytes(&self.head);
+        self.head = hex(&sha256(&bytes));
+        self.count += 1;
+        bytes
     }
 
-    /// Ends the ledger with the record `end`, whose `out.records` counts the records before it.
-    /// Ending twice is refused.
-    pub fn end(&mut self) -> Result<(), Error> {
+    /// Ends the chain with the record `end`, whose `out.records` counts the records before it,
+    /// and gives its bytes. Ending twice is refused.
+    pub fn end(&mut self) -> Result<Vec<u8>, Error> {
         if self.ended {
             return Err(Error::OutsideDomain {
                 operation: "a ledger record",
                 reason: "the ledger has ended".into(),
             });
         }
-        let n = self.records.len().to_string();
-        self.push(&Record::new("end", "-", &[("out.records", n)]));
+        let n = self.count.to_string();
+        let bytes = self.push(&Record::new("end", "-", &[("out.records", n)]));
         self.ended = true;
+        Ok(bytes)
+    }
+
+    /// The hash of the last record, or [`ZERO`] before the first.
+    pub fn head(&self) -> &str {
+        &self.head
+    }
+
+    /// The number of records chained, the end included.
+    pub const fn count(&self) -> usize {
+        self.count
+    }
+
+    /// True once the chain has ended.
+    pub const fn ended(&self) -> bool {
+        self.ended
+    }
+}
+
+/// An append-only chain of records: a [`Chain`] that keeps every record.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ledger {
+    records: Vec<Vec<u8>>,
+    chain: Chain,
+}
+
+impl Ledger {
+    /// An empty ledger.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Appends a record, chained to the one before. Refused with `OutsideDomain` once the ledger
+    /// has ended, for the kind `end` (see [`Ledger::end`]), and for a kind or a field name that is
+    /// empty or holds a space or a line break.
+    pub fn append(&mut self, record: &Record) -> Result<(), Error> {
+        let bytes = self.chain.append(record)?;
+        self.records.push(bytes);
+        Ok(())
+    }
+
+    /// Chains a record the session builds itself, its kind and names fixed by the crate.
+    fn push(&mut self, record: &Record) {
+        let bytes = self.chain.push(record);
+        self.records.push(bytes);
+    }
+
+    /// Ends the ledger with the record `end`, whose `out.records` counts the records before it.
+    /// Ending twice is refused.
+    pub fn end(&mut self) -> Result<(), Error> {
+        let bytes = self.chain.end()?;
+        self.records.push(bytes);
         Ok(())
     }
 
@@ -305,9 +258,7 @@ impl Ledger {
 
     /// The hash of the last record, or [`ZERO`] for an empty ledger.
     pub fn head(&self) -> String {
-        self.records
-            .last()
-            .map_or_else(|| ZERO.to_string(), |r| hex(&sha256(r)))
+        self.chain.head().to_string()
     }
 
     /// All the records' bytes, one after another.
@@ -795,6 +746,77 @@ mod tests {
     use crate::ground::edit::apply;
     use crate::ground::text::{render, Digits, Layout};
     use crate::make::fault::{plant, Fault};
+
+    /// A chain hands back the bytes a ledger keeps, record by record, with the ledger's head,
+    /// and goes on from its head and count as if it had never stopped.
+    #[test]
+    fn a_chain_hands_back_the_bytes_a_ledger_keeps() {
+        let records = [
+            Record::new(
+                "evaluate",
+                "oracle.batch@0..8",
+                &[("in.candidate", "x".into()), ("out.score", "5/8".into())],
+            ),
+            Record::new("report", "-", &[("out.score", "1".into())]),
+        ];
+        let (mut ledger, mut chain, mut out) = (Ledger::new(), Chain::new(), Vec::new());
+        assert_eq!(
+            (chain.head(), chain.count(), chain.ended()),
+            (ZERO, 0, false)
+        );
+        for r in &records {
+            ledger.append(r).unwrap();
+            out.extend(chain.append(r).unwrap());
+            assert_eq!(chain.head(), ledger.head());
+        }
+        let mut resumed = Chain::resume(chain.head(), chain.count()).unwrap();
+        assert_eq!(resumed, chain);
+        ledger.end().unwrap();
+        out.extend(resumed.end().unwrap());
+        assert_eq!(out, ledger.bytes());
+        assert_eq!(
+            (resumed.head(), resumed.count(), resumed.ended()),
+            (ledger.head().as_str(), 3, true)
+        );
+        assert_eq!(Chain::resume(ZERO, 0).unwrap(), Chain::new());
+        let refusal = |r: Result<Vec<u8>, Error>| match r {
+            Err(Error::OutsideDomain { reason, .. }) => reason,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(refusal(resumed.append(&records[0])), "the ledger has ended");
+        assert_eq!(refusal(resumed.end()), "the ledger has ended");
+        assert_eq!(
+            refusal(Chain::new().append(&Record::new("end", "-", &[]))),
+            "a ledger is ended by Ledger::end"
+        );
+        assert_eq!(
+            refusal(Chain::new().append(&Record::new("a kind", "-", &[]))),
+            "a kind or a field name is empty or holds a space or a line break"
+        );
+        for (head, count, why) in [
+            ("abc", 1, "a head is 64 lowercase hex digits"),
+            (
+                &ZERO.to_uppercase().replace('0', "A")[..],
+                1,
+                "a head is 64 lowercase hex digits",
+            ),
+            (
+                ZERO,
+                1,
+                "a chain of no records has the head of 64 zeros, and only it",
+            ),
+            (
+                chain.head(),
+                0,
+                "a chain of no records has the head of 64 zeros, and only it",
+            ),
+        ] {
+            match Chain::resume(head, count) {
+                Err(Error::OutsideDomain { reason, .. }) => assert_eq!(reason, why),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
 
     #[test]
     fn sha256_gives_the_published_vectors() {

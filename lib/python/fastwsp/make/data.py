@@ -1,6 +1,6 @@
 """fastwsp.make.data: rule tables with reference networks; observed tables with their ceiling and conflicts; every allowed parameter checked; relabelled and feature twins; aim, select, report split.
 
-Implemented: DATA-RULE-TABLE, as from_rule and Table; DATA-OBSERVED-TABLE, as from_points, Observed, split_given and SplitGiven; DATA-EVERY-DRAW, as check_every_draw and Draws; DATA-TWINS, as relabel_twin and feature_twin; DATA-SPLIT, as split and Split.
+Implemented: DATA-RULE-TABLE, as from_rule and Table; DATA-OBSERVED-TABLE, as from_points, Observed, split_given and SplitGiven; DATA-EVERY-DRAW, as check_every_draw and Draws; DATA-TWINS, as relabel_twin and feature_twin; DATA-SPLIT, as split and Split; DATA-TABLE-BYTES, as Table.bytes and Table.read, Split.bytes and Split.read, Observed.bytes and Observed.read, SplitGiven.bytes and SplitGiven.read.
 """
 
 from fastwsp._fastwsp import data_Draws as Draws

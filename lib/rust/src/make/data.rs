@@ -7,6 +7,7 @@
 //! - DATA-EVERY-DRAW every allowed parameter checked: [`check_every_draw`], implemented
 //! - DATA-TWINS relabelled and feature twins: [`relabel_twin`], [`feature_twin`], implemented
 //! - DATA-SPLIT aim, select, report split: [`split`], implemented
+//! - DATA-TABLE-BYTES a table and its parts as ledger fields: [`Table::bytes`], [`Table::read`], [`Split::bytes`], [`Split::read`], [`Observed::bytes`], [`Observed::read`], [`SplitGiven::bytes`], [`SplitGiven::read`], implemented
 //!
 //! A table is the whole table of a rule (NB §4.1): every point of its domain, first input
 //! slowest, with the answer the **rule** gives there, computed from the rule and never from a
@@ -39,9 +40,14 @@ use crate::error::amount;
 use crate::ground::net::{grid, Act, Layer, Mode, Network};
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
+use crate::ground::text::{
+    field, hex, joined, render, sha256, truth, Digits, Fields, Layout as TextLayout,
+};
 use crate::law::count::Layout;
 use crate::law::table::{agreement, Point};
-use crate::make::build::{compile_rules, curve, parity, Comparison, Relation, Rule};
+use crate::make::build::{
+    compile_rules, curve, parity, parse_rules, rules_text, Comparison, Relation, Rule,
+};
 use crate::Error;
 
 fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
@@ -1008,6 +1014,366 @@ pub fn split_given(
     })
 }
 
+// ---- Bytes: a table and its parts as ledger fields (DATA-TABLE-BYTES) ---------------------------
+
+const TABLE_BYTES: &str = "a table read from bytes";
+const SPLIT_BYTES: &str = "a split read from bytes";
+const OBSERVED_BYTES: &str = "an observed table read from bytes";
+const GIVEN_BYTES: &str = "a split with a given report part read from bytes";
+
+/// A point as a field writes it: its values, then its answer, joined by spaces.
+fn row(x: &[Rational], answer: &str) -> String {
+    let mut out = joined(x);
+    if !out.is_empty() {
+        out.push(' ');
+    }
+    out.push_str(answer);
+    out
+}
+
+/// What a part's answers are: `class` or `value`.
+const fn answers(points: &Points) -> &'static str {
+    match points {
+        Points::Classes(_) => "class",
+        Points::Values(_) => "value",
+    }
+}
+
+fn put_rows(out: &mut Vec<u8>, points: &Points) {
+    match points {
+        Points::Classes(p) => {
+            for (x, y) in p {
+                out.extend(field("point", &row(x, &y.to_string())));
+            }
+        }
+        Points::Values(p) => {
+            for (x, y) in p {
+                out.extend(field("point", &row(x, &y.to_string())));
+            }
+        }
+    }
+}
+
+fn read_rows(f: &mut Fields, kind: &str) -> Result<Points, Error> {
+    let (mut classes, mut values) = (Vec::new(), Vec::new());
+    while let Some(text) = f.maybe("point") {
+        let bad = || f.unread(format!("`point` is not values and an answer: {text:?}"));
+        let (x, answer) = text.rsplit_once(' ').unwrap_or(("", text.as_str()));
+        let x = f.rationals("point", x)?;
+        if kind == "class" {
+            classes.push((x, answer.parse::<usize>().map_err(|_| bad())?));
+        } else {
+            values.push((x, answer.parse::<Rational>().map_err(|_| bad())?));
+        }
+    }
+    Ok(if kind == "class" {
+        Points::Classes(classes)
+    } else {
+        Points::Values(values)
+    })
+}
+
+fn read_answers(f: &mut Fields) -> Result<String, Error> {
+    let kind = f.take("answers")?;
+    if kind == "class" || kind == "value" {
+        Ok(kind)
+    } else {
+        Err(f.unread(format!("`answers` is not class or value: {kind:?}")))
+    }
+}
+
+fn put_inputs(
+    out: &mut Vec<u8>,
+    features: &[String],
+    domain: &[Vec<Rational>],
+    classes: &[String],
+) {
+    for (name, values) in features.iter().zip(domain) {
+        out.extend(field("input", name));
+        out.extend(field("values", &joined(values)));
+    }
+    for c in classes {
+        out.extend(field("class", c));
+    }
+}
+
+/// The names of the inputs, the values each takes, and the names of the classes.
+type Inputs = (Vec<String>, Vec<Vec<Rational>>, Vec<String>);
+
+/// The inputs, each its name and its values, then the classes.
+fn read_inputs(f: &mut Fields) -> Result<Inputs, Error> {
+    let (mut features, mut domain, mut classes) = (Vec::new(), Vec::new(), Vec::new());
+    while let Some(name) = f.maybe("input") {
+        let values = f.take("values")?;
+        domain.push(f.rationals("values", &values)?);
+        features.push(name);
+    }
+    if domain.is_empty() {
+        return Err(f.unread("a table has at least one input"));
+    }
+    while let Some(c) = f.maybe("class") {
+        classes.push(c);
+    }
+    Ok((features, domain, classes))
+}
+
+fn put_split(out: &mut Vec<u8>, split: &Split) {
+    out.extend(field("split", truth(split.split)));
+    out.extend(field("answers", answers(&split.aim)));
+    for (name, part) in [
+        ("aim", &split.aim),
+        ("select", &split.select),
+        ("report", &split.report),
+    ] {
+        out.extend(field("part", name));
+        put_rows(out, part);
+    }
+}
+
+fn read_split(f: &mut Fields) -> Result<Split, Error> {
+    let split = f.truth("split")?;
+    let kind = read_answers(f)?;
+    let mut parts = Vec::with_capacity(3);
+    for name in ["aim", "select", "report"] {
+        let at = f.at();
+        let v = f.take("part")?;
+        if v != name {
+            return Err(f.unread(format!(
+                "field {at} is `part {v}` where `part {name}` belongs"
+            )));
+        }
+        parts.push(read_rows(f, &kind)?);
+    }
+    let report = parts.pop().unwrap_or(Points::Classes(Vec::new()));
+    let select = parts.pop().unwrap_or(Points::Classes(Vec::new()));
+    let aim = parts.pop().unwrap_or(Points::Classes(Vec::new()));
+    Ok(Split {
+        split,
+        aim,
+        select,
+        report,
+    })
+}
+
+impl Table {
+    /// The table as ledger fields, each `<name> SP <byte length> LF <value> LF`, in this order:
+    /// `record table`; `name`; for each input, `input` with its name and `values` with the
+    /// values it takes; one `class` for each class, none for a curve; `answers`, `class` or
+    /// `value`; `rules`, the rule list's text with every comparison as written, or `-` when the
+    /// table has none; one `point` for each point, its values and then its answer; and
+    /// `reference`, the network in its grammar. Exact numbers are written `p/q` in lowest terms.
+    /// [`Table::read`] reads the bytes back.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "table");
+        out.extend(field("name", &self.name));
+        put_inputs(&mut out, &self.features, &self.domain, &self.classes);
+        out.extend(field("answers", answers(&self.points)));
+        let rules = match self.default {
+            Some(d) => rules_text(&self.rules, d),
+            None => "-".into(),
+        };
+        out.extend(field("rules", &rules));
+        put_rows(&mut out, &self.points);
+        out.extend(field(
+            "reference",
+            &render(&self.reference, TextLayout::Dense, Digits::Exact),
+        ));
+        out
+    }
+
+    /// The SHA-256 of [`Table::bytes`], in hex: the table's name in a record.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A table read back from [`Table::bytes`]: the same table, which writes the same bytes.
+    ///
+    /// Refused with `OutsideDomain`, naming the first field that does not read: bytes that are
+    /// not ledger fields; a field missing or out of place; a number, a rule list or a network
+    /// that does not read; no input; a point off the domain or with a class out of range, as
+    /// [`from_points`] words it; a curve that names classes; a reference whose inputs or outputs
+    /// are not the table's; and a table that does not write back to the same bytes.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, TABLE_BYTES)?;
+        f.header("table")?;
+        let name = f.take("name")?;
+        let (features, domain, classes) = read_inputs(&mut f)?;
+        let kind = read_answers(&mut f)?;
+        let rules = f.take("rules")?;
+        let points = read_rows(&mut f, &kind)?;
+        let reference = f.network("reference")?;
+        f.end()?;
+        match &points {
+            Points::Classes(p) => on_domain(&domain, classes.len(), p, "point", TABLE_BYTES)?,
+            Points::Values(p) => {
+                if !classes.is_empty() {
+                    return Err(f.unread("a curve's table names no classes"));
+                }
+                let at: Vec<Point> = p.iter().map(|(x, _)| (x.clone(), 0)).collect();
+                on_domain(&domain, 1, &at, "point", TABLE_BYTES)?;
+            }
+        }
+        let (rules, default) = if rules == "-" {
+            (Vec::new(), None)
+        } else {
+            let (r, d) = parse_rules(&rules, domain.len(), classes.len()).map_err(|_| {
+                f.unread("`rules` is not a rule list of the table's inputs and classes")
+            })?;
+            (r, Some(d))
+        };
+        let w = reference.widths();
+        let outputs = if classes.is_empty() { 1 } else { classes.len() };
+        if w[0] != domain.len() || w[w.len() - 1] != outputs {
+            return Err(f.unread(format!(
+                "the reference has {} and {}; the table has {} and {}",
+                amount(w[0], "input"),
+                amount(w[w.len() - 1], "output"),
+                amount(domain.len(), "input"),
+                amount(outputs, "output")
+            )));
+        }
+        let table = Self {
+            name,
+            features,
+            classes,
+            domain,
+            rules,
+            default,
+            points,
+            reference,
+        };
+        f.written_back(&table.bytes(), bytes)?;
+        Ok(table)
+    }
+}
+
+impl Split {
+    /// The split as ledger fields: `record split`; `split`, `yes` or `no`; `answers`, `class`
+    /// or `value`; then `part aim`, `part select` and `part report`, each followed by one `point`
+    /// for each of its points, as [`Table::bytes`] writes them. [`Split::read`] reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "split");
+        put_split(&mut out, self);
+        out
+    }
+
+    /// The SHA-256 of [`Split::bytes`], in hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A split read back from [`Split::bytes`]. Refused as [`Table::read`] refuses what does
+    /// not read, a part out of its place, and a split that does not write back to the same bytes.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, SPLIT_BYTES)?;
+        f.header("split")?;
+        let split = read_split(&mut f)?;
+        f.end()?;
+        f.written_back(&split.bytes(), bytes)?;
+        Ok(split)
+    }
+}
+
+impl SplitGiven {
+    /// The split as ledger fields: `record split-given`; one `shared` for each input the report
+    /// part shares with the table, its values joined by spaces; then the split's fields, as
+    /// [`Split::bytes`] writes them after its first. [`SplitGiven::read`] reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "split-given");
+        for x in &self.shared {
+            out.extend(field("shared", &joined(x)));
+        }
+        put_split(&mut out, &self.split);
+        out
+    }
+
+    /// The SHA-256 of [`SplitGiven::bytes`], in hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A split read back from [`SplitGiven::bytes`], refused as [`Split::read`] refuses.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, GIVEN_BYTES)?;
+        f.header("split-given")?;
+        let mut shared = Vec::new();
+        while let Some(x) = f.maybe("shared") {
+            shared.push(f.rationals("shared", &x)?);
+        }
+        let split = read_split(&mut f)?;
+        f.end()?;
+        let given = Self { split, shared };
+        f.written_back(&given.bytes(), bytes)?;
+        Ok(given)
+    }
+}
+
+impl Observed {
+    fn write(&self, features: &[String]) -> Vec<u8> {
+        let t = &self.table;
+        let mut out = field("record", "observed");
+        put_inputs(&mut out, features, &t.domain, &t.classes);
+        put_rows(&mut out, &t.points);
+        out.extend(field("ceiling", &self.ceiling.to_string()));
+        for x in &self.conflicts {
+            out.extend(field("conflict", &joined(x)));
+        }
+        out
+    }
+
+    /// The observed table as ledger fields: `record observed`; for each input, `input` with its
+    /// name and `values`; one `class` for each class; one `point` for each point as given, its
+    /// values and then its class; `ceiling`; and one `conflict` for each input seen in more than
+    /// one class. The rule list and the reference are what [`from_points`] makes of the points, so
+    /// they are not written.
+    ///
+    /// The inputs are written with `features` when given, one name for each input, and with the
+    /// table's own names otherwise, so names are written beside the table and [`from_points`]
+    /// keeps its `x0, x1, …`. Refused with `OutsideDomain`: a number of names that is not the
+    /// number of inputs.
+    pub fn bytes(&self, features: Option<&[String]>) -> Result<Vec<u8>, Error> {
+        let names = features.unwrap_or(&self.table.features);
+        if names.len() != self.table.domain.len() {
+            return Err(refuse(
+                "an observed table's bytes",
+                format!(
+                    "the table has {}, and {} are given",
+                    amount(self.table.domain.len(), "input"),
+                    amount(names.len(), "name")
+                ),
+            ));
+        }
+        Ok(self.write(names))
+    }
+
+    /// The SHA-256 of the bytes written with the table's own names, in hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.write(&self.table.features)))
+    }
+
+    /// An observed table read back from [`Observed::bytes`], with the names written there. The
+    /// points are read into [`from_points`], so its checks run on them in its own words, and the
+    /// ceiling and conflicts it finds must be the ones written. Refused also as [`Table::read`]
+    /// refuses what does not read, and when the table does not write back to the same bytes.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, OBSERVED_BYTES)?;
+        f.header("observed")?;
+        let (features, domain, classes) = read_inputs(&mut f)?;
+        let Points::Classes(points) = read_rows(&mut f, "class")? else {
+            return Err(f.unread("an observed table's points have classes"));
+        };
+        f.rational("ceiling")?;
+        while let Some(x) = f.maybe("conflict") {
+            f.rationals("conflict", &x)?;
+        }
+        f.end()?;
+        let mut observed = from_points(&domain, &classes, &points)?;
+        observed.table.features = features;
+        f.written_back(&observed.write(&observed.table.features), bytes)?;
+        Ok(observed)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1694,6 +2060,226 @@ mod tests {
         assert_eq!(
             reason(split_given(&heavy.table, &report, SEED, MINIMUM), OP),
             "the aim part would hold 2 points, under the minimum of 16"
+        );
+    }
+
+    /// Bytes rebuilt from fields, one of them changed by `edit`.
+    fn edited(bytes: &[u8], edit: impl Fn(&mut Vec<(String, String)>)) -> Vec<u8> {
+        let mut list = crate::ground::text::fields(bytes).unwrap();
+        edit(&mut list);
+        list.iter().flat_map(|(n, v)| field(n, v)).collect()
+    }
+
+    fn set(list: &mut [(String, String)], name: &str, nth: usize, value: &str) {
+        let at = list
+            .iter()
+            .enumerate()
+            .filter(|(_, (n, _))| n == name)
+            .nth(nth)
+            .map(|(i, _)| i)
+            .unwrap();
+        list[at].1 = value.into();
+    }
+
+    /// Every table fastwsp builds reads back from its bytes to the same table, which writes the
+    /// same bytes, and its digest is the SHA-256 of those bytes.
+    #[test]
+    fn every_table_reads_back_from_its_bytes() {
+        let mut tables: Vec<Table> = NAMES.iter().map(|n| table(n)).collect();
+        tables.push(relabel_twin(&table("D5"), None).unwrap());
+        tables.push(feature_twin(&table("D5"), 0, 2).unwrap());
+        let rules = [
+            rule(vec![cmp(&[1, -2], Relation::Le, 3)], 1),
+            rule(
+                vec![cmp(&[2, 1], Relation::Gt, 4), cmp(&[0, 1], Relation::Eq, 1)],
+                2,
+            ),
+        ];
+        tables.push(from_rules(&rules, 0, 3, &[range(0, 3), range(0, 3)]).unwrap());
+        let seen = obs(&[(&[0, 1], 1), (&[0, 1], 0), (&[2, 0], 1), (&[1, 1], 0)]);
+        tables.push(
+            from_points(&[range(0, 2), range(0, 1)], &names(&["no", "yes"]), &seen)
+                .unwrap()
+                .table,
+        );
+        for t in tables {
+            let bytes = t.bytes();
+            let back = Table::read(&bytes).unwrap();
+            assert_eq!(back, t, "{}", t.name);
+            assert_eq!(back.bytes(), bytes, "{}", t.name);
+            assert_eq!(t.digest(), hex(&sha256(&bytes)));
+        }
+        // The comparisons keep the relations they were written with.
+        let own = Table::read(
+            &from_rules(&rules, 0, 3, &[range(0, 3), range(0, 3)])
+                .unwrap()
+                .bytes(),
+        )
+        .unwrap();
+        assert_eq!(own.rules, rules);
+    }
+
+    /// Bytes that are not a table's are refused, naming the first field that does not read.
+    #[test]
+    fn a_table_that_does_not_read_back_is_refused_naming_what_fails() {
+        let bytes = table("D3").bytes();
+        let refused = |b: &[u8]| reason(Table::read(b), TABLE_BYTES);
+        assert_eq!(refused(b"not fields"), "its bytes are not ledger fields");
+        assert_eq!(
+            refused(&Split::bytes(&split(&table("D3"), SEED, 16).unwrap())),
+            "its first field is not `record table`"
+        );
+        assert_eq!(
+            refused(&edited(&bytes, |l| {
+                l.remove(1);
+            })),
+            "field 1 is `input` where `name` belongs"
+        );
+        assert_eq!(
+            refused(&edited(&bytes, |l| set(l, "point", 3, "1 1 2"))),
+            "point 3 has class 2, and the classes run from 0 to 1"
+        );
+        assert_eq!(
+            refused(&edited(&bytes, |l| set(l, "point", 0, "0 9 0"))),
+            "point 0 has 9 at input 1, which the domain does not list"
+        );
+        assert_eq!(
+            refused(&edited(&bytes, |l| set(l, "point", 0, "0 x 0"))),
+            "`point` is not exact numbers: \"0 x\""
+        );
+        assert_eq!(
+            refused(&edited(&bytes, |l| set(l, "values", 0, "0 2/2"))),
+            "it does not write back to the same bytes"
+        );
+        assert_eq!(
+            refused(&edited(&bytes, |l| set(
+                l,
+                "rules",
+                0,
+                "if x7 >= 1: 1\nelse: 0"
+            ))),
+            "`rules` is not a rule list of the table's inputs and classes"
+        );
+        let d5 = render(&table("D5").reference, TextLayout::Dense, Digits::Exact);
+        assert_eq!(
+            refused(&edited(&bytes, |l| set(l, "reference", 0, &d5))),
+            "the reference has 3 inputs and 3 outputs; the table has 2 inputs and 2 outputs"
+        );
+        assert_eq!(
+            refused(&edited(&bytes, |l| l.push(("note".into(), "x".into())))),
+            "field 15 is `note` where the end belongs"
+        );
+        assert_eq!(
+            refused(&edited(&bytes, |l| set(l, "answers", 0, "value"))),
+            "a curve's table names no classes"
+        );
+    }
+
+    /// An observed table reads back through `from_points`, with the names written beside it.
+    #[test]
+    fn an_observed_table_reads_back_with_the_names_written_beside_it() {
+        let classes = names(&["no", "yes"]);
+        let seen = obs(&[
+            (&[0, 1], 1),
+            (&[0, 1], 0),
+            (&[2, 0], 1),
+            (&[0, 1], 1),
+            (&[1, 1], 0),
+        ]);
+        let o = from_points(&[range(0, 2), range(0, 1)], &classes, &seen).unwrap();
+        let bytes = o.bytes(None).unwrap();
+        let back = Observed::read(&bytes).unwrap();
+        assert_eq!(back, o);
+        assert_eq!(back.bytes(None).unwrap(), bytes);
+        assert_eq!(o.digest(), hex(&sha256(&bytes)));
+        let fields = crate::ground::text::fields(&bytes).unwrap();
+        assert_eq!(fields.iter().filter(|(n, _)| n == "conflict").count(), 1);
+        assert!(!fields.iter().any(|(n, _)| n == "reference" || n == "rules"));
+        let named = o.bytes(Some(&names(&["fuel", "load"]))).unwrap();
+        let back = Observed::read(&named).unwrap();
+        assert_eq!(back.table.features, names(&["fuel", "load"]));
+        assert_eq!(back.bytes(None).unwrap(), named);
+        assert_eq!(
+            (back.ceiling, back.conflicts.clone()),
+            (o.ceiling, o.conflicts.clone())
+        );
+        assert_eq!(
+            reason(
+                o.bytes(Some(&names(&["fuel"]))),
+                "an observed table's bytes"
+            ),
+            "the table has 2 inputs, and 1 name are given"
+        );
+        // The points are checked by from_points, in its words.
+        assert_eq!(
+            reason(
+                Observed::read(&edited(&bytes, |l| set(l, "point", 4, "1 1 2"))),
+                "an observed table"
+            ),
+            "point 4 has class 2, and the classes run from 0 to 1"
+        );
+        // A ceiling or a conflict that is not the points' does not write back.
+        for (name, value) in [("ceiling", "1"), ("conflict", "2 0")] {
+            assert_eq!(
+                reason(
+                    Observed::read(&edited(&bytes, |l| set(l, name, 0, value))),
+                    OBSERVED_BYTES
+                ),
+                "it does not write back to the same bytes"
+            );
+        }
+    }
+
+    /// A split, of classes or of a curve, split or not, and a split with a given report part read
+    /// back from their bytes.
+    #[test]
+    fn a_split_and_a_given_report_part_read_back_from_their_bytes() {
+        let splits = [
+            split(&table("D5"), SEED, MINIMUM).unwrap(),
+            split(&table("D3"), SEED, MINIMUM).unwrap(),
+            split(&table("D8"), SEED, MINIMUM).unwrap(),
+        ];
+        assert_eq!(
+            splits.iter().map(|s| s.split).collect::<Vec<_>>(),
+            [true, false, true]
+        );
+        for s in splits {
+            let bytes = s.bytes();
+            let back = Split::read(&bytes).unwrap();
+            assert_eq!(back, s);
+            assert_eq!(back.bytes(), bytes);
+            assert_eq!(s.digest(), hex(&sha256(&bytes)));
+        }
+        let t = table("D5");
+        let report: Vec<Point> = classes(&t)[..20].to_vec();
+        let given = split_given(&t, &report, SEED, MINIMUM).unwrap();
+        assert_eq!(given.shared.len(), 20);
+        let bytes = given.bytes();
+        let back = SplitGiven::read(&bytes).unwrap();
+        assert_eq!(back, given);
+        assert_eq!(back.bytes(), bytes);
+        assert_eq!(given.digest(), hex(&sha256(&bytes)));
+        let d5 = split(&table("D5"), SEED, MINIMUM).unwrap();
+        let parts = d5.bytes();
+        // record, split, answers and `part aim`, then the aim part's points.
+        let at = 4 + d5.aim.len();
+        assert_eq!(
+            reason(
+                Split::read(&edited(&parts, |l| set(l, "part", 1, "report"))),
+                SPLIT_BYTES
+            ),
+            format!("field {at} is `part report` where `part select` belongs")
+        );
+        assert_eq!(
+            reason(
+                Split::read(&edited(&parts, |l| set(l, "split", 0, "maybe"))),
+                SPLIT_BYTES
+            ),
+            "`split` is not yes or no: \"maybe\""
+        );
+        assert_eq!(
+            reason(SplitGiven::read(&parts), GIVEN_BYTES),
+            "its first field is not `record split-given`"
         );
     }
 }

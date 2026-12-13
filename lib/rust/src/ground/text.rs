@@ -704,6 +704,323 @@ pub fn length(net: &Network<Rational>, layout: Layout, digits: Digits) -> usize 
     render(net, layout, digits).chars().count()
 }
 
+// ---- Ledger fields: the crate's byte form -------------------------------------------------
+//
+// Every value written as bytes is ledger fields, `<name> SP <byte length> LF <value> LF`: the
+// ledger's records, a task's view, a run's record, a table, a run. They live here, below every
+// stratum that writes them; `measure::ledger` gives them their public names.
+
+const K: [u32; 64] = [
+    0x428a_2f98,
+    0x7137_4491,
+    0xb5c0_fbcf,
+    0xe9b5_dba5,
+    0x3956_c25b,
+    0x59f1_11f1,
+    0x923f_82a4,
+    0xab1c_5ed5,
+    0xd807_aa98,
+    0x1283_5b01,
+    0x2431_85be,
+    0x550c_7dc3,
+    0x72be_5d74,
+    0x80de_b1fe,
+    0x9bdc_06a7,
+    0xc19b_f174,
+    0xe49b_69c1,
+    0xefbe_4786,
+    0x0fc1_9dc6,
+    0x240c_a1cc,
+    0x2de9_2c6f,
+    0x4a74_84aa,
+    0x5cb0_a9dc,
+    0x76f9_88da,
+    0x983e_5152,
+    0xa831_c66d,
+    0xb003_27c8,
+    0xbf59_7fc7,
+    0xc6e0_0bf3,
+    0xd5a7_9147,
+    0x06ca_6351,
+    0x1429_2967,
+    0x27b7_0a85,
+    0x2e1b_2138,
+    0x4d2c_6dfc,
+    0x5338_0d13,
+    0x650a_7354,
+    0x766a_0abb,
+    0x81c2_c92e,
+    0x9272_2c85,
+    0xa2bf_e8a1,
+    0xa81a_664b,
+    0xc24b_8b70,
+    0xc76c_51a3,
+    0xd192_e819,
+    0xd699_0624,
+    0xf40e_3585,
+    0x106a_a070,
+    0x19a4_c116,
+    0x1e37_6c08,
+    0x2748_774c,
+    0x34b0_bcb5,
+    0x391c_0cb3,
+    0x4ed8_aa4a,
+    0x5b9c_ca4f,
+    0x682e_6ff3,
+    0x748f_82ee,
+    0x78a5_636f,
+    0x84c8_7814,
+    0x8cc7_0208,
+    0x90be_fffa,
+    0xa450_6ceb,
+    0xbef9_a3f7,
+    0xc671_78f2,
+];
+
+/// SHA-256 (FIPS 180-4), implemented in the crate.
+pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
+    let mut h: [u32; 8] = [
+        0x6a09_e667,
+        0xbb67_ae85,
+        0x3c6e_f372,
+        0xa54f_f53a,
+        0x510e_527f,
+        0x9b05_688c,
+        0x1f83_d9ab,
+        0x5be0_cd19,
+    ];
+    let mut message = bytes.to_vec();
+    let bits = (bytes.len() as u64).wrapping_mul(8);
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
+    }
+    message.extend_from_slice(&bits.to_be_bytes());
+    for chunk in message.chunks(64) {
+        let mut w = [0u32; 64];
+        for (i, word) in chunk.chunks(4).enumerate() {
+            w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for (k, wi) in K.iter().zip(w) {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ (!e & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(*k)
+                .wrapping_add(wi);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let t2 = s0.wrapping_add((a & b) ^ (a & c) ^ (b & c));
+            (hh, g, f, e, d, c, b, a) = (g, f, e, d.wrapping_add(t1), c, b, a, t1.wrapping_add(t2));
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *x = x.wrapping_add(y);
+        }
+    }
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[4 * i..4 * i + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
+/// A digest in lowercase hex.
+pub(crate) fn hex(digest: &[u8; 32]) -> String {
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// One field's bytes: `<name> SP <byte length> LF <value> LF`.
+pub(crate) fn field(name: &str, value: &str) -> Vec<u8> {
+    let mut out = format!("{name} {}\n", value.len()).into_bytes();
+    out.extend_from_slice(value.as_bytes());
+    out.push(b'\n');
+    out
+}
+
+/// The fields of bytes written field by field, or `None` when they do not read.
+pub(crate) fn fields(bytes: &[u8]) -> Option<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let space = at + bytes[at..].iter().position(|&b| b == b' ')?;
+        let lf = space + bytes[space..].iter().position(|&b| b == b'\n')?;
+        let name = std::str::from_utf8(&bytes[at..space]).ok()?;
+        let digits = std::str::from_utf8(&bytes[space + 1..lf]).ok()?;
+        if name.is_empty() || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let n: usize = digits.parse().ok()?;
+        let end = lf.checked_add(1)?.checked_add(n)?;
+        if bytes.get(end) != Some(&b'\n') {
+            return None;
+        }
+        let value = std::str::from_utf8(&bytes[lf + 1..end]).ok()?;
+        out.push((name.to_string(), value.to_string()));
+        at = end + 1;
+    }
+    Some(out)
+}
+
+/// The fields of a value's bytes, read in order: what each `read` of a value written as ledger
+/// fields uses, so that every one refuses in the same words, naming the first field that does
+/// not read.
+pub(crate) struct Fields {
+    list: Vec<(String, String)>,
+    at: usize,
+    operation: &'static str,
+}
+
+impl Fields {
+    /// The fields of `bytes`, read for `operation`. Refused when they are not ledger fields.
+    pub(crate) fn of(bytes: &[u8], operation: &'static str) -> Result<Self, Error> {
+        let list = fields(bytes).ok_or(Error::OutsideDomain {
+            operation,
+            reason: "its bytes are not ledger fields".into(),
+        })?;
+        Ok(Self {
+            list,
+            at: 0,
+            operation,
+        })
+    }
+
+    /// A refusal of the bytes being read.
+    pub(crate) fn unread(&self, reason: impl Into<String>) -> Error {
+        Error::OutsideDomain {
+            operation: self.operation,
+            reason: reason.into(),
+        }
+    }
+
+    /// The first field, which must be `record` with this value.
+    pub(crate) fn header(&mut self, record: &str) -> Result<(), Error> {
+        if self.take("record")? == record {
+            Ok(())
+        } else {
+            Err(self.unread(format!("its first field is not `record {record}`")))
+        }
+    }
+
+    /// The next field's value when it has this name.
+    pub(crate) fn maybe(&mut self, name: &str) -> Option<String> {
+        match self.list.get(self.at) {
+            Some((n, v)) if n == name => {
+                self.at += 1;
+                Some(v.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// The next field's value, which must have this name.
+    pub(crate) fn take(&mut self, name: &str) -> Result<String, Error> {
+        self.maybe(name)
+            .ok_or_else(|| match self.list.get(self.at) {
+                Some((n, _)) => {
+                    self.unread(format!("field {} is `{n}` where `{name}` belongs", self.at))
+                }
+                None => self.unread(format!("it ends where `{name}` belongs")),
+            })
+    }
+
+    /// The next field's value as a whole number.
+    pub(crate) fn number<T: std::str::FromStr>(&mut self, name: &str) -> Result<T, Error> {
+        let v = self.take(name)?;
+        v.parse()
+            .map_err(|_| self.unread(format!("`{name}` is not a whole number: {v:?}")))
+    }
+
+    /// Exact numbers joined by spaces, as `value` names them; none is the empty text.
+    pub(crate) fn rationals(&self, name: &str, value: &str) -> Result<Vec<Rational>, Error> {
+        if value.is_empty() {
+            return Ok(Vec::new());
+        }
+        value
+            .split(' ')
+            .map(str::parse::<Rational>)
+            .collect::<Result<_, _>>()
+            .map_err(|_| self.unread(format!("`{name}` is not exact numbers: {value:?}")))
+    }
+
+    /// The next field's value as one exact number.
+    pub(crate) fn rational(&mut self, name: &str) -> Result<Rational, Error> {
+        let v = self.take(name)?;
+        v.parse()
+            .map_err(|_| self.unread(format!("`{name}` is not an exact number: {v:?}")))
+    }
+
+    /// The next field's value as `yes` or `no`.
+    pub(crate) fn truth(&mut self, name: &str) -> Result<bool, Error> {
+        match self.take(name)?.as_str() {
+            "yes" => Ok(true),
+            "no" => Ok(false),
+            v => Err(self.unread(format!("`{name}` is not yes or no: {v:?}"))),
+        }
+    }
+
+    /// The next field's value as a network in its grammar.
+    pub(crate) fn network(&mut self, name: &str) -> Result<Network<Rational>, Error> {
+        let v = self.take(name)?;
+        parse(&v).map_err(|_| self.unread(format!("`{name}` is not a network")))
+    }
+
+    /// The place of the next field, for a refusal that names it.
+    pub(crate) const fn at(&self) -> usize {
+        self.at
+    }
+
+    /// The name of the next field, if any is left.
+    pub(crate) fn next(&self) -> Option<&str> {
+        self.list.get(self.at).map(|(n, _)| n.as_str())
+    }
+
+    /// Refused when a field is left after the last one the value holds.
+    pub(crate) fn end(&self) -> Result<(), Error> {
+        match self.next() {
+            Some(n) => {
+                Err(self.unread(format!("field {} is `{n}` where the end belongs", self.at)))
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Refused when the value read does not write back to the bytes it was read from.
+    pub(crate) fn written_back(&self, read: &[u8], bytes: &[u8]) -> Result<(), Error> {
+        if read == bytes {
+            Ok(())
+        } else {
+            Err(self.unread("it does not write back to the same bytes"))
+        }
+    }
+}
+
+/// A truth value as a field writes it: `yes` or `no`.
+pub(crate) const fn truth(value: bool) -> &'static str {
+    if value {
+        "yes"
+    } else {
+        "no"
+    }
+}
+
+/// Exact numbers as a field writes them: joined by spaces, none being the empty text.
+pub(crate) fn joined(values: &[Rational]) -> String {
+    values
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

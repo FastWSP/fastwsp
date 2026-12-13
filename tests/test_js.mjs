@@ -609,3 +609,71 @@ test("a session the caller drives writes the ledger and the record of the same a
   assert.throws(() => judge(p2, o2.slice(1)), refusal("OutsideDomain"));
   assert.throws(() => plan(write, P1, P1.digest, ["a", "a"], 2, SEED), refusal("OutsideDomain"));
 });
+
+test("tables, splits, runs and replies read back from their bytes, and a chain gives the bytes a ledger keeps", () => {
+  const { Observed, Split, SplitGiven, Table } = make.data;
+  const sha = (bytes) => measure.ledger.sha256(bytes);
+  // The digests Python gives for the same values: the bytes are the same in every language.
+  const d8 = make.data.fromRule("D8", SEED);
+  const given = make.data.splitGiven(table, table.points.slice(0, 20), SEED, 16);
+  for (const [value, kind, digest] of [
+    [table, Table, "b0910c11e0083196f5c7f1df47914264b729736c8ee8300afd23b79fb395b340"],
+    [d8, Table, "33880825f6b18bdcb6e8123fc44d5155a22d26254571f435290d286882af8345"],
+    [parts, Split, "ab08401a4b79cdb63f5e578af0ca5ff8b3fe0bcdf55fad7b6d615cdec6f7eb30"],
+    [given, SplitGiven, "5e6f5e5f99fe05939ab59a8402b9a1e717eebdfb8e59cbc8c1712350f33898d2"],
+  ]) {
+    const bytes = value.bytes();
+    assert.ok(bytes instanceof Uint8Array);
+    assert.equal(value.digest(), digest);
+    assert.equal(sha(bytes), digest);
+    const back = kind.read(bytes);
+    assert.ok(back instanceof kind);
+    assert.deepEqual(back.bytes(), bytes);
+  }
+  assert.deepEqual(Table.read(table.bytes()).points, table.points);
+  assert.throws(() => Table.read(parts.bytes()), refusal("OutsideDomain"));
+  // An observed table, with names written beside it.
+  const seen = make.data.fromPoints([[0, 1, 2], [0, 1]], ["no", "yes"],
+    [[[0, 1], 1], [[0, 1], 0], [[2, 0], 1], [[0, 1], 1], [[1, 1], 0]]);
+  assert.equal(seen.digest(), "25a3d90b352f1d11355e39571c5fcb69f45f17a16819ebdde4393151cc396cb5");
+  const named = seen.bytes(["fuel", "load"]);
+  assert.equal(sha(named), "7541cb7bed6e1c8600b67212ad298d9672fc64220164ed46a8892d4456aa7050");
+  const back = Observed.read(named);
+  assert.deepEqual([back.table.features, back.ceiling, back.conflicts], [["fuel", "load"], "4/5", [["0", "1"]]]);
+  assert.deepEqual(back.bytes(), named);
+  assert.throws(() => seen.bytes(["fuel"]), refusal("OutsideDomain"));
+  // An arm's run, in either mode, and the size gate's limit.
+  const { Budget, Host, Run } = measure.oracle;
+  for (const mode of ["exact", "float"]) {
+    const run = search.arm.noEdit(new Host(table, parts, new Budget(2), { mode }), hot);
+    assert.equal(run.digest(), "8f2e296241e76dd26e6576c17ac9973ad8a60189d5440334ea205155662dcf27");
+    assert.deepEqual(Run.read(run.bytes()).bytes(), run.bytes());
+  }
+  assert.equal(new Host(table, parts, new Budget(0)).maxParams, "57");
+  assert.equal(new Host(table, parts, new Budget(0), { maxParams: 12 }).maxParams, "12");
+  // Replies, one after another.
+  const { Reply } = measure.stat;
+  const replies = [new Reply("answer", 2), new Reply("ask", 1, true), new Reply("ask", null), new Reply("nothing")];
+  const joined = new Uint8Array(replies.flatMap((r) => [...r.bytes()]));
+  assert.equal(sha(joined), "8bc4ea675e47f5021e9d4ef1300b756914d71a509e1c0224cd3a87ddc521c6c4");
+  assert.deepEqual(Reply.readAll(joined).map((r) => [r.form, r.choice, r.tie]),
+    [["answer", 2, false], ["ask", 1, true], ["ask", null, false], ["nothing", null, false]]);
+  // A chain hands back what a ledger keeps, and goes on from its head and count.
+  const { Chain, Ledger } = measure.ledger;
+  const ledger = new Ledger();
+  const chain = new Chain();
+  const parts2 = [];
+  for (const [kind, fields, streams] of [["evaluate", [["in.candidate", "x"], ["out.score", "5/8"]], "oracle.batch@0..8"],
+    ["report", [["out.score", "1"]], undefined]]) {
+    ledger.append(kind, fields, streams);
+    parts2.push(...chain.append(kind, fields, streams));
+    assert.equal(chain.head, ledger.head);
+  }
+  const resumed = Chain.resume(chain.head, chain.count);
+  ledger.end();
+  parts2.push(...resumed.end());
+  assert.deepEqual(new Uint8Array(parts2), ledger.bytes());
+  assert.deepEqual([resumed.head, resumed.count, resumed.ended], [ledger.head, 3, true]);
+  assert.throws(() => resumed.append("evaluate", []), refusal("OutsideDomain"));
+  assert.throws(() => Chain.resume("0".repeat(64), 1), refusal("OutsideDomain"));
+});

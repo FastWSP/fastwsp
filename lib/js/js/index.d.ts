@@ -79,6 +79,8 @@ export declare namespace know {
 
 export declare namespace measure {
   namespace ledger {
+    const Chain: typeof m.Chain;
+    type Chain = m.Chain;
     const Ledger: typeof m.Ledger;
     type Ledger = m.Ledger;
     const Session: typeof m.Session;

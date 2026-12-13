@@ -47,6 +47,7 @@ DATA-OBSERVED-TABLE,make,data,observed tables with their ceiling and conflicts,"
 DATA-EVERY-DRAW,make,data,every allowed parameter checked,data::check_every_draw,E,40,25,8,10,83,Proof,4.1,implemented,
 DATA-TWINS,make,data,relabelled and feature twins,"data::relabel_twin, data::feature_twin",E,40,25,20,15,100,Law,4.2,implemented,Ahmed 2026
 DATA-SPLIT,make,data,"aim, select, report split",data::split,E,40,25,20,15,100,Law,4.3,implemented,
+DATA-TABLE-BYTES,make,data,a table and its parts as ledger fields,"data::Table::bytes, data::Table::read, data::Split::bytes, data::Split::read, data::Observed::bytes, data::Observed::read, data::SplitGiven::bytes, data::SplitGiven::read",E,40,25,20,15,100,Law,ext 4.1,implemented,
 FAULT-VARAM,make,fault,the four planted faults,fault::plant,E,40,25,20,15,100,Law,P2,implemented,"Varam, Aminosharieh Najafi & Atienza 2026"
 FAULT-INVISIBLE,make,fault,invisibility check,fault::is_invisible,E,40,25,15,15,95,Law,15.1,implemented,
 BOUND-INTERVAL,know,bound,interval propagation,bound::interval,C,32,25,20,15,92,Proof,ext 9.4,implemented,Moore 1966; Gowal et al. 2018
@@ -69,6 +70,7 @@ ORACLE-FREE-GATES,measure,oracle,free gates,oracle::Aim::evaluate (refusals),E,4
 ORACLE-HOST,measure,oracle,"evaluate, keeps, report","oracle::Aim::evaluate, Host::offer, Host::score, Host::keeps, Host::report, Host::record",E,40,25,20,15,100,Law,11.2,implemented,
 ORACLE-BATCH,measure,oracle,fresh batches with replacement,oracle::Batch,E,40,25,20,15,100,Law,"11.1, 11.2",implemented,"Varam, Aminosharieh Najafi & Atienza 2026"
 ORACLE-RESCORE,measure,oracle,"two modes, exact re-score",oracle::rescore_exact,B,24,25,20,15,84,Proof,11.3,implemented,
+ORACLE-RUN-BYTES,measure,oracle,an arm's run as ledger fields,"oracle::Run::bytes, oracle::Run::read",E,40,25,20,15,100,Law,ext 12.2,implemented,
 STAT-STANDARD-ERROR,measure,stat,standard error and paired SE,"stat::se, stat::se_paired, stat::se_variance, stat::se_paired_variance",E,40,10,20,15,85,Proof,8.1,implemented,
 STAT-OPTIMIZERS-CURSE,measure,stat,false gain from choosing,stat::selection_gain,E,40,10,20,15,85,Proof,8.2,implemented,Smith & Winkler 2006
 STAT-OFFER,measure,stat,offer and choice,"stat::offer, stat::random_pick, stat::random_pick_cases",E,40,10,20,15,85,Proof,8.3,implemented,
@@ -77,7 +79,7 @@ STAT-GAINS,measure,stat,four gains,"stat::gains, stat::Gains",E,40,25,20,15,100,
 STAT-PREREGISTERED,measure,stat,success rules fixed before a run,"stat::SuccessRule, stat::judge",E,40,25,20,15,100,Law,14.3,implemented,"Varam, Aminosharieh Najafi & Atienza 2026"
 STAT-SELECTIVE,measure,stat,coverage and risk of a classifier that may abstain,"stat::selective, stat::Selective, stat::selective_paired",E,40,25,20,15,100,Law,ext 8.1,implemented,Chow 1970; El-Yaniv & Wiener 2010
 STAT-SELECTIVE-LEAN,measure,stat,"the lean of a classifier that may abstain, and answers that never came","stat::selective_lean, stat::SelectiveLean, stat::SelectiveLeanFold, stat::selective_lean_paired, stat::SelectiveLeanPaired, stat::Reply, stat::reply",E,40,25,20,15,100,Law,ext 8.1,implemented,Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010
-LEDGER-HASH-CHAIN,measure,ledger,append-only chained record,"ledger::Ledger::append, ledger::Record, ledger::sha256, ledger::first_break",E,40,25,20,15,100,Law,15.2,implemented,Haber & Stornetta 1991
+LEDGER-HASH-CHAIN,measure,ledger,append-only chained record,"ledger::Ledger::append, ledger::Chain, ledger::Record, ledger::sha256, ledger::first_break",E,40,25,20,15,100,Law,15.2,implemented,Haber & Stornetta 1991
 LEDGER-REPLAY,measure,ledger,replay to identical bytes,"ledger::replay, ledger::Session",E,40,25,20,15,100,Law,15.2,implemented,
 ARM-NO-EDIT,search,arm,no edit,arm::no_edit,E,40,25,20,15,100,Law,12.1,implemented,
 ARM-REFERENCE,search,arm,reference repair,arm::reference,E,40,25,20,15,100,Law,12.1,implemented,

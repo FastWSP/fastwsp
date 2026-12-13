@@ -25,7 +25,7 @@ use crate::error::amount;
 use crate::ground::net::{decide, grid, Act, Layer, Network};
 use crate::ground::num::Rational;
 use crate::law::table::Point;
-use crate::make::build::{parse_rules, Comparison, Relation, Rule};
+use crate::make::build::{parse_rules, rules_text, Comparison, Relation, Rule};
 use crate::Error;
 
 const ZERO: Rational = Rational::ZERO;
@@ -309,42 +309,9 @@ impl RuleList {
     }
 }
 
-fn write_comparison(c: &Comparison, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let mut first = true;
-    for (i, a) in c.coefficients.iter().enumerate() {
-        if *a == ZERO {
-            continue;
-        }
-        let k = a.checked_abs().unwrap_or(*a);
-        let sign = match (first, *a < ZERO) {
-            (true, false) => "",
-            (true, true) => "-",
-            (false, false) => " + ",
-            (false, true) => " - ",
-        };
-        if k == ONE {
-            write!(f, "{sign}x{i}")?;
-        } else {
-            write!(f, "{sign}{k}*x{i}")?;
-        }
-        first = false;
-    }
-    write!(f, " {} {}", c.relation, c.rhs)
-}
-
 impl fmt::Display for RuleList {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (i, r) in self.rules.iter().enumerate() {
-            f.write_str(if i == 0 { "if " } else { "elif " })?;
-            for (k, c) in r.comparisons.iter().enumerate() {
-                if k > 0 {
-                    f.write_str(" and ")?;
-                }
-                write_comparison(c, f)?;
-            }
-            writeln!(f, ": {}", r.action)?;
-        }
-        write!(f, "else: {}", self.default)
+        f.write_str(&rules_text(&self.rules, self.default))
     }
 }
 

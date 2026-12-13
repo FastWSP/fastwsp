@@ -7,6 +7,7 @@
 //! - ORACLE-HOST evaluate, keeps, report: [`Aim::evaluate`], [`Host::offer`], [`Host::score`], [`Ticket`], [`Host::keeps`], [`Host::report`], [`Host::record`], implemented
 //! - ORACLE-BATCH fresh batches with replacement: [`Batch`], implemented
 //! - ORACLE-RESCORE two modes, exact re-score: [`rescore_exact`], implemented
+//! - ORACLE-RUN-BYTES an arm's run as ledger fields: [`Run::bytes`], [`Run::read`], implemented
 //!
 //! The host holds a table's three parts (NB §1.5, §11). The programmer holds only an [`Aim`],
 //! which borrows the host: through it a candidate is scored on the aim part, at most `B` times.
@@ -33,6 +34,7 @@ use crate::ground::gate::{check, Candidate, Gate};
 use crate::ground::net::{Mode, Network};
 use crate::ground::num::Rational;
 use crate::ground::seed::{Seed, Stream};
+use crate::ground::text::{field, hex, joined, render, sha256, Digits, Fields, Layout};
 use crate::law::count::params;
 use crate::law::table::{agreement, score, Point, Row};
 use crate::make::data::{Points, Split, Table};
@@ -189,6 +191,14 @@ impl Host {
     /// The scored calls left.
     pub const fn remaining(&self) -> u32 {
         self.budget - self.calls
+    }
+
+    /// The size gate's limit: the most parameters a candidate may have, as given to the host,
+    /// and the reference's parameter count otherwise. For an observed table the reference is its
+    /// majority lookup, whose size grows with the inputs seen, so the limit says how much the gate
+    /// admits.
+    pub const fn max_params(&self) -> u128 {
+        self.max_params
     }
 
     /// The batches' draws taken so far on the stream `oracle.batch`, or `None` without batches.
@@ -396,6 +406,79 @@ pub struct Run {
     pub ceiling: Rational,
 }
 
+const RUN_BYTES: &str = "an arm's run read from bytes";
+
+fn pair(f: &Fields, name: &str, value: &str) -> Result<(Rational, Rational), Error> {
+    match f.rationals(name, value)?[..] {
+        [a, b] => Ok((a, b)),
+        _ => Err(f.unread(format!("`{name}` is not two exact numbers: {value:?}"))),
+    }
+}
+
+impl Run {
+    /// The run as ledger fields, each `<name> SP <byte length> LF <value> LF`, in this order:
+    /// `record arm-run`; `calls`; `seen`, the first and the best score seen joined by a space, or
+    /// `-`; `aim` and `held-out`, the scores of `start` and of `best` joined by a space;
+    /// `reported`; `ceiling`; and `start`, `best` and `final`, each a network in its grammar.
+    /// Scores are exact, `p/q` in lowest terms, in either mode: a score counts the points decided
+    /// right, and float mode changes only how each decision is taken. [`Run::read`] reads the
+    /// bytes back.
+    pub fn bytes(&self) -> Vec<u8> {
+        let two = |(a, b): (Rational, Rational)| joined(&[a, b]);
+        let net = |n: &Network<Rational>| render(n, Layout::Dense, Digits::Exact);
+        let mut out = field("record", "arm-run");
+        out.extend(field("calls", &self.calls.to_string()));
+        out.extend(field("seen", &self.seen.map_or_else(|| "-".into(), two)));
+        out.extend(field("aim", &two(self.aim)));
+        out.extend(field("held-out", &two(self.held_out)));
+        out.extend(field("reported", &self.reported.to_string()));
+        out.extend(field("ceiling", &self.ceiling.to_string()));
+        out.extend(field("start", &net(&self.start)));
+        out.extend(field("best", &net(&self.best)));
+        out.extend(field("final", &net(&self.r#final)));
+        out
+    }
+
+    /// The SHA-256 of [`Run::bytes`], in hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A run read back from [`Run::bytes`]. Refused with `OutsideDomain`, naming the first field
+    /// that does not read: bytes that are not ledger fields; a field missing or out of place; a
+    /// number or a network that does not read; and a run that does not write back to the same
+    /// bytes.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, RUN_BYTES)?;
+        f.header("arm-run")?;
+        let calls = f.number("calls")?;
+        let seen = match f.take("seen")?.as_str() {
+            "-" => None,
+            v => Some(pair(&f, "seen", v)?),
+        };
+        let aim = f.take("aim")?;
+        let aim = pair(&f, "aim", &aim)?;
+        let held_out = f.take("held-out")?;
+        let held_out = pair(&f, "held-out", &held_out)?;
+        let reported = f.rational("reported")?;
+        let ceiling = f.rational("ceiling")?;
+        let run = Self {
+            start: f.network("start")?,
+            best: f.network("best")?,
+            r#final: f.network("final")?,
+            calls,
+            seen,
+            aim,
+            held_out,
+            reported,
+            ceiling,
+        };
+        f.end()?;
+        f.written_back(&run.bytes(), bytes)?;
+        Ok(run)
+    }
+}
+
 /// One call as [`Host::offer`] fixed it: its place among the host's offers, its place among the
 /// scored calls, and what [`Host::score`] needs. It holds the candidate and, with batches, the
 /// indices drawn into the aim part; never the select or the report part.
@@ -500,6 +583,73 @@ mod tests {
 
     fn c(net: &Network<Rational>) -> Candidate {
         Candidate::from(net)
+    }
+
+    /// An arm's run reads back from its bytes, its scores exact in either mode, with a seen score
+    /// and without, and its digest is the SHA-256 of those bytes.
+    #[test]
+    fn a_run_reads_back_from_its_bytes() {
+        let (t, parts) = d5();
+        let hot = plant(&t.reference, Fault::HotUnit { unit: 3 }).unwrap();
+        for (mode, seen) in [
+            (Mode::Exact, Some((q(109, 255), Rational::ONE))),
+            (Mode::Float, None),
+        ] {
+            let mut h = Host::new(&t, parts.clone(), Budget(2), None, mode, None, None).unwrap();
+            h.aim().evaluate(&c(&hot)).unwrap();
+            let run = h.record(&hot, &t.reference, &t.reference, seen).unwrap();
+            let bytes = run.bytes();
+            let back = Run::read(&bytes).unwrap();
+            assert_eq!(back, run);
+            assert_eq!(back.bytes(), bytes);
+            assert_eq!(run.digest(), hex(&sha256(&bytes)));
+        }
+        let mut h = host(2).1;
+        let bytes = h.record(&hot, &hot, &hot, None).unwrap().bytes();
+        let mut list = crate::ground::text::fields(&bytes).unwrap();
+        let refused = |list: &[(String, String)]| {
+            let b: Vec<u8> = list.iter().flat_map(|(n, v)| field(n, v)).collect();
+            match Run::read(&b) {
+                Err(Error::OutsideDomain { operation, reason }) if operation == RUN_BYTES => reason,
+                other => panic!("{other:?}"),
+            }
+        };
+        list[2].1 = "1/2".into();
+        assert_eq!(refused(&list), "`seen` is not two exact numbers: \"1/2\"");
+        list[2].1 = "-".into();
+        list[1].1 = "two".into();
+        assert_eq!(refused(&list), "`calls` is not a whole number: \"two\"");
+        list[1].1 = "0".into();
+        list[9].1 = "arch 3".into();
+        assert_eq!(refused(&list), "`final` is not a network");
+        list[9].1 = list[8].1.clone();
+        list.swap(7, 8);
+        list[7].0 = "best".into();
+        list[8].0 = "start".into();
+        assert_eq!(refused(&list), "field 7 is `best` where `start` belongs");
+    }
+
+    /// The size gate's limit is the one given, and the reference's size otherwise; for an observed
+    /// table that is its lookup's size.
+    #[test]
+    fn the_size_gate_reports_its_limit() {
+        let (t, parts) = d5();
+        let size = |net: &Network<Rational>| {
+            let w: Vec<u64> = net.widths().iter().map(|&n| n as u64).collect();
+            params(&w).unwrap()
+        };
+        assert_eq!(host(0).1.max_params(), size(&t.reference));
+        let given = Host::new(&t, parts, Budget(0), None, Mode::Exact, None, Some(57)).unwrap();
+        assert_eq!(given.max_params(), 57);
+        let points = match &t.points {
+            Points::Classes(p) => p.clone(),
+            Points::Values(_) => unreachable!(),
+        };
+        let o = crate::make::data::from_points(&t.domain, &t.classes, &points).unwrap();
+        let parts = split(&o.table, SEED, MINIMUM).unwrap();
+        let h = Host::new(&o.table, parts, Budget(0), None, Mode::Exact, None, None).unwrap();
+        assert_eq!(h.max_params(), size(&o.table.reference));
+        assert!(h.max_params() > size(&t.reference));
     }
 
     #[test]

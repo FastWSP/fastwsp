@@ -1,6 +1,6 @@
 """fastwsp.measure.oracle: budget; free gates; evaluate, keeps, report; fresh batches with replacement; two modes, exact re-score.
 
-Implemented: ORACLE-BUDGET, as Budget; ORACLE-FREE-GATES, as Aim.evaluate; ORACLE-HOST, as Host, Aim, Run and Ticket; ORACLE-BATCH, as Batch; ORACLE-RESCORE, as rescore_exact.
+Implemented: ORACLE-BUDGET, as Budget; ORACLE-FREE-GATES, as Aim.evaluate; ORACLE-HOST, as Host, Aim, Run and Ticket; ORACLE-BATCH, as Batch; ORACLE-RESCORE, as rescore_exact; ORACLE-RUN-BYTES, as Run.bytes and Run.read.
 """
 
 from fastwsp._fastwsp import oracle_Aim as Aim

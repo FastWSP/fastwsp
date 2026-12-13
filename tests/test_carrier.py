@@ -1,8 +1,9 @@
 """The Python package carries calls into the crate and does no work of its own.
 
 Every file of lib/python/fastwsp is a docstring, imports from fastwsp._fastwsp, and __all__: no def, no class,
-no branch, no loop. No public name is a Python keyword or builtin, and no stratum star-exports a module that
-shares its name with the standard library.
+no branch, no loop. No public name is a Python keyword, none but a method is a builtin, and no stratum
+star-exports a module that shares its name with the standard library. A method is reached through its type, so
+`Table.bytes` shadows nothing, but `x.import` would not parse.
 """
 import ast
 import builtins
@@ -17,6 +18,7 @@ from fastwsp import registry
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "lib" / "python" / "fastwsp"
 FORBIDDEN = set(keyword.kwlist) | set(getattr(keyword, "softkwlist", [])) | set(dir(builtins))
+METHOD = re.compile(r"([A-Z][A-Za-z0-9]*)::([a-z_][a-z0-9_]*)")
 
 
 def python_files():
@@ -61,14 +63,18 @@ class Carrier(unittest.TestCase):
                     self.assertTrue(hasattr(module, name), name)
 
     def test_no_public_name_is_a_python_keyword_or_builtin(self):
-        names = set()
+        names, methods = set(), set()
         for s in registry.strata():
             names |= {s.name} | set(s.modules)
         for c in registry.capabilities():
-            names |= set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", re.sub(r"\(.*?\)", "", c.entry)))
+            entry = re.sub(r"\(.*?\)", "", c.entry)
+            methods |= {m for _, m in METHOD.findall(entry)}
+            names |= set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", METHOD.sub(r"\1", entry)))
         for path in python_files():
             names |= {n for n in importlib.import_module(module_name(path)).__all__ if not n.startswith("__")}
         self.assertEqual(sorted(names & FORBIDDEN), [])
+        self.assertIn("bytes", methods)
+        self.assertEqual(sorted(methods & set(keyword.kwlist)), [])
 
     def test_no_stratum_star_exports_a_standard_library_name(self):
         stdlib = set(getattr(__import__("sys"), "stdlib_module_names", ()))

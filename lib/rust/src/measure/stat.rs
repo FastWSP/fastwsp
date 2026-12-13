@@ -21,6 +21,7 @@ use crate::error::amount;
 use crate::ground::net::{self, Mode, Network, Outputs};
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
+use crate::ground::text::{field, truth, Fields};
 use crate::measure::oracle::Run;
 use crate::Error;
 
@@ -421,6 +422,52 @@ impl Reply {
             return Err(refuse(OP, TIE));
         }
         Ok(r)
+    }
+
+    /// The reply as ledger fields: `form`, `answer`, `ask` or `nothing`; `class`, the class an
+    /// answer names or an ask leans to, or `-`; and, for an ask, `tie`, `yes` or `no`. Replies
+    /// are written one after another, so a list's bytes are its replies' bytes joined, and
+    /// [`Reply::read_all`] reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        let (form, choice, tie) = match self {
+            Self::Answer(c) => ("answer", Some(*c), None),
+            Self::Ask { lean, tie } => ("ask", *lean, Some(*tie)),
+            Self::Nothing => ("nothing", None, None),
+        };
+        let mut out = field("form", form);
+        out.extend(field(
+            "class",
+            &choice.map_or_else(|| "-".into(), |c| c.to_string()),
+        ));
+        if let Some(t) = tie {
+            out.extend(field("tie", truth(t)));
+        }
+        out
+    }
+
+    /// The replies the bytes hold, in order; no bytes hold none. Refused with `OutsideDomain`,
+    /// naming the first field that does not read: bytes that are not ledger fields; a field
+    /// missing or out of place; a class that is not a whole number or `-`; a reply that
+    /// [`Reply::new`] refuses, in its words; and replies that do not write back to the same bytes.
+    pub fn read_all(bytes: &[u8]) -> Result<Vec<Self>, Error> {
+        let mut f = Fields::of(bytes, "replies read from bytes")?;
+        let mut out = Vec::new();
+        while let Some(form) = f.maybe("form") {
+            let class = f.take("class")?;
+            let choice =
+                match class.as_str() {
+                    "-" => None,
+                    c => Some(c.parse::<usize>().map_err(|_| {
+                        f.unread(format!("`class` is not a whole number or -: {c:?}"))
+                    })?),
+                };
+            let tie = form == "ask" && f.truth("tie")?;
+            out.push(Self::new(&form, choice, tie)?);
+        }
+        f.end()?;
+        let written: Vec<u8> = out.iter().flat_map(Self::bytes).collect();
+        f.written_back(&written, bytes)?;
+        Ok(out)
     }
 
     /// `answer`, `ask` or `nothing`.
@@ -1397,6 +1444,62 @@ mod tests {
 
     fn outside(r: Result<impl std::fmt::Debug, Error>) -> bool {
         matches!(r, Err(Error::OutsideDomain { .. }))
+    }
+
+    /// Replies written one after another read back as the same list, and each form keeps its
+    /// fields: an answer its class, an ask its lean or `-` and its tie, nothing `-`.
+    #[test]
+    fn replies_read_back_from_their_bytes() {
+        let replies = [
+            Reply::Answer(2),
+            Reply::Ask {
+                lean: Some(1),
+                tie: true,
+            },
+            Reply::Ask {
+                lean: None,
+                tie: false,
+            },
+            Reply::Nothing,
+            Reply::Ask {
+                lean: Some(0),
+                tie: false,
+            },
+        ];
+        let bytes: Vec<u8> = replies.iter().flat_map(Reply::bytes).collect();
+        assert_eq!(Reply::read_all(&bytes).unwrap(), replies);
+        assert_eq!(Reply::read_all(b"").unwrap(), []);
+        assert_eq!(
+            String::from_utf8(
+                Reply::Ask {
+                    lean: None,
+                    tie: false
+                }
+                .bytes()
+            )
+            .unwrap(),
+            "form 3\nask\nclass 1\n-\ntie 2\nno\n"
+        );
+        let refused = |b: &[u8]| match Reply::read_all(b) {
+            Err(Error::OutsideDomain { operation, reason }) => format!("{operation}: {reason}"),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            refused(b"form 6\nanswer\nclass 1\n-\n"),
+            "a reply: an answer names its class"
+        );
+        assert_eq!(
+            refused(b"form 3\nask\nclass 1\n1\n"),
+            "replies read from bytes: it ends where `tie` belongs"
+        );
+        assert_eq!(
+            refused(b"form 6\nanswer\nclass 2\n01\n"),
+            "replies read from bytes: it does not write back to the same bytes"
+        );
+        assert_eq!(
+            refused(b"class 1\n1\n"),
+            "replies read from bytes: field 0 is `class` where the end belongs"
+        );
     }
 
     #[test]

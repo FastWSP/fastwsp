@@ -1897,6 +1897,25 @@ impl PyTable {
         self.0.points.len()
     }
 
+    /// The table as ledger fields, each `<name> SP <byte length> LF <value> LF`: `record table`,
+    /// its name, each input with its values, its classes, `answers`, its rule list as written or
+    /// `-`, each point and its reference in the network grammar. `Table.read` reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A table read back from `bytes()`: the same table, which writes the same bytes. Refused
+    /// with `OutsideDomain`, naming the first field that does not read.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        data::Table::read(data).map(Self).map_err(refused)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Table({:?}, {} points, reference {})",
@@ -1934,6 +1953,24 @@ impl PySplit {
         py_points(py, &self.0.report)
     }
 
+    /// The split as ledger fields: `record split`, `split`, `answers`, then each part with its
+    /// points. `Split.read` reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A split read back from `bytes()`. Refused with `OutsideDomain`, naming the first field
+    /// that does not read.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        data::Split::read(data).map(Self).map_err(refused)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Split(split={}, aim={}, select={}, report={})",
@@ -1968,6 +2005,33 @@ impl PyObserved {
         self.0.conflicts.iter().map(|x| point(py, x)).collect()
     }
 
+    /// The observed table as ledger fields: `record observed`, each input with its values, the
+    /// classes, each point as given, `ceiling` and each conflict. The inputs are written with
+    /// `features` when given, one name for each, so names are written beside the table and
+    /// `from_points` keeps its `x0, x1, …`. `Observed.read` reads them back.
+    #[pyo3(signature = (features = None))]
+    fn bytes<'py>(
+        &self,
+        py: Python<'py>,
+        features: Option<Vec<String>>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let written = self.0.bytes(features.as_deref()).map_err(refused)?;
+        Ok(PyBytes::new(py, &written))
+    }
+
+    /// The SHA-256 of `bytes()` with the table's own names, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// An observed table read back from `bytes()`, with the names written there. The points go
+    /// through `from_points`, whose checks run in its words; the ceiling and conflicts must be
+    /// the ones it finds.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        data::Observed::read(data).map(Self).map_err(refused)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Observed({} points, ceiling {}, {} conflicts)",
@@ -1993,6 +2057,24 @@ impl PySplitGiven {
     #[getter]
     fn shared<'py>(&self, py: Python<'py>) -> PyResult<Vec<Vec<Bound<'py, PyAny>>>> {
         self.0.shared.iter().map(|x| point(py, x)).collect()
+    }
+
+    /// The split as ledger fields: `record split-given`, each shared input, then the split's
+    /// fields. `SplitGiven.read` reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A split read back from `bytes()`. Refused with `OutsideDomain`, naming the first field
+    /// that does not read.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        data::SplitGiven::read(data).map(Self).map_err(refused)
     }
 
     fn __repr__(&self) -> String {
@@ -3485,6 +3567,14 @@ impl PyHost {
         self.host().remaining()
     }
 
+    /// The size gate's limit: the `max_params` given, and the reference's parameter count
+    /// otherwise. For an observed table that is its majority lookup's size, which grows with the
+    /// inputs seen.
+    #[getter]
+    fn max_params(&self) -> u128 {
+        self.host().max_params()
+    }
+
     /// True when `candidate` scores at least as well as `incumbent` on the select part. It costs
     /// nothing.
     fn keeps(&self, candidate: &PyNetwork, incumbent: &PyNetwork) -> PyResult<bool> {
@@ -3781,6 +3871,25 @@ impl PyRun {
         fraction(py, &self.0.ceiling)
     }
 
+    /// The run as ledger fields: `record arm-run`, `calls`, `seen`, `aim`, `held-out`,
+    /// `reported`, `ceiling`, then `start`, `best` and `final` in the network grammar. A score is
+    /// exact in either mode, a count of points over their number. `Run.read` reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A run read back from `bytes()`. Refused with `OutsideDomain`, naming the first field that
+    /// does not read.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        oracle::Run::read(data).map(Self).map_err(refused)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "Run(calls={}, reported={}, ceiling={})",
@@ -3958,6 +4067,22 @@ impl PyReply {
     #[getter]
     fn tie(&self) -> bool {
         self.0.tie()
+    }
+
+    /// The reply as ledger fields: `form`, `class` (the class, the lean or `-`) and, for an ask,
+    /// `tie` (`yes` or `no`). A list's bytes are its replies' bytes joined, and `Reply.read_all`
+    /// reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The replies the bytes hold, in order. Refused with `OutsideDomain`, naming the first field
+    /// that does not read, and as `Reply` refuses a reply.
+    #[staticmethod]
+    fn read_all(data: &[u8]) -> PyResult<Vec<Self>> {
+        stat::Reply::read_all(data)
+            .map(|r| r.into_iter().map(Self).collect())
+            .map_err(refused)
     }
 
     fn __repr__(&self) -> String {
@@ -4608,6 +4733,89 @@ fn ledger_sha256(data: &[u8]) -> String {
     ledger::hex(&ledger::sha256(data))
 }
 
+/// A ledger passing through: `append(kind, fields, streams="-")` and `end()` each give the
+/// record's bytes for the caller to keep where it likes, and the chain keeps only `head`, `count`
+/// and `ended`. The bytes it gives, joined, are a `Ledger`'s `bytes()` for the same records.
+/// `Chain.resume(head, count)` goes on from a chain's own head and count.
+#[pyclass(frozen, module = "fastwsp.measure.ledger", name = "Chain")]
+struct PyChain(std::sync::Mutex<ledger::Chain>);
+
+impl PyChain {
+    fn get(&self) -> std::sync::MutexGuard<'_, ledger::Chain> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[pymethods]
+impl PyChain {
+    #[new]
+    fn new() -> Self {
+        Self(std::sync::Mutex::new(ledger::Chain::new()))
+    }
+
+    /// A chain that goes on from `count` records whose last has the hash `head`. Refused with
+    /// `OutsideDomain`: a head that is not 64 lowercase hex digits, and a count of 0 with a head
+    /// that is not 64 zeros, or the reverse.
+    #[staticmethod]
+    fn resume(head: &str, count: Count<usize>) -> PyResult<Self> {
+        ledger::Chain::resume(head, count.0)
+            .map(|c| Self(std::sync::Mutex::new(c)))
+            .map_err(refused)
+    }
+
+    /// Chains a record of `kind` with `fields`, a list of `(name, value)` strings, and gives its
+    /// bytes. Refused as `Ledger.append` refuses.
+    #[pyo3(signature = (kind, fields, streams = "-"))]
+    fn append<'py>(
+        &self,
+        py: Python<'py>,
+        kind: &str,
+        fields: Vec<(String, String)>,
+        streams: &str,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let record = ledger::Record {
+            kind: kind.into(),
+            streams: streams.into(),
+            fields,
+        };
+        let appended = self.get().append(&record);
+        appended.map(|b| PyBytes::new(py, &b)).map_err(refused)
+    }
+
+    /// Ends the chain with the record `end` and gives its bytes.
+    fn end<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let ended = self.get().end();
+        ended.map(|b| PyBytes::new(py, &b)).map_err(refused)
+    }
+
+    #[getter]
+    fn head(&self) -> String {
+        self.get().head().to_string()
+    }
+
+    #[getter]
+    fn count(&self) -> usize {
+        self.get().count()
+    }
+
+    #[getter]
+    fn ended(&self) -> bool {
+        self.get().ended()
+    }
+
+    fn __repr__(&self) -> String {
+        let c = self.get();
+        format!(
+            "Chain({} records, head {}{})",
+            c.count(),
+            c.head(),
+            if c.ended() { ", ended" } else { "" }
+        )
+    }
+}
+
 /// An append-only chain of records: `append(kind, fields, streams="-")`, `end()`, `records`
 /// (a list of `bytes`), `head` and `bytes()`.
 #[pyclass(frozen, module = "fastwsp.measure.ledger", name = "Ledger")]
@@ -4979,6 +5187,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ledger_sha256, m)?)?;
     m.add_function(wrap_pyfunction!(ledger_replay, m)?)?;
     m.add_function(wrap_pyfunction!(ledger_first_break, m)?)?;
+    m.add("ledger_Chain", py.get_type::<PyChain>())?;
     m.add("ledger_Ledger", py.get_type::<PyLedger>())?;
     m.add("ledger_Session", py.get_type::<PySession>())?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;

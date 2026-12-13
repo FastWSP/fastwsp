@@ -836,6 +836,23 @@ impl JsTable {
     pub fn reference(&self) -> JsNetwork {
         JsNetwork(self.0.reference.clone())
     }
+
+    /// The table as ledger fields: `record table`, its name, each input with its values, its classes, `answers`, its rule list as
+    /// written or `-`, each point and its reference in the network grammar. `Table.read` reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A table read back from `bytes()`: refused with `OutsideDomain`, naming the first field
+    /// that does not read.
+    pub fn read(data: &[u8]) -> Out<JsTable> {
+        data::Table::read(data).map(JsTable).map_err(refused)
+    }
 }
 
 /// A table by name, `"D1"` to `"D8"`, its parameters drawn from `seed` where it has any.
@@ -879,6 +896,22 @@ impl JsSplit {
     #[wasm_bindgen(getter)]
     pub fn report(&self) -> JsValue {
         points_out(&self.0.report)
+    }
+
+    /// The split as ledger fields: `record split`, `split`, `answers`, then each part with its points. `Split.read` reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A split read back from `bytes()`: refused with `OutsideDomain`, naming the first field
+    /// that does not read.
+    pub fn read(data: &[u8]) -> Out<JsSplit> {
+        data::Split::read(data).map(JsSplit).map_err(refused)
     }
 }
 
@@ -936,6 +969,29 @@ impl JsObserved {
     pub fn conflicts(&self) -> Array {
         self.0.conflicts.iter().map(|x| exacts_out(x)).collect()
     }
+
+    /// The observed table as ledger fields: `record observed`, each input with its values, the
+    /// classes, each point as given, `ceiling` and each conflict. The inputs are written with
+    /// `features`, an array of names, one for each input, when given, so names are written beside
+    /// the table and `fromPoints` keeps its `x0, x1, …`. `Observed.read` reads them back.
+    pub fn bytes(&self, features: JsValue) -> Out<Vec<u8>> {
+        let names = given(&features)
+            .map(|f| strings(f, "the names"))
+            .transpose()?;
+        self.0.bytes(names.as_deref()).map_err(refused)
+    }
+
+    /// The SHA-256 of `bytes()` with the table's own names, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// An observed table read back from `bytes()`, with the names written there. The points go
+    /// through `fromPoints`, whose checks run in its words; the ceiling and conflicts must be the
+    /// ones it finds.
+    pub fn read(data: &[u8]) -> Out<JsObserved> {
+        data::Observed::read(data).map(JsObserved).map_err(refused)
+    }
 }
 
 /// The table of observed points, each `[x, class]` with the class an index into `classes`, on
@@ -966,6 +1022,24 @@ impl JsSplitGiven {
     #[wasm_bindgen(getter)]
     pub fn shared(&self) -> Array {
         self.0.shared.iter().map(|x| exacts_out(x)).collect()
+    }
+
+    /// The split as ledger fields: `record split-given`, each shared input, then the split's fields. `SplitGiven.read` reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A split read back from `bytes()`: refused with `OutsideDomain`, naming the first field
+    /// that does not read.
+    pub fn read(data: &[u8]) -> Out<JsSplitGiven> {
+        data::SplitGiven::read(data)
+            .map(JsSplitGiven)
+            .map_err(refused)
     }
 }
 
@@ -1888,6 +1962,22 @@ impl JsReply {
     pub fn tie(&self) -> bool {
         self.0.tie()
     }
+
+    /// The reply as ledger fields: `form`, `class` (the class, the lean or `-`) and, for an ask,
+    /// `tie` (`yes` or `no`). A list's bytes are its replies' bytes joined, and `Reply.readAll`
+    /// reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The replies the bytes hold, in order: refused with `OutsideDomain`, naming the first field
+    /// that does not read, and as `new Reply` refuses a reply.
+    #[wasm_bindgen(js_name = readAll)]
+    pub fn read_all(data: &[u8]) -> Out<Vec<JsReply>> {
+        stat::Reply::read_all(data)
+            .map(|r| r.into_iter().map(JsReply).collect())
+            .map_err(refused)
+    }
 }
 
 /// A reply given as a `Reply`, or as any object with its `form`, `choice` and `tie`.
@@ -2234,6 +2324,14 @@ impl JsHost {
         self.0.borrow().remaining()
     }
 
+    /// The size gate's limit, as exact text, since it may pass 2^53: the `maxParams` given, and
+    /// the reference's parameter count otherwise. For an observed table that is its majority
+    /// lookup's size, which grows with the inputs seen.
+    #[wasm_bindgen(getter, js_name = maxParams)]
+    pub fn max_params(&self) -> String {
+        self.0.borrow().max_params().to_string()
+    }
+
     /// True when `candidate` scores at least as well as `incumbent` on the select part. It costs
     /// nothing.
     pub fn keeps(&self, candidate: &JsNetwork, incumbent: &JsNetwork) -> Out<bool> {
@@ -2401,6 +2499,24 @@ impl JsRun {
     #[wasm_bindgen(getter)]
     pub fn ceiling(&self) -> String {
         self.0.ceiling.to_string()
+    }
+
+    /// The run as ledger fields: `record arm-run`, `calls`, `seen`, `aim`, `held-out`, `reported`, `ceiling`, then
+    /// `start`, `best` and `final` in the network grammar. A score is exact in either mode, a count of
+    /// points over their number. `Run.read` reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A run read back from `bytes()`: refused with `OutsideDomain`, naming the first field
+    /// that does not read.
+    pub fn read(data: &[u8]) -> Out<JsRun> {
+        oracle::Run::read(data).map(JsRun).map_err(refused)
     }
 }
 
@@ -2848,6 +2964,25 @@ fn records_out(records: &[Vec<u8>]) -> Array {
 #[wasm_bindgen(js_name = Ledger)]
 pub struct JsLedger(ledger::Ledger);
 
+/// A record of `kind` with `fields`, an array of `[name, value]` texts; `streams` is `"-"` when
+/// none is given.
+fn record_of(kind: &str, fields: &JsValue, streams: Option<String>) -> Out<ledger::Record> {
+    let fields = list(fields, "the fields")?
+        .iter()
+        .map(|f| {
+            let pair = strings(f, "a field")?;
+            let [name, value] = <[String; 2]>::try_from(pair)
+                .map_err(|_| outside("a field", "it is not two texts [name, value]".into()))?;
+            Ok((name, value))
+        })
+        .collect::<Out<_>>()?;
+    Ok(ledger::Record {
+        kind: kind.into(),
+        streams: streams.unwrap_or_else(|| "-".into()),
+        fields,
+    })
+}
+
 #[wasm_bindgen(js_class = Ledger)]
 impl JsLedger {
     #[wasm_bindgen(constructor)]
@@ -2859,20 +2994,7 @@ impl JsLedger {
     /// Appends a record of `kind` with `fields`, an array of `[name, value]` texts, chained to
     /// the record before. `streams` is `"-"` when none is given.
     pub fn append(&mut self, kind: &str, fields: JsValue, streams: Option<String>) -> Out<()> {
-        let fields = list(&fields, "the fields")?
-            .iter()
-            .map(|f| {
-                let pair = strings(f, "a field")?;
-                let [name, value] = <[String; 2]>::try_from(pair)
-                    .map_err(|_| outside("a field", "it is not two texts [name, value]".into()))?;
-                Ok((name, value))
-            })
-            .collect::<Out<_>>()?;
-        let record = ledger::Record {
-            kind: kind.into(),
-            streams: streams.unwrap_or_else(|| "-".into()),
-            fields,
-        };
+        let record = record_of(kind, &fields, streams)?;
         self.0.append(&record).map_err(refused)
     }
 
@@ -2900,6 +3022,59 @@ impl JsLedger {
     /// Every record's bytes, one after another.
     pub fn bytes(&self) -> Vec<u8> {
         self.0.bytes()
+    }
+}
+
+/// A ledger passing through: `append(kind, fields, streams)` and `end()` each give the record's
+/// bytes for the caller to keep where it likes, and the chain keeps only `head`, `count` and
+/// `ended`. The bytes it gives, joined, are a `Ledger`'s `bytes()` for the same records.
+/// `Chain.resume(head, count)` goes on from a chain's own head and count.
+#[wasm_bindgen(js_name = Chain)]
+pub struct JsChain(ledger::Chain);
+
+#[wasm_bindgen(js_class = Chain)]
+impl JsChain {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> JsChain {
+        JsChain(ledger::Chain::new())
+    }
+
+    /// A chain that goes on from `count` records whose last has the hash `head`. Refused with
+    /// `OutsideDomain`: a head that is not 64 lowercase hex digits, and a count of 0 with a head
+    /// that is not 64 zeros, or the reverse.
+    pub fn resume(head: &str, count: JsValue) -> Out<JsChain> {
+        ledger::Chain::resume(head, self::count(&count)?)
+            .map(JsChain)
+            .map_err(refused)
+    }
+
+    /// Chains a record of `kind` with `fields`, an array of `[name, value]` texts, and gives its
+    /// bytes. Refused as `Ledger.append` refuses.
+    pub fn append(&mut self, kind: &str, fields: JsValue, streams: Option<String>) -> Out<Vec<u8>> {
+        let record = record_of(kind, &fields, streams)?;
+        self.0.append(&record).map_err(refused)
+    }
+
+    /// Ends the chain with the record `end` and gives its bytes.
+    pub fn end(&mut self) -> Out<Vec<u8>> {
+        self.0.end().map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn head(&self) -> String {
+        self.0.head().into()
+    }
+
+    /// The number of records chained, the end included.
+    #[wasm_bindgen(getter)]
+    pub fn count(&self) -> usize {
+        self.0.count()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn ended(&self) -> bool {
+        self.0.ended()
     }
 }
 

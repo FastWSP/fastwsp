@@ -1412,6 +1412,44 @@ pub(crate) fn parse_rules(
     Ok((rules, default))
 }
 
+/// A rule list's text, every comparison as written: what [`parse_rules`] reads back to the same
+/// rules and default, for rules whose coefficients and right-hand sides are whole numbers.
+pub(crate) fn rules_text(rules: &[Rule], default: usize) -> String {
+    use fmt::Write;
+    let mut out = String::new();
+    for (i, r) in rules.iter().enumerate() {
+        out.push_str(if i == 0 { "if " } else { "elif " });
+        for (k, c) in r.comparisons.iter().enumerate() {
+            if k > 0 {
+                out.push_str(" and ");
+            }
+            let mut first = true;
+            for (j, a) in c.coefficients.iter().enumerate() {
+                if *a == Rational::ZERO {
+                    continue;
+                }
+                let size = a.checked_abs().unwrap_or(*a);
+                let sign = match (first, *a < Rational::ZERO) {
+                    (true, false) => "",
+                    (true, true) => "-",
+                    (false, false) => " + ",
+                    (false, true) => " - ",
+                };
+                if size == Rational::ONE {
+                    let _ = write!(out, "{sign}x{j}");
+                } else {
+                    let _ = write!(out, "{sign}{size}*x{j}");
+                }
+                first = false;
+            }
+            let _ = write!(out, " {} {}", c.relation, c.rhs);
+        }
+        let _ = writeln!(out, ": {}", r.action);
+    }
+    let _ = write!(out, "else: {default}");
+    out
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     If,

@@ -29,12 +29,12 @@
   **ground → law → make → know → measure → search → host**
 
   The 25 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **98 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 74 are exact, 7 certified, 8 bounded, 3 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 22 are extensions derived from one (§7.2).
+- **100 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 76 are exact, 7 certified, 8 bounded, 3 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 24 are extensions derived from one (§7.2).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **88.2**.
-  - The bands are **Law 54 · Proof 28 · Bound 7 · Trial 7 · Frontier 2**.
+  - The mean is **88.5**.
+  - The bands are **Law 56 · Proof 28 · Bound 7 · Trial 7 · Frontier 2**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 88 or more.
 - **Conformance.** The notebook's **125 checks** are cells that run through fastwsp, each once the capabilities it names are implemented: 125 of 125 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
 - **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries part of the API, stratum by stratum in §6.10. What remains before 1.0.0 is set out in §8.
@@ -77,7 +77,7 @@ The repository has this shape (§3.3):
   - Once all three have published, it makes the tag's GitHub Release: the changes since the previous tag, the three registries' pages, and the wheels, sdist and npm tarball they received.
 - **A check workflow:** every pull request and every push to `main` runs the same gate, the cross-library tests against a Linux wheel and the npm package's test, and publishes nothing. A change only under `host/` does not run it.
 
-The structure is in place. What remains to be built is the content: the 98 capabilities.
+The structure is in place. What remains to be built is the content: the 100 capabilities.
 
 ### 1.2 What it refuses
 
@@ -129,9 +129,9 @@ Each stratum answers one question, and **may use only the strata above it in thi
 |--:|---|---|---|--:|--:|
 | 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 14 | 96.9 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 14 | 93.1 |
-| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 22 | 94.2 |
+| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 23 | 94.5 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 88.2 |
-| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 15 | 94.9 |
+| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 16 | 95.2 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 73.2 |
 | 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 54.4 |
 
@@ -165,7 +165,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 | Capability code | `MODULE-NAME`: the module in capitals, a dash, then the method's name in capital words joined by dashes; at most 24 characters; stable and never reused. The name is the method's established name where the field has one, a person's or a duo's name where the field names the method after them, and a plain description otherwise. The people whose work a capability rests on are named in its **credit**, and in full in [ATTRIBUTIONS.md](ATTRIBUTIONS.md) | `GROW-NET2WIDER`, `BUILD-DECISION-LIST` |
 | Python path | `fastwsp.<stratum>.<module>.<name>`, mirroring Rust's `fastwsp::<stratum>::<module>::<name>` | `fastwsp.know.read.by_structure` |
 | Error | a noun phrase naming what was refused | `GrammarError`, `BudgetSpent`, `ReportRead`, `InexactRefused`, `Overflow`, `OutsideDomain` |
-| **Forbidden** | **any Python keyword or builtin** | hence `conj`, `disj` and `neg` (not `and`, `or`, `not`); `text::render` (not `print`); stratum `host` (not `open`) |
+| **Forbidden** | **any Python keyword, and any builtin but a method's name** | hence `conj`, `disj` and `neg` (not `and`, `or`, `not`); `text::render` (not `print`); stratum `host` (not `open`). A method is reached through its type, so `Table::bytes` shadows nothing |
 
 Two module names, `stat` and `socket`, coincide with Python standard-library modules. They are reached only as `fastwsp.measure.stat` and `fastwsp.host.socket` and are never star-exported, so nothing is shadowed.
 
@@ -283,7 +283,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 54 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 56 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 28 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 7 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 7 |
@@ -353,7 +353,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 === §5.3 make
 
-### 5.3 make: 22 capabilities, mean CDS 94.2
+### 5.3 make: 23 capabilities, mean CDS 94.5
 
 | Code | Capability | Rust entry (`fastwsp::make::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -377,6 +377,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | DATA-EVERY-DRAW | every allowed parameter checked | `data::check_every_draw` | E | 40·25·8·10 | **83** | §4.1 |  |
 | DATA-TWINS | relabelled and feature twins | `data::relabel_twin, data::feature_twin` | E | 40·25·20·15 | **100** | §4.2 | Ahmed 2026 |
 | DATA-SPLIT | aim, select, report split | `data::split` | E | 40·25·20·15 | **100** | §4.3 |  |
+| DATA-TABLE-BYTES | a table and its parts as ledger fields | `data::Table::bytes, data::Table::read, data::Split::bytes, data::Split::read, data::Observed::bytes, data::Observed::read, data::SplitGiven::bytes, data::SplitGiven::read` | E | 40·25·20·15 | **100** | ext of §4.1 |  |
 | FAULT-VARAM | the four planted faults | `fault::plant` | E | 40·25·20·15 | **100** | P2 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | FAULT-INVISIBLE | invisibility check | `fault::is_invisible` | E | 40·25·15·15 | **95** | §15.1 |  |
 
@@ -403,7 +404,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | SHRINK-UNHEARD-INPUT | remove an input nobody listens to | `shrink::drop_unheard_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 
 === §5.5 measure
-### 5.5 measure: 15 capabilities, mean CDS 94.9
+### 5.5 measure: 16 capabilities, mean CDS 95.2
 
 | Code | Capability | Rust entry (`fastwsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -412,6 +413,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | ORACLE-HOST | evaluate, keeps, report | `oracle::Aim::evaluate, Host::offer, Host::score, Host::keeps, Host::report, Host::record` | E | 40·25·20·15 | **100** | §11.2 |  |
 | ORACLE-BATCH | fresh batches with replacement | `oracle::Batch` | E | 40·25·20·15 | **100** | §11.1, §11.2 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | ORACLE-RESCORE | two modes, exact re-score | `oracle::rescore_exact` | B | 24·25·20·15 | **84** | §11.3 |  |
+| ORACLE-RUN-BYTES | an arm's run as ledger fields | `oracle::Run::bytes, oracle::Run::read` | E | 40·25·20·15 | **100** | ext of §12.2 |  |
 | STAT-STANDARD-ERROR | standard error and paired SE | `stat::se, stat::se_paired, stat::se_variance, stat::se_paired_variance` | E | 40·10·20·15 | **85** | §8.1 |  |
 | STAT-OPTIMIZERS-CURSE | false gain from choosing | `stat::selection_gain` | E | 40·10·20·15 | **85** | §8.2 | Smith & Winkler 2006 |
 | STAT-OFFER | offer and choice | `stat::offer, stat::random_pick, stat::random_pick_cases` | E | 40·10·20·15 | **85** | §8.3 |  |
@@ -420,7 +422,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule, stat::judge` | E | 40·25·20·15 | **100** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | STAT-SELECTIVE | coverage and risk of a classifier that may abstain | `stat::selective, stat::Selective, stat::selective_paired` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1970; El-Yaniv & Wiener 2010 |
 | STAT-SELECTIVE-LEAN | the lean of a classifier that may abstain, and answers that never came | `stat::selective_lean, stat::SelectiveLean, stat::SelectiveLeanFold, stat::selective_lean_paired, stat::SelectiveLeanPaired, stat::Reply, stat::reply` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
-| LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append, ledger::Record, ledger::sha256, ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
+| LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append, ledger::Chain, ledger::Record, ledger::sha256, ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
 | LEDGER-REPLAY | replay to identical bytes | `ledger::replay, ledger::Session` | E | 40·25·20·15 | **100** | §15.2 |  |
 
 === §5.6 search
@@ -455,10 +457,10 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 98 capabilities, ordered by CDS.
+These are the same 100 capabilities, ordered by CDS.
 
-- **Law (54)**
-  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, GATE-SPOT-CHECK, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-SILENT-INPUT, DATA-TWINS, DATA-SPLIT, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-SELECTIVE-LEAN, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
+- **Law (56)**
+  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, GATE-SPOT-CHECK, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-SILENT-INPUT, DATA-TWINS, DATA-SPLIT, DATA-TABLE-BYTES, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, ORACLE-RUN-BYTES, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-SELECTIVE-LEAN, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
   - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, EDIT-PROJECT, SYM-RESCALE, SYM-SIGN-FLIP, BUILD-SYMMETRIC, GROW-NET2DEEPER, FAULT-INVISIBLE, SHRINK-IDENTITY
 - **Proof (28)**
   - **92:** NUM-INTERVAL, COUNT-ROUNDING, BOUND-INTERVAL, BOUND-SAFE-DECISION
@@ -958,7 +960,7 @@ In Python a repair is `(network, move)` or `(None, None)`, with the move written
 
 **How the arms are judged.** All three are *arms*: they run beside ARM-NO-EDIT, ARM-REFERENCE, ARM-PLACEBO, ARM-RANDOM-SEARCH, ARM-MAJORITY, ARM-TRAINED under the same protocol and are judged by the same rule (STAT-PREREGISTERED). That rule is **a full repair on the report part**, because NB §12 shows that partial recovery is reached by random search alone.
 
-### 6.9 Oracle, seed and ledger (ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, ORACLE-RESCORE, SEED-STREAMS, LEDGER-HASH-CHAIN, LEDGER-REPLAY)
+### 6.9 Oracle, seed and ledger (ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, ORACLE-RESCORE, ORACLE-RUN-BYTES, SEED-STREAMS, LEDGER-HASH-CHAIN, LEDGER-REPLAY)
 
 **The oracle.** The separations of NB §11.1 are enforced by **types**, not by discipline. The host owns a table's three parts; the programmer holds only an `Aim`, which borrows the host and reaches nothing but the aim part.
 
@@ -981,6 +983,7 @@ impl Host {
     pub fn report(&mut self, net: &Network<Rational>) -> Result<Rational, Error>;  // once; then Err(ReportRead)
     pub fn record(&mut self, start: &Network<Rational>, best: &Network<Rational>, r#final: &Network<Rational>,
                   seen: Option<(Rational, Rational)>) -> Result<Run, Error>;      // the one reading, for a run
+    pub fn max_params(&self) -> u128;                                // the size gate's limit
 }
 impl Aim<'_> {
     pub fn evaluate(&mut self, candidate: &Candidate) -> Result<(Option<Rational>, Vec<Gate>), Error>;
@@ -997,7 +1000,7 @@ pub fn rescore_exact(net: &Network<Rational>, points: &[Point]) -> Result<Ration
 ```
 
 **The host.**
-- **The gate limits** are the table's inputs, the reference's outputs and, unless `max_params` says otherwise, the reference's parameter count: a candidate may not be larger than the network it replaces.
+- **The gate limits** are the table's inputs, the reference's outputs and, unless `max_params` says otherwise, the reference's parameter count: a candidate may not be larger than the network it replaces. `max_params()` gives the limit the gate uses. An observed table's reference is its majority lookup (§6.11), whose size grows with the inputs seen, so there the default admits far more than a rule's network: on D5 the reference has 57 parameters, and the lookup of D5's own points 292571.
 - **The mode** is exact or float, and every score the host takes uses it. An interval mode is refused, and so is float mode on a curve, whose values are scored exactly.
 - **A batch needs a seed**; without one the host is refused. Without a batch, every call scores on the whole aim part.
 - **`keeps`** is true when the candidate's score on the select part is at least the incumbent's. It costs nothing and changes no count, and its answer never reaches the programmer.
@@ -1018,6 +1021,16 @@ pub fn rescore_exact(net: &Network<Rational>, points: &[Point]) -> Result<Ration
 On D5, split with seed 20261204, the hot unit 3 scores 109/255 on the aim part, 54/127 on the select part and 61/130 on the report part. Scored five times on batches of 64 from the same seed, it scores 15/32, 27/64, 15/32, 29/64 and 1/2, and the stream stands at 320 draws.
 
 **Two modes (ORACLE-RESCORE).** `rescore_exact` is the exact agreement on points. On a network whose weights and inputs are whole numbers, float mode gives the same scores (NB §11.3): the reference and the four planted faults of D5 agree in both modes on each of the three parts.
+
+**A run as bytes (ORACLE-RUN-BYTES).** `Run::bytes` writes an arm's run (§6.14) as ledger fields, each `<name> SP <byte length> LF <value> LF` as a record's are, in this order:
+- `record arm-run`;
+- `calls`;
+- `seen`, the first and the best score seen joined by a space, or `-`;
+- `aim` and `held-out`, the scores of `start` and of `best`, each pair joined by a space;
+- `reported` and `ceiling`;
+- `start`, `best` and `final`, each a network in its grammar.
+
+Every score is exact, `p/q` in lowest terms, in either mode: a score counts the points decided right, and float mode changes only how each decision is taken. `Run::read` reads the bytes back to the same run. It refuses with `OutsideDomain` and the operation `an arm's run read from bytes`, naming the first field that does not read: bytes that are not ledger fields (`its bytes are not ledger fields`), a field missing or out of place (`` field 7 is `best` where `start` belongs ``), a number or a network that does not read (`` `seen` is not two exact numbers: "1/2" ``, `` `final` is not a network ``), and bytes that do not write back to themselves (`it does not write back to the same bytes`). So every run that reads writes the bytes it was read from. On D5, split with seed 20261204, the no-edit arm on the hot unit 3 at budget 2 writes 1011 bytes, the same in both modes, with digest `8f2e2962…2dcf27`. `Run::digest` is the SHA-256 of the bytes.
 
 **The seed.**
 - `Seed(u64)`. Each stream is keyed by the seed together with the stream's name: $K = \operatorname{mix}(\text{seed} \oplus \operatorname{fnv1a}(\text{name}))$, with `fnv1a` the 64-bit FNV-1a hash of the name's UTF-8 bytes (Fowler, Noll and Vo, 1991).
@@ -1046,6 +1059,7 @@ On D5, split with seed 20261204, the hot unit 3 scores 109/255 on the aim part, 
   - An answer is recorded verbatim.
 - **The hash.** SHA-256 (FIPS 180-4) is implemented in the crate. It gives the four published vectors (`""`, `"abc"`, the 448-bit message, a million `a`), and it equals the standard library's at every length from 0 to 200 bytes (`tests/test_ledger.py`).
 - **The end.** `Ledger::end` appends `{kind end, streams -, out.records n}`, where n counts the records before it. Without an end, a cut ledger would be a valid prefix of itself. Appending after the end, ending twice, and appending the kind `end` by hand are refused. `first_break` gives the first record whose `prev` is wrong.
+- **A chain alone.** `Chain` keeps only what the next record needs: the head, the hash of the last record or 64 zeros before the first; the count of records; and whether it has ended. `append(record)` and `end()` check what `Ledger` checks, in its words, and give the record's bytes, which the caller keeps where it likes. `Chain::resume(head, count)` goes on from a head and a count as a chain gave them. It refuses, with the operation `a chain`, a head that is not 64 lowercase hex digits, and a count of 0 with a head that is not 64 zeros, or the reverse. A `Ledger` is a chain that keeps its records, so the bytes a chain gives, joined, are the bytes a ledger of the same records keeps, with the same head, however often the chain is resumed between them.
 - **A session** (`Session::new(task, seed, budget, batch, mode)`) records an oracle session.
   - The header is `{kind header, streams -, in.seed, in.task, in.budget, in.batch, in.mode, in.streams}`, where `in.batch` is `-` without a batch.
   - `Session::with_rule(…, rule)` (in Python, `Session(…, rule=rule)`) adds `in.rule`, the success rule's text (§6.16), last in the header. The rule is then fixed in the same chain as the run, before any answer. Without a rule the header is unchanged, so every earlier ledger keeps its bytes. Replay reads the rule back from its text, and a text that is not a rule replays to `(0, in.rule)`. With P2 at budget 2, the vector session's header is 292 bytes and hashes to `6959bc16…feac2`.
@@ -1231,9 +1245,11 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
-- the thirty-three value classes, among them `data_Table`, `data_Split`, `data_Draws`, `build_Recipe`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `oracle_Ticket`, `socket_Session`, `socket_Reader`, `protocol_Plan`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `task_Task`, `protocol_Record`, `socket_Outcome`, `socket_Readings`, `ledger_Ledger` and `ledger_Session`;
+- the thirty-four value classes, among them `data_Table`, `data_Split`, `data_Draws`, `build_Recipe`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `oracle_Ticket`, `socket_Session`, `socket_Reader`, `protocol_Plan`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `task_Task`, `protocol_Record`, `socket_Outcome`, `socket_Readings`, `ledger_Ledger`, `ledger_Session` and `ledger_Chain`;
 - the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading`, `socket_once`, `socket_budgeted`, `socket_recipe`, `socket_healthy`, `socket_reader` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
+
+A table, a split, an observed table, a run and a reply give their bytes as `bytes`, and each class reads them back with a static method, `Table.read(data)` or `Reply.read_all(data)`. A chain's `append(kind, fields, streams)` takes a record as `Ledger.append` does and gives its bytes.
 
 `fastwsp.capabilities()` and the module `fastwsp.registry` re-export the registry. Every stratum and module file exists. A module's `__all__` holds the entries of its implemented capabilities.
 
@@ -1252,8 +1268,8 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 **The JavaScript carrier.** `lib/js` carries calls the same way, through wasm-bindgen, into one WebAssembly module.
 1. An exported function body is one call to one `fastwsp::` path, plus conversions. A flat name is `<module>_<name>`, as in Python, and a class keeps its Rust type's name, or takes its module's prefix where another module's class has the name: the socket's `Session` is `socket_Session`, beside the ledger's `Session`.
 2. `js/api.js` only places names. Each sits where the Python package has it, `<stratum>.<module>.<name>`, with the name in camelCase: `fastwsp.make.data.from_rule` is `make.data.fromRule`, and `fastwsp.ground.edit.project_out` is `ground.edit.projectOut`. `tests/test_layout.py` holds every placed name to a Python name of the same module, and `js/index.d.ts` to the same names.
-3. Exact numbers cross as text in the one grammar, `"3/4"` or `"-2"`, never as a JavaScript number. Going in, a safe integer, a `BigInt` or such a text is read exactly. Any other number, with a fraction, past $2^{53}$, `NaN` or infinite, is `InexactRefused`. In the plain layers the gates read, a text is an exact number, so the layers `Network.layers()` gives read back exactly. A `u64`, such as a seed or a draw, crosses as a `BigInt`; a count or an index as a number; an interval as `{lo, hi}`; a float-mode output as a number.
-4. A network, an edit, a candidate or a success rule may be given as its text or as the object, whose `toString()` is its exact text. A specification for a repair is a rule list's text, read against the network's inputs and outputs. A run, like a reply, may be given as the object or as an object with its fields. A ledger record and a view cross as a `Uint8Array`. An answer is a text, read as the task's kind asks, a whole number for a choice, `{recipe}` with a recipe's text, or `null`. An outcome handed to `judge` is read by its fields, `form`, `answer`, `calls` and `view`, and its verdict is scored again from its answer. What Python passes by keyword, a host's or a session's settings, is one object: `{batch, mode, seed, maxParams}` and `{batch, mode, rule, view, before}`, where a `Batch` is read by its `size`. A result that is absent is `null`.
+3. Exact numbers cross as text in the one grammar, `"3/4"` or `"-2"`, never as a JavaScript number. Going in, a safe integer, a `BigInt` or such a text is read exactly. Any other number, with a fraction, past $2^{53}$, `NaN` or infinite, is `InexactRefused`. In the plain layers the gates read, a text is an exact number, so the layers `Network.layers()` gives read back exactly. A `u64`, such as a seed or a draw, crosses as a `BigInt`; a `u128`, the size gate's limit `maxParams`, as its decimal text; a count or an index as a number; an interval as `{lo, hi}`; a float-mode output as a number.
+4. A network, an edit, a candidate or a success rule may be given as its text or as the object, whose `toString()` is its exact text. A specification for a repair is a rule list's text, read against the network's inputs and outputs. A run, like a reply, may be given as the object or as an object with its fields. A ledger record, a view, and the bytes of a table, a split, a run or replies cross as a `Uint8Array`. An answer is a text, read as the task's kind asks, a whole number for a choice, `{recipe}` with a recipe's text, or `null`. An outcome handed to `judge` is read by its fields, `form`, `answer`, `calls` and `view`, and its verdict is scored again from its answer. What Python passes by keyword, a host's or a session's settings, is one object: `{batch, mode, seed, maxParams}` and `{batch, mode, rule, view, before}`, where a `Batch` is read by its `size`. A result that is absent is `null`.
 5. Errors (L13): every refusal is an `Error` whose `name` is the variant's name, with the fields Python gives its exception. A count or an index is a whole number of at least 0: anything else is `OutsideDomain`, and one too large for its Rust type `Overflow`. A bad answer to a task is a refused score, as in Python, never an error.
 6. The garbage collector frees the module's objects (weak references), so no `free()` is needed.
 7. The handle is Python's (§6.9): `Host` owns the Rust host behind a shared cell, and `host.aim` is an `Aim` that shares it and carries the generation it was made under. The arms, `choose.pick` and the repairs run their whole loop in Rust, so no programmer crosses. The sessions the caller drives need no callback: a socket's `Session` and a plan's calls own their hosts, and a programmer that answers with a promise is awaited by the caller between the steps.
@@ -1266,7 +1282,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 | **law** | 1 of 16 | — | `table` (1 of 5) | `count` `sym` |
 | **make** | 11 of 34 | `fault` | `grow` (1 of 5), `data` (8 of 12) | `build` |
 | **know** | 1 of 18 | — | `shrink` (1 of 5) | `bound` `read` |
-| **measure** | 37 of 38 | `oracle` `ledger` | `stat` (25 of 26) | — |
+| **measure** | 38 of 39 | `oracle` `ledger` | `stat` (25 of 26) | — |
 | **search** | 11 of 11 | `arm` `repair` `choose` | — | — |
 | **host** | 13 of 19 | `task` | `protocol` (6 of 7), `socket` (4 of 9) | — |
 
@@ -1274,7 +1290,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 **One module for browsers and Node.** wasm-pack builds the web target once. `js/web.js`, the default entry, lets the browser or the bundler load `fastwsp_bg.wasm` from beside it; `js/node.js`, the `node` entry of the package's exports, reads the same file from disk. Both finish loading before the import returns, so one import works in both, and a browser runs the bytes the Node tests run.
 
-### 6.11 Tables, twins, the split and the planted faults (DATA-RULE-TABLE, DATA-OBSERVED-TABLE, DATA-EVERY-DRAW, DATA-TWINS, DATA-SPLIT, FAULT-VARAM)
+### 6.11 Tables, twins, the split and the planted faults (DATA-RULE-TABLE, DATA-OBSERVED-TABLE, DATA-EVERY-DRAW, DATA-TWINS, DATA-SPLIT, DATA-TABLE-BYTES, FAULT-VARAM)
 
 **A table is the rule's, not a network's.** `from_rule(name, seed)` builds the whole table of a rule (NB §4.1). Its points are every point of the domain, first input slowest, and each one's answer is **computed from the rule**. A reference network stands beside the table, so agreement 1 is a test of the compiler. A `Table` carries:
 - `name` and `features`;
@@ -1334,6 +1350,26 @@ Any other name is refused. D8 draws too, but it is a curve, with no classes to c
 - Otherwise each class shuffles its inputs as `split` does, from the same stream `data.split`. The first `⌊2n/3⌋` inputs go to aim and the rest to select, so aim is about twice select, as in `split`.
 - `shared` lists the inputs of the report part that the table also holds, in increasing order. They are reported, never refused: a part given from outside may share inputs with the rest.
 - Refused (`OutsideDomain`, `a split with a given report part`): a `minimum` of 0; a curve's table, or a table with no classes; a report part with no points, with a point off the table's domain or a class out of range (`report point 1 has 64 at input 0, which the domain does not list`), or under `minimum` points (`the report part holds 1 point, under the minimum of 2`); and aim or select under `minimum`.
+
+**A table and its parts as bytes (DATA-TABLE-BYTES).** A table, a split, a split with a given report part and an observed table are each written as ledger fields, `<name> SP <byte length> LF <value> LF` as a record's are, and read back to the same value. A whole number is decimal, an exact number `p/q` in lowest terms, a list of numbers is joined by spaces, a truth value is `yes` or `no`, and a point is its values and then its answer. A `Table` writes:
+- `record table` and `name`;
+- for each input, `input` with its name and `values` with the values it takes;
+- one `class` for each class, and none for a curve;
+- `answers`, `class` or `value`;
+- `rules`, the rule list's text with every comparison as it was written, or `-` when the table has none (D4, D8);
+- one `point` for each point, in the table's order;
+- `reference`, the network in its grammar.
+
+A `Split` writes `record split`, `split` (`yes` when the table was split), `answers`, and then `part aim`, `part select` and `part report`, each followed by its points. A `SplitGiven` writes `record split-given`, one `shared` for each shared input, and then the split's fields. An `Observed` writes `record observed`, the inputs and classes, its points as given, `ceiling` and one `conflict` for each conflict. Its rule list and reference are what `from_points` makes of the points, so they are not written. `Observed::bytes(features)` writes the inputs under the names given, one for each input, and under the table's own `x0, x1, …` without them, so names are kept beside the table and never change what `from_points` builds. A number of names that is not the number of inputs is refused (`the table has 2 inputs, and 1 name are given`).
+
+`read` is each one's inverse. It refuses with `OutsideDomain`, under the operation `a table read from bytes`, `a split read from bytes`, `a split with a given report part read from bytes` or `an observed table read from bytes`, naming the first field that does not read:
+- bytes that are not ledger fields, or whose first field is not the record's (`` its first field is not `record table` ``);
+- a field missing or out of place (`` field 1 is `input` where `name` belongs ``, `` field 15 is `note` where the end belongs ``);
+- a number, a truth value, a rule list or a network that does not read (`` `split` is not yes or no: "maybe" ``);
+- a table with no input, a point off the domain or with a class out of range, in `from_points`'s words (`point 3 has class 2, and the classes run from 0 to 1`), a curve that names classes, and a reference whose inputs or outputs are not the table's;
+- bytes that do not write back to themselves (`it does not write back to the same bytes`), such as a value written `2/2`, or a ceiling or a conflict that is not the points'.
+
+An observed table's points are read through `from_points`, so its checks run on them in its own words. Each type's `digest` is the SHA-256 of its bytes. D5's table is 8774 bytes with digest `b0910c11…95b340`, and D8's at seed 20261204 is 1865 bytes with digest `33880825…af8345`.
 
 **The planted faults (FAULT-VARAM).** `plant(net, kind, …)` plants one fault (NB P2). Planting is exact and renames nothing, and exchanging the same two rows or columns again restores the network.
 
@@ -1443,6 +1479,7 @@ The exact example of NB §8.1 is 102 and 107 items right of 128: the gain of 5 i
 
 **A classifier that may abstain, keeping its lean (STAT-SELECTIVE-LEAN).**
 - **A reply** is one of three. An **answer** names a class. An **ask** may name the class it leans to, and says whether that lean comes only from a tie. **Nothing** is an answer that never came, as the host's `Answer::Nothing` names one. `Reply::new(form, choice, tie)` builds one from its `form` (`answer`, `ask` or `nothing`), its `choice` (the class an answer names or an ask leans to) and `tie`. It refuses, with `OutsideDomain` and the operation `a reply`: another form; an answer without its class (`an answer names its class`); nothing with a class (`nothing names no class`); and a tie on anything but an ask that leans (`only an ask that leans can lean on a tie`).
+- **A reply as bytes.** `Reply::bytes` writes `form`, then `class`, the class an answer names or an ask leans to, or `-`, and, for an ask, `tie`, `yes` or `no`. A list of replies is their bytes joined, and `Reply::read_all` reads them back in order. It refuses, with the operation `replies read from bytes`, what does not read, a reply that `Reply::new` refuses in its words, and bytes that do not write back to themselves.
 - **`reply(net, x, margin, mode)`** is the reply of a network. It answers as `decide_or_abstain` answers. Where that abstains, it asks, leaning to `decide`'s class, the lowest on a tie, and `tie` says whether the two largest outputs are equal. It refuses what `decide_or_abstain` refuses.
 - **`selective_lean(replies, key)`** counts:
   - `right`, `wrong`, `asked` and `nothing`;
@@ -1923,7 +1960,7 @@ A build function's refusal surfaces as it is, and so do an argument of the wrong
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Twenty-two extensions
+### 7.2 Twenty-four extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
@@ -1939,10 +1976,12 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | BOUND-UNIT-STATUS | Unit status | NB §6.1: a unit that never fires is the dual of one that nobody hears |
 | READ-GENERAL | The general reader | P4 for networks the compiler did not write (NB §15.2) |
 | DATA-OBSERVED-TABLE | A table of observed points | NB §4.1's table, built from the points as they were seen rather than from a rule, with the best any lookup can do on them |
+| DATA-TABLE-BYTES | A table and its parts as ledger fields | NB §4.1's table, written as NB §15.2 writes a ledger, so that a table, its parts and its names can be kept and read back exactly |
 | TABLE-SUPPORT | Where the given points lie | NB §4.1: a built table knows its answer everywhere; support says where the points given reach |
 | GROW-SILENT-INPUT | An input nobody listens to | NB §6.1's silent unit, moved to the input side |
 | SHRINK-DEAD, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY | Four ways to shrink | NB §6's four growth moves, run backwards |
 | SHRINK-UNHEARD-INPUT | Removing an input nobody listens to | GROW-SILENT-INPUT, run backwards |
+| ORACLE-RUN-BYTES | An arm's run as ledger fields | NB §12.2's run, written as NB §15.2 writes a ledger, so that its scores and networks can be kept and read back exactly |
 | STAT-SELECTIVE | The measures of a classifier that may abstain | NB §8.1: its wins and losses go to the paired standard error |
 | STAT-SELECTIVE-LEAN | The lean of a classifier that may abstain, and answers that never came | STAT-SELECTIVE, with each ask's lean kept and a fourth case for an answer that never came; NB §8.1's paired standard error takes its wins and losses under a declared order |
 | REPAIR-VISIBLE, REPAIR-INVISIBLE, REPAIR-BY-READING | Three repair arms | P2 solved by structure; NB §13, takeaway 6 (a reading shows the fault); NB §12's arms as the bar |
@@ -1964,7 +2003,6 @@ Every capability in the index is implemented, every notebook check is green, and
 
 | Release | Objective | Done when |
 |---|---|---|
-| **0.3.12** | **Tables and runs as bytes.** | A table with its parts, and the results of a run, are written as ledger fields and read back to the same bytes, in all three languages. A chain keeps only a ledger's head, count and end, with the ledger's checks. |
 | **0.3.13** | **Data that passes through.** Only what the caller declares is kept. | Beside each count that exists in list form sits a fold with a declared keep policy, which gives the list form's result however the items are split and merged, and counts every item it discards. Its memory does not grow with the stream, in Rust and in a browser. A table taught by counting, then compiling, refuses a report item. |
 | **0.4.0** | **The callbacks removed.** The library never calls out. | The programmer callbacks are gone: no public signature calls out to the caller, and nothing in the core starts a thread. Each registry entry names the algorithm it implements and how fastwsp's relates to it: as published, extended with its departure named, or fastwsp's own. The regression job passes against 0.3.13 for every name both carry. |
 | **0.5.0** | **The surface settled.** Nothing is left to rename. | The names of Rust, Python and JavaScript are reviewed together. The npm package carries every name the Python package does, with a programmer that may answer asynchronously. The open questions that touch the API (§10) are decided. A registry entry is a list of paths that `architecture.rs` resolves against the crate's public items. Each capability's CDS is re-scored on its implementation. |
@@ -1987,7 +2025,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | Where | What it holds | State |
 |---|---|---|
 | `lib/rust/src/error.rs` | `Error::NAMES` lists every variant once, in order; every error has a message. | in place |
-| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (98 capabilities; 74, 7, 8, 3 and 6 by guarantee; 22 extensions; mean 88.2; bands 54, 28, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
+| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (100 capabilities; 76, 7, 8, 3 and 6 by guarantee; 24 extensions; mean 88.5; bands 56, 28, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). | in place |
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. | in place |
 | `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | in place |
@@ -2004,7 +2042,7 @@ Every capability in the index is implemented, every notebook check is green, and
 
 | Test file | What it holds |
 |---|---|
-| `test_carrier.py` | L1: every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports; every name resolves; no public name is a Python keyword or builtin; no stratum star-exports a standard-library name. |
+| `test_carrier.py` | L1: every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports; every name resolves; no public name is a Python keyword, and none but a method is a builtin; no stratum star-exports a standard-library name. |
 | `test_refusals.py` | L13: every error variant reaches Python with its fields. A number given where a whole number is meant is read as one, or refused as `OutsideDomain` or `Overflow`; a float given for an exact number is `InexactRefused`. None of them is a builtin error. |
 | `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; each name the JavaScript package places is a Python name of the same module in camelCase, and its types declare the same names; the npm package only ever carries more of the Python names: `npm-gap.txt` lists exactly the ones it does not carry, so a name new to Python lands in npm in the same change, and the test pins how many npm carries at least and leaves out at most; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
 | `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what `tools/cds.py` renders from the crate and `lib/js/js/api.js`. |
@@ -2021,6 +2059,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | `test_abstain.py` | A decision that may abstain answers as `decide` does or abstains within its margin, in exact and float mode; the selective counts and the paired wins and losses; their refusals. |
 | `test_observed.py` | An observed table has its ceiling and conflicts, a recount gives them again, and what it refuses; a split keeps every observation of an input in one part, and a report part given from outside is kept apart with its shared inputs named. |
 | `test_lean.py` | A reply is an answer, an ask that may lean or nothing, and a network's reply keeps its lean; the four cases with the lean and its divisor, which without nothing are the selective counts; a fold gives the list form however the items are split; in a pair nothing is never right, what it touches is counted, and an order is declared by name. |
+| `test_bytes.py` | A table of each name, its twins and an observed table read back from their bytes to the same table, and a split, split or not, and a split with a given report part to the same parts; a field missing or past the end, or a class out of range, is refused with the field named; an observed table keeps the names written beside it, refuses a wrong number of them, and a ceiling that is not its points' does not write back; an arm's run reads back in either mode, and replies in order; the size gate's limit is the one given and the reference's otherwise, and an observed table's is its lookup's; a chain gives the bytes a ledger keeps, with its head, after resuming, and refuses what a ledger refuses. |
 | `test_regress.py` | The regression suite (`tools/regress.py`) calls every name the Python package carries, each case has one label, every case runs and gives the same text twice with no address in it, and nothing is declared that the suite does not hold; its comparison passes the same text and new cases, finds a changed or dropped case, takes a declared change, and refuses a declaration that names no change. |
 
 ### 9.3 CI

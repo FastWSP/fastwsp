@@ -3,8 +3,9 @@
     python tools/regress.py                       print one line per case, from the installed fastwsp
     python tools/regress.py --compare OLD NEW     NEW must give what OLD gives, for every case both ran
 
-Each case names the package's names it calls. It runs only when the installed fastwsp carries every one of them, so
-the same suite runs on an earlier release, which leaves out what it does not have. A line is `<case> <text>`: what
+Each case names the package's names it calls, and the methods it needs that a release added to a name it already
+had. It runs only when the installed fastwsp carries every one of them, so the same suite runs on an earlier release,
+which leaves out what it does not have. A line is `<case> <text>`: what
 the calls gave, written exactly. A Fraction is written p/q, a float by its repr, a string as JSON, a fastwsp value by
 its text or, without one, by its public attributes, and a refusal by its class and message. A text longer than 400
 characters is written as its SHA-256 and length. Anything other than a fastwsp refusal stops the suite: a case that
@@ -48,10 +49,11 @@ LONG = 400
 CASES = []
 
 
-def case(*names, since=None):
-    """Register the next case: it calls `names` (each `stratum.module.name`), and runs from release `since` on."""
+def case(*names, needs=()):
+    """Register the next case: it calls `names` (each `stratum.module.name`) and the methods `needs` (each
+    `stratum.module.Name.method`)."""
     def register(body):
-        CASES.append((body.__name__, names, since, body))
+        CASES.append((body.__name__, names, needs, body))
         return body
     return register
 
@@ -116,16 +118,17 @@ def run(body):
         return line(f"!{type(e).__name__}: {json.dumps(str(e), ensure_ascii=False)}")
 
 
-def version(text):
-    return tuple(int(p) for p in text.split(".")[:3])
+def carried(method):
+    """True when the installed fastwsp has the method a dotted name names, `stratum.module.Name.method`."""
+    stratum, module, name, attr = method.split(".")
+    return hasattr(the(f"{stratum}.{module}.{name}"), attr)
 
 
 def suite():
     """Every case the installed fastwsp can run, as `(case, text)`, in order."""
-    have = version(fastwsp.__version__)
     out = []
-    for label, names, since, body in CASES:
-        if any(the(n) is None for n in names) or (since and have < version(since)):
+    for label, names, needs, body in CASES:
+        if any(the(n) is None for n in names) or not all(carried(m) for m in needs):
             continue
         out.append((label, run(body)))
     return out
@@ -450,6 +453,41 @@ def ledger_offers():
     got.append([scored(t) for t in reversed(tickets)])
     got.append([s.commit(t) for t in (tickets[2], tickets[0], tickets[3], tickets[1])])
     return got, show(s.finish())
+
+
+@case("measure.ledger.Chain")
+def ledger_chain_passing():
+    from fastwsp.measure.ledger import Chain
+    c = Chain()
+    out = [c.append("evaluate", [("in.candidate", "x"), ("out.score", "5/8")], "oracle.batch@0..8")]
+    resumed = Chain.resume(c.head, c.count)
+    out += [resumed.append("report", [("out.score", "1")]), resumed.end()]
+    return out, resumed.head, resumed.count, resumed.ended
+
+
+@case("make.data.Table", "make.data.Split", "make.data.SplitGiven", "make.data.Observed",
+      needs=("make.data.Table.bytes", "make.data.Split.bytes", "make.data.SplitGiven.bytes", "make.data.Observed.bytes"))
+def table_bytes():
+    from fastwsp.make.data import Observed, Split, SplitGiven, Table, from_points, split_given
+    given = split_given(d5(), d5().points[:20], SEED, 16)
+    seen = from_points([[0, 1, 2], [0, 1]], ["no", "yes"], [([0, 1], 1), ([0, 1], 0), ([2, 0], 1)])
+    named = seen.bytes(features=["fuel", "load"])
+    return ([v.digest() for v in (d5(), parts(), given, seen)], sha(named),
+            [Table.read(d5().bytes()).digest(), Split.read(parts().bytes()).digest(),
+             SplitGiven.read(given.bytes()).digest(), Observed.read(named).table.features])
+
+
+@case("measure.oracle.Run", "measure.stat.Reply", "measure.oracle.Host",
+      needs=("measure.oracle.Run.bytes", "measure.stat.Reply.bytes", "measure.oracle.Host.max_params"))
+def run_bytes():
+    from fastwsp.measure.oracle import Run
+    from fastwsp.measure.stat import Reply
+    from fastwsp.search.arm import no_edit
+    run = no_edit(host(2), hot())
+    replies = [Reply("answer", 2), Reply("ask", 1, tie=True), Reply("ask"), Reply("nothing")]
+    data = b"".join(r.bytes() for r in replies)
+    return (run.digest(), Run.read(run.bytes()).digest(), data, Reply.read_all(data) == replies,
+            host().max_params, host(max_params=12).max_params)
 
 
 @case("measure.oracle.Host", "measure.oracle.Aim", "measure.oracle.rescore_exact")

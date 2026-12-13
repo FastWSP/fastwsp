@@ -24,7 +24,7 @@ _PREFIXES = "|".join(sorted({c.module.upper() for c in registry.capabilities()},
 CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 # The ratchet on the npm package: it carries at least this many names, and leaves at most this many Python names out.
 # Raise the first and lower the second as names land in npm; never the other way.
-NPM_AT_LEAST = 90
+NPM_AT_LEAST = 91
 NPM_GAP_AT_MOST = 64
 
 

@@ -520,6 +520,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("DATA-EVERY-DRAW", Make, "every allowed parameter checked", G::Exact, K::Independent, C::Exponential, S::Subclass, "4.1", "data::check_every_draw", ""),
         implemented("DATA-TWINS", Make, "relabelled and feature twins", G::Exact, K::Independent, C::Linear, S::Core, "4.2", "data::relabel_twin, data::feature_twin", "Ahmed 2026"),
         implemented("DATA-SPLIT", Make, "aim, select, report split", G::Exact, K::Independent, C::Linear, S::Core, "4.3", "data::split", ""),
+        implemented("DATA-TABLE-BYTES", Make, "a table and its parts as ledger fields", G::Exact, K::Independent, C::Linear, S::Core, "ext 4.1", "data::Table::bytes, data::Table::read, data::Split::bytes, data::Split::read, data::Observed::bytes, data::Observed::read, data::SplitGiven::bytes, data::SplitGiven::read", ""),
         implemented("FAULT-VARAM", Make, "the four planted faults", G::Exact, K::Independent, C::Linear, S::Core, "P2", "fault::plant", "Varam, Aminosharieh Najafi & Atienza 2026"),
         implemented("FAULT-INVISIBLE", Make, "invisibility check", G::Exact, K::Independent, C::Polynomial, S::Core, "15.1", "fault::is_invisible", ""),
         // know
@@ -544,6 +545,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("ORACLE-HOST", Measure, "evaluate, keeps, report", G::Exact, K::Independent, C::Linear, S::Core, "11.2", "oracle::Aim::evaluate, Host::offer, Host::score, Host::keeps, Host::report, Host::record", ""),
         implemented("ORACLE-BATCH", Measure, "fresh batches with replacement", G::Exact, K::Independent, C::Linear, S::Core, "11.1, 11.2", "oracle::Batch", "Varam, Aminosharieh Najafi & Atienza 2026"),
         implemented("ORACLE-RESCORE", Measure, "two modes, exact re-score", G::Bounded, K::Independent, C::Linear, S::Core, "11.3", "oracle::rescore_exact", ""),
+        implemented("ORACLE-RUN-BYTES", Measure, "an arm's run as ledger fields", G::Exact, K::Independent, C::Linear, S::Core, "ext 12.2", "oracle::Run::bytes, oracle::Run::read", ""),
         implemented("STAT-STANDARD-ERROR", Measure, "standard error and paired SE", G::Exact, K::Statistical, C::Linear, S::Core, "8.1", "stat::se, stat::se_paired, stat::se_variance, stat::se_paired_variance", ""),
         implemented("STAT-OPTIMIZERS-CURSE", Measure, "false gain from choosing", G::Exact, K::Statistical, C::Linear, S::Core, "8.2", "stat::selection_gain", "Smith & Winkler 2006"),
         implemented("STAT-OFFER", Measure, "offer and choice", G::Exact, K::Statistical, C::Linear, S::Core, "8.3", "stat::offer, stat::random_pick, stat::random_pick_cases", ""),
@@ -552,7 +554,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("STAT-PREREGISTERED", Measure, "success rules fixed before a run", G::Exact, K::Independent, C::Linear, S::Core, "14.3", "stat::SuccessRule, stat::judge", "Varam, Aminosharieh Najafi & Atienza 2026"),
         implemented("STAT-SELECTIVE", Measure, "coverage and risk of a classifier that may abstain", G::Exact, K::Independent, C::Linear, S::Core, "ext 8.1", "stat::selective, stat::Selective, stat::selective_paired", "Chow 1970; El-Yaniv & Wiener 2010"),
         implemented("STAT-SELECTIVE-LEAN", Measure, "the lean of a classifier that may abstain, and answers that never came", G::Exact, K::Independent, C::Linear, S::Core, "ext 8.1", "stat::selective_lean, stat::SelectiveLean, stat::SelectiveLeanFold, stat::selective_lean_paired, stat::SelectiveLeanPaired, stat::Reply, stat::reply", "Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010"),
-        implemented("LEDGER-HASH-CHAIN", Measure, "append-only chained record", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::Ledger::append, ledger::Record, ledger::sha256, ledger::first_break", "Haber & Stornetta 1991"),
+        implemented("LEDGER-HASH-CHAIN", Measure, "append-only chained record", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::Ledger::append, ledger::Chain, ledger::Record, ledger::sha256, ledger::first_break", "Haber & Stornetta 1991"),
         implemented("LEDGER-REPLAY", Measure, "replay to identical bytes", G::Exact, K::Independent, C::Linear, S::Core, "15.2", "ledger::replay, ledger::Session", ""),
         // search
         implemented("ARM-NO-EDIT", Search, "no edit", G::Exact, K::Independent, C::Linear, S::Core, "12.1", "arm::no_edit", ""),

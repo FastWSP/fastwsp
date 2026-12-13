@@ -17,6 +17,7 @@ use crate::ground::edit::apply;
 use crate::ground::net::{decide, Network};
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
+use crate::ground::text::Fields;
 use crate::host::socket::{self, Oracle};
 use crate::host::task::{Kind, Reply, Task, Verdict as Score};
 use crate::know::read::RuleList;
@@ -25,7 +26,7 @@ use crate::law::sym::symmetric_copy;
 use crate::law::table::{tabulate, Point};
 use crate::make::build::Rule;
 use crate::make::data::{move_rows, relabel_twin, split, Points, Split, MINIMUM};
-use crate::measure::ledger::{field, fields, hex, sha256};
+use crate::measure::ledger::{field, hex, sha256};
 use crate::measure::oracle::{Budget, Host};
 use crate::measure::stat::{self, Bits, Evidence, SuccessRule, Verdict, CONDITIONS, TAGS};
 use crate::search::arm::{placebo, random_search};
@@ -873,43 +874,6 @@ fn unread(reason: impl Into<String>) -> Error {
     }
 }
 
-/// A record's fields, read in order.
-struct Fields {
-    list: Vec<(String, String)>,
-    at: usize,
-}
-
-impl Fields {
-    /// The next field's value when it has this name.
-    fn maybe(&mut self, name: &str) -> Option<String> {
-        match self.list.get(self.at) {
-            Some((n, v)) if n == name => {
-                self.at += 1;
-                Some(v.clone())
-            }
-            _ => None,
-        }
-    }
-
-    /// The next field's value, which must have this name.
-    fn take(&mut self, name: &str) -> Result<String, Error> {
-        self.maybe(name)
-            .ok_or_else(|| match self.list.get(self.at) {
-                Some((n, _)) => {
-                    unread(format!("field {} is `{n}` where `{name}` belongs", self.at))
-                }
-                None => unread(format!("it ends where `{name}` belongs")),
-            })
-    }
-
-    /// The next field's value as a whole number.
-    fn number<T: std::str::FromStr>(&mut self, name: &str) -> Result<T, Error> {
-        let v = self.take(name)?;
-        v.parse()
-            .map_err(|_| unread(format!("`{name}` is not a whole number: {v:?}")))
-    }
-}
-
 /// The name in `known` that `value` spells.
 fn known(known: &[&'static str], value: &str, what: &str) -> Result<&'static str, Error> {
     known
@@ -1016,11 +980,8 @@ impl Record {
     /// of place, a number does not read, a name is not one the record can hold, or the record
     /// read does not write back to the same bytes.
     pub fn read(bytes: &[u8]) -> Result<Self, Error> {
-        let list = fields(bytes).ok_or_else(|| unread("its bytes are not ledger fields"))?;
-        let mut f = Fields { list, at: 0 };
-        if f.take("record")? != "run" {
-            return Err(unread("its first field is not `record run`"));
-        }
+        let mut f = Fields::of(bytes, RECORD)?;
+        f.header("run")?;
         let seed = Seed(f.number("seed")?);
         let before = f.number("before")?;
         let mut order = Vec::new();
@@ -1096,10 +1057,10 @@ impl Record {
             };
             judgements.push((name, judgement));
         }
-        if let Some((n, _)) = f.list.get(f.at) {
+        if let Some(n) = f.next() {
             return Err(unread(format!(
                 "field {} is `{n}` where a judgement or the end belongs",
-                f.at
+                f.at()
             )));
         }
         let record = Self {
@@ -1109,9 +1070,7 @@ impl Record {
             calls,
             judgements,
         };
-        if record.bytes() != bytes {
-            return Err(unread("it does not write back to the same bytes"));
-        }
+        f.written_back(&record.bytes(), bytes)?;
         Ok(record)
     }
 }
