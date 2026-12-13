@@ -101,6 +101,24 @@ class Layout(unittest.TestCase):
         unnamed = sorted(f"{s}.{m}.{n}" for s, m, n, _ in placed if not re.search(rf"\b{n}\b", tests))
         self.assertEqual(unnamed, [], "each name npm places is named by a test in tests/test_js.mjs")
 
+    def test_every_python_name_is_named_by_a_python_test(self):
+        # Named: a test in tests/ imports it from its module, or reaches it as `<module>.<name>`. The tests that walk
+        # every name the package carries (this file, test_carrier.py and test_regress.py) name none of them.
+        texts = [p.read_text(encoding="utf-8") for p in sorted((ROOT / "tests").glob("test_*.py"))
+                 if p.name not in ("test_layout.py", "test_carrier.py", "test_regress.py")]
+        imported = set()
+        for text in texts:
+            for s, m, names in re.findall(r"from fastwsp\.(\w+)\.(\w+) import (\([^)]*\)|[^\n]*)", text):
+                imported |= {(s, m, n) for n in re.findall(r"\w+", names)}
+        unnamed = sorted(
+            f"{s.name}.{m}.{name}"
+            for s in registry.strata()
+            for m in s.modules
+            for name in importlib.import_module(f"fastwsp.{s.name}.{m}").__all__
+            if (s.name, m, name) not in imported and not any(re.search(rf"\b{m}\.{name}\b", t) for t in texts)
+        )
+        self.assertEqual(unnamed, [], "each Python name is named by a test in tests/")
+
     def test_each_stratum_holds_the_same_modules_in_both_languages(self):
         for s in registry.strata():
             with self.subTest(stratum=s.name):

@@ -1,5 +1,6 @@
-"""Bounds, shrinking and the general reader from Python: exact intervals, unit status, each shrink undoing its growth,
-readings of networks no compiler wrote, and the smallest reading proved within a class of comparisons.
+"""Bounds, shrinking and the readers from Python: exact intervals, unit status, each shrink undoing its growth, the
+position and structure readers and the rule list they give, readings of networks no compiler wrote, and the smallest
+reading proved within a class of comparisons.
 
 The network N0 is a fixed 3-4-4-2 relu network with small rational weights. Each shrink is checked against the growth
 move it undoes, a silent input among them, which must come back weight for weight and name for name, and `drop_dead` against a unit that is dead
@@ -12,8 +13,9 @@ import fastwsp
 from fastwsp.ground.edit import apply
 from fastwsp.ground.text import parse, render
 from fastwsp.know.bound import complete, decision_safe, interval, linear, query, unit_status, verify
-from fastwsp.know.read import general, grade, smallest
+from fastwsp.know.read import RuleList, by_position, by_structure, general, grade, smallest
 from fastwsp.ground.net import forward
+from fastwsp.law.sym import rescale, symmetric_copy
 from fastwsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, drop_unheard_input, merge_duplicates
 from fastwsp.make.data import from_rule
 from fastwsp.make.fault import plant
@@ -123,6 +125,43 @@ class Shrinks(unittest.TestCase):
         dead = apply(add_silent_unit(self.n0, "L1", [F(1)] * 3, F(-7)), "L2.W[:, 4] = [9, -9, 9, -9]")
         self.assertEqual(render(drop_dead(dead, cube(-2, 2))), render(self.n0))
         self.assertEqual(render(drop_dead(dead, cube(-2, 3))), render(dead))
+
+
+class Readers(unittest.TestCase):
+    D5 = "if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelif x1 >= 1: 1\nelse: 0"
+
+    def test_the_position_reader_reads_the_compiler_s_layout_only(self):
+        ref = from_rule("D5").reference
+        position = by_position(ref)
+        self.assertIsInstance(position, RuleList)
+        self.assertEqual((str(position), position.default, position.inputs, position.outputs, position.size),
+                         (self.D5, 0, 3, 3, 4))
+        self.assertIsNone(by_position(symmetric_copy(ref, 20261204)))
+        self.assertIsNone(by_position(parse("arch 1-2 linear\nL1.W[:, 0] = [1, 0]\nL1.b[:] = [0, 1]")))
+
+    def test_the_structure_reader_reads_through_permutation_and_rescaling(self):
+        ref = from_rule("D5").reference
+        for net in [ref, symmetric_copy(ref, 20261204), rescale(ref, "L1", 0, 3)]:
+            self.assertEqual(str(by_structure(net)), self.D5)
+        self.assertIsNone(by_structure(plant(ref, "hot_unit", unit=3)))
+
+    def test_a_rule_list_reads_decides_and_normalizes(self):
+        rules = RuleList("if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelse: 0", 3, 3)
+        self.assertEqual(rules.rules, [([([1, 0, 0], "<", 2)], 1), ([([0, 1, 0], ">=", 1), ([1, 0, -1], ">=", 1)], 2)])
+        self.assertEqual([rules.size] + [rules.decide(x) for x in [[3, 1, 0], [0, 0, 0], [5, 0, 0]]], [3, 2, 1, 0])
+        repeated = RuleList("if x1 >= 1 and x0 >= 1 and x1 >= 1: 2\nelse: 0", 3, 3)
+        self.assertEqual(str(repeated.normal_form()), "if x1 >= 1 and x0 >= 1: 2\nelse: 0")
+        self.assertEqual(repeated, repeated.normal_form())
+        self.assertEqual(RuleList(str(rules), 3, 3), rules)
+        compiled = [([((1, 0, 0), ">=", 4)], 2), ([((0, 1, -1), "<", 0), ((0, 0, 1), "<=", 3)], 1)]
+        self.assertEqual(str(RuleList.from_rules(compiled, 0, 3, 3)),
+                         "if x0 >= 4: 2\nelif x1 - x2 < 0 and x2 < 4: 1\nelse: 0")
+        self.assertEqual(str(RuleList.lookup([((0, 0), 1), ((1, 0), 0), ((1, 1), 2)], 0, 2, 3)),
+                         "if x0 >= 0 and x0 < 1 and x1 >= 0 and x1 < 1: 1\n"
+                         "elif x0 >= 1 and x0 < 2 and x1 >= 1 and x1 < 2: 2\nelse: 0")
+        with self.assertRaises(fastwsp.GrammarError) as caught:
+            RuleList("if x9 < 2: 1\nelse: 0", 3, 3)
+        self.assertEqual(caught.exception.errors, [(1, "x9 is not an input: there are 3 inputs")])
 
 
 class GeneralReader(unittest.TestCase):

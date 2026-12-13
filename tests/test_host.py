@@ -18,7 +18,7 @@ import fastwsp
 from fastwsp.ground.edit import apply
 from fastwsp.ground.text import parse, render
 from fastwsp.host.protocol import Plan, Record, judge, order, plan, replay
-from fastwsp.host.socket import Reader, Session
+from fastwsp.host.socket import Outcome, Reader, Readings, Session
 from fastwsp.host.task import Task, score, view
 from fastwsp.know.read import general
 from fastwsp.make.build import Recipe
@@ -480,7 +480,11 @@ class Sockets(unittest.TestCase):
         tickets = [s.offer(c) for c in tries]
         self.assertEqual((s.calls, s.remaining), (2, 3))
         self.assertEqual([s.score(t) for t in reversed(tickets)][::-1], seen)
-        self.assertEqual(s.submit(fix), want)
+        out = s.submit(fix)
+        self.assertEqual(out, want)
+        self.assertIsInstance(out, Outcome)
+        self.assertEqual((out.form, out.answer, out.verdict, out.calls, out.view), ("edit", fix, (1, F(2, 57), True), 2,
+                                                                                   want.view))
         with self.assertRaises(fastwsp.OutsideDomain):
             s.offer(self.hot)
         # Each setting refuses at the start, and a name that is not a setting is refused.
@@ -512,7 +516,10 @@ class Sockets(unittest.TestCase):
         r = Reader(task, SEED, 4)
         self.assertEqual(r.order, ["random", "twin", "copy", "network"])
         answers = {name: honest(r.view(name)) for name in reversed(r.order)}
-        self.assertEqual(r.submit(answers), read(task, honest, SEED, 4))
+        readings = r.submit(answers)
+        self.assertIsInstance(readings, Readings)
+        self.assertEqual(readings, read(task, honest, SEED, 4))
+        self.assertEqual(readings.order, ["random", "twin", "copy", "network"])
         with self.assertRaises(fastwsp.OutsideDomain):
             r.view("weights")
         with self.assertRaises(fastwsp.OutsideDomain):
