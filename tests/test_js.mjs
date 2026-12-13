@@ -302,6 +302,125 @@ test("a silent input comes last, and an unheard input goes again", () => {
       reason: "the network reads 3 inputs; there is no input 3" }));
 });
 
+const textDigest = (net) => measure.ledger.sha256(new TextEncoder().encode(String(net)));
+
+test("the counts are Python's, and a u128 count is its decimal text, past a safe integer too", () => {
+  const { compiledSize, editShare, editSize, params, roundingShift, signature } = law.count;
+  assert.equal(params([3, 6, 3, 3]), "57");
+  assert.equal(params(ref), "57");
+  assert.equal(params([2 ** 30, 2 ** 30, 2 ** 30]), "2305843011361177600");
+  assert.equal(editSize(ref, hot), 2);
+  assert.equal(editShare(3, 12n), "1/4");
+  assert.deepEqual(signature(ref), ["31/57", 7]);
+  assert.deepEqual([compiledSize(3, 2, 4, 3), compiledSize(3, 2, 4, 3, "layered")], ["51", "71"]);
+  assert.equal(roundingShift(["1/2", -3], 2), "9/400");
+  assert.throws(() => params([3]), refusal("OutsideDomain", { operation: "the parameter count",
+    reason: "1 widths: a network needs an input width and at least one layer" }));
+  assert.throws(() => params([3, 0]), refusal("OutsideDomain", { operation: "a width" }));
+});
+
+test("a symmetric copy computes the same function, and its canonical form is the network's", () => {
+  const { canonical, flip, permute, rescale, symmetricCopy } = law.sym;
+  const copy = symmetricCopy(ref, SEED);
+  assert.ok(!copy.equals(ref));
+  assert.ok(law.table.sameFunction(copy, ref, table.domain));
+  assert.equal(textDigest(copy), "ba8c0f90210941f6b9bcd07d465feeca0d185a7241822c27dbf1940719cbd08a");
+  assert.ok(canonical(copy).equals(canonical(ref)));
+  assert.equal(textDigest(canonical(ref)), "5e02eb638fef0a4afc0ad88ea9289ef79b0f392b5d0a95c6bfa4d902ab71b52d");
+  assert.ok(law.table.sameFunction(permute(ref, "L1", [5, 4, 3, 2, 1, 0]), ref, table.domain));
+  const scaled = rescale(ref, "L1", 0, 2);
+  assert.ok(law.table.sameFunction(scaled, ref, table.domain));
+  assert.deepEqual(scaled.weights("L1").slice(0, 3), ["2", "0", "0"]);
+  assert.throws(() => flip(ref, "L1", 0), refusal("OutsideDomain", { operation: "a sign flip",
+    reason: "relu is not odd, so negating a relu unit changes the function" }));
+  assert.throws(() => rescale(ref, "L1", 0, -1), refusal("OutsideDomain", { operation: "a rescaling",
+    reason: "scaling a relu unit by -1 changes the function" }));
+});
+
+test("a table of outputs, the agreement on classes or values and the majority floor are Python's", () => {
+  const { agreement, majorityFloor, sameFunction, tabulate } = law.table;
+  assert.deepEqual(tabulate(ref, [[0, 1], [2], [5]]),
+    [[["0", "2", "5"], ["1", "10", "0"]], [["1", "2", "5"], ["1", "10", "0"]]]);
+  assert.equal(agreement(ref, table.points), "1");
+  assert.deepEqual(["exact", "float"].map((mode) => agreement(hot, table.points, mode)), ["7/16", "7/16"]);
+  assert.equal(majorityFloor(table.points), "275/512");
+  assert.ok(!sameFunction(hot, ref, table.domain));
+  const curve = make.data.fromRule("D8", SEED);
+  assert.equal(agreement(curve.reference, curve.points), "1");
+  assert.throws(() => agreement(curve.reference, curve.points, "float"), refusal("OutsideDomain",
+    { operation: "agreement", reason: "values are scored in exact mode only" }));
+  assert.throws(() => agreement(ref, [[[0, 0, 0], 1], [[0, 0, 1], "1/2"]]), refusal("OutsideDomain",
+    { operation: "agreement", reason: "the points mix classes and values" }));
+});
+
+test("growing keeps the function, and shrinking takes the growth away again", () => {
+  const { addIdentityLayer, addNearIdentityLayer, addSilentUnit, splitUnit } = make.grow;
+  const { dropDead, dropIdentityLayers, dropUnheard, mergeDuplicates } = know.shrink;
+  const same = (net) => law.table.sameFunction(net, ref, table.domain);
+  const unit = addSilentUnit(ref, "L1", [1, 2, 3], "-1/2");
+  assert.deepEqual(unit.widths, [3, 7, 3, 3]);
+  assert.ok(same(unit) && dropUnheard(unit).equals(ref));
+  const split = splitUnit(ref, "L1", 2);
+  assert.ok(same(split) && mergeDuplicates(split).equals(ref));
+  const plain = addIdentityLayer(ref, "L1");
+  const paired = addIdentityLayer(ref, "L2", true);
+  assert.deepEqual([plain.widths, plain.names], [[3, 6, 6, 3, 3], ["L1", "L1a", "L2", "L3"]]);
+  assert.deepEqual([paired.widths, paired.names], [[3, 6, 3, 6, 3], ["L1", "L2", "L2a", "L3"]]);
+  assert.ok(dropIdentityLayers(plain).equals(ref) && dropIdentityLayers(paired).equals(ref));
+  assert.throws(() => addIdentityLayer(ref, "L3"), refusal("OutsideDomain", { operation: "an identity layer",
+    reason: "L3 is linear: its values can be negative, and a plain identity relu would clip them; " +
+      "the paired identity keeps them" }));
+  const near = addNearIdentityLayer(ref, "L2", "1/100");
+  assert.deepEqual(near.acts, ["relu", "relu", "tanh", "linear"]);
+  assert.equal(textDigest(near), "d31621554f22006a075ac598881e055770616893d1386126a8c10ef5113311bf");
+  const dead = dropDead(ref, [[0, 0], [0, 0], [0, 0]]);
+  assert.deepEqual(dead.widths, [3, 1, 1, 3]);
+  assert.equal(textDigest(dead), "aa61d500e920215838d2e35271e51e5c54b2b7bfc302d52ec247c8d1b8cf0550");
+});
+
+test("the constructions are Python's networks, text for text", () => {
+  const b = make.build;
+  const nets = [b.step([1, -1, 2], 3), b.conj(3), b.disj(3), b.neg(), b.xor(), b.parity(4), b.priorityLayer(3),
+    b.curve([[0, 0], [1, 2], [3, "-1/2"]]), b.softStep("1/2", 4), b.compileSymmetric([0, 1, 1, 0]),
+    b.compileTruthTable([0, 1, 1, 2], 0, 3), b.compileTruthTable([0, 1, 1, 2], 0, 3, "layered", 4)];
+  assert.equal(measure.ledger.sha256(new TextEncoder().encode(nets.map(String).join(""))),
+    "26b30a4a14accdd9ecde323691582e9629bc254f987572184cdab8b028c80b36");
+  assert.equal(String(b.xor()), "arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n" +
+    "L2.W[:, :] = [1, -2]\nL2.b[:] = [0]");
+  assert.deepEqual([b.priority(3), b.priority(0)], [["8", "4", "2"], []]);
+  assert.throws(() => b.priority(200), refusal("Overflow", { operation: "the priority weights" }));
+  assert.throws(() => b.compileTruthTable([0, 1, 1], 0, 3), refusal("OutsideDomain", {
+    operation: "the truth-table compiler", reason: "a table of 3 entries; a table has 2^n entries, n ≥ 1" }));
+  assert.throws(() => b.step(["1/2"], 0), refusal("OutsideDomain", { operation: "a step" }));
+});
+
+test("the twins and every draw are Python's tables and counts", () => {
+  const { Draws, checkEveryDraw, featureTwin, relabelTwin } = make.data;
+  const draws = checkEveryDraw("D2");
+  assert.ok(draws instanceof Draws);
+  assert.deepEqual([draws.count, draws.smallestShare, draws.compilerExact], [72, "1/8", true]);
+  assert.throws(() => checkEveryDraw("D5"), refusal("OutsideDomain", { operation: "every draw",
+    reason: "D5 has no drawn classes to check; the drawn tables with classes are D1, D2 and D6" }));
+  const feature = featureTwin(table, 0, 1);
+  assert.equal(feature.name, "D5 with features 0 and 1 exchanged");
+  assert.deepEqual([feature.digest(), relabelTwin(table).digest(), relabelTwin(table, [2, 0, 1]).digest()], [
+    "2bf5ed354d5bc08ccabab64618a1afb99fce0cb8c5befa34f0d98c88ff5d88d1",
+    "47355136a40e105e6e9e3a4690d9aad7f7bb217507815a82e7aaa25c58fea88c",
+    "00ee0924a03e46bb01fb893e36face7d977aacc5d479d5f085555cdebc4024d5"]);
+  assert.throws(() => relabelTwin(table, [0, 0, 1]), refusal("OutsideDomain", { operation: "a relabelled twin",
+    reason: "[0, 0, 1] is not a permutation of the 3 classes 0..3" }));
+});
+
+test("a decision is safe under rounding where Python says, and each relu unit has its status on a box", () => {
+  const { decisionSafe, unitStatus } = know.bound;
+  assert.deepEqual([[0, 0, 0], [1, 2, 3], [7, 7, 7]].map((x) => decisionSafe(ref, x, "1/1000")), [true, true, true]);
+  assert.equal(decisionSafe(ref, [1, 2, 3], "1/2"), false);
+  assert.deepEqual(unitStatus(ref, [[0, 7], [0, 7], [0, 7]]), [
+    ["unstable", "unstable", "active", "unstable", "unstable", "unstable"], ["unstable", "unstable", "unstable"], null]);
+  assert.deepEqual(unitStatus(ref, [[0, 0], [0, 0], [0, 0]]), [
+    ["dead", "dead", "dead", "dead", "dead", "dead"], ["active", "dead", "dead"], null]);
+});
+
 test("a decision abstains within its margin, and answers as decide does when it answers", () => {
   const d1 = ground.text.parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n" +
     "L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]");

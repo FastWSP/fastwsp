@@ -15,8 +15,8 @@
 
 use fastwsp::ground::{edit, gate, net, num, seed, text};
 use fastwsp::host::{protocol, socket, task};
-use fastwsp::know::{read, shrink};
-use fastwsp::law::table;
+use fastwsp::know::{bound, read, shrink};
+use fastwsp::law::{count, sym, table};
 use fastwsp::make::{build, data, fault, grow};
 use fastwsp::measure::{ledger, oracle, stat};
 use fastwsp::search::{arm, choose, repair};
@@ -716,7 +716,215 @@ pub fn edit_project_out(net: &JsNetwork, layer: &str, d: JsValue, columns: JsVal
         .map_err(refused)
 }
 
+// law.count
+
+/// A `u128` as its decimal text, as the size gate's limit crosses.
+fn wide(v: u128) -> JsValue {
+    s(&v.to_string())
+}
+
+/// A width: a whole number of at least 1.
+fn width(v: &JsValue) -> Out<u64> {
+    u64::try_from(whole(v, 1, "a width")?).map_err(|_| overflow("a width"))
+}
+
+/// The widths given as an array, input first, or those of a network.
+fn widths_of(v: &JsValue) -> Out<Vec<u64>> {
+    if !Array::is_array(v) {
+        let net = network_of(v)?;
+        return Ok(net.widths().into_iter().map(|w| w as u64).collect());
+    }
+    list(v, "the widths")?.iter().map(width).collect()
+}
+
+/// The number of weights and biases of a fully connected network with these widths, input
+/// first, or of this network, as its decimal text.
+#[wasm_bindgen]
+pub fn count_params(widths: JsValue) -> Out<JsValue> {
+    count::params(&widths_of(&widths)?)
+        .map(wide)
+        .map_err(refused)
+}
+
+/// The number of weights that differ between two networks of one architecture.
+#[wasm_bindgen]
+pub fn count_edit_size(a: &JsNetwork, b: &JsNetwork) -> Out<usize> {
+    count::edit_size(&a.0, &b.0).map_err(refused)
+}
+
+/// The share `changed / total`, as exact text.
+#[wasm_bindgen]
+pub fn count_edit_share(changed: JsValue, total: JsValue) -> Out<JsValue> {
+    count::edit_share(count(&changed)?, count(&total)?)
+        .map(|r| exact_out(&r))
+        .map_err(refused)
+}
+
+/// The signature of a network: `[zeros, distinct]`, its share of zero weights as exact text and
+/// its number of distinct values.
+#[wasm_bindgen]
+pub fn count_signature(net: &JsNetwork) -> Out<JsValue> {
+    let (zeros, distinct) = count::signature(&net.0).map_err(refused)?;
+    Ok(tuple(&[exact_out(&zeros), n(distinct)]))
+}
+
+/// The size of a compiled rule list, before compiling, as its decimal text: `layout` is `"weighted"`
+/// when none is given, or `"layered"`.
+#[wasm_bindgen]
+pub fn count_compiled_size(
+    d: JsValue,
+    steps: JsValue,
+    rules: JsValue,
+    actions: JsValue,
+    layout: Option<String>,
+) -> Out<JsValue> {
+    let layout = layout
+        .as_deref()
+        .unwrap_or("weighted")
+        .parse()
+        .map_err(refused)?;
+    count::compiled_size(
+        width(&d)?,
+        width(&steps)?,
+        width(&rules)?,
+        width(&actions)?,
+        layout,
+    )
+    .map(wide)
+    .map_err(refused)
+}
+
+/// How far rounding a unit's weights to `decimals` places can move it, at input `x`:
+/// δ(‖x‖₁ + 1) with δ = 1/(2·10^decimals), as exact text.
+#[wasm_bindgen]
+pub fn count_rounding_shift(x: JsValue, decimals: JsValue) -> Out<JsValue> {
+    count::rounding_shift(&exacts(&x)?, count(&decimals)?)
+        .map(|r| exact_out(&r))
+        .map_err(refused)
+}
+
+// law.sym
+
+/// Indices given as an array of whole numbers of at least 0.
+fn indices(v: &JsValue, what: &'static str) -> Out<Vec<usize>> {
+    list(v, what)?.iter().map(count).collect()
+}
+
+/// A copy drawn from the network's symmetries, from the stream `sym.copy` of `seed`: each hidden
+/// layer's units permuted, then each moved by a scale or a sign its activation admits. Other
+/// weights, the same function.
+#[wasm_bindgen]
+pub fn sym_symmetric_copy(net: &JsNetwork, seed: JsValue) -> Out<JsNetwork> {
+    sym::symmetric_copy(&net.0, seed::Seed(count(&seed)?))
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// Reorders the units of a hidden layer: new unit r is old unit `order[r]`.
+#[wasm_bindgen]
+pub fn sym_permute(net: &JsNetwork, layer: &str, order: JsValue) -> Out<JsNetwork> {
+    sym::permute(&net.0, layer, &indices(&order, "the order")?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// Scales one unit in by `c` and out by `1/c`; refused where it is no symmetry.
+#[wasm_bindgen]
+pub fn sym_rescale(net: &JsNetwork, layer: &str, unit: JsValue, c: JsValue) -> Out<JsNetwork> {
+    sym::rescale(&net.0, layer, count(&unit)?, &exact(&c)?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// Negates one unit in and out; refused on relu.
+#[wasm_bindgen]
+pub fn sym_flip(net: &JsNetwork, layer: &str, unit: JsValue) -> Out<JsNetwork> {
+    sym::flip(&net.0, layer, count(&unit)?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// The canonical form under the symmetries each layer's activation admits.
+#[wasm_bindgen]
+pub fn sym_canonical(net: &JsNetwork) -> Out<JsNetwork> {
+    sym::canonical(&net.0).map(JsNetwork).map_err(refused)
+}
+
 // law.table
+
+/// Every point of the domain, first input slowest, with the network's exact outputs there: an
+/// array of `[point, outputs]`, every number exact text.
+#[wasm_bindgen]
+pub fn table_tabulate(net: &JsNetwork, domain: JsValue) -> Out<JsValue> {
+    let rows = table::tabulate(&net.0, &self::domain(&domain)?).map_err(refused)?;
+    let rows: Array = rows
+        .iter()
+        .map(|(x, y)| tuple(&[exacts_out(x), exacts_out(y)]))
+        .collect();
+    Ok(rows.into())
+}
+
+/// The share of the points `[x, label]` the network gets right, as exact text. A label that is a
+/// number or a `BigInt` is a class, and the share is of the points decided right; a label that
+/// is a text is a value, as on the table of a curve, and the share is of the points where the one
+/// output equals it exactly, in exact mode only. `mode` is `"exact"` when none is given, or
+/// `"float"`.
+#[wasm_bindgen]
+pub fn table_agreement(net: &JsNetwork, points: JsValue, mode: Option<String>) -> Out<JsValue> {
+    let mode: net::Mode = mode
+        .as_deref()
+        .unwrap_or("exact")
+        .parse()
+        .map_err(refused)?;
+    let mut classes = Vec::new();
+    let mut values = Vec::new();
+    for item in list(&points, "the points")? {
+        let pair = list(&item, "a point")?;
+        match pair.as_slice() {
+            [x, y] if Array::is_array(x) && y.is_string() => {
+                values.push((exacts(x)?, vec![exact(y)?]))
+            }
+            [x, y] if Array::is_array(x) => classes.push((exacts(x)?, count(y)?)),
+            _ => {
+                return Err(outside(
+                    "agreement",
+                    format!("{} is not [x, label]", show(&item)),
+                ))
+            }
+        }
+    }
+    let a = match (classes.is_empty(), values.is_empty()) {
+        (false, false) => {
+            return Err(outside(
+                "agreement",
+                "the points mix classes and values".into(),
+            ))
+        }
+        (true, false) if !matches!(mode, net::Mode::Exact) => {
+            return Err(outside(
+                "agreement",
+                "values are scored in exact mode only".into(),
+            ))
+        }
+        (true, false) => table::score(&net.0, &values),
+        _ => table::agreement(&net.0, &classes, mode),
+    };
+    a.map(|r| exact_out(&r)).map_err(refused)
+}
+
+/// The share of the commonest class among the points `[x, class]`, as exact text.
+#[wasm_bindgen]
+pub fn table_majority_floor(points: JsValue) -> Out<JsValue> {
+    table::majority_floor(&labelled(&points, "the majority floor")?)
+        .map(|r| exact_out(&r))
+        .map_err(refused)
+}
+
+/// True when the two networks give exactly the same outputs at every point of the domain.
+#[wasm_bindgen]
+pub fn table_same_function(a: &JsNetwork, b: &JsNetwork, domain: JsValue) -> Out<bool> {
+    table::same_function(&a.0, &b.0, &self::domain(&domain)?).map_err(refused)
+}
 
 /// The inputs of one part: each item is `[x, label]`, as a split's `aim`, `select` and `report`
 /// give them. The label is not read.
@@ -954,6 +1162,171 @@ pub fn grow_add_silent_input(net: &JsNetwork) -> Out<JsNetwork> {
         .map_err(refused)
 }
 
+/// `layer` gains one unit, last, with these `incoming` weights and `bias`; the next layer gives
+/// it weight 0, so the outputs do not change.
+#[wasm_bindgen]
+pub fn grow_add_silent_unit(
+    net: &JsNetwork,
+    layer: &str,
+    incoming: JsValue,
+    bias: JsValue,
+) -> Out<JsNetwork> {
+    grow::add_silent_unit(&net.0, layer, &exacts(&incoming)?, &exact(&bias)?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// `unit` of `layer` is copied, the copy last, and each copy sends half of its outgoing weights.
+#[wasm_bindgen]
+pub fn grow_split_unit(net: &JsNetwork, layer: &str, unit: JsValue) -> Out<JsNetwork> {
+    grow::split_unit(&net.0, layer, count(&unit)?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// An identity layer after `after`: plain, a relu `W = I` refused unless `after` is relu; or
+/// `paired`, `relu(x) − relu(−x)` at twice the width, exact after any layer. Inserted layers take
+/// fresh names after `after`, and no layer is renamed. `paired` is false when not given.
+#[wasm_bindgen]
+pub fn grow_add_identity_layer(
+    net: &JsNetwork,
+    after: &str,
+    paired: Option<bool>,
+) -> Out<JsNetwork> {
+    grow::add_identity_layer(&net.0, after, paired.unwrap_or(false))
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// A near-identity tanh layer `tanh(eps · h)` after `after`, with `1/eps` folded into the next
+/// layer. Its miss is at most `eps² |h|³ / 3`; evaluate it in float mode.
+#[wasm_bindgen]
+pub fn grow_add_near_identity_layer(net: &JsNetwork, after: &str, eps: JsValue) -> Out<JsNetwork> {
+    grow::add_near_identity_layer(&net.0, after, &exact(&eps)?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+// make.build
+
+/// Two exact numbers given as `[a, b]`.
+fn exact_pair(v: &JsValue, what: &'static str) -> Out<(Rational, Rational)> {
+    let items = list(v, what)?;
+    match items.as_slice() {
+        [a, b] => Ok((exact(a)?, exact(b)?)),
+        _ => Err(outside(what, format!("{} is not two numbers", show(v)))),
+    }
+}
+
+/// The step `[a · x >= threshold]` on whole-number inputs: `relu(a·x − c + 1) − relu(a·x − c)`.
+#[wasm_bindgen]
+pub fn build_step(coefficients: JsValue, threshold: JsValue) -> Out<JsNetwork> {
+    build::step(&exacts(&coefficients)?, &exact(&threshold)?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// AND of `m` bits: `relu(sum − (m − 1))`, widths `[m, 1, 1]`.
+#[wasm_bindgen]
+pub fn build_conj(m: JsValue) -> Out<JsNetwork> {
+    build::conj(count(&m)?).map(JsNetwork).map_err(refused)
+}
+
+/// OR of `m` bits: `1 − relu(1 − sum)`, widths `[m, 1, 1]`.
+#[wasm_bindgen]
+pub fn build_disj(m: JsValue) -> Out<JsNetwork> {
+    build::disj(count(&m)?).map(JsNetwork).map_err(refused)
+}
+
+/// NOT of one bit: `relu(1 − z)`, widths `[1, 1, 1]`.
+#[wasm_bindgen]
+pub fn build_neg() -> Out<JsNetwork> {
+    build::neg().map(JsNetwork).map_err(refused)
+}
+
+/// XOR of two bits: `relu(a + b) − 2 relu(a + b − 1)`, widths `[2, 2, 1]`.
+#[wasm_bindgen]
+pub fn build_xor() -> Out<JsNetwork> {
+    build::xor().map(JsNetwork).map_err(refused)
+}
+
+/// Parity of `n` bits with `n` hidden units, widths `[n, n, 1]`.
+#[wasm_bindgen]
+pub fn build_parity(n: JsValue) -> Out<JsNetwork> {
+    build::parity(count(&n)?).map(JsNetwork).map_err(refused)
+}
+
+/// The priority weights of `r` rules, `[2^r, …, 4, 2]`, as decimal texts.
+#[wasm_bindgen]
+pub fn build_priority(r: JsValue) -> Out<Array> {
+    let weights = build::priority(count(&r)?).map_err(refused)?;
+    Ok(weights.into_iter().map(wide).collect())
+}
+
+/// The priority layer of `r` units: the one-hot of the first 1 among its inputs.
+#[wasm_bindgen]
+pub fn build_priority_layer(r: JsValue) -> Out<JsNetwork> {
+    build::priority_layer(count(&r)?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// The piecewise-linear curve through `knots`, an array of `[x, y]` with `x` increasing: one
+/// hidden unit for each segment, exact at every knot.
+#[wasm_bindgen]
+pub fn build_curve(knots: JsValue) -> Out<JsNetwork> {
+    let knots = list(&knots, "the knots")?
+        .iter()
+        .map(|k| exact_pair(k, "a knot"))
+        .collect::<Out<Vec<_>>>()?;
+    build::curve(&knots).map(JsNetwork).map_err(refused)
+}
+
+/// The soft step `tanh(gain · (x − threshold))`, one tanh unit. Evaluate it in float mode.
+#[wasm_bindgen]
+pub fn build_soft_step(threshold: JsValue, gain: JsValue) -> Out<JsNetwork> {
+    build::soft_step(&exact(&threshold)?, &exact(&gain)?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// The network of a symmetric function of `n` bits: `values[s]` is its whole-number value when
+/// `s` bits are 1, for `s = 0 … n`. Widths `[n, n, 1]`.
+#[wasm_bindgen]
+pub fn build_compile_symmetric(values: JsValue) -> Out<JsNetwork> {
+    build::compile_symmetric(&exacts(&values)?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// The network of a truth table: `table` has an action for each of the `2^n` inputs in product
+/// order, `x0` the most significant bit. One rule per entry that is not `default`. `layout` is
+/// `"weighted"` when none is given, or `"layered"`; `cap` is 16 when none is given.
+#[wasm_bindgen]
+pub fn build_compile_truth_table(
+    table: JsValue,
+    default: JsValue,
+    actions: JsValue,
+    layout: Option<String>,
+    cap: JsValue,
+) -> Out<JsNetwork> {
+    let layout = layout
+        .as_deref()
+        .unwrap_or("weighted")
+        .parse()
+        .map_err(refused)?;
+    let cap = given(&cap).map(count).transpose()?.unwrap_or(16);
+    build::compile_truth_table(
+        &indices(&table, "a truth table")?,
+        count(&default)?,
+        count(&actions)?,
+        layout,
+        cap,
+    )
+    .map(JsNetwork)
+    .map_err(refused)
+}
+
 // make.data
 
 fn points_out(p: &data::Points) -> JsValue {
@@ -1050,6 +1423,58 @@ pub fn data_from_rule(name: JsValue, seed: JsValue) -> Out<JsTable> {
     };
     let seed = given(&seed).map(count).transpose()?.map(seed::Seed);
     data::from_rule(&name, seed).map(JsTable).map_err(refused)
+}
+
+/// What `checkEveryDraw` found: `count`, `smallestShare` (exact text) and `compilerExact`.
+#[wasm_bindgen(js_name = Draws)]
+pub struct JsDraws(data::Draws);
+
+#[wasm_bindgen(js_class = Draws)]
+impl JsDraws {
+    /// The number of tables the ranges allow.
+    #[wasm_bindgen(getter)]
+    pub fn count(&self) -> usize {
+        self.0.count
+    }
+
+    /// The smallest share any class has in any of them, as exact text.
+    #[wasm_bindgen(getter, js_name = smallestShare)]
+    pub fn smallest_share(&self) -> String {
+        self.0.smallest_share.to_string()
+    }
+
+    /// True when the compiler, weighted and layered, is right on every point of every one.
+    #[wasm_bindgen(getter, js_name = compilerExact)]
+    pub fn compiler_exact(&self) -> bool {
+        self.0.compiler_exact
+    }
+}
+
+/// Every table the ranges of `"D1"`, `"D2"` or `"D6"` allow, built and checked.
+#[wasm_bindgen]
+pub fn data_check_every_draw(name: &str) -> Out<JsDraws> {
+    data::check_every_draw(name).map(JsDraws).map_err(refused)
+}
+
+/// The relabelled twin: label `y` becomes `permutation[y]`, by default `(y + 1) mod a`, and the
+/// reference's output rows move the same way.
+#[wasm_bindgen]
+pub fn data_relabel_twin(table: &JsTable, permutation: JsValue) -> Out<JsTable> {
+    let p = given(&permutation)
+        .map(|p| indices(p, "a permutation"))
+        .transpose()?;
+    data::relabel_twin(&table.0, p.as_deref())
+        .map(JsTable)
+        .map_err(refused)
+}
+
+/// The feature twin: inputs `i` and `j` exchanged, in the points, the rules and the reference's
+/// first layer.
+#[wasm_bindgen]
+pub fn data_feature_twin(table: &JsTable, i: JsValue, j: JsValue) -> Out<JsTable> {
+    data::feature_twin(&table.0, count(&i)?, count(&j)?)
+        .map(JsTable)
+        .map_err(refused)
 }
 
 /// The three roles of a table's points: `split` (false when the whole table plays every role),
@@ -1460,6 +1885,67 @@ pub fn shrink_drop_unheard_input(net: &JsNetwork, input: JsValue) -> Out<JsNetwo
     shrink::drop_unheard_input(&net.0, count(&input)?)
         .map(JsNetwork)
         .map_err(refused)
+}
+
+/// The network without the hidden units nothing hears; the function is unchanged everywhere.
+#[wasm_bindgen]
+pub fn shrink_drop_unheard(net: &JsNetwork) -> Out<JsNetwork> {
+    shrink::drop_unheard(&net.0).map(JsNetwork).map_err(refused)
+}
+
+/// The network with proportional duplicate units merged into the earlier one.
+#[wasm_bindgen]
+pub fn shrink_merge_duplicates(net: &JsNetwork) -> Out<JsNetwork> {
+    shrink::merge_duplicates(&net.0)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// The network without its exact identity layers, plain or paired.
+#[wasm_bindgen]
+pub fn shrink_drop_identity_layers(net: &JsNetwork) -> Out<JsNetwork> {
+    shrink::drop_identity_layers(&net.0)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+/// The network without the relu units dead on the box; unchanged on the box, no claim off it.
+#[wasm_bindgen]
+pub fn shrink_drop_dead(net: &JsNetwork, r#box: JsValue) -> Out<JsNetwork> {
+    shrink::drop_dead(&net.0, &ranges(&r#box)?)
+        .map(JsNetwork)
+        .map_err(refused)
+}
+
+// know.bound
+
+/// A box: one `[lo, hi]` per input, exact.
+fn ranges(v: &JsValue) -> Out<Vec<bound::Range>> {
+    list(v, "a box")?
+        .iter()
+        .map(|r| exact_pair(r, "a range"))
+        .collect()
+}
+
+/// Whether the decision at `x` survives rounding every weight and bias by at most `delta`: its
+/// output's lower bound strictly above every other's upper bound, so a tie is never safe.
+#[wasm_bindgen]
+pub fn bound_decision_safe(net: &JsNetwork, x: JsValue, delta: JsValue) -> Out<bool> {
+    bound::decision_safe(&net.0, &exacts(&x)?, &exact(&delta)?).map_err(refused)
+}
+
+/// Each relu layer's units as `"dead"`, `"active"` or `"unstable"` over the box; `null` for a
+/// layer that is not relu.
+#[wasm_bindgen]
+pub fn bound_unit_status(net: &JsNetwork, r#box: JsValue) -> Out<Array> {
+    let status = bound::unit_status(&net.0, &ranges(&r#box)?).map_err(refused)?;
+    Ok(status
+        .into_iter()
+        .map(|layer| match layer {
+            Some(units) => units.iter().map(|u| s(u.name())).collect::<Array>().into(),
+            None => JsValue::NULL,
+        })
+        .collect())
 }
 
 // host.task

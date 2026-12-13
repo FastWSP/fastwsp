@@ -42,17 +42,52 @@ export declare namespace ground {
 }
 
 export declare namespace law {
+  namespace count {
+    const compiledSize: typeof m.count_compiled_size;
+    const editShare: typeof m.count_edit_share;
+    const editSize: typeof m.count_edit_size;
+    const params: typeof m.count_params;
+    const roundingShift: typeof m.count_rounding_shift;
+    const signature: typeof m.count_signature;
+  }
+  namespace sym {
+    const canonical: typeof m.sym_canonical;
+    const flip: typeof m.sym_flip;
+    const permute: typeof m.sym_permute;
+    const rescale: typeof m.sym_rescale;
+    const symmetricCopy: typeof m.sym_symmetric_copy;
+  }
   namespace table {
     const AgreementFold: typeof m.AgreementFold;
     type AgreementFold = m.AgreementFold;
     const SupportFold: typeof m.SupportFold;
     type SupportFold = m.SupportFold;
+    const agreement: typeof m.table_agreement;
+    const majorityFloor: typeof m.table_majority_floor;
+    const sameFunction: typeof m.table_same_function;
     const support: typeof m.table_support;
+    const tabulate: typeof m.table_tabulate;
   }
 }
 
 export declare namespace make {
+  namespace build {
+    const compileSymmetric: typeof m.build_compile_symmetric;
+    const compileTruthTable: typeof m.build_compile_truth_table;
+    const conj: typeof m.build_conj;
+    const curve: typeof m.build_curve;
+    const disj: typeof m.build_disj;
+    const neg: typeof m.build_neg;
+    const parity: typeof m.build_parity;
+    const priority: typeof m.build_priority;
+    const priorityLayer: typeof m.build_priority_layer;
+    const softStep: typeof m.build_soft_step;
+    const step: typeof m.build_step;
+    const xor: typeof m.build_xor;
+  }
   namespace data {
+    const Draws: typeof m.Draws;
+    type Draws = m.Draws;
     const Lookup: typeof m.Lookup;
     type Lookup = m.Lookup;
     const Observed: typeof m.Observed;
@@ -65,8 +100,11 @@ export declare namespace make {
     type SplitGiven = m.SplitGiven;
     const Table: typeof m.Table;
     type Table = m.Table;
+    const checkEveryDraw: typeof m.data_check_every_draw;
+    const featureTwin: typeof m.data_feature_twin;
     const fromPoints: typeof m.data_from_points;
     const fromRule: typeof m.data_from_rule;
+    const relabelTwin: typeof m.data_relabel_twin;
     const split: typeof m.data_split;
     const splitGiven: typeof m.data_split_given;
   }
@@ -75,13 +113,25 @@ export declare namespace make {
     const plant: typeof m.fault_plant;
   }
   namespace grow {
+    const addIdentityLayer: typeof m.grow_add_identity_layer;
+    const addNearIdentityLayer: typeof m.grow_add_near_identity_layer;
     const addSilentInput: typeof m.grow_add_silent_input;
+    const addSilentUnit: typeof m.grow_add_silent_unit;
+    const splitUnit: typeof m.grow_split_unit;
   }
 }
 
 export declare namespace know {
+  namespace bound {
+    const decisionSafe: typeof m.bound_decision_safe;
+    const unitStatus: typeof m.bound_unit_status;
+  }
   namespace shrink {
+    const dropDead: typeof m.shrink_drop_dead;
+    const dropIdentityLayers: typeof m.shrink_drop_identity_layers;
+    const dropUnheard: typeof m.shrink_drop_unheard;
     const dropUnheardInput: typeof m.shrink_drop_unheard_input;
+    const mergeDuplicates: typeof m.shrink_merge_duplicates;
   }
 }
 

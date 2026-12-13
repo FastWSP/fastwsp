@@ -93,14 +93,14 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 
 ### In JavaScript
 
-The npm package carries 97 of the Python package's 155 names. None is left out for a technical reason: the core compiles unchanged to WebAssembly, and [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) brings the rest.
+The npm package carries 138 of the Python package's 155 names. None is left out for a technical reason: the core compiles unchanged to WebAssembly, and [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) brings the rest.
 
 | Stratum | Names in JavaScript | Modules in full | In part | Not yet |
 |---|--:|---|---|---|
 | **ground** | 16 of 18 | `seed` `net` `text` `edit` `gate` | `num` (1 of 3) | — |
-| **law** | 3 of 18 | — | `table` (3 of 7) | `count` `sym` |
-| **make** | 13 of 36 | `fault` | `grow` (1 of 5), `data` (10 of 14) | `build` |
-| **know** | 1 of 18 | — | `shrink` (1 of 5) | `bound` `read` |
+| **law** | 18 of 18 | `count` `sym` `table` | — | — |
+| **make** | 33 of 36 | `grow` `data` `fault` | `build` (12 of 15) | — |
+| **know** | 7 of 18 | `shrink` | `bound` (2 of 7) | `read` |
 | **measure** | 40 of 41 | `oracle` `ledger` | `stat` (27 of 28) | — |
 | **search** | 11 of 11 | `arm` `repair` `choose` | — | — |
 | **host** | 13 of 13 | `task` `protocol` `socket` | — | — |
