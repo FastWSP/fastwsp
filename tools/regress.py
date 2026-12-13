@@ -2,6 +2,11 @@
 
     python tools/regress.py                       print one line per case, from the installed fastwsp
     python tools/regress.py --compare OLD NEW     NEW must give what OLD gives, for every case both ran
+    python tools/regress.py --names               print the installed version and every name it carries
+    python tools/regress.py --removed OLD NEW     NEW must carry every name OLD carried, unless a minor declares it
+
+The names are those of the seven strata (`stratum.module.name`), the registry (`registry.name`) and the package itself
+(`Refused`, `capabilities` and the other refusals), so the index and the refusals' classes are compared too.
 
 Each case names the package's names it calls, and the methods it needs that a release added to a name it already
 had. It runs only when the installed fastwsp carries every one of them, so the same suite runs on an earlier release,
@@ -14,7 +19,12 @@ does not run is a fault of the suite, not a result.
 The release workflow runs this suite against the new build and against the last release installed from PyPI, on every
 wheel platform, and compares the two (LLD §8). A difference made on purpose is declared in tests/regress-declared.txt
 by the change that makes it: `<case> <why>`. A declared case must differ, so a declaration does not outlive its
-release. tests/test_regress.py holds the suite to every name the package carries.
+release. A value is written with every public attribute it has, so an attribute a release adds to a returned value is
+a difference too, and is declared.
+
+A name the last release carried and the new build does not is a fault. A minor release may remove a name it declares
+there as `-<name> <why>`; a patch release removes nothing, declared or not. A declared removal of a name still carried
+is a fault. tests/test_regress.py holds the suite to every name the package carries.
 """
 import argparse
 import functools
@@ -59,10 +69,11 @@ def case(*names, needs=()):
 
 
 def the(name):
-    """The object a dotted package name names, or None when the installed fastwsp does not carry it."""
-    stratum, module, attr = name.split(".")
+    """The object a dotted package name names (`stratum.module.name`, `registry.name`, or a name of the package
+    itself), or None when the installed fastwsp does not carry it."""
+    *path, attr = name.split(".")
     try:
-        return getattr(importlib.import_module(f"fastwsp.{stratum}.{module}"), attr)
+        return getattr(importlib.import_module(".".join(["fastwsp", *path])), attr)
     except (ImportError, AttributeError):
         return None
 
@@ -877,19 +888,73 @@ def protocol_plan_judge():
     return isinstance(p, Plan), p.order, p.calls, record.digest(), show(record.judgements)
 
 
+@case("registry.capabilities", "capabilities")
+def registry_capabilities():
+    from fastwsp import capabilities, registry
+    caps = registry.capabilities()
+    return len(caps), capabilities() == caps, show(caps)
+
+
+@case("registry.strata", "registry.bands", "registry.conformance")
+def registry_strata_bands_and_checks():
+    from fastwsp import registry
+    return show(registry.strata()), show(registry.bands()), show(registry.conformance())
+
+
+@case("Refused", "GrammarError", "BudgetSpent", "ReportRead", "InexactRefused", "Overflow", "OutsideDomain")
+def refusal_classes():
+    import fastwsp as f
+    classes = (f.Refused, f.GrammarError, f.BudgetSpent, f.ReportRead, f.InexactRefused, f.Overflow, f.OutsideDomain)
+    return [(c.__name__, [b.__name__ for b in c.__mro__[1:] if b is not object]) for c in classes]
+
+
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
 def names():
-    """Every name the installed package carries, as `stratum.module.name`."""
+    """Every name the installed package carries: `stratum.module.name`, `registry.name`, and the package's own names
+    but its version."""
     import pkgutil
+    from fastwsp import registry
     out = set()
     for stratum in ("ground", "law", "make", "measure", "know", "search", "host"):
         pkg = importlib.import_module(f"fastwsp.{stratum}")
         for info in pkgutil.iter_modules(pkg.__path__):
             out |= {f"{stratum}.{info.name}.{n}" for n in importlib.import_module(f"fastwsp.{stratum}.{info.name}").__all__}
+    out |= {f"registry.{n}" for n in registry.__all__}
+    out |= {n for n in fastwsp.__all__ if not n.startswith("__")}
     return out
+
+
+def read_names(path):
+    """The version and the names a `--names` file holds."""
+    lines = pathlib.Path(path).read_text().splitlines()
+    head = lines[0].split() if lines else []
+    if len(head) != 3 or head[:2] != ["#", "fastwsp"]:
+        raise SystemExit(f"{path}: the first line is not `# fastwsp <version>`")
+    return head[2], {n for n in lines[1:] if n.strip()}
+
+
+def minor(version):
+    """The major and minor parts of a version: a patch release keeps both."""
+    return tuple(version.split(".")[:2])
+
+
+def removed(old, new, old_version, new_version, declared):
+    """The faults of NEW's names against OLD's: each name OLD carried that NEW does not, unless a minor release
+    declares it, and each declared removal of a name NEW still carries."""
+    faults = []
+    patch = minor(old_version) == minor(new_version)
+    for name in sorted(old - new):
+        if patch:
+            faults.append(f"{name}: removed in a patch release, {old_version} to {new_version}")
+        elif f"-{name}" not in declared:
+            faults.append(f"{name}: removed, and not declared")
+    for label in sorted(declared):
+        if label.startswith("-") and label[1:] in new:
+            faults.append(f"{label[1:]}: declared removed, but still carried")
+    return faults
 
 
 def read_lines(path):
@@ -925,6 +990,8 @@ def compare(old, new, declared):
         elif new[label] != got and label not in declared:
             faults.append(f"{label}: gave {got}\n{' ' * len(label)}  now {new[label]}")
     for label in declared:
+        if label.startswith("-"):
+            continue
         if label not in old or (label in new and new[label] == old[label]):
             faults.append(f"{label}: declared, but gives what it gave")
     return faults
@@ -933,6 +1000,8 @@ def compare(old, new, declared):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--compare", nargs=2, metavar=("OLD", "NEW"))
+    p.add_argument("--names", action="store_true")
+    p.add_argument("--removed", nargs=2, metavar=("OLD", "NEW"))
     p.add_argument("--declared", default=str(pathlib.Path(__file__).resolve().parent.parent / "tests" /
                                              "regress-declared.txt"))
     a = p.parse_args(argv)
@@ -943,6 +1012,19 @@ def main(argv=None):
             print(f)
         both = sum(label in new for label in old)
         print(f"regress: {both} cases in both, {len(new) - both} new, {len(faults)} faults")
+        return 1 if faults else 0
+    if a.names:
+        print(f"# fastwsp {fastwsp.__version__}")
+        for name in sorted(names()):
+            print(name)
+        return 0
+    if a.removed:
+        (old_version, old), (new_version, new) = read_names(a.removed[0]), read_names(a.removed[1])
+        faults = removed(old, new, old_version, new_version, read_declared(a.declared))
+        for f in faults:
+            print(f)
+        print(f"regress: {old_version} to {new_version}, {len(old)} names before, {len(new)} after, "
+              f"{len(old - new)} removed, {len(faults)} faults")
         return 1 if faults else 0
     for label, got in suite():
         print(f"{label} {got}")

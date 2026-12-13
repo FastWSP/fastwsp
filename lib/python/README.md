@@ -235,8 +235,8 @@ npm package's equal the tag, runs the gate, builds the wheels, an sdist and the 
 crates.io, PyPI and npm by Trusted Publishing, with build provenance attestations while the repository is public.
 `tools/bump.py <version>` moves the crates, their lockfiles and the npm package together. Every pull request and push
 to `main` runs what a release runs, and publishes nothing: on each of the seven wheel platforms, the Rust tests, the
-cross-library tests against the wheel and a regression suite against the last release; and one fixed run whose
-digest must be the same on all seven and on WebAssembly.
+cross-library tests against the wheel and a regression suite against the last release, which also refuses a name
+removed in a patch; and one fixed run whose digest must be the same on all seven and on WebAssembly.
 
 ## Acknowledgments
 

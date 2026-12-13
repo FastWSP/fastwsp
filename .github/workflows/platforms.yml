@@ -5,7 +5,7 @@
 # On each platform, tools/platform.sh runs:
 #   rust    lib/rust's tests with the notebook's 125 checks, the seed sweep, and the identity run (tests/identity.rs)
 #   python  the cross-library tests (tests/) against the installed wheel, and the regression suite (tools/regress.py)
-#           against that wheel and against the last release from PyPI, compared
+#           against that wheel and against the last release from PyPI, compared, with the names each carries
 # A musllinux wheel's Rust half runs as a static musl build on the runner itself, and its Python half in an Alpine
 # container, since a musllinux wheel installs only into a musl Python. No digest is typed into the repository: the
 # identities are checked against each other, and the new build against the last release.
@@ -141,7 +141,9 @@ jobs:
         if: always()
         with:
           name: regress-${{ matrix.platform.name }}
-          path: out/regress-*.txt
+          path: |
+            out/regress-*.txt
+            out/names-*.txt
           if-no-files-found: ignore
 
   # The core compiled to WebAssembly and run under Node's WASI (tools/wasi.mjs): the same identity run, with no

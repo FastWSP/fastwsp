@@ -10,7 +10,8 @@
 #       The wheel in <wheel-dir>, installed into a fresh virtualenv, and the cross-library tests in tests/ against
 #       it. Then the regression suite (tools/regress.py) against that wheel and against <previous-version> from
 #       PyPI, each in its own virtualenv, compared: the new build must give what the last release gave, except where
-#       tests/regress-declared.txt says why not.
+#       tests/regress-declared.txt says why not, and must carry every name the last release carried, except what a
+#       minor release declares removed there.
 #
 # The release and check workflows run both parts on each of the seven wheel platforms. The Python is $PYTHON, or
 # python3; it must be 3.9 or later and have venv and pip.
@@ -61,6 +62,11 @@ case "${1:-}" in
     "$old" tools/regress.py > "$out/regress-old.txt"
     "$new" tools/regress.py > "$out/regress-new.txt"
     "$new" tools/regress.py --compare "$out/regress-old.txt" "$out/regress-new.txt"
+
+    step "the names, against fastwsp $previous"
+    "$old" tools/regress.py --names > "$out/names-old.txt"
+    "$new" tools/regress.py --names > "$out/names-new.txt"
+    "$new" tools/regress.py --removed "$out/names-old.txt" "$out/names-new.txt"
     ;;
   *)
     echo "usage: tools/platform.sh rust <out-dir> [<target>] | python <wheel-dir> <previous-version> <out-dir>" >&2
