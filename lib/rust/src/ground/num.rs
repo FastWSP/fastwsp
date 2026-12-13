@@ -801,6 +801,25 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_number_is_one_over_one_and_an_interval_around_a_value_encloses_it() {
+        let q = |n, d| Rational::new(n, d).unwrap();
+        for whole in [Rational::ZERO, Rational::integer(-4), q(6, 3)] {
+            assert!(whole.is_integer(), "{whole}");
+        }
+        assert!(!q(1, 2).is_integer() && !q(-7, 3).is_integer());
+        let near = Interval::around(&Rational::ONE, &q(1, 1000)).unwrap();
+        assert_eq!((near.lo(), near.hi()), (0.999, 1.0010000000000001));
+        assert!(near.contains(&q(999, 1000)) && near.contains(&q(1001, 1000)));
+        assert!(!near.contains(&q(998, 1000)));
+        let point = Interval::around(&q(3, 1), &Rational::ZERO).unwrap();
+        assert_eq!(point, Interval::of(&q(3, 1)));
+        assert!(matches!(
+            Interval::around(&Rational::integer(i128::MAX), &Rational::ONE),
+            Err(Error::Overflow { .. })
+        ));
+    }
+
+    #[test]
     fn rounding_takes_a_tie_to_the_even_neighbour() {
         let q = |n, d| Rational::new(n, d).unwrap();
         assert_eq!(q(5, 2).round(0).unwrap(), q(2, 1));

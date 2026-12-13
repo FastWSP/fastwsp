@@ -829,6 +829,43 @@ mod tests {
     }
 
     #[test]
+    fn each_kind_names_its_problem_and_its_means_and_each_task_shows_its_budget() {
+        let d = d5();
+        let tasks = six(&d);
+        let problems: Vec<&str> = tasks.iter().map(|t| t.kind().problem()).collect();
+        assert_eq!(problems, ["P1", "P2", "P3", "P4", "P5", "P6"]);
+        let budgets: Vec<Option<u32>> = tasks.iter().map(Task::budget).collect();
+        assert_eq!(
+            budgets,
+            [Some(10), Some(10), Some(10), None, Some(10), Some(0)]
+        );
+        for t in &tasks {
+            let k = t.kind();
+            let means = if k == Kind::Read {
+                ("reasoning, code", "the table, the task's name")
+            } else {
+                (
+                    "reasoning, code, oracle",
+                    "gradient steps, fitting to data, search over weights",
+                )
+            };
+            assert_eq!((k.allowed(), k.forbidden()), means, "{}", k.name());
+            let view = t.view().unwrap();
+            let get = |name: &str| {
+                view.iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| v.as_str())
+            };
+            assert_eq!(
+                (get("allowed"), get("forbidden")),
+                (Some(means.0), Some(means.1)),
+                "{}",
+                k.name()
+            );
+        }
+    }
+
+    #[test]
     fn a_view_says_what_to_find_and_holds_the_reference_only_where_given() {
         let d = d5();
         let found: Vec<(String, String)> = six(&d)

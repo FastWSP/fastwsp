@@ -836,6 +836,7 @@ mod tests {
         let want = pose(Setting::Budgeted, &task, host(&t, 5), &mut p).unwrap();
         // The caller drives: the view, two offers scored in reverse, then the answer.
         let mut s = Session::start(Setting::Budgeted, &task, host(&t, 5)).unwrap();
+        assert_eq!(s.setting(), Setting::Budgeted);
         assert_eq!(s.view(), task.bytes().unwrap().as_slice());
         let tickets: Vec<_> = tries.iter().map(|c| s.offer(c)).collect();
         assert_eq!((s.calls(), s.remaining()), (2, 3));
@@ -899,6 +900,7 @@ mod tests {
             Verdict::Refused(vec!["not a recipe"])
         );
         let s = Session::start(Setting::Recipe, &w, host(&t, 0)).unwrap();
+        assert_eq!(s.setting(), Setting::Recipe);
         let d5 = Recipe::parse(D5_RECIPE).unwrap();
         assert_eq!(
             s.submit(Answer::Recipe(d5)).unwrap().verdict,
@@ -910,6 +912,7 @@ mod tests {
         );
         let healthy0 = Task::healthy(&t, &t.reference, 0).unwrap();
         let s = Session::start(Setting::Healthy, &healthy0, host(&t, 0)).unwrap();
+        assert_eq!(s.setting(), Setting::Healthy);
         assert_eq!(
             s.submit(Answer::Nothing).unwrap().verdict,
             Verdict::Healthy {
@@ -919,6 +922,7 @@ mod tests {
         );
         // A zero-budget call is a start, then a submit; an offer is refused at once.
         let mut s = Session::start(Setting::Once, &w, host(&t, 0)).unwrap();
+        assert_eq!(s.setting(), Setting::Once);
         let k = s.offer(&Candidate::read(&text(&t)));
         assert_eq!(s.score(&k).unwrap_err().name(), "BudgetSpent");
         assert_eq!(s.submit(Answer::Nothing).unwrap().calls, 0);

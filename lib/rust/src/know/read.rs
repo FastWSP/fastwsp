@@ -1146,6 +1146,28 @@ mod tests {
     }
 
     #[test]
+    fn the_normal_form_sorts_each_rule_and_drops_its_repeats() {
+        let text = "if x1 >= 1 and x0 >= 1 and x1 >= 1: 2\n\
+                    elif x2 < 3 and x0 - x1 >= 1 and x2 < 3: 1\nelse: 0";
+        let r = RuleList::parse(text, 3, 3).unwrap();
+        let n = r.normal_form();
+        assert_eq!(
+            n.to_string(),
+            "if x1 >= 1 and x0 >= 1: 2\nelif x2 < 3 and x0 - x1 >= 1: 1\nelse: 0"
+        );
+        assert_eq!(
+            (r.size(), n.size(), n.default(), n.rules().len()),
+            (6, 4, 0, 2)
+        );
+        assert_eq!(n.normal_form().to_string(), n.to_string());
+        assert_eq!(n, r);
+        for x in 0..64_i128 {
+            let x = [x / 16, x / 4 % 4, x % 4].map(Rational::integer);
+            assert_eq!(n.decide(&x).unwrap(), r.decide(&x).unwrap());
+        }
+    }
+
+    #[test]
     fn a_reading_comes_back_from_its_text() {
         for name in SIX {
             let t = table(name);

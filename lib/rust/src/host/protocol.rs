@@ -1474,6 +1474,38 @@ mod tests {
     }
 
     #[test]
+    fn each_call_poses_the_task_of_the_member_it_sat() {
+        let (t, _) = d5();
+        let task = Task::read(&t, &t.reference).unwrap();
+        let (p4, d4) = rule("rule P4\nsize-factor 1\nrule-size 4\n");
+        let p = plan(&task, &p4, &d4, &["a"], 3, SEED, 0).unwrap();
+        let posed: Vec<&Task> = (0..p.calls().len()).map(|i| p.task(i).unwrap()).collect();
+        let at = |member: &str, repeat: usize| {
+            let i = p
+                .calls()
+                .iter()
+                .position(|c| c.member == Some(member) && c.repeat == repeat);
+            posed[i.unwrap()]
+        };
+        for repeat in 0..3 {
+            assert_eq!(at("network", repeat), &task);
+            assert_ne!(at("copy", repeat), &task);
+            assert_ne!(at("copy", repeat), at("twin", repeat));
+            assert_eq!(at("twin", repeat), at("twin", 0));
+        }
+        assert_ne!(at("copy", 0), at("copy", 1));
+        assert!(matches!(
+            p.task(p.calls().len()),
+            Err(Error::OutsideDomain { .. })
+        ));
+        let healthy = Task::healthy(&t, &t.reference, 0).unwrap();
+        let (p5, d5r) = rule("rule P5\nrepeats 3\n");
+        let p = plan(&healthy, &p5, &d5r, &["a"], 3, SEED, 0).unwrap();
+        assert_eq!(p.calls().len(), 3);
+        assert!((0..3).all(|i| p.task(i).unwrap() == &healthy));
+    }
+
+    #[test]
     fn a_read_is_a_triple_of_the_network_its_copy_and_its_twin() {
         let (t, _) = d5();
         let task = Task::read(&t, &t.reference).unwrap();

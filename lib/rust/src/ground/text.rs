@@ -1026,6 +1026,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_operation_reads_and_writes_as_its_symbol() {
+        let ops = [Op::Set, Op::Add, Op::Sub, Op::Mul];
+        assert_eq!(ops.map(Op::symbol), ["=", "+=", "-=", "*="]);
+        for op in ops {
+            let line = format!("L1.b[0] {} 3/4", op.symbol());
+            let read = statements(&line).unwrap();
+            assert_eq!(read.len(), 1, "{line}");
+            assert_eq!((read[0].1.op, read[0].1.to_string()), (op, line));
+        }
+    }
+
+    #[test]
     fn the_arch_line_may_name_the_layers() {
         let named = "arch 1-1-2-1 linear relu linear layers L1 L1a L1b\n\
                      L1.W[:, :] = [1]\nL1a.W[:, :] = [1, -1]\nL1b.W[:, :] = [1, -1]";

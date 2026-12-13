@@ -2379,6 +2379,13 @@ mod tests {
         );
         let p1 = SuccessRule::new("P1", &[("size-limit", Rational::integer(57))]).unwrap();
         assert_eq!(p1.text(), "rule P1\nsize-limit 57\n");
+        assert_eq!((rule.problem(), p1.problem()), ("P2", "P1"));
+        for p in ["P3", "P5", "P6"] {
+            let other = SuccessRule::new(p, &[]).unwrap();
+            assert_eq!(SuccessRule::read(&other.text()).unwrap().problem(), p);
+        }
+        let read = SuccessRule::read("rule P4\nsize-factor 1\nrule-size 4\n").unwrap();
+        assert_eq!(read.problem(), "P4");
         let bad = |p: &str, v: &[(&str, Rational)]| SuccessRule::new(p, v).is_err();
         assert!(bad("P7", &[]));
         assert!(bad("P1", &[]));

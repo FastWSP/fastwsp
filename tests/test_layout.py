@@ -164,6 +164,23 @@ class Layout(unittest.TestCase):
                             self.fail(f"{name}: {signature}")
                         signature = None
 
+    def test_every_public_rust_function_is_called_by_a_rust_test(self):
+        # Called: its name, then `(`, or a path to it passed as a value (`map(Place::supported)`), in lib/rust/tests or
+        # in a file's own test module, which comes last in the file (above). Clippy denies an unused import in a test,
+        # so a path that is only imported is used. A name is matched as it is written, so a public function shares its
+        # test with any of the same name.
+        tests = [p.read_text(encoding="utf-8") for p in sorted((RUST / "tests").glob("*.rs"))]
+        public = []
+        for path in sorted((RUST / "src").rglob("*.rs")):
+            body, _, inline = path.read_text(encoding="utf-8").partition("#[cfg(test)]")
+            tests.append(inline)
+            name = path.relative_to(RUST / "src").as_posix()
+            public += [(name, f) for f in re.findall(r"(?m)^\s*pub(?:\s+const)?\s+fn\s+(\w+)", body)]
+        self.assertGreater(len(public), 400)
+        called = "\n".join(tests)
+        uncalled = sorted({f"{name}: {f}" for name, f in public if not re.search(rf"\b{f}\s*(?:::<[^>]*>)?\s*\(|::{f}\b", called)})
+        self.assertEqual(uncalled, [], "each public function of the crate is called by a Rust test")
+
     def test_each_python_module_names_exactly_its_capabilities(self):
         for s in registry.strata():
             for m in s.modules:

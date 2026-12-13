@@ -850,6 +850,72 @@ mod tests {
     }
 
     #[test]
+    fn a_layer_is_found_by_its_name_and_keeps_its_activation() {
+        assert_eq!(default_names(3), ["L1", "L2", "L3"]);
+        assert!(default_names(0).is_empty());
+        for name in ["L1", "L12", "L2a", "L10bc"] {
+            assert!(is_layer_name(name), "{name}");
+        }
+        for name in ["", "L", "L0", "L01", "l1", "M1", "L1A", "L1_", "La"] {
+            assert!(!is_layer_name(name), "{name}");
+        }
+        assert_eq!(
+            ["relu", "tanh", "linear", "Relu", "sigmoid"].map(Act::from_name),
+            [
+                Some(Act::Relu),
+                Some(Act::Tanh),
+                Some(Act::Linear),
+                None,
+                None
+            ]
+        );
+        let net = d1();
+        let acts: Vec<Act> = net.layers().iter().map(Layer::act).collect();
+        assert_eq!(acts, [Act::Relu, Act::Relu, Act::Linear]);
+        assert_eq!(
+            ["L1", "L3", "L4", "l1"].map(|n| net.layer_index(n)),
+            [Some(0), Some(2), None, None]
+        );
+    }
+
+    #[test]
+    fn the_float_copy_keeps_the_shape_and_each_double_exactly() {
+        let exact = Network::new(vec![
+            Layer::new(
+                "L1",
+                2,
+                1,
+                vec![q(1, 2), q(-3, 4)],
+                ints(&[5, -7]),
+                Act::Relu,
+            )
+            .unwrap(),
+            Layer::new(
+                "L2",
+                1,
+                2,
+                vec![q(1, 8), q(1024, 1)],
+                ints(&[0]),
+                Act::Linear,
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let float = to_float(&exact);
+        assert_eq!(float.names(), exact.names());
+        let l1 = &float.layers()[0];
+        assert_eq!(
+            (l1.act(), l1.w(0, 0).0, l1.w(1, 0).0, l1.b(1).0),
+            (Act::Relu, 0.5, -0.75, -7.0)
+        );
+        assert_eq!(
+            (float.layers()[1].w(0, 0).0, float.layers()[1].w(0, 1).0),
+            (0.125, 1024.0)
+        );
+        assert_eq!(to_float(&d1()).len(), d1().len());
+    }
+
+    #[test]
     fn forward_and_decide_on_the_reference_network() {
         let net = d1();
         let cases: [(Rational, [i128; 2], usize); 6] = [
