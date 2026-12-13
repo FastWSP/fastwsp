@@ -3,18 +3,4 @@
 # to Python lands in npm in the same change, so the list never grows.
 ground.num.Interval
 ground.num.Rational
-know.bound.complete
-know.bound.interval
-know.bound.linear
-know.bound.query
-know.bound.verify
-know.read.RuleList
-know.read.by_position
-know.read.by_structure
-know.read.general
-know.read.grade
-know.read.smallest
-make.build.Recipe
-make.build.compile_rules
-make.build.realize
 measure.stat.Selective

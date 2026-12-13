@@ -304,6 +304,25 @@ test("a silent input comes last, and an unheard input goes again", () => {
 
 const textDigest = (net) => measure.ledger.sha256(new TextEncoder().encode(String(net)));
 
+test("a projection, the spot check and the float error bound are Python's", () => {
+  assert.ok(ref instanceof ground.net.Network);
+  const e = ground.edit.projectOut(ref, "L1", [1, 1, 0, 0, 0, 0], [0, 1]);
+  assert.deepEqual([String(e), e.length], ["L1.W[:, 0] = [0, 0, 0, 0, 1, 1]", 1]);
+  assert.deepEqual(ground.edit.apply(ref, e).weights("L1").slice(0, 8), ["0", "0", "0", "0", "0", "0", "0", "1"]);
+  assert.throws(() => ground.edit.projectOut(ref, "L1", [0, 0, 0, 0, 0, 0], [0]), refusal("OutsideDomain",
+    { operation: "the projection edit", reason: "d is zero, so it names no direction" }));
+  const wrong = ground.gate.spotCheck(hot, table.points);
+  assert.deepEqual([wrong.length, wrong.slice(0, 3)], [288, [144, 145, 146]]);
+  assert.deepEqual(ground.gate.spotCheck(ref, table.points), []);
+  assert.deepEqual(ground.gate.spotCheck(ref, [[[0, 2, 5], [1, 10, 0]], [[0, 2, 5], [1, 10, 1]]]), [1]);
+  assert.equal(ground.num.floatError(ref, table.domain), 0);
+  assert.equal(ground.num.floatError(ground.text.parse("arch 1-1 linear\nL1.W[:, :] = [1/3]\nL1.b[:] = [1/10]"),
+    [[0, 1, 3]]), 3.053113317719185e-16);
+  assert.throws(() => ground.num.floatError(ground.text.parse("arch 1-1 tanh\nL1.W[:, :] = [1]\nL1.b[:] = [0]"), [[0]]),
+    refusal("OutsideDomain", { operation: "the float error bound",
+      reason: "the crate's tanh has no proven error bound yet" }));
+});
+
 test("the counts are Python's, and a u128 count is its decimal text, past a safe integer too", () => {
   const { compiledSize, editShare, editSize, params, roundingShift, signature } = law.count;
   assert.equal(params([3, 6, 3, 3]), "57");
@@ -421,6 +440,92 @@ test("a decision is safe under rounding where Python says, and each relu unit ha
     ["dead", "dead", "dead", "dead", "dead", "dead"], ["active", "dead", "dead"], null]);
 });
 
+const RULES = [[[[[1, 0, 0], ">=", 4]], 2], [[[[0, 1, -1], "<", 0], [[0, 0, 1], "<=", 3]], 1]];
+
+test("a recipe reads, prints and realizes as Python's, and a rule list compiles to Python's network", () => {
+  const { Recipe, compileRules, parity, realize } = make.build;
+  const r = new Recipe("then( beside(step([1,0],2),step([0,1],2)) ,xor( ))");
+  assert.deepEqual([String(r), r.name, r.length], ["then(beside(step([1, 0], 2), step([0, 1], 2)), xor())", "then", 53]);
+  assert.ok(r.equals(new Recipe(String(r))));
+  assert.equal(textDigest(realize(r)), "a832d26708d4a4c3a4727747143ab96c498809fb4ec9400b29dc02f29a7183b9");
+  assert.equal(String(new Recipe("step([-1, 2/4], -3)")), "step([-1, 1/2], -3)");
+  assert.ok(realize(new Recipe("parity(5)")).equals(parity(5)));
+  assert.throws(() => new Recipe("then("), refusal("GrammarError",
+    { errors: [[1, "the text ends where an argument was expected"]] }));
+  const domain = [[0, 1, 2, 3, 4, 5, 6, 7], [0, 1, 2, 3, 4, 5, 6, 7], [0, 1, 2, 3, 4, 5, 6, 7]];
+  const weighted = compileRules(RULES, 0, 3, domain);
+  assert.deepEqual(weighted.widths, [3, 6, 2, 3]);
+  assert.deepEqual([textDigest(weighted), textDigest(compileRules(RULES, 0, 3, domain, "layered"))], [
+    "100d08340181ce3c2e3d81aa9fc9dd1eb0d5ef8ba50bf639b2c998e8a6e1f9e4",
+    "527c32323f5c1f7035c59e5ade7070ce370062f4f03b953fcc356fa27786cef3"]);
+  assert.throws(() => compileRules([[[[[1, 0], "~", 4]], 2]], 0, 3, [[0, 1], [0, 1]]), refusal("OutsideDomain", {
+    operation: "a comparison", reason: "there is no comparison \"~\"; the comparisons are >=, <, <=, > and ==" }));
+});
+
+test("the readers read the reference and its fault as Python does, and a rule list decides and normalizes the same", () => {
+  const { RuleList, byPosition, byStructure, general, grade, smallest } = know.read;
+  const D5 = "if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelif x1 >= 1: 1\nelse: 0";
+  const position = byPosition(ref);
+  assert.deepEqual([String(position), String(byStructure(ref)), String(general(ref, table.domain))], [D5, D5, D5]);
+  assert.deepEqual([position.default, position.inputs, position.outputs, position.size], [0, 3, 3, 4]);
+  assert.equal(byPosition(ground.text.parse("arch 1-2 linear\nL1.W[:, 0] = [1, 0]\nL1.b[:] = [0, 1]")), null);
+  const read = general(hot, table.domain);
+  assert.equal(String(read), "if x0 < 2: 1\nelif x1 >= 2: 0\nelif x1 < 1: 0\nelif x0 - x2 >= 1: 2\nelse: 1");
+  assert.deepEqual(grade(read, hot, table.domain), ["1", 4]);
+  assert.equal(general(hot, table.domain, 3), null);
+  const [lower, best, exact] = smallest(ref, table.domain, 1, 4);
+  assert.deepEqual([lower, String(best), exact],
+    [3, "if x0 < 2: 1\nelif x1 < 1: 0\nelif x0 - x2 >= 1: 2\nelse: 1", true]);
+  const list = new RuleList("if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelse: 0", 3, 3);
+  assert.deepEqual(list.rules, [[[[["1", "0", "0"], "<", "2"]], 1],
+    [[[["0", "1", "0"], ">=", "1"], [["1", "0", "-1"], ">=", "1"]], 2]]);
+  assert.deepEqual([list.size, ...[[3, 1, 0], [0, 0, 0], [5, 0, 0]].map((x) => list.decide(x))], [3, 2, 1, 0]);
+  const repeated = new RuleList("if x1 >= 1 and x0 >= 1 and x1 >= 1: 2\nelse: 0", 3, 3);
+  assert.equal(String(repeated.normalForm()), "if x1 >= 1 and x0 >= 1: 2\nelse: 0");
+  assert.ok(repeated.equals(repeated.normalForm()));
+  assert.equal(String(RuleList.fromRules(RULES, 0, 3, 3)), "if x0 >= 4: 2\nelif x1 - x2 < 0 and x2 < 4: 1\nelse: 0");
+  assert.equal(String(RuleList.lookup([[[0, 0], 1], [[1, 0], 0], [[1, 1], 2]], 0, 2, 3)),
+    "if x0 >= 0 and x0 < 1 and x1 >= 0 and x1 < 1: 1\nelif x0 >= 1 and x0 < 2 and x1 >= 1 and x1 < 2: 2\nelse: 0");
+  assert.throws(() => new RuleList("if x9 < 2: 1\nelse: 0", 3, 3), refusal("GrammarError",
+    { errors: [[1, "x9 is not an input: there are 3 inputs"]] }));
+});
+
+test("exact bounds and a certificate are Python's, and the checker reads a forgery back as reasons", () => {
+  const { complete, interval, linear, query, verify } = know.bound;
+  const n0 = ground.text.parse("arch 3-4-4-2 relu relu linear\n" +
+    "L1.W[:, :] = [1, -1/2, 3/4, -3/2, 1, 1/4, 1/2, 2, -1, -1/4, -3/4, 3/2]\nL1.b[:] = [1/2, -1, 1/4, 0]\n" +
+    "L2.W[:, :] = [3/4, -1, 1/2, 1, -1/2, 3/2, -3/4, 1/4, 1, 1/4, -2, -1/2, -1, 1/2, 1, -3/2]\n" +
+    "L2.b[:] = [-1/4, 1/2, 0, 3/4]\nL3.W[:, :] = [1, -3/4, 1/2, -1, -1/2, 1, -1/4, 3/2]\nL3.b[:] = [0, 1/4]");
+  const box = [[-2, 2], [-2, 2], [-2, 2]];
+  assert.deepEqual(interval(n0, box, true), [
+    [["-4", "5"], ["-13/2", "9/2"], ["-27/4", "29/4"], ["-5", "5"]],
+    [["-19/4", "97/8"], ["-119/16", "17/2"], ["-17", "49/8"], ["-47/4", "41/4"]],
+    [["-133/8", "243/16"], ["-235/32", "193/8"]]]);
+  assert.deepEqual(interval(n0, box), [["-133/8", "243/16"], ["-235/32", "193/8"]]);
+  assert.deepEqual(linear(n0, box), [["-133/8", "1297/112"], ["-1241/224", "193/8"]]);
+  assert.deepEqual(linear(n0, box, true)[1], [["-19/4", "477/56"], ["-871/144", "17/2"], ["-467/28", "49/8"],
+    ["-47/4", "41/4"]]);
+  const y0 = [[1, 0], 0];
+  const cert = complete(n0, box, y0);
+  assert.deepEqual([cert.bound, cert.x, cert.leaves, cert.branches, cert.fixed], ["9", ["2", "-2", "2"], 71, 70, 74]);
+  assert.equal(measure.ledger.sha256(new TextEncoder().encode(JSON.stringify(cert.tree))),
+    "bed36093dc51516d020abe1c1f34fec02e7939b8992c6505426beb682f40dcc5");
+  assert.deepEqual(verify(n0, box, y0, cert), []);
+  assert.deepEqual([query(n0, box, y0, 9), query(n0, box, y0, 8)], [["proven", "9"], ["counterexample", ["2", "-2", "2"]]]);
+  assert.deepEqual(query(n0, box, [[0, 1], "-1/2"], 100), ["proven", "211/16"]);
+  assert.notDeepEqual(verify(n0, box, y0, { ...cert, bound: "8999/1000" }), []);
+  assert.deepEqual(verify(n0, box, y0, { ...cert, tree: ["leaf", ["0"]] }),
+    ["L1 unit 0 at root: a leaf before every unit is decided"]);
+  assert.deepEqual(verify(n0, box, y0, { ...cert, tree: ["twig", ["0"]] }), ["the tree does not read: a node tagged \"twig\""]);
+  assert.deepEqual(verify(n0, box, y0, { x: cert.x, tree: cert.tree }), ["the certificate has no exact bound"]);
+  const missing = verify(n0, box, y0, { ...cert, tree: ["branch", cert.tree[1]] });
+  assert.equal(missing.length, 1);
+  assert.match(missing[0], /missing a child/);
+  assert.throws(() => complete(n0, box, y0, 2), refusal("OutsideDomain"));
+  assert.throws(() => complete(n0, box, [[1], 0]), refusal("OutsideDomain", { operation: "a bound",
+    reason: "the objective has 1 coefficients for 2 outputs" }));
+});
+
 test("a decision abstains within its margin, and answers as decide does when it answers", () => {
   const d1 = ground.text.parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n" +
     "L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]");
@@ -470,6 +575,7 @@ test("a classifier that may abstain keeps its lean, and nothing is counted apart
   assert.deepEqual([a.items, a.result().topRight, a.result().coverage], [9, 4, "3/7"]);
   const p = selectiveLeanPaired([new Reply("answer", 0), new Reply("nothing")], [new Reply("nothing"), new Reply("answer", 1)],
     [0, 1], "right-asked-wrong");
+  assert.ok(p instanceof measure.stat.SelectiveLeanPaired);
   assert.deepEqual([p.wins, p.losses, p.items, p.winsWithNothing, p.lossesWithNothing, p.itemsWithNothing],
     [1, 1, 2, 1, 1, 2]);
   assert.throws(() => new Reply("ask", null, true),
@@ -644,6 +750,7 @@ const hostOf = (calls, options) => new measure.oracle.Host(table, parts, new mea
 const SPEC = "if x0 < 2: 1\nelif x1 >= 1 and x0 - x2 >= 1: 2\nelif x1 >= 1: 1\nelse: 0";
 
 test("the host scores on the aim part, keeps on the select part and reads the report once", () => {
+  assert.ok(hostOf(8).aim instanceof measure.oracle.Aim);
   const { Batch, Budget, rescoreExact } = measure.oracle;
   const h = hostOf(2);
   const aim = h.aim;
@@ -716,6 +823,7 @@ test("an arm runs its whole loop on the host, and its runs and gains are Python'
   assert.throws(() => arm.trained(hostOf(0), hot, 32, 20, 0.1, 7), refusal("InexactRefused"));
   const g = (x) => [x.seen, x.true, x.heldOut, x.inPlace, x.recovery, x.full, x.runs];
   assert.deepEqual(g(measure.stat.gains(reference)), [null, "146/255", "69/130", "69/130", "1", 1, 1]);
+  assert.ok(measure.stat.gains(reference) instanceof measure.stat.Gains);
   assert.deepEqual(g(measure.stat.gains([arm.noEdit(hostOf(8), hot), reference])),
     [null, "73/255", "69/260", "69/260", "1/2", 1, 2]);
   const fields = Object.fromEntries(["start", "best", "final", "calls", "seen", "aim", "heldOut", "reported",

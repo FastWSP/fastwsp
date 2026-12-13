@@ -24,8 +24,8 @@ _PREFIXES = "|".join(sorted({c.module.upper() for c in registry.capabilities()},
 CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 # The ratchet on the npm package: it carries at least this many names, and leaves at most this many Python names out.
 # Raise the first and lower the second as names land in npm; never the other way.
-NPM_AT_LEAST = 138
-NPM_GAP_AT_MOST = 17
+NPM_AT_LEAST = 152
+NPM_GAP_AT_MOST = 3
 
 
 def crate_version(manifest):
@@ -94,6 +94,13 @@ class Layout(unittest.TestCase):
         )
         self.assertGreaterEqual(len(carried), NPM_AT_LEAST)
         self.assertLessEqual(len(listed), NPM_GAP_AT_MOST)
+
+    def test_every_name_the_npm_package_places_is_named_by_a_node_test(self):
+        # Named: tests/test_js.mjs calls it, or checks that a result is an instance of it.
+        placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")
+        tests = (ROOT / "tests" / "test_js.mjs").read_text(encoding="utf-8")
+        unnamed = sorted(f"{s}.{m}.{n}" for s, m, n, _ in placed if not re.search(rf"\b{n}\b", tests))
+        self.assertEqual(unnamed, [], "each name npm places is named by a test in tests/test_js.mjs")
 
     def test_each_stratum_holds_the_same_modules_in_both_languages(self):
         for s in registry.strata():

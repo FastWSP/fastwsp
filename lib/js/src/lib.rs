@@ -1327,6 +1327,117 @@ pub fn build_compile_truth_table(
     .map_err(refused)
 }
 
+/// A rule given as `[comparisons, action]`, each comparison `[coefficients, op, rhs]` with `op`
+/// one of `">="`, `"<"`, `"<="`, `">"` and `"=="`: the shape `Lookup.rules` gives, read back.
+fn rule_in(v: &JsValue) -> Out<build::Rule> {
+    let parts = list(v, "a rule")?;
+    let [comparisons, action] = parts.as_slice() else {
+        return Err(outside(
+            "a rule",
+            format!("{} is not [comparisons, action]", show(v)),
+        ));
+    };
+    let comparisons = list(comparisons, "a rule's comparisons")?
+        .iter()
+        .map(|c| {
+            let parts = list(c, "a comparison")?;
+            let [coefficients, op, rhs] = parts.as_slice() else {
+                return Err(outside(
+                    "a comparison",
+                    format!("{} is not [coefficients, op, rhs]", show(c)),
+                ));
+            };
+            let op = op
+                .as_string()
+                .ok_or_else(|| outside("a comparison", format!("{} is not a text", show(op))))?;
+            Ok(build::Comparison {
+                coefficients: exacts(coefficients)?,
+                relation: op.parse().map_err(refused)?,
+                rhs: exact(rhs)?,
+            })
+        })
+        .collect::<Out<Vec<_>>>()?;
+    Ok(build::Rule {
+        comparisons,
+        action: count(action)?,
+    })
+}
+
+fn rules_in(v: &JsValue) -> Out<Vec<build::Rule>> {
+    list(v, "the rules")?.iter().map(rule_in).collect()
+}
+
+/// Compiles a rule list: `rules` is an array of `[comparisons, action]`, a comparison
+/// `[coefficients, op, rhs]` with `op` one of `">="`, `"<"`, `"<="`, `">"` and `"=="`. The first
+/// rule that holds answers; `default` answers when none does. `actions` is the number of outputs.
+/// `domain` lists every whole value of each input. `layout` is `"weighted"` when none is given,
+/// or `"layered"`.
+#[wasm_bindgen]
+pub fn build_compile_rules(
+    rules: JsValue,
+    default: JsValue,
+    actions: JsValue,
+    domain: JsValue,
+    layout: Option<String>,
+) -> Out<JsNetwork> {
+    let layout = layout
+        .as_deref()
+        .unwrap_or("weighted")
+        .parse()
+        .map_err(refused)?;
+    build::compile_rules(
+        &rules_in(&rules)?,
+        count(&default)?,
+        count(&actions)?,
+        &self::domain(&domain)?,
+        layout,
+    )
+    .map(JsNetwork)
+    .map_err(refused)
+}
+
+/// A network written by code, as data: one expression of named constructions, read and never
+/// run, `new Recipe(text)`. `String(recipe)` is its canonical text, and `realize` builds it.
+#[wasm_bindgen(js_name = Recipe)]
+pub struct JsRecipe(build::Recipe);
+
+#[wasm_bindgen(js_class = Recipe)]
+impl JsRecipe {
+    #[wasm_bindgen(constructor)]
+    pub fn new(text: &str) -> Out<JsRecipe> {
+        build::Recipe::parse(text).map(JsRecipe).map_err(refused)
+    }
+
+    /// The construction's name.
+    #[wasm_bindgen(getter)]
+    pub fn name(&self) -> String {
+        self.0.name().into()
+    }
+
+    /// The length of the canonical text, in characters.
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> usize {
+        self.0.length()
+    }
+
+    /// True when the two recipes are equal.
+    pub fn equals(&self, other: &JsRecipe) -> bool {
+        self.0 == other.0
+    }
+
+    /// The canonical text.
+    #[wasm_bindgen(js_name = toString)]
+    pub fn text(&self) -> String {
+        self.0.to_string()
+    }
+}
+
+/// The network a recipe describes, built exactly.
+#[wasm_bindgen]
+pub fn build_realize(recipe: &JsRecipe) -> Out<JsNetwork> {
+    build::realize(&recipe.0).map(JsNetwork).map_err(refused)
+}
+
 // make.data
 
 fn points_out(p: &data::Points) -> JsValue {
@@ -1946,6 +2057,391 @@ pub fn bound_unit_status(net: &JsNetwork, r#box: JsValue) -> Out<Array> {
             None => JsValue::NULL,
         })
         .collect())
+}
+
+/// Exact ranges as `[lo, hi]` texts.
+fn ranges_out(rs: &[bound::Range]) -> JsValue {
+    rs.iter()
+        .map(|(lo, hi)| tuple(&[exact_out(lo), exact_out(hi)]))
+        .collect::<Array>()
+        .into()
+}
+
+/// Ranges layer by layer, each as `ranges_out` gives them.
+fn layers_out(layers: &[Vec<bound::Range>]) -> JsValue {
+    layers
+        .iter()
+        .map(|l| ranges_out(l))
+        .collect::<Array>()
+        .into()
+}
+
+/// The exact interval of each output over the box, one `[lo, hi]` per input; with `layers`, the
+/// pre-activation interval of every layer instead. Refused for a tanh network, a box of the wrong
+/// length, or `lo > hi`.
+#[wasm_bindgen]
+pub fn bound_interval(net: &JsNetwork, r#box: JsValue, layers: Option<bool>) -> Out<JsValue> {
+    let domain = ranges(&r#box)?;
+    if layers.unwrap_or(false) {
+        return bound::interval_layers(&net.0, &domain)
+            .map(|l| layers_out(&l))
+            .map_err(refused);
+    }
+    bound::interval(&net.0, &domain)
+        .map(|r| ranges_out(&r))
+        .map_err(refused)
+}
+
+/// The bounds of each output over the box by linear relaxation, back-substituted to the input and
+/// intersected with the interval step; with `layers`, every layer's pre-activation bounds. Never
+/// looser than `interval`.
+#[wasm_bindgen]
+pub fn bound_linear(net: &JsNetwork, r#box: JsValue, layers: Option<bool>) -> Out<JsValue> {
+    let domain = ranges(&r#box)?;
+    if layers.unwrap_or(false) {
+        return bound::linear_layers(&net.0, &domain)
+            .map(|l| layers_out(&l))
+            .map_err(refused);
+    }
+    bound::linear(&net.0, &domain)
+        .map(|r| ranges_out(&r))
+        .map_err(refused)
+}
+
+/// An objective given as `[coefficients, constant]`: one exact coefficient per output, and a
+/// constant.
+fn objective(v: &JsValue) -> Out<bound::Objective> {
+    let parts = list(v, "an objective")?;
+    match parts.as_slice() {
+        [g, g0] => Ok((exacts(g)?, exact(g0)?)),
+        _ => Err(outside(
+            "an objective",
+            format!("{} is not [coefficients, constant]", show(v)),
+        )),
+    }
+}
+
+/// A tree node as nested arrays: `["leaf", u]`, `["inactive", u, child]`, `["active", u, child]`
+/// or `["branch", active, inactive]`, every multiplier exact text.
+fn node_out(node: &bound::Node) -> JsValue {
+    match node {
+        bound::Node::Leaf(u) => tuple(&[s("leaf"), exacts_out(u)]),
+        bound::Node::Inactive(u, c) => tuple(&[s("inactive"), exacts_out(u), node_out(c)]),
+        bound::Node::Active(u, c) => tuple(&[s("active"), exacts_out(u), node_out(c)]),
+        bound::Node::Branch(a, i) => tuple(&[s("branch"), node_out(a), node_out(i)]),
+    }
+}
+
+/// A tree node read back from nested arrays; what does not read is a reason, not an error.
+fn node_in(v: &JsValue) -> Result<bound::Node, String> {
+    if !Array::is_array(v) {
+        return Err("a node is not an array".into());
+    }
+    let parts: Vec<JsValue> = v.unchecked_ref::<Array>().iter().collect();
+    let tag = parts
+        .first()
+        .ok_or("an empty node")?
+        .as_string()
+        .ok_or("a node's tag is not text")?;
+    let mults = |i: usize| -> Result<Vec<Rational>, String> {
+        let u = parts
+            .get(i)
+            .ok_or(format!("a {tag} node has no multipliers"))?;
+        exacts(u).map_err(|_| format!("a {tag} node's multipliers are not exact numbers"))
+    };
+    let child = |i: usize| -> Result<Box<bound::Node>, String> {
+        let c = parts
+            .get(i)
+            .ok_or(format!("a {tag} node is missing a child"))?;
+        Ok(Box::new(node_in(c)?))
+    };
+    let want = |n: usize| {
+        if parts.len() == n {
+            Ok(())
+        } else {
+            Err(format!("a {tag} node has {} parts, not {n}", parts.len()))
+        }
+    };
+    match tag.as_str() {
+        "leaf" => {
+            let n = bound::Node::Leaf(mults(1)?);
+            want(2).map(|()| n)
+        }
+        "inactive" => {
+            let n = bound::Node::Inactive(mults(1)?, child(2)?);
+            want(3).map(|()| n)
+        }
+        "active" => {
+            let n = bound::Node::Active(mults(1)?, child(2)?);
+            want(3).map(|()| n)
+        }
+        "branch" => {
+            let n = bound::Node::Branch(child(1)?, child(2)?);
+            want(3).map(|()| n)
+        }
+        other => Err(format!("a node tagged {other:?}")),
+    }
+}
+
+/// The leaves branch and bound may open before it is refused, when no `cap` is given.
+const CAP: usize = 4096;
+
+/// The exact maximum of `g · y + g0` over the box, by branch and bound, as a certificate:
+/// `{bound, x, tree, leaves, branches, fixed}`, the numbers exact texts and the tree nested
+/// arrays. `objective` is `[g, g0]`. Refused past `cap` leaves, 4096 unless given.
+#[wasm_bindgen]
+pub fn bound_complete(
+    net: &JsNetwork,
+    r#box: JsValue,
+    objective: JsValue,
+    cap: JsValue,
+) -> Out<JsValue> {
+    let cap = given(&cap).map(count).transpose()?.unwrap_or(CAP);
+    let cert = bound::complete(&net.0, &ranges(&r#box)?, &self::objective(&objective)?, cap)
+        .map_err(refused)?;
+    let (leaves, branches, fixed) = cert.size();
+    let o = Object::new();
+    for (key, value) in [
+        ("bound", exact_out(&cert.bound)),
+        ("x", exacts_out(&cert.x)),
+        ("tree", node_out(&cert.tree)),
+        ("leaves", n(leaves)),
+        ("branches", n(branches)),
+        ("fixed", n(fixed)),
+    ] {
+        Reflect::set(&o, &s(key), &value)?;
+    }
+    Ok(o.into())
+}
+
+/// `["proven", bound]` when `g · y + g0 ≤ c` everywhere on the box, the boundary included, with
+/// the exact maximum; otherwise `["counterexample", x]`. `cap` is 4096 unless given.
+#[wasm_bindgen]
+pub fn bound_query(
+    net: &JsNetwork,
+    r#box: JsValue,
+    objective: JsValue,
+    c: JsValue,
+    cap: JsValue,
+) -> Out<JsValue> {
+    let cap = given(&cap).map(count).transpose()?.unwrap_or(CAP);
+    let answer = bound::query(
+        &net.0,
+        &ranges(&r#box)?,
+        &self::objective(&objective)?,
+        &exact(&c)?,
+        cap,
+    )
+    .map_err(refused)?;
+    Ok(match answer {
+        bound::Answer::Proven(b) => tuple(&[s("proven"), exact_out(&b)]),
+        bound::Answer::Counterexample(x) => tuple(&[s("counterexample"), exacts_out(&x)]),
+    })
+}
+
+/// The reasons a certificate fails, checked against the network alone; empty when it holds. The
+/// certificate is read by its fields `bound`, `x` and `tree`, as `complete` gives them.
+#[wasm_bindgen]
+pub fn bound_verify(
+    net: &JsNetwork,
+    r#box: JsValue,
+    objective: JsValue,
+    certificate: JsValue,
+) -> Out<Vec<String>> {
+    let domain = ranges(&r#box)?;
+    let objective = self::objective(&objective)?;
+    let get = |k: &str| {
+        Reflect::get(&certificate, &s(k))
+            .ok()
+            .filter(|v| given(v).is_some())
+    };
+    let Some(bound) = get("bound").and_then(|b| exact(&b).ok()) else {
+        return Ok(vec!["the certificate has no exact bound".into()]);
+    };
+    let Some(x) = get("x").and_then(|x| exacts(&x).ok()) else {
+        return Ok(vec!["the certificate has no exact point x".into()]);
+    };
+    let tree = match get("tree")
+        .ok_or_else(|| "the certificate has no tree".to_string())
+        .and_then(|t| node_in(&t))
+    {
+        Ok(t) => t,
+        Err(reason) => return Ok(vec![format!("the tree does not read: {reason}")]),
+    };
+    let cert = bound::Certificate { bound, x, tree };
+    bound::verify(&net.0, &domain, &objective, &cert).map_err(refused)
+}
+
+// know.read
+
+/// A reading: a first-match rule list over `inputs` inputs and `outputs` outputs, read from its
+/// text, `new RuleList(text, inputs, outputs)`. `String(list)` is its text; two readings are
+/// equal when their normal forms are.
+#[wasm_bindgen(js_name = RuleList)]
+pub struct JsRuleList(read::RuleList);
+
+#[wasm_bindgen(js_class = RuleList)]
+impl JsRuleList {
+    #[wasm_bindgen(constructor)]
+    pub fn new(text: &str, inputs: JsValue, outputs: JsValue) -> Out<JsRuleList> {
+        read::RuleList::parse(text, count(&inputs)?, count(&outputs)?)
+            .map(JsRuleList)
+            .map_err(refused)
+    }
+
+    /// A reading from rules as `compileRules` takes them, `[comparisons, action]`; `<=`, `>`
+    /// and `==` are read as the two basic comparisons.
+    #[wasm_bindgen(js_name = fromRules)]
+    pub fn from_rules(
+        rules: JsValue,
+        default: JsValue,
+        inputs: JsValue,
+        outputs: JsValue,
+    ) -> Out<JsRuleList> {
+        read::RuleList::from_rules(
+            &rules_in(&rules)?,
+            count(&default)?,
+            count(&inputs)?,
+            count(&outputs)?,
+        )
+        .map(JsRuleList)
+        .map_err(refused)
+    }
+
+    /// The lookup table of the points `[x, class]`: one rule for each point whose class is not
+    /// `default`.
+    pub fn lookup(
+        points: JsValue,
+        default: JsValue,
+        inputs: JsValue,
+        outputs: JsValue,
+    ) -> Out<JsRuleList> {
+        read::RuleList::lookup(
+            &labelled(&points, "a lookup")?,
+            count(&default)?,
+            count(&inputs)?,
+            count(&outputs)?,
+        )
+        .map(JsRuleList)
+        .map_err(refused)
+    }
+
+    /// The rules as `[comparisons, action]`, each comparison `[coefficients, op, rhs]` with `op`
+    /// `">="` or `"<"`, as written, and the numbers exact texts.
+    #[wasm_bindgen(getter)]
+    pub fn rules(&self) -> Array {
+        self.0.rules().iter().map(rule_out).collect()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn default(&self) -> usize {
+        self.0.default()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn inputs(&self) -> usize {
+        self.0.inputs()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn outputs(&self) -> usize {
+        self.0.outputs()
+    }
+
+    /// The number of comparisons.
+    #[wasm_bindgen(getter)]
+    pub fn size(&self) -> usize {
+        self.0.size()
+    }
+
+    /// The normal form: each rule's comparisons sorted and without repeats.
+    #[wasm_bindgen(js_name = normalForm)]
+    pub fn normal_form(&self) -> JsRuleList {
+        JsRuleList(self.0.normal_form())
+    }
+
+    /// The answer at `x`.
+    pub fn decide(&self, x: JsValue) -> Out<usize> {
+        self.0.decide(&exacts(&x)?).map_err(refused)
+    }
+
+    /// True when the two readings have the same normal form.
+    pub fn equals(&self, other: &JsRuleList) -> bool {
+        self.0 == other.0
+    }
+
+    /// The rule list's text.
+    #[wasm_bindgen(js_name = toString)]
+    pub fn text(&self) -> String {
+        self.0.to_string()
+    }
+}
+
+/// A reading that may be absent, as `null`.
+fn reading_out(r: Option<read::RuleList>) -> JsValue {
+    r.map_or(JsValue::NULL, |r| JsRuleList(r).into())
+}
+
+/// The grade of a reading of a network on a domain: `[agreement, size]`, the agreement as exact
+/// text.
+#[wasm_bindgen]
+pub fn read_grade(reading: &JsRuleList, net: &JsNetwork, domain: JsValue) -> Out<JsValue> {
+    let (a, size) = read::grade(&reading.0, &net.0, &self::domain(&domain)?).map_err(refused)?;
+    Ok(tuple(&[exact_out(&a), n(size)]))
+}
+
+/// The structure reader: the reading of a network of the compiler's kind, the same for every
+/// permutation and positive rescaling of its hidden units, or `null`.
+#[wasm_bindgen]
+pub fn read_by_structure(net: &JsNetwork) -> Out<JsValue> {
+    read::by_structure(&net.0).map(reading_out).map_err(refused)
+}
+
+/// The general reader: a reading of any relu network on a finite domain that agrees with it at
+/// every point, by structure when the normalized network reads, else the least list of the
+/// network's own first-layer steps within `cap` comparisons (6 unless given); `null` when none
+/// agrees.
+#[wasm_bindgen]
+pub fn read_general(net: &JsNetwork, domain: JsValue, cap: JsValue) -> Out<JsValue> {
+    let cap = given(&cap)
+        .map(count)
+        .transpose()?
+        .unwrap_or(read::GENERAL_CAP);
+    read::general(&net.0, &self::domain(&domain)?, cap)
+        .map(reading_out)
+        .map_err(refused)
+}
+
+/// The smallest reading in a declared class: lists whose comparisons have whole coefficients in
+/// `-weight..=weight` (1 unless given), searched by size up to `cap` (6 unless given). Gives
+/// `[lower, best, exact]`: no list in the class smaller than `lower` agrees; `best` agrees at
+/// every point, or is `null`; and `exact` when `best` has size `lower`. The bound holds for the
+/// class only.
+#[wasm_bindgen]
+pub fn read_smallest(
+    net: &JsNetwork,
+    domain: JsValue,
+    weight: JsValue,
+    cap: JsValue,
+) -> Out<JsValue> {
+    let weight = given(&weight).map(count).transpose()?.unwrap_or(1);
+    let cap = given(&cap)
+        .map(count)
+        .transpose()?
+        .unwrap_or(read::GENERAL_CAP);
+    let s = read::smallest(&net.0, &self::domain(&domain)?, weight, cap).map_err(refused)?;
+    Ok(tuple(&[
+        n(s.lower),
+        reading_out(s.best),
+        JsValue::from_bool(s.exact),
+    ]))
+}
+
+/// The position reader, the control: the reading of a network exactly as the compiler lays it
+/// out, or `null`.
+#[wasm_bindgen]
+pub fn read_by_position(net: &JsNetwork) -> JsValue {
+    reading_out(read::by_position(&net.0))
 }
 
 // host.task

@@ -72,6 +72,9 @@ export declare namespace law {
 
 export declare namespace make {
   namespace build {
+    const Recipe: typeof m.Recipe;
+    type Recipe = m.Recipe;
+    const compileRules: typeof m.build_compile_rules;
     const compileSymmetric: typeof m.build_compile_symmetric;
     const compileTruthTable: typeof m.build_compile_truth_table;
     const conj: typeof m.build_conj;
@@ -81,6 +84,7 @@ export declare namespace make {
     const parity: typeof m.build_parity;
     const priority: typeof m.build_priority;
     const priorityLayer: typeof m.build_priority_layer;
+    const realize: typeof m.build_realize;
     const softStep: typeof m.build_soft_step;
     const step: typeof m.build_step;
     const xor: typeof m.build_xor;
@@ -123,8 +127,22 @@ export declare namespace make {
 
 export declare namespace know {
   namespace bound {
+    const complete: typeof m.bound_complete;
     const decisionSafe: typeof m.bound_decision_safe;
+    const interval: typeof m.bound_interval;
+    const linear: typeof m.bound_linear;
+    const query: typeof m.bound_query;
     const unitStatus: typeof m.bound_unit_status;
+    const verify: typeof m.bound_verify;
+  }
+  namespace read {
+    const RuleList: typeof m.RuleList;
+    type RuleList = m.RuleList;
+    const byPosition: typeof m.read_by_position;
+    const byStructure: typeof m.read_by_structure;
+    const general: typeof m.read_general;
+    const grade: typeof m.read_grade;
+    const smallest: typeof m.read_smallest;
   }
   namespace shrink {
     const dropDead: typeof m.shrink_drop_dead;
