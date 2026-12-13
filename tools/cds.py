@@ -8,7 +8,7 @@ words: what each CDS level and band means, the worked examples, and how the tabl
     python tools/cds.py --check DOC.md           confirm DOC.md quotes each block verbatim and names every code
     python tools/cds.py --readme FILE...         rewrite the generated index section of each README
     python tools/cds.py --readme-check FILE...   confirm each README's generated index section is current
-    python tools/cds.py --csv FILE               write the whole index, with credits, as CSV
+    python tools/cds.py --csv FILE               write the whole index, with credits and methods, as CSV
     python tools/cds.py --csv-check FILE         confirm the CSV is what the crate renders
 
 Run it with the Python that has fastwsp installed (tools/gate.sh builds it into the local virtualenv).
@@ -86,7 +86,7 @@ SPEC_URL = REPO_URL + "FASTWSP-SPEC-LLD.md"
 CSV_NAME = "FASTWSP-DETERMINISM-SCORE-INDEX.csv"
 JS_API = Path(__file__).resolve().parents[1] / "lib" / "js" / "js" / "api.js"
 CSV_COLUMNS = ["code", "stratum", "module", "name", "entry", "class", "G", "K", "C", "S", "CDS", "band", "anchor",
-               "status", "credit"]
+               "status", "credit", "method", "relation", "departure"]
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -189,6 +189,15 @@ def index_table(ix, st, heading, anchor_header="NB", mark=False):
     return "\n".join(t)
 
 
+def methods_table(ix):
+    """Every capability that computes a published method: the method, as published or extended, and the departure."""
+    t = ["| Code | Published method | Relation | Departure | Credit |", "|---|---|---|---|---|"]
+    for c in ix.caps:
+        if c.relation != "own":
+            t.append(f"| {c.code} | {c.method} | {c.relation} | {c.departure} | {c.credit} |")
+    return "\n".join(t)
+
+
 def js_placed(ix):
     """The names js/api.js places, by (stratum, module): `name: m.flat` inside `module: { ... }` inside a stratum."""
     text = JS_API.read_text(encoding="utf-8")
@@ -230,6 +239,7 @@ def blocks(ix):
     scores = [c.cds for c in ix.caps]
     classes = {k: sum(c.guarantee == k for c in ix.caps) for k in GUARANTEE}
     ext = [c for c in ix.caps if c.extension]
+    relation = {r: sum(c.relation == r for c in ix.caps) for r in ("as published", "extended", "own")}
     band_n = {b.name: sum(c.band == b.name for c in ix.caps) for b in ix.bands}
     smean = {st: ix.mean(ix.by_stratum(st)) for st in ix.order}
 
@@ -246,6 +256,8 @@ def blocks(ix):
         f"{classes['S']} seeded and {classes['O']} open.",
         f"By origin: {len(ix.caps) - len(ext)} trace to a section of the notebook, and {len(ext)} are "
         f"extensions derived from one",
+        f"By method: {relation['as published']} compute a published method as published, "
+        f"{relation['extended']} extend one with the departure named, and {relation['own']} are fastwsp's own",
         f"The mean is **{sum(scores) / len(scores):.1f}**.",
         "**" + " · ".join(f"{b.name} {band_n[b.name]}" for b in ix.bands) + "**",
         f"the {tail[0]} stratum averages {smean[tail[0]]:.1f} and the {tail[1]} stratum {smean[tail[1]]:.1f}. "
@@ -277,6 +289,7 @@ def blocks(ix):
             t.append(f"  - **{score}:** " + ", ".join(c.code for c in members if c.cds == score))
     out.append(("§5.8 order", "\n".join(t)))
     out.append(("§6.10 javascript", js_table(ix)))
+    out.append(("§7.4 methods", methods_table(ix)))
 
     sizes = ", ".join(f"{g.name} {g.checks[0]}" if len(g.checks) == 1 else
                       f"{g.name} {' + '.join(map(str, g.checks))} = {g.total}" for g in ix.groups)
@@ -341,6 +354,7 @@ def readme_section(ix):
     scores = [c.cds for c in ix.caps]
     done = sum(c.status == "implemented" for c in ix.caps)
     credited = sum(bool(c.credit) for c in ix.caps)
+    published = sum(c.relation != "own" for c in ix.caps)
     coverage = [x for _, modules in js_coverage(ix) for x in modules]
     js, py = sum(x[1] for x in coverage), sum(x[2] for x in coverage)
     return "\n".join([
@@ -380,9 +394,10 @@ def readme_section(ix):
         f"What remains before 1.0.0, and the test that says when each step is done, is set out in [§8 of the design]"
         f"({SPEC_URL}#8-the-road-to-10).",
         "",
-        f"The full index lists every capability with its code, scores, notebook anchor and credit "
-        f"({credited} of {len(ix.caps)} rest on work that can be named): [§5 of the design]"
-        f"({SPEC_URL}#5-capability-index), or [as CSV]({REPO_URL}{CSV_NAME}).",
+        f"The full index lists every capability with its code, scores, notebook anchor, credit and published "
+        f"method ({credited} of {len(ix.caps)} rest on work that can be named, and {published} compute a published "
+        f"method): [§5 of the design]({SPEC_URL}#5-capability-index), or [as CSV]({REPO_URL}{CSV_NAME}). "
+        f"[§7.4]({SPEC_URL}#74-published-methods) names each method and what departs from it.",
         "",
         README_END,
     ])
@@ -423,7 +438,7 @@ def index_csv(ix):
     w.writerow(CSV_COLUMNS)
     for c in ix.caps:
         w.writerow([c.code, c.stratum, c.module, c.name, c.entry, c.guarantee, c.g, c.k, c.c, c.s, c.cds, c.band,
-                    c.anchor, c.status, c.credit])
+                    c.anchor, c.status, c.credit, c.method, c.relation, c.departure])
     return out.getvalue()
 
 

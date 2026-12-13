@@ -8,10 +8,10 @@
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
 - The work the notebook builds on is credited in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
 
-**Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
+**Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5, §7.4 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
 - `python tools/cds.py --check FASTWSP-SPEC-LLD.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
-- `python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX.csv` writes the whole index, with each capability's credit, as data: [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
+- `python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX.csv` writes the whole index, with each capability's credit and published method, as data: [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
 
@@ -32,6 +32,7 @@
 - **102 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
   - By guarantee: 77 are exact, 7 certified, 9 bounded, 3 seeded and 6 open.
   - By origin: 76 trace to a section of the notebook, and 26 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 23 extend one with the departure named, and 69 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
   - The mean is **88.4**.
   - The bands are **Law 56 · Proof 30 · Bound 7 · Trial 7 · Frontier 2**.
@@ -311,6 +312,8 @@ The columns are:
 - **NB**: the anchor in the notebook. "ext of" marks an extension derived from that anchor (§7.2).
 - **Rust entry**: the path relative to the stratum. Each Python path mirrors it.
 - **Credit**: the work the capability rests on, as authors and year; empty where the method has no attributable origin. Every name and year in it is credited in full in [ATTRIBUTIONS.md](ATTRIBUTIONS.md), and the notebook cites it where the method is used.
+
+The published method each capability computes, and how it relates to it, is §7.4.
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
@@ -2043,6 +2046,53 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | A tokenizer, plotting, a model client, an array library, and running untrusted code | §1.2 |
 | Fixing the numbers of one random draw | Seeded figures, such as the thresholds of D1, D2 and D6, the knots of D8, the splits and the simulations, come from fastwsp's generator (SEED). A claim about them is stated and checked as a claim that holds for every seed, never as the numbers of one draw (§9) |
 
+
+### 7.4 Published methods
+
+Each registry entry names the published method it computes and how fastwsp's relates to it (`method` and `relation`, with the departure as `relation.departure()`; in Python `method`, `relation` and `departure`).
+- **A published method** is one whose source defines what the capability computes: an algorithm, a construction, a language or a measure. A practice of a study, such as how it ran its experiments, a figure a capability is checked against, or a fact it rests on, is credited (§5) and is not a method.
+- **As published**: fastwsp computes the method as its source publishes it.
+- **Extended**: fastwsp computes the method with a departure, named in the entry. This is unrelated to an extension of the notebook (§7.2), which is about the anchor.
+- **fastwsp's own**: it computes no published method. Its credit, if any, names the practice, figure or fact it rests on.
+
+The method's name is the one its source gives it, or, where the source names none, what the notebook says the capability is. Each departure is one the notebook, this document or the source states. These are the capabilities that compute a published method; the rest are fastwsp's own.
+
+| Code | Published method | Relation | Departure | Credit |
+|---|---|---|---|---|
+| NUM-INTERVAL | interval arithmetic | as published |  | Young 1931; Sunaga 1958; Moore 1966 |
+| SEED-STREAMS | SplitMix, with the Mix13 finalizer and FNV-1a | extended | a stream is keyed by the seed and its name hashed with FNV-1a, in place of a split | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
+| NET-REJECT-OPTION | the decision to reject | extended | the margin is the gap between the two largest outputs, one of LeCun et al.'s three conditions, in place of Chow's fraction of the largest; a tie always abstains | Chow 1957; LeCun et al. 1990 |
+| TEXT-GRAMMAR | the edit language of the car-policy replication | extended | fractions added, so a text is exact; a network is written in it from all zeros; one unreadable line refuses the whole text, where the source's parser skips it | Reini 2026 |
+| EDIT-PROGRAM | the edit language of the car-policy replication | extended | fractions added, so an edit is exact | Reini 2026 |
+| EDIT-PROJECT | a direction removed from a matrix's columns | extended | computed exactly as d d^T / (d^T d), so d need not have length 1 | Takehi, Teoh, Zhang & Khattab 2026 |
+| COUNT-SIGNATURE | the share of exact zeros and the number of distinct values | as published |  | Lindholz et al. 2026 |
+| SYM-PERMUTE | the permutation of a hidden layer's units | as published |  | Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993 |
+| SYM-RESCALE | the positive rescaling of a ReLU unit | as published |  | Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017 |
+| SYM-SIGN-FLIP | the sign flip of a tanh unit | as published |  | Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993 |
+| SYM-CANONICAL | a representative of the copies in a fundamental domain | extended | the representative is chosen by fastwsp's rule: each unit normalized for its activation, then the units ordered by their rows | Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997 |
+| TABLE-KEEP | the k-reduced bag, Misra and Gries's algorithm (3) | extended | k + 1 for their k, as one policy a fold may declare | Misra & Gries 1982 |
+| BUILD-STEP | the step construction | as published |  | Gross 2026 |
+| BUILD-MCCULLOCH-PITTS | threshold units for conjunction, disjunction and negation | extended | written with ReLU; NOT as a negative weight and a bias, the later relative form of their absolute inhibition | McCulloch & Pitts 1943; Minsky & Papert 1969 |
+| BUILD-PARITY | the staircase solution for parity | extended | written down exactly, where theirs was found by learning | Rumelhart, Hinton & Williams 1986 |
+| BUILD-DECISION-LIST | the decision list | extended | its tests are conjunctions of comparisons of integer features, not of Boolean literals, and it is compiled into a network | Rivest 1987 |
+| BUILD-PIECEWISE | a piecewise-linear function as a two-layer ReLU network | as published |  | Wang & Sun 2005; Arora, Basu, Mianjy & Mukherjee 2018 |
+| GROW-NET2WIDER | Net2WiderNet | as published |  | Chen, Goodfellow & Shlens 2015 |
+| GROW-NET2DEEPER | Net2DeeperNet | extended | a paired form, x = relu(x) - relu(-x), makes it exact after any layer | Chen, Goodfellow & Shlens 2015 |
+| DATA-TWINS | relabelled outputs as a test | extended | a feature twin added, which exchanges two input columns | Ahmed 2026 |
+| FAULT-VARAM | four planted faults | extended | on a feed-forward network: a first-layer unit in place of a spatial filter, and two input columns in place of the left and right electrodes | Varam, Aminosharieh Najafi & Atienza 2026 |
+| BOUND-INTERVAL | interval bound propagation | extended | exact rational endpoints, never rounded | Moore 1966; Gowal et al. 2018 |
+| BOUND-LINEAR-RELAXATION | DeepPoly | extended | exact rational bounds, each layer's intersected with the interval step, so never looser than intervals | Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019 |
+| BOUND-BRANCH-AND-BOUND | branch and bound | extended | every ReLU unit decided in a fixed order, each leaf an exact rational linear program, and the maximum certified | Land & Doig 1960; Bunel et al. 2018 |
+| BOUND-UNIT-STATUS | stably active, stably inactive and unstable units | as published |  | Katz et al. 2017; Tjeng, Xiao & Tedrake 2019 |
+| READ-DECISION-LIST | the decision list | extended | its tests are conjunctions of comparisons of integer features, not of Boolean literals | Rivest 1987 |
+| SHRINK-MERGE | Net2WiderNet | extended | run backwards: two units with proportional rows merge into one | Chen, Goodfellow & Shlens 2015, run backwards |
+| SHRINK-IDENTITY | Net2DeeperNet | extended | run backwards: an identity layer is removed | Chen, Goodfellow & Shlens 2015, run backwards |
+| STAT-OPTIMIZERS-CURSE | the optimizer's curse | extended | measured, not corrected: simulated from the seed for k candidates of equal quality, with the bound sqrt(2 ln k) SE | Smith & Winkler 2006 |
+| STAT-SELECTIVE | coverage and risk | extended | two classifiers compared item by item, right beating asked and asked beating wrong, under the paired standard error | Chow 1970; El-Yaniv & Wiener 2010 |
+| STAT-SELECTIVE-LEAN | coverage and risk, with the class each rejection turned down | extended | a fourth case, nothing: an answer that never came, which neither source has | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
+| LEDGER-HASH-CHAIN | the linking scheme | extended | no time-stamping service and no signature: each record of an append-only ledger carries the hash of the one before | Haber & Stornetta 1991 |
+| ARM-RANDOM-SEARCH | random search | as published |  | Anderson 1953; Brooks 1958 |
+
 ---
 
 ## 8. The road to 1.0
@@ -2072,7 +2122,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | Where | What it holds | State |
 |---|---|---|
 | `lib/rust/src/error.rs` | `Error::NAMES` lists every variant once, in order; every error has a message. | in place |
-| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; **the figures this document publishes** (102 capabilities; 77, 7, 9, 3 and 6 by guarantee; 26 extensions; mean 88.4; bands 56, 30, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
+| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; a method is named exactly when the capability is not fastwsp's own, an extended one names its departure, and every named method is credited; **the figures this document publishes** (102 capabilities; 77, 7, 9, 3 and 6 by guarantee; 26 extensions; 10 methods as published, 23 extended and 69 fastwsp's own; mean 88.4; bands 56, 30, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. | in place |
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). | in place |
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. | in place |
 | `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). | in place |
@@ -2095,7 +2145,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what `tools/cds.py` renders from the crate and `lib/js/js/api.js`. |
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here, and a heading there when it names one; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
-| `test_index.py` | FASTWSP-DETERMINISM-SCORE-INDEX.csv is what `tools/cds.py --csv` renders from the crate. |
+| `test_index.py` | FASTWSP-DETERMINISM-SCORE-INDEX.csv is what `tools/cds.py --csv` renders from the crate; each capability names a method exactly when it is not fastwsp's own, and a departure exactly when it is extended. |
 | `test_notebook.py` | The notebook's stored outputs are what a fresh run prints; it holds each group's checks in the registry's number; each check imports only the entries of the capabilities it names, from their own modules; each group is ported to Rust in `lib/rust/tests/<group>.rs`, with one test for each of its checks, in order, under a doc comment that states the check's claim word for word, and no two ported checks share a name. |
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays; a session fixes its view and the calls before in its header, and a view that is not a digest or a negative count is refused; answers offered, then scored and committed in any order, from threads or with asyncio, write the ledger the same answers write one by one, a ticket committed twice is refused, and a report waits for every offer |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float; the smallest reading of D5 at weight 1 is exact at size 3 and grades (1, 3), at cap 2 it is unresolved with D5's own rule as the best, and weights 0 and 10 are refused, as is a cap or weight that is not a count. |
@@ -2163,7 +2213,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 | [FASTWSP-SPEC-LLD.md](FASTWSP-SPEC-LLD.md) | The design: laws, naming, scoring, the low-level design, construction order, conformance and CI. | `tests/test_spec.py` for every generated block; review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io, PyPI and npm. Its index section is generated. | `tests/test_readme.py` |
 | [FASTWSP-NOTEBOOK.ipynb](FASTWSP-NOTEBOOK.ipynb) | The mathematics, proven through fastwsp: each of the 125 checks is a cell that runs once the capabilities it names are implemented, and reports what it waits for until then. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
-| [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor, status and credit. Generated. | `tests/test_index.py` |
+| [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor, status, credit and published method. Generated. | `tests/test_index.py` |
 | [ATTRIBUTIONS.md](ATTRIBUTIONS.md) | Every source the notebook names, and every work a capability's credit names, credited. | `tests/test_docs.py` for the names and years in the credits; review for the rest |
 
 Four rules hold for all of them:

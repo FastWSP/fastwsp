@@ -49,6 +49,8 @@ each answering one question and using only the strata before it. Every capabilit
 - **a code**, `MODULE-NAME`: the module it lives in, then the name of its method. `GROW-NET2WIDER` is the widening
   of Net2Net, in `fastwsp.make.grow`; `BOUND-BRANCH-AND-BOUND` is branch and bound, in `fastwsp.know.bound`;
 - **a credit** to the people whose work it rests on, given in full in [ATTRIBUTIONS.md](https://github.com/FastWSP/fastwsp/blob/main/ATTRIBUTIONS.md);
+- **a published method**, where it computes one: the method's name, and whether fastwsp computes it as published or
+  with a departure, which it names;
 - **an anchor**: the notebook section that states its mathematics;
 - **a Core Determinism Score (CDS)**, which says how much of its result is fixed inside the crate, and so how it
   must be tested.
@@ -107,7 +109,7 @@ The npm package carries 97 of the Python package's 155 names. None is left out f
 
 What remains before 1.0.0, and the test that says when each step is done, is set out in [§8 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10).
 
-The full index lists every capability with its code, scores, notebook anchor and credit (48 of 102 rest on work that can be named): [§5 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#5-capability-index), or [as CSV](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX.csv).
+The full index lists every capability with its code, scores, notebook anchor, credit and published method (48 of 102 rest on work that can be named, and 33 compute a published method): [§5 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#5-capability-index), or [as CSV](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX.csv). [§7.4](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#74-published-methods) names each method and what departs from it.
 
 <!-- fastwsp:index:end -->
 
@@ -117,7 +119,7 @@ The full index lists every capability with its code, scores, notebook anchor and
 |---|---|
 | [FASTWSP-NOTEBOOK.ipynb](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-NOTEBOOK.ipynb) | The mathematics, chapters 1–15 and problems P1–P6, with the 125 checks that run through fastwsp |
 | [FASTWSP-SPEC-LLD.md](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md) | The design: [naming](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#3-naming), [the score](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#4-the-core-determinism-score-cds), [the full index](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#5-capability-index), [the hard parts](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#6-low-level-design-of-the-hard-parts), [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) and [the tests](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#9-conformance-and-ci) |
-| [FASTWSP-DETERMINISM-SCORE-INDEX.csv](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor and credit |
+| [FASTWSP-DETERMINISM-SCORE-INDEX.csv](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor, credit and published method |
 | [ATTRIBUTIONS.md](https://github.com/FastWSP/fastwsp/blob/main/ATTRIBUTIONS.md) | Everyone whose work fastwsp and the notebook rest on |
 
 ## Trying it

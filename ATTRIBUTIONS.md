@@ -15,6 +15,8 @@ numbers (§) refer to the notebook; codes such as `GROW-NET2WIDER` are capabilit
   each of whom is listed here. One with no origin that can be named carries none. A capability's code is named after its method; after its authors only where the field itself names the method
   after them (`BUILD-MCCULLOCH-PITTS`); and plainly where no origin can be named. A test confirms that every name in a
   credit appears in this file.
+- A capability that computes a published method also names the method, and says whether fastwsp computes it as
+  published or with a departure, which it names ([§7.4 of the design](FASTWSP-SPEC-LLD.md#74-published-methods)).
 - Datasets and environments that the notebook names only because a cited study used them are listed below with their
   origin, as far as it is known. fastwsp loads none of them.
 

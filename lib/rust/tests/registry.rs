@@ -1,7 +1,7 @@
 //! The capability index is consistent, and it is the index the design publishes.
 
 use fastwsp::registry::{
-    self, Band, Capability, Check, Cost, Guarantee, Scope, Status, Stratum, CAPABILITIES,
+    self, Band, Capability, Check, Cost, Guarantee, Relation, Scope, Status, Stratum, CAPABILITIES,
     CONFORMANCE, NOTEBOOK_CHECKS,
 };
 use std::collections::BTreeSet;
@@ -64,6 +64,61 @@ fn a_credit_is_empty_or_names_authors_and_a_year() {
             c.credit
         );
     }
+}
+
+#[test]
+fn a_method_is_named_exactly_when_the_capability_is_not_fastwsps_own() {
+    for c in CAPABILITIES {
+        match c.relation {
+            Relation::Own => assert!(
+                c.method.is_empty(),
+                "{}: fastwsp's own names no method: {}",
+                c.code,
+                c.method
+            ),
+            Relation::AsPublished => assert!(!c.method.is_empty(), "{}: a method", c.code),
+            Relation::Extended(departure) => {
+                assert!(!c.method.is_empty(), "{}: a method", c.code);
+                assert!(!departure.is_empty(), "{}: a departure", c.code);
+            }
+        }
+        if c.relation != Relation::Own {
+            assert!(
+                !c.credit.is_empty(),
+                "{}: a published method is credited to its authors",
+                c.code
+            );
+        }
+        for text in [c.method, c.relation.departure()] {
+            assert_eq!(text.trim(), text, "{}: no surrounding space", c.code);
+            assert!(!text.ends_with('.'), "{}: no closing full stop", c.code);
+        }
+    }
+}
+
+#[test]
+fn a_relation_reads_as_one_word_and_its_departure() {
+    assert_eq!(Relation::AsPublished.word(), "as published");
+    assert_eq!(Relation::Extended("run backwards").word(), "extended");
+    assert_eq!(Relation::Own.word(), "own");
+    assert_eq!(
+        Relation::Extended("run backwards").departure(),
+        "run backwards"
+    );
+    assert_eq!(Relation::AsPublished.departure(), "");
+    assert_eq!(Relation::Own.departure(), "");
+    let net2wider = registry::find("GROW-NET2WIDER").expect("indexed");
+    assert_eq!(
+        (net2wider.method, net2wider.relation),
+        ("Net2WiderNet", Relation::AsPublished)
+    );
+    let merge = registry::find("SHRINK-MERGE").expect("indexed");
+    assert_eq!(merge.method, "Net2WiderNet");
+    assert!(merge.relation.departure().starts_with("run backwards"));
+    assert_eq!(
+        registry::find("NUM-RATIONAL").map(|c| c.relation),
+        Some(Relation::Own)
+    );
 }
 
 #[test]
@@ -155,6 +210,11 @@ fn the_figures_are_the_ones_the_design_publishes() {
         "exact, certified, bounded, seeded, open"
     );
     assert_eq!(count(Capability::is_extension), 26);
+    let by_relation: Vec<usize> = ["as published", "extended", "own"]
+        .iter()
+        .map(|w| count(|c| c.relation.word() == *w))
+        .collect();
+    assert_eq!(by_relation, [10, 23, 69], "as published, extended, own");
     assert_eq!(mean_cds(CAPABILITIES.iter()), "88.4");
     let by_band: Vec<usize> = Band::ALL
         .iter()

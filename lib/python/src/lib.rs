@@ -1860,6 +1860,12 @@ struct PyCapability {
     entry: &'static str,
     anchor: &'static str,
     credit: &'static str,
+    /// The published method it implements; empty when it is fastwsp's own.
+    method: &'static str,
+    /// How it relates to that method: `as published`, `extended` or `own`.
+    relation: &'static str,
+    /// What departs from the method when it is `extended`; empty otherwise.
+    departure: &'static str,
     guarantee: &'static str,
     g: u8,
     k: u8,
@@ -1891,6 +1897,9 @@ impl From<&'static registry::Capability> for PyCapability {
             entry: c.entry,
             anchor: c.anchor,
             credit: c.credit,
+            method: c.method,
+            relation: c.relation.word(),
+            departure: c.relation.departure(),
             guarantee: c.guarantee.letter(),
             g: c.guarantee.points(),
             k: c.check.points(),
