@@ -3,15 +3,17 @@
 #
 #   tools/platform.sh rust <out-dir> [<target>]
 #       lib/rust's tests, with the notebook's 125 checks, then the seed sweep, then the identity run, whose one line
-#       goes to <out-dir>/identity.txt. A <target> such as x86_64-unknown-linux-musl builds for it; its tests must
-#       run on this machine.
+#       goes to <out-dir>/identity.txt, then the timing run in a release build, to <out-dir>/timing-rust.txt. A
+#       <target> such as x86_64-unknown-linux-musl builds for it; its tests must run on this machine.
 #
 #   tools/platform.sh python <wheel-dir> <previous-version> <out-dir>
 #       The wheel in <wheel-dir>, installed into a fresh virtualenv, and the cross-library tests in tests/ against
 #       it. Then the regression suite (tools/regress.py) against that wheel and against <previous-version> from
 #       PyPI, each in its own virtualenv, compared: the new build must give what the last release gave, except where
 #       tests/regress-declared.txt says why not, and must carry every name the last release carried, except what a
-#       minor release declares removed there.
+#       minor release declares removed there. Last, the timing run (tools/timing.py) against both, set side by side
+#       with the Rust timing when the rust part ran first: their sums must agree, and the table also goes to the
+#       job's summary in GitHub Actions. A last release that cannot run the workload is left out of the table.
 #
 # The release and check workflows run both parts on each of the seven wheel platforms. The Python is $PYTHON, or
 # python3; it must be 3.9 or later and have venv and pip.
@@ -37,6 +39,10 @@ case "${1:-}" in
     cargo test --all-features --locked ${target[@]+"${target[@]}"} --test identity | grep '^identity ' > "$out/identity.txt"
     grep -qx 'identity [0-9a-f]\{64\}' "$out/identity.txt"
     cat "$out/identity.txt"
+    step "the timing run ${3:-}"
+    cargo test --release --all-features --locked ${target[@]+"${target[@]}"} --test timing | grep '^timing ' \
+      > "$out/timing-rust.txt"
+    cat "$out/timing-rust.txt"
     ;;
   python)
     wheels=$(here "${2:?usage: tools/platform.sh python <wheel-dir> <previous-version> <out-dir>}")
@@ -67,6 +73,18 @@ case "${1:-}" in
     "$old" tools/regress.py --names > "$out/names-old.txt"
     "$new" tools/regress.py --names > "$out/names-new.txt"
     "$new" tools/regress.py --removed "$out/names-old.txt" "$out/names-new.txt"
+
+    step "the timing run, against fastwsp $previous"
+    runs=()
+    if "$old" tools/timing.py > "$out/timing-old.txt"; then runs+=("$out/timing-old.txt"); else
+      echo "timing: fastwsp $previous does not run the workload; it is left out"; fi
+    "$new" tools/timing.py > "$out/timing-new.txt"
+    runs+=("$out/timing-new.txt")
+    if [ -f "$out/timing-rust.txt" ]; then runs+=("$out/timing-rust.txt"); fi
+    "$new" tools/timing.py --table "${runs[@]}" | tee "$out/timing.md"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -w "${GITHUB_STEP_SUMMARY:-}" ]; then
+      { echo "### Timing, $(uname -sm)"; echo; cat "$out/timing.md"; } >> "$GITHUB_STEP_SUMMARY"
+    fi
     ;;
   *)
     echo "usage: tools/platform.sh rust <out-dir> [<target>] | python <wheel-dir> <previous-version> <out-dir>" >&2

@@ -202,7 +202,8 @@ fastwsp/                               the repository; no Cargo workspace
 │   │       ├── architecture.rs        files, strata order, module docs, no unsafe code, no dependencies
 │   │       ├── nb01_count.rs …        the notebook's 125 checks, added as each group's modules ship (§9.1)
 │   │       ├── seeds.rs               every seeded check under seeds 0 … 99
-│   │       └── identity.rs            one fixed run, whose digest every platform must print alike
+│   │       ├── identity.rs            one fixed run, whose digest every platform must print alike
+│   │       └── timing.rs              one fixed workload, timed as in every library (§9.5)
 │   ├── python/                        crate `fastwsp-py` (publish = false), built into the PyPI wheel `fastwsp`
 │   │   ├── Cargo.toml  Cargo.lock  pyproject.toml
 │   │   ├── src/lib.rs                 #[pymodule] _fastwsp: the carrier, and nothing else (§6.10)
@@ -219,16 +220,17 @@ fastwsp/                               the repository; no Cargo workspace
 │           ├── api.js  index.d.ts     the names, placed in their strata and modules, and their types
 │           └── web.js  node.js        the entries: each loads the one WebAssembly module
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_ground.py  test_law.py  test_measure.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_js.mjs
+│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_ground.py  test_law.py  test_measure.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_timing.py  test_js.mjs
 │   └── regress-declared.txt           the differences from the last release a change makes on purpose
 └── tools/
     ├── cds.py                         renders the index and its CDS from the crate; writes the CSV; checks the README,
     │                                  this document and the CSV
     ├── notebook.py                    runs the notebook's cells and stores their output; checks it is current
     ├── gate.sh                        the whole local gate
-    ├── npm.sh                         builds, packs, checks and tests the npm package
+    ├── npm.sh                         builds, packs, checks, tests and times the npm package
     ├── platform.sh                    what each wheel platform must pass (§9.3)
     ├── regress.py                     the regression suite, and its comparison with the last release
+    ├── timing.py  timing.mjs          the timing run in Python and in JavaScript, and its table (§9.5)
     ├── wasi.mjs                       runs a wasm32-wasip1 build under Node's WASI
     └── bump.py                        one version for every crate, lockfile and the npm package
 ```
@@ -2128,7 +2130,7 @@ Every capability in the index is implemented, every notebook check is green, and
 
 | Release | Objective | Done when |
 |---|---|---|
-| **0.4.12** | **The notebook runs every capability.** | Each capability the notebook only describes runs in a check cell beside its law, the protocol (NB §14) gains a check group, and each new check is ported to Rust one for one. |
+| **0.4.13** | **The notebook runs every capability.** | Each capability the notebook only describes runs in a check cell beside its law, the protocol (NB §14) gains a check group, and each new check is ported to Rust one for one. |
 | **0.5.0** | **The surface settled.** Nothing is left to rename. | The names of Rust, Python and JavaScript are reviewed together. A programmer may answer asynchronously. The open questions that touch the API (§10) are decided. A registry entry is a list of paths that `architecture.rs` resolves against the crate's public items. Each capability's CDS is re-scored on its implementation. |
 | **1.0.0-rc.1** | **The freeze candidate.** | It is published to crates.io, PyPI and npm, and a second, independent scoring of the capabilities is published with its disagreements. |
 | **1.0.0** | **The API frozen.** | The release candidate, unchanged or with fixes only. |
@@ -2155,6 +2157,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). |
 | `lib/rust/tests/seeds.rs` | Every seed-dependent claim under seeds 0 … 99. NB §15.2 asks that a seeded claim hold for every seed; this test is that sweep, inside the gate. A check that names `SEED-STREAMS` is ported as a function of the seed, which its test runs under the notebook's seed; `seeds.rs` runs each such function under every seed. `cargo test` leaves it out; the gate runs it under the `sweep` profile, optimised, with a test build's overflow checks and debug assertions kept on. |
 | `lib/rust/tests/identity.rs` | **The identity run**: P1 on D5 with two arms over four repeats, in exact mode, under one seed. It prints `identity <digest>`, the SHA-256 of the record's bytes, and requires only that the run is one run: written twice it writes the same bytes, read back it writes them again, and each replays the other. No digest is typed into the repository; CI requires every platform's to be equal (§9.3). `cargo test` leaves it out; the gate runs it here and as `wasm32-wasip1` under `tools/wasi.mjs` and requires the two to agree. |
+| `lib/rust/tests/timing.rs` | **The timing run** (§9.5): the workload timed in Rust, printing a line a kind of weight with its exact sum. Nothing judges its times; it has no test harness, and `cargo test` leaves it out. |
 | `lib/rust/tests/refusals.rs` | Every variant of `Error` is returned by a public function (L5). One test for each variant holds a refusal to its exact error, fields included; one more holds the refusals to `Error::NAMES`, so a variant without a refusal fails it. |
 | each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). |
 
@@ -2230,24 +2233,26 @@ Every capability in the index is implemented, every notebook check is green, and
   - Folds: each fold gives its list form's result and the bytes Python writes, and the module's memory does not grow over a hundred blocks of a stream.
   - Parity: the counts, symmetries, tables, constructions, recipes, compiled rule lists, growth and shrinking, twins and draws, the bounds and the readers give what Python gives, network text for network text, with a `u128` count as its decimal text. A table gives its rules as a rule list gives them, and `null` when it is not a rule list. A decision among the legal outputs gives Python's answers and refusals. A certificate's tree has the digest Python's has, and `verify` reads a forgery back as reasons. A projection, the spot check and the float error bound are Python's. `Selective` is the type of the record `selective` and its fold give, field for field.
 
-**Regression.**
+**Regression and timing.**
 - `test_regress.py`:
   - The suite (`tools/regress.py`) calls every name the Python package carries, the registry and the refusals' classes included. Each case has one label; every case runs and gives the same text twice, with no address in it; nothing is declared that the suite does not hold.
   - Its comparison passes the same text and new cases, finds a changed or dropped case, takes a declared change, and refuses a declaration that names no change.
   - Its check of the names passes an added name and finds a removed one. It takes a removal a minor release declares, refuses any removal in a patch release, and refuses a declared removal of a name still carried.
+- `test_timing.py`: the timing run's table (§9.5) sets runs side by side with each time's multiple of the first run's. It fails where two runs of a kind give different sums or a run leaves a kind out, refuses a file without timing lines, and warns of a slower run of the first run's library only in GitHub Actions.
 
 ### 9.3 CI
 
 `.github/workflows/release.yml` runs on a `v*` tag of a commit on `main`, and at no other time:
 
-1. **Gate**, inside each crate. Every crate version and the npm package's equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature (clippy also on `seeds.rs` and `identity.rs` by name, since `--all-targets` leaves out a target `cargo test` skips), then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
+1. **Gate**, inside each crate. Every crate version and the npm package's equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature (clippy also on `seeds.rs`, `identity.rs` and `timing.rs` by name, since `--all-targets` leaves out a target `cargo test` skips), then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
 2. **Wheels** for seven platforms, each built and proven on its own platform by `platforms.yml`, and an **sdist**. On Linux x86_64 and arm64, musllinux x86_64 and arm64, Windows x64, and macOS x86_64 and arm64, `tools/platform.sh` runs:
    - `lib/rust`'s tests with the 125 checks, the seed sweep, and the identity run (§9.1);
    - the wheel, which must carry the tag's version, installed into a fresh virtualenv, with `import fastwsp` resolving to it, and **the cross-library tests against it** (§9.2);
-   - **the regression suite** against that wheel and against the last release installed from PyPI, each in its own virtualenv, compared, and the names each carries. The last release is the newest tag before the commit that PyPI serves, so a tag whose release is still publishing, or never published, is passed over.
+   - **the regression suite** against that wheel and against the last release installed from PyPI, each in its own virtualenv, compared, and the names each carries. The last release is the newest tag before the commit that PyPI serves, so a tag whose release is still publishing, or never published, is passed over;
+   - **the timing run** (§9.5) in Rust, and in Python against that wheel and against the last release, set side by side in the job's summary.
 
    A musllinux wheel's Rust half runs as a static musl build on the runner, and its Python half in an Alpine container. The identity run also runs as `wasm32-wasip1` under Node's WASI, and **the eight identities must be equal**. No digest is typed into the repository: the platforms are checked against each other, and each release against the one before it.
-3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files and runs `tests/test_js.mjs` against the package installed from it (`tools/npm.sh`).
+3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, and times it (`tools/npm.sh`, §9.5).
 4. **Publish**, once every build has passed: to crates.io, PyPI and npm by trusted publishing. While the repository is public, all three are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them. A re-run skips a registry that already serves the version, but attests the crate crates.io serves again, so an attestation that failed after its upload is made good by re-running.
 5. **The GitHub Release**, once all three registries serve the version. Its notes are the commit subjects since the previous tag and the registries' pages, and it carries the wheels, the sdist and the npm tarball. A re-run leaves an existing release as it is.
 
@@ -2255,7 +2260,7 @@ Every capability in the index is implemented, every notebook check is green, and
 
 1. **Gate**, inside each crate, as the release's, without the version check and the publish dry run.
 2. **The seven wheel platforms and the identity**, as the release's (`platforms.yml`), without the version check.
-3. **The npm package**, built, packed, checked and tested by `tools/npm.sh`, as the release's.
+3. **The npm package**, built, packed, checked, tested and timed by `tools/npm.sh`, as the release's.
 
 **The regression suite** (`tools/regress.py`) makes fixed calls through every name the Python package carries, the registry and the refusals' classes included, and writes what each gives, exactly: a Fraction as p/q, a fastwsp value by its text or its public attributes, a refusal by its class and message, a long text as its SHA-256. A case runs only where the installed fastwsp carries every name it calls, so the same suite runs on the last release, which leaves out what it lacks. The new build must give what the last release gave in every case both ran. A difference made on purpose is declared in `tests/regress-declared.txt`, with its reason, by the change that makes it; a declared case must differ, so the list is emptied after each release. A value is written with every public attribute it has, so an attribute a release adds to a returned value is a declared difference too.
 
@@ -2266,6 +2271,14 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 ### 9.4 The registry
 
 `fastwsp::CAPABILITIES` is the index in §5, held as data in the crate and exposed to Python as `fastwsp.capabilities()` and `fastwsp.registry`. The tables of this document and of the README are rendered from it by `tools/cds.py`. A capability moves from `Planned` to `Implemented` only with its law, its refusals and at least one test (L8). `lib/rust/tests/registry.rs` lists the implemented capabilities by hand, so every move is deliberate.
+
+### 9.5 The timing run
+
+The timing run times one fixed workload the same way in each library, so that each release shows whether the exact forward pass got faster or slower. It is `lib/rust/tests/timing.rs` in Rust, `tools/timing.py` in Python and `tools/timing.mjs` in JavaScript.
+- **The workload.** Five networks of widths 16-64-64-16, relu, relu, linear, each `Network.random` under seed 1 with its own kind of weight: `binary` (±1), `ternary` (−1, 0, 1), `sparse-whole` (two in three zero, the rest ±1 … ±3), `dyadic` (the defaults, ±1 … ±4 over 1, 2 and 4) and `fractions` (±1 … ±5 over 7, 9 and 10). Each runs over 1,000 points, input $i$ of point $p$ being the whole number $(7p + 3i + pi) \bmod 6$.
+- **A line a kind**: `timing <library> <version> <kind> exact <µs> float <µs> sum <text>`. Each time is the best of five passes over the points, one with `--quick`, in microseconds a point, through `forward` as a caller calls it; in float mode that includes converting the network on each call. The sum is that of every exact output at every point, so equal sums say the work was the same.
+- **The table.** `tools/timing.py --table` sets runs side by side, a row a kind, each time after the first run's followed by its multiple of it. It fails only when two runs of one kind give different sums. How fast is fast enough depends on the machine, so no time is judged; a later run of the first run's library more than half as slow again marks a GitHub Actions run with a warning, without failing it.
+- **Where it runs.** The gate runs it once a pass in all three libraries and sets them side by side (`tools/gate.sh`). In CI each wheel platform runs it in Rust and in Python against the new wheel and against the last release, on the same machine, so the comparison with the last release is free of the differences between machines; the npm job runs it in JavaScript. Each table goes to its job's summary, and the lines and tables are kept with the run.
 
 ---
 

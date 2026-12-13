@@ -108,18 +108,18 @@ jobs:
           if [ -n "$MUSL" ]; then rustup target add "$MUSL"; fi
           cargo --version
 
-      - name: Rust tests, the seed sweep and the identity run
+      - name: Rust tests, the seed sweep, the identity run and the timing run
         shell: bash
         run: bash tools/platform.sh rust out $MUSL
 
-      - name: The wheel, the cross-library tests and the regression suite
+      - name: The wheel, the cross-library tests, the regression suite and the timing run
         if: matrix.platform.musl == ''
         shell: bash
         env:
           PYTHON: python
         run: bash tools/platform.sh python lib/python/dist "$PREVIOUS" out
 
-      - name: The wheel, the cross-library tests and the regression suite, in a musl Python
+      - name: The wheel, the cross-library tests, the regression suite and the timing run, in a musl Python
         if: matrix.platform.musl != ''
         run: |
           docker run --rm -v "$PWD:/w" -w /w python:3.13-alpine \
@@ -144,6 +144,16 @@ jobs:
           path: |
             out/regress-*.txt
             out/names-*.txt
+          if-no-files-found: ignore
+
+      # The timing run's lines and its table (LLD §9.5): nothing judges them but the agreement of their sums.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: timing-${{ matrix.platform.name }}
+          path: |
+            out/timing-*.txt
+            out/timing.md
           if-no-files-found: ignore
 
   # The core compiled to WebAssembly and run under Node's WASI (tools/wasi.mjs): the same identity run, with no

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# tools/npm.sh: build the npm package @fastwsp/fastwsp from lib/js, pack it, check what the tarball holds, and test
-# it from Node.
+# tools/npm.sh: build the npm package @fastwsp/fastwsp from lib/js, pack it, check what the tarball holds, test it
+# from Node, and time it.
 #
-#   tools/npm.sh
+#   tools/npm.sh [--quick]
 #
 # 1. wasm-pack builds lib/js for the web target into lib/js/pkg/: one fastwsp_bg.wasm and its glue, which both
 #    entries load, js/web.js in browsers and bundlers and js/node.js in Node.
 # 2. npm pack writes lib/js/dist/fastwsp-fastwsp-<version>.tgz, which must hold exactly the files listed below.
 # 3. The tarball is unpacked into node_modules/@fastwsp/fastwsp of a fresh folder beside a copy of tests/test_js.mjs,
 #    so the test imports the package by its name, through its exports map, as a user's code would.
+# 4. tools/timing.mjs runs there too (LLD §9.5), one pass with --quick, and its lines go to lib/js/dist/timing.txt; in
+#    GitHub Actions they are also set out as a table in the job's summary.
 #
 # Needs the wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown), wasm-pack and Node with npm.
 set -euo pipefail
@@ -52,6 +54,11 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 mkdir -p "$dir/node_modules/@fastwsp/fastwsp"
 tar -xzf "$tgz" -C "$dir/node_modules/@fastwsp/fastwsp" --strip-components 1
-cp "$root/tests/test_js.mjs" "$dir/"
+cp "$root/tests/test_js.mjs" "$root/tools/timing.mjs" "$dir/"
 node --test "$dir/test_js.mjs"
 echo "npm.sh: $(basename "$tgz") ($(wc -c < "$tgz" | tr -d ' ') bytes) holds its files and passes tests/test_js.mjs"
+
+node "$dir/timing.mjs" ${1:+"$1"} | tee "$js/dist/timing.txt"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  { echo "### Timing, JavaScript"; echo; python3 "$root/tools/timing.py" --table "$js/dist/timing.txt"; } >> "$GITHUB_STEP_SUMMARY"
+fi

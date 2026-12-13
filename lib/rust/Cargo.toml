@@ -28,6 +28,13 @@ name = "identity"
 harness = false
 test = false
 
+# The timing run: one fixed workload timed, the same in Rust, Python and JavaScript. It has no test harness, and
+# `cargo test` leaves it out; it is timed in a release build with `cargo test --release --all-features --locked --test timing`.
+[[test]]
+name = "timing"
+harness = false
+test = false
+
 # The sweep's profile: optimised, with the overflow checks and debug assertions of a test build kept on.
 [profile.sweep]
 inherits = "release"
