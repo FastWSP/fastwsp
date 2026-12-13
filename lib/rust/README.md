@@ -95,15 +95,15 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 
 The npm package carries every one of the Python package's 155 names: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.
 
-| Stratum | Names in JavaScript | Modules in full | In part | Not yet |
-|---|--:|---|---|---|
-| **ground** | 18 of 18 | `num` `seed` `net` `text` `edit` `gate` | — | — |
-| **law** | 18 of 18 | `count` `sym` `table` | — | — |
-| **make** | 36 of 36 | `build` `grow` `data` `fault` | — | — |
-| **know** | 18 of 18 | `bound` `read` `shrink` | — | — |
-| **measure** | 41 of 41 | `oracle` `stat` `ledger` | — | — |
-| **search** | 11 of 11 | `arm` `repair` `choose` | — | — |
-| **host** | 13 of 13 | `task` `protocol` `socket` | — | — |
+| Stratum | Names in JavaScript | Modules |
+|---|--:|---|
+| **ground** | 18 of 18 | `num` `seed` `net` `text` `edit` `gate` |
+| **law** | 18 of 18 | `count` `sym` `table` |
+| **make** | 36 of 36 | `build` `grow` `data` `fault` |
+| **know** | 18 of 18 | `bound` `read` `shrink` |
+| **measure** | 41 of 41 | `oracle` `stat` `ledger` |
+| **search** | 11 of 11 | `arm` `repair` `choose` |
+| **host** | 13 of 13 | `task` `protocol` `socket` |
 
 ### The road to 1.0
 

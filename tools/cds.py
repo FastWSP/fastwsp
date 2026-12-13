@@ -236,13 +236,18 @@ def js_coverage(ix):
 
 
 def js_table(ix):
-    t = ["| Stratum | Names in JavaScript | Modules in full | In part | Not yet |", "|---|--:|---|---|---|"]
-    for stratum, modules in js_coverage(ix):
+    """Per stratum, the names JavaScript carries; a module in part or not yet has its column only while there is one."""
+    coverage = js_coverage(ix)
+    whole = all(js == py for _, modules in coverage for _, js, py in modules)
+    t = (["| Stratum | Names in JavaScript | Modules |", "|---|--:|---|"] if whole else
+         ["| Stratum | Names in JavaScript | Modules in full | In part | Not yet |", "|---|--:|---|---|---|"])
+    for stratum, modules in coverage:
         full = [f"`{m}`" for m, js, py in modules if js == py]
         part = [f"`{m}` ({js} of {py})" for m, js, py in modules if 0 < js < py]
         none = [f"`{m}`" for m, js, py in modules if js == 0]
-        t.append(f"| **{stratum}** | {sum(js for _, js, _ in modules)} of {sum(py for _, _, py in modules)} | "
-                 f"{' '.join(full) or '—'} | {', '.join(part) or '—'} | {' '.join(none) or '—'} |")
+        names = f"{sum(js for _, js, _ in modules)} of {sum(py for _, _, py in modules)}"
+        row = f"| **{stratum}** | {names} | {' '.join(full) or '—'} |"
+        t.append(row if whole else row + f" {', '.join(part) or '—'} | {' '.join(none) or '—'} |")
     return "\n".join(t)
 
 

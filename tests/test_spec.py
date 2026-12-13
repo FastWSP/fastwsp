@@ -8,6 +8,7 @@ code the registry does not hold.
 import contextlib
 import importlib.util
 import io
+import re
 import unittest
 from pathlib import Path
 
@@ -29,6 +30,15 @@ class Spec(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             consistent = tool.check(tool.Index(), SPEC)
         self.assertTrue(consistent, "\n" + out.getvalue() + "see: python tools/cds.py --check " + SPEC.name)
+
+    def test_the_spec_gives_every_cross_library_test_file_an_entry(self):
+        """§9.2 lists each file of tests/ as an entry of its own, and no file that is not there."""
+        text = SPEC.read_text(encoding="utf-8")
+        section = text[text.index("### 9.2 "):text.index("### 9.3 ")]
+        listed = re.findall(r"(?m)^- `(test_[\w.]+)`", section)
+        files = sorted(p.name for p in (ROOT / "tests").glob("test_*") if p.suffix in (".py", ".mjs"))
+        self.assertEqual(sorted(listed), files)
+        self.assertEqual(len(listed), len(set(listed)), "a file listed twice")
 
 
 if __name__ == "__main__":
