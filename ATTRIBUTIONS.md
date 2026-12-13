@@ -103,6 +103,11 @@ In order of publication. The notebook cites each one in the section that uses it
   IEEE Transactions on Information Theory, IT-16(1), 41–46. The error, reject and acceptance rates, with correct
   recognition equal to one less error and reject (eqs. 7–8), and the trade-off between error and reject. Credited in
   `STAT-SELECTIVE` and `STAT-SELECTIVE-LEAN`.
+- Misra, J., & Gries, D. (1982). [Finding repeated elements](https://doi.org/10.1016/0167-6423(82)90012-0). Science
+  of Computer Programming, 2(2), 143–152. The k-reduced bag of algorithm (3): k distinct elements are deleted
+  together whenever there are k, so that at most k − 1 remain. Theorem 1 shows that a value occurring more than N ÷ k
+  times in a bag of N items is still among them. Credited in `TABLE-KEEP`, whose k commonest are their algorithm
+  with k + 1 for their k.
 - Rumelhart, D. E., Hinton, G. E., & Williams, R. J. (1986). Learning internal representations by error propagation.
   In D. E. Rumelhart & J. L. McClelland (Eds.), Parallel Distributed Processing, Vol. 1 (pp. 318–362). MIT Press.
   Reports the staircase solution for parity (pp. 334–335), as one found by learning. Credited in `BUILD-PARITY`.

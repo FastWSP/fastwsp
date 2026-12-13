@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import * as fastwsp from "@fastwsp/fastwsp";
 
 const { errorNames, ground, host, know, law, make, measure, search, version } = fastwsp;
@@ -358,6 +358,137 @@ test("a classifier that may abstain keeps its lean, and nothing is counted apart
   assert.throws(() => selectiveLeanPaired([], [], [], "best"),
     refusal("OutsideDomain", { operation: "a pair order",
       reason: '"best" is no pair order; the orders are right-asked-wrong and right-or-not' }));
+});
+
+test("each count kept as a list has a fold beside it, with the bytes Python writes", () => {
+  const { AgreementFold, SupportFold } = law.table;
+  const { Lookup, ObservedFold } = make.data;
+  const { Reply, SelectiveFold, SelectiveLeanFold, SelectivePairedFold } = measure.stat;
+  const sha = (bytes) => measure.ledger.sha256(bytes);
+  const points = table.points;
+  // Agreement: one point at a time, a block, two folds merged and a fold read back are one fold.
+  const one = new AgreementFold(bias, "float");
+  for (const [x, y] of points) one.add(x, y);
+  const halves = [new AgreementFold(bias, "float"), new AgreementFold(bias, "float")];
+  halves[0].addAll(points.slice(0, 200));
+  halves[1].addAll(points.slice(200));
+  halves[0].merge(halves[1]);
+  assert.deepEqual([one.result(), one.seen, one.kept, one.keep], ["11/32", 512, 512, "all"]);
+  assert.equal(halves[0].digest(), one.digest());
+  assert.equal(one.digest(), "3e954a62bc3324f5233b1795719c505e63c28f39931025515ef12153a0880738");
+  assert.equal(sha(one.bytes()), one.digest());
+  assert.deepEqual(AgreementFold.read(one.bytes()).bytes(), one.bytes());
+  const twos = new AgreementFold(bias, undefined, "only class 2");
+  twos.addAll(points);
+  assert.deepEqual([twos.result(), twos.seen, twos.kept], ["0", 512, 189]);
+  assert.equal(twos.digest(), "cad38f28759d2788f988b03df7c2e73a2cdabd38612e6612f379318286a10029");
+  assert.throws(() => new AgreementFold(bias, "exact", "commonest 2"),
+    refusal("OutsideDomain", { operation: "an agreement fold",
+      reason: "it keeps all or only what matches, not commonest 2" }));
+  assert.throws(() => new AgreementFold(bias).result(), refusal("OutsideDomain", { reason: "there are no points" }));
+  // Support: the parts of a split, and the last 10 points.
+  const s = make.data.split(table, SEED, 16);
+  const parts = [s.aim, s.select, s.report];
+  const where = new SupportFold(ref, table.domain, 3);
+  parts.forEach((part, p) => where.addAll(part, p));
+  assert.deepEqual(where.result(), law.table.support(ref, table.domain, parts));
+  assert.equal(where.digest(), "a1b5cd1c055677db781c426048237350580a3e987e4abb025972d57b72865c99");
+  const last = new SupportFold(ref, table.domain, 1, "last 10");
+  for (const [x] of points) last.add(x, 0);
+  assert.deepEqual(last.result(), law.table.support(ref, table.domain, [points.slice(-10)]));
+  assert.deepEqual([last.seen, last.kept, last.keep], [512, 10, "last 10"]);
+  assert.equal(last.digest(), "efe54abd82548c8ddc0850e98592e71ecda998c25e5cf5e649136f8737ed82e0");
+  // Teaching by counting, then compiling: the observed lookup, and the report part refused.
+  const domain = [[0, 1, 2, 3], [0, 1, 2, 3]];
+  const labelled = (n) => Array.from({ length: n }, (_, i) =>
+    [[i % 4, Math.floor(i / 4) % 4], (i % 4 + Math.floor(i / 4) % 4 + (i % 7 === 0 ? 1 : 0)) % 3]);
+  const taught = new ObservedFold(domain, ["a", "b", "c"]);
+  taught.addAll(labelled(60), "aim");
+  for (const [x, y] of labelled(100).slice(60)) taught.add(x, y, "select");
+  const lookup = taught.result();
+  const want = make.data.fromPoints(domain, ["a", "b", "c"], labelled(100));
+  assert.ok(lookup instanceof Lookup);
+  assert.deepEqual([lookup.ceiling, lookup.slack, lookup.default, lookup.rules.length], [want.ceiling, "0", 0, 16]);
+  assert.deepEqual(lookup.rules[0], [[[["1", "0"], "==", "0"], [["0", "1"], "==", "0"]], 0]);
+  assert.ok(lookup.reference.equals(want.table.reference));
+  assert.deepEqual(lookup.conflicts, want.conflicts);
+  assert.equal(taught.digest(), "ca3d787a25bb93155cdd81545c64f15f3f2a23e998b4e1a8bc401bd006052e35");
+  assert.throws(() => taught.add([0, 0], 1, "report"),
+    refusal("OutsideDomain", { reason: "the report part never teaches" }));
+  assert.throws(() => new ObservedFold(domain, ["a", "b", "c"], "only role report"),
+    refusal("OutsideDomain", { reason: "the report part never teaches" }));
+  assert.equal(taught.seen, 100);
+  const common = new ObservedFold(domain, ["a", "b", "c"], "commonest 5");
+  common.addAll(labelled(200), "aim");
+  const bounded = common.result();
+  assert.deepEqual([common.seen, common.kept, bounded.ceiling, bounded.slack], [200, 2, "1/100", "99/100"]);
+  assert.equal(common.digest(), "7bb114050f8f677a0ece01a9a8d617c75b7a409a1a905dd4700ce48932781d16");
+  assert.throws(() => common.merge(new ObservedFold(domain, ["a", "b", "c"], "commonest 5")),
+    refusal("OutsideDomain", { operation: "an observed fold" }));
+  // Counts of a classifier that may abstain.
+  const answers = Array.from({ length: 60 }, (_, i) =>
+    i % 4 === 0 ? null : (i % 4 < 3 ? Math.floor(i / 2) % 3 : (Math.floor(i / 2) + 1) % 3));
+  const others = Array.from({ length: 60 }, (_, i) =>
+    i % 5 === 0 ? null : (i % 5 < 3 ? Math.floor(i / 2) % 3 : (Math.floor(i / 2) + 2) % 3));
+  const key = Array.from({ length: 60 }, (_, i) => Math.floor(i / 2) % 3);
+  const all = new SelectiveFold();
+  all.addAll(answers, key);
+  assert.deepEqual(all.result(), measure.stat.selective(answers, key));
+  assert.equal(all.digest(), "a976325e2b8adcb9b7c2cd32d20887f8ff0a4d22a22992586876e6b3abc194e5");
+  const asks = new SelectiveFold("only form ask");
+  answers.forEach((a, i) => asks.add(a, key[i]));
+  assert.deepEqual([asks.result().asked, asks.kept, asks.seen], [15, 15, 60]);
+  assert.equal(asks.digest(), "fbdd2fa204112bd7944ddcf2a29b3047a0f5e35b9643f0bc71b2444e27af7ca9");
+  assert.deepEqual(SelectiveFold.read(asks.bytes()).bytes(), asks.bytes());
+  const pair = new SelectivePairedFold();
+  pair.addAll(answers, others, key);
+  assert.deepEqual(pair.result(), measure.stat.selectivePaired(answers, others, key));
+  assert.equal(pair.digest(), "a41c8979d8108345f4d040dc5caf794df4483ea4f17035d8a9df2e1b884a8d87");
+  const replies = [new Reply("answer", 0), new Reply("ask", 2), new Reply("ask", 0, true), new Reply("nothing"),
+    new Reply("ask"), new Reply("answer", 1)];
+  const lean = new SelectiveLeanFold("only form ask");
+  lean.addAll(replies, [0, 2, 1, 1, 0, 0]);
+  assert.deepEqual([lean.items, lean.seen, lean.kept, lean.keep, lean.result().asked], [6, 6, 3, "only form ask", 3]);
+  assert.equal(lean.digest(), "2c1179aebce3def88ad1128b1bddac138933e56e27cddbd1d8aa7de65ba0f44f");
+  assert.deepEqual(SelectiveLeanFold.read(lean.bytes()).bytes(), lean.bytes());
+  assert.throws(() => new SelectiveLeanFold().merge(lean),
+    refusal("OutsideDomain", { reason: "the folds are declared differently" }));
+  assert.throws(() => new SelectiveFold("only colour red"), refusal("OutsideDomain", { operation: "a keep policy" }));
+});
+
+test("a fold's memory does not grow with the stream", async () => {
+  // The module's own memory, read from the instance the package loaded: a fold that keeps its counts, or a bounded
+  // part of its stream, holds the same pages after one block as after a hundred. A result that is an object of the
+  // module, a Lookup, is freed once read, as JavaScript's collector does not see the module's memory.
+  const dir = dirname(createRequire(import.meta.url).resolve("@fastwsp/fastwsp/package.json"));
+  const wasm = await (await import(pathToFileURL(join(dir, "pkg/fastwsp.js")).href)).default();
+  const pages = () => wasm.memory.buffer.byteLength;
+  const { AgreementFold, SupportFold } = law.table;
+  const { ObservedFold } = make.data;
+  const { SelectiveFold } = measure.stat;
+  const points = table.points;
+  const answers = points.map(([x, y], i) => (i % 3 === 0 ? null : (y + i) % 3));
+  const key = points.map(([, y]) => y);
+  const folds = [
+    [new AgreementFold(bias), (f) => f.addAll(points)],
+    [new SupportFold(ref, table.domain, 1, "last 64"), (f) => f.addAll(points, 0)],
+    [new SupportFold(ref, table.domain, 1), (f) => f.addAll(points, 0)],
+    [new ObservedFold(table.domain, table.classes, "commonest 8"), (f) => f.addAll(points, "aim")],
+    [new ObservedFold(table.domain, table.classes), (f) => f.addAll(points, "select")],
+    [new SelectiveFold(), (f) => f.addAll(answers, key)],
+  ];
+  const read = (fold) => fold.result()?.free?.();
+  for (const [fold, block] of folds) {
+    block(fold);
+    read(fold);
+    const before = pages();
+    for (let i = 0; i < 100; i++) {
+      block(fold);
+      read(fold);
+    }
+    assert.equal(pages(), before, `${fold.constructor.name} ${fold.keep}`);
+    assert.equal(fold.seen, 101 * points.length);
+  }
 });
 
 test("an observed table has its ceiling and conflicts, and a given report part is kept apart", () => {

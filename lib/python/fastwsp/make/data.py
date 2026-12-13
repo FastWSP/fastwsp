@@ -1,10 +1,12 @@
-"""fastwsp.make.data: rule tables with reference networks; observed tables with their ceiling and conflicts; every allowed parameter checked; relabelled and feature twins; aim, select, report split.
+"""fastwsp.make.data: rule tables with reference networks; observed tables with their ceiling and conflicts; teaching by counting, then compiling; every allowed parameter checked; relabelled and feature twins; aim, select, report split.
 
-Implemented: DATA-RULE-TABLE, as from_rule and Table; DATA-OBSERVED-TABLE, as from_points, Observed, split_given and SplitGiven; DATA-EVERY-DRAW, as check_every_draw and Draws; DATA-TWINS, as relabel_twin and feature_twin; DATA-SPLIT, as split and Split; DATA-TABLE-BYTES, as Table.bytes and Table.read, Split.bytes and Split.read, Observed.bytes and Observed.read, SplitGiven.bytes and SplitGiven.read.
+Implemented: DATA-RULE-TABLE, as from_rule and Table; DATA-OBSERVED-TABLE, as from_points, Observed, split_given and SplitGiven; DATA-COUNT-THEN-COMPILE, as ObservedFold and Lookup; DATA-EVERY-DRAW, as check_every_draw and Draws; DATA-TWINS, as relabel_twin and feature_twin; DATA-SPLIT, as split and Split; DATA-TABLE-BYTES, as Table.bytes and Table.read, Split.bytes and Split.read, Observed.bytes and Observed.read, SplitGiven.bytes and SplitGiven.read.
 """
 
 from fastwsp._fastwsp import data_Draws as Draws
+from fastwsp._fastwsp import data_Lookup as Lookup
 from fastwsp._fastwsp import data_Observed as Observed
+from fastwsp._fastwsp import data_ObservedFold as ObservedFold
 from fastwsp._fastwsp import data_Split as Split
 from fastwsp._fastwsp import data_SplitGiven as SplitGiven
 from fastwsp._fastwsp import data_Table as Table
@@ -16,4 +18,4 @@ from fastwsp._fastwsp import data_relabel_twin as relabel_twin
 from fastwsp._fastwsp import data_split as split
 from fastwsp._fastwsp import data_split_given as split_given
 
-__all__ = ["Draws", "Observed", "Split", "SplitGiven", "Table", "check_every_draw", "feature_twin", "from_points", "from_rule", "relabel_twin", "split", "split_given"]
+__all__ = ["Draws", "Lookup", "Observed", "ObservedFold", "Split", "SplitGiven", "Table", "check_every_draw", "feature_twin", "from_points", "from_rule", "relabel_twin", "split", "split_given"]

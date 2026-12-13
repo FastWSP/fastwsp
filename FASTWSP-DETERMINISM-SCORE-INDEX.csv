@@ -25,8 +25,9 @@ SYM-CANONICAL,law,sym,canonical form under the symmetries,sym::canonical,E,40,25
 SYM-COPY,law,sym,symmetric copy,sym::symmetric_copy,E,40,25,20,15,100,Law,"2.4, 14.2",implemented,
 TABLE-EXHAUSTIVE,law,table,exhaustive table,table::tabulate,E,40,25,8,10,83,Proof,4.1,implemented,
 TABLE-SAME-FUNCTION,law,table,functional equality on a domain,table::same_function,E,40,25,8,10,83,Proof,"P3, 14.3",implemented,
-TABLE-AGREEMENT,law,table,"agreement, score, majority floor","table::agreement, table::score, table::majority_floor",E,40,25,8,10,83,Proof,"P1, 14.1",implemented,
-TABLE-SUPPORT,law,table,support: where the points lie,table::support,E,40,25,8,10,83,Proof,ext 4.1,implemented,
+TABLE-AGREEMENT,law,table,"agreement, score, majority floor","table::agreement, table::AgreementFold, table::score, table::majority_floor",E,40,25,8,10,83,Proof,"P1, 14.1",implemented,
+TABLE-SUPPORT,law,table,support: where the points lie,"table::support, table::SupportFold",E,40,25,8,10,83,Proof,ext 4.1,implemented,
+TABLE-KEEP,law,table,"what a fold keeps, declared","table::Keep, table::Filter, table::Role, table::Form, table::Outcome",B,24,25,20,15,84,Proof,ext 4.3,implemented,Misra & Gries 1982
 BUILD-STEP,make,build,step on an integer form,build::step,E,40,25,20,15,100,Law,3.1,implemented,Gross 2026
 BUILD-MCCULLOCH-PITTS,make,build,"AND, OR, NOT, XOR","build::conj, disj, neg, xor",E,40,25,20,15,100,Law,3.2,implemented,McCulloch & Pitts 1943; Minsky & Papert 1969
 BUILD-PARITY,make,build,parity with n units,build::parity,E,40,25,20,15,100,Law,3.3,implemented,"Rumelhart, Hinton & Williams 1986"
@@ -44,6 +45,7 @@ GROW-DEEPER-TANH,make,grow,deeper with tanh,grow::add_near_identity_layer,B,24,1
 GROW-SILENT-INPUT,make,grow,an input nobody listens to,grow::add_silent_input,E,40,25,20,15,100,Law,ext 6.1,implemented,
 DATA-RULE-TABLE,make,data,rule tables with reference networks,"data::from_rule, data::from_rules",E,40,25,15,10,90,Proof,4.1,implemented,
 DATA-OBSERVED-TABLE,make,data,observed tables with their ceiling and conflicts,"data::from_points, data::Observed, data::split_given, data::SplitGiven",E,40,25,15,10,90,Proof,ext 4.1,implemented,
+DATA-COUNT-THEN-COMPILE,make,data,"teaching by counting, then compiling","data::ObservedFold, data::Lookup",E,40,25,15,10,90,Proof,ext 4.1,implemented,
 DATA-EVERY-DRAW,make,data,every allowed parameter checked,data::check_every_draw,E,40,25,8,10,83,Proof,4.1,implemented,
 DATA-TWINS,make,data,relabelled and feature twins,"data::relabel_twin, data::feature_twin",E,40,25,20,15,100,Law,4.2,implemented,Ahmed 2026
 DATA-SPLIT,make,data,"aim, select, report split",data::split,E,40,25,20,15,100,Law,4.3,implemented,
@@ -77,7 +79,7 @@ STAT-OFFER,measure,stat,offer and choice,"stat::offer, stat::random_pick, stat::
 STAT-WIDTH-DEPTH,measure,stat,width against depth,"stat::width, stat::depth",E,40,10,20,15,85,Proof,8.4,implemented,
 STAT-GAINS,measure,stat,four gains,"stat::gains, stat::Gains",E,40,25,20,15,100,Law,12.2,implemented,
 STAT-PREREGISTERED,measure,stat,success rules fixed before a run,"stat::SuccessRule, stat::judge",E,40,25,20,15,100,Law,14.3,implemented,"Varam, Aminosharieh Najafi & Atienza 2026"
-STAT-SELECTIVE,measure,stat,coverage and risk of a classifier that may abstain,"stat::selective, stat::Selective, stat::selective_paired",E,40,25,20,15,100,Law,ext 8.1,implemented,Chow 1970; El-Yaniv & Wiener 2010
+STAT-SELECTIVE,measure,stat,coverage and risk of a classifier that may abstain,"stat::selective, stat::Selective, stat::SelectiveFold, stat::selective_paired, stat::SelectivePairedFold",E,40,25,20,15,100,Law,ext 8.1,implemented,Chow 1970; El-Yaniv & Wiener 2010
 STAT-SELECTIVE-LEAN,measure,stat,"the lean of a classifier that may abstain, and answers that never came","stat::selective_lean, stat::SelectiveLean, stat::SelectiveLeanFold, stat::selective_lean_paired, stat::SelectiveLeanPaired, stat::Reply, stat::reply",E,40,25,20,15,100,Law,ext 8.1,implemented,Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010
 LEDGER-HASH-CHAIN,measure,ledger,append-only chained record,"ledger::Ledger::append, ledger::Chain, ledger::Record, ledger::sha256, ledger::first_break",E,40,25,20,15,100,Law,15.2,implemented,Haber & Stornetta 1991
 LEDGER-REPLAY,measure,ledger,replay to identical bytes,"ledger::replay, ledger::Session",E,40,25,20,15,100,Law,15.2,implemented,

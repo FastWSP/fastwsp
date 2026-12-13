@@ -43,14 +43,22 @@ export declare namespace ground {
 
 export declare namespace law {
   namespace table {
+    const AgreementFold: typeof m.AgreementFold;
+    type AgreementFold = m.AgreementFold;
+    const SupportFold: typeof m.SupportFold;
+    type SupportFold = m.SupportFold;
     const support: typeof m.table_support;
   }
 }
 
 export declare namespace make {
   namespace data {
+    const Lookup: typeof m.Lookup;
+    type Lookup = m.Lookup;
     const Observed: typeof m.Observed;
     type Observed = m.Observed;
+    const ObservedFold: typeof m.ObservedFold;
+    type ObservedFold = m.ObservedFold;
     const Split: typeof m.Split;
     type Split = m.Split;
     const SplitGiven: typeof m.SplitGiven;
@@ -111,12 +119,16 @@ export declare namespace measure {
     type Gains = m.Gains;
     const Reply: typeof m.Reply;
     type Reply = m.Reply;
+    const SelectiveFold: typeof m.SelectiveFold;
+    type SelectiveFold = m.SelectiveFold;
     const SelectiveLean: typeof m.SelectiveLean;
     type SelectiveLean = m.SelectiveLean;
     const SelectiveLeanFold: typeof m.SelectiveLeanFold;
     type SelectiveLeanFold = m.SelectiveLeanFold;
     const SelectiveLeanPaired: typeof m.SelectiveLeanPaired;
     type SelectiveLeanPaired = m.SelectiveLeanPaired;
+    const SelectivePairedFold: typeof m.SelectivePairedFold;
+    type SelectivePairedFold = m.SelectivePairedFold;
     const SuccessRule: typeof m.SuccessRule;
     type SuccessRule = m.SuccessRule;
     const above: typeof m.stat_above;

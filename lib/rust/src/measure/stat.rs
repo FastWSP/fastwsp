@@ -8,7 +8,7 @@
 //! - STAT-WIDTH-DEPTH width against depth: [`width`], [`depth`], implemented
 //! - STAT-GAINS four gains: [`gains`], [`Gains`], implemented
 //! - STAT-PREREGISTERED success rules fixed before a run: [`SuccessRule`], [`judge`], [`Evidence`], [`Verdict`], [`above`], implemented
-//! - STAT-SELECTIVE coverage and risk of a classifier that may abstain: [`selective`], [`Selective`], [`selective_paired`], implemented
+//! - STAT-SELECTIVE coverage and risk of a classifier that may abstain: [`selective`], [`Selective`], [`SelectiveFold`], [`selective_paired`], [`SelectivePairedFold`], implemented
 //! - STAT-SELECTIVE-LEAN the lean of a classifier that may abstain, and answers that never came: [`selective_lean`], [`SelectiveLean`], [`SelectiveLeanFold`], [`selective_lean_paired`], [`SelectiveLeanPaired`], [`PairOrder`], [`Reply`], [`reply`], implemented
 //!
 //! The laws of NB §8, in exact arithmetic wherever the law is rational. The probabilities of
@@ -21,7 +21,8 @@ use crate::error::amount;
 use crate::ground::net::{self, Mode, Network, Outputs};
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
-use crate::ground::text::{field, truth, Fields};
+use crate::ground::text::{field, hex, sha256, truth, Fields};
+use crate::law::table::{one_more, read_keep, reason, sum, Carried, Form, Keep, Outcome, Takes};
 use crate::measure::oracle::Run;
 use crate::Error;
 
@@ -329,6 +330,11 @@ pub fn selective(answers: &[Option<usize>], key: &[usize]) -> Result<Selective, 
         counts[usize::from(outcome(*a, *k))] += 1;
     }
     let [wrong, asked, right] = counts;
+    measures(right, wrong, asked)
+}
+
+/// The measures of these counts, of which there is at least one.
+fn measures(right: u64, wrong: u64, asked: u64) -> Result<Selective, Error> {
     let answered = whole(right + wrong);
     Ok(Selective {
         right,
@@ -376,6 +382,348 @@ pub fn selective_paired(
         }
     }
     Ok((wins, losses))
+}
+
+/// What an answer that may abstain carries for a filter: its form, its outcome when it answers,
+/// and its key.
+fn carried(answer: Option<usize>, key: usize) -> Carried {
+    Carried {
+        form: Some(if answer.is_some() {
+            Form::Answer
+        } else {
+            Form::Ask
+        }),
+        outcome: answer.map(|a| {
+            if a == key {
+                Outcome::Right
+            } else {
+                Outcome::Wrong
+            }
+        }),
+        class: Some(key),
+        ..Carried::default()
+    }
+}
+
+/// The record a count fold's bytes start with, and a whole-number field.
+fn count_field(out: &mut Vec<u8>, name: &str, n: u64) {
+    out.extend(field(name, &n.to_string()));
+}
+
+const SELECTIVE_FOLD: &str = "a selective fold";
+const SELECTIVE_BYTES: &str = "a selective fold read from bytes";
+const PAIR_FOLD: &str = "a selective pair fold";
+const PAIR_BYTES: &str = "a selective pair fold read from bytes";
+const DECLARED: &str = "the folds are declared differently";
+
+/// The policies a count fold takes: all, or only what matches a filter on what its items carry
+/// (role, form, outcome, class).
+const fn count_fold(fold: &'static str, carries: [bool; 4]) -> Takes {
+    Takes {
+        fold,
+        commonest: false,
+        last: false,
+        only: true,
+        carries,
+    }
+}
+
+/// [`selective`] as a fold that the caller holds: items are added one at a time or as lists,
+/// and the measures can be read at any point. Its result over the items it kept is
+/// [`selective`] over them, however they were split, merged, written and read back. It keeps
+/// all, or only what matches a filter on an item's form (`answer` or `ask`), the outcome of its
+/// answer, or its key's class. It holds four numbers, whatever the stream's length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectiveFold {
+    keep: Keep,
+    right: u64,
+    wrong: u64,
+    asked: u64,
+    seen: u64,
+}
+
+impl SelectiveFold {
+    /// A fold with no items, keeping by `keep`. Refused with `OutsideDomain` for a policy it
+    /// does not take.
+    pub fn new(keep: Keep) -> Result<Self, Error> {
+        keep.check(&count_fold(SELECTIVE_FOLD, [false, true, true, true]))?;
+        Ok(Self {
+            keep,
+            right: 0,
+            wrong: 0,
+            asked: 0,
+            seen: 0,
+        })
+    }
+
+    /// Adds one item: its answer, `None` for an abstention, and its key. Refused with
+    /// `Overflow` past 2⁶⁴ − 1 items.
+    pub fn add(&mut self, answer: Option<usize>, key: usize) -> Result<(), Error> {
+        one_more(&mut self.seen, SELECTIVE_FOLD)?;
+        if self.keep.admits(&carried(answer, key)) {
+            *match outcome(answer, key) {
+                2 => &mut self.right,
+                1 => &mut self.asked,
+                _ => &mut self.wrong,
+            } += 1;
+        }
+        Ok(())
+    }
+
+    /// Adds every item of the lists, in order: the same as adding them one by one. Refused
+    /// with `OutsideDomain`, adding nothing, when the answers and keys differ in number.
+    pub fn add_all(&mut self, answers: &[Option<usize>], key: &[usize]) -> Result<(), Error> {
+        if answers.len() != key.len() {
+            return Err(refuse(
+                SELECTIVE_FOLD,
+                format!(
+                    "{} for {}; each item has one of each",
+                    amount(answers.len(), "answer"),
+                    amount(key.len(), "key")
+                ),
+            ));
+        }
+        sum(self.seen, key.len() as u64, SELECTIVE_FOLD)?;
+        for (a, k) in answers.iter().zip(key) {
+            self.add(*a, *k)?;
+        }
+        Ok(())
+    }
+
+    /// Adds every item of `other`, a fold of the same policy. Refused with `OutsideDomain` for
+    /// a fold declared otherwise.
+    pub fn merge(&mut self, other: &Self) -> Result<(), Error> {
+        if self.keep != other.keep {
+            return Err(refuse(SELECTIVE_FOLD, DECLARED));
+        }
+        let seen = sum(self.seen, other.seen, SELECTIVE_FOLD)?;
+        self.right += other.right;
+        self.wrong += other.wrong;
+        self.asked += other.asked;
+        self.seen = seen;
+        Ok(())
+    }
+
+    /// The measures of the items kept: [`selective`] over them. Refused with `OutsideDomain`
+    /// when none is kept.
+    pub fn result(&self) -> Result<Selective, Error> {
+        if self.kept() == 0 {
+            return Err(refuse(SELECTIVE_FOLD, "there are no items"));
+        }
+        measures(self.right, self.wrong, self.asked)
+    }
+
+    /// The items added.
+    pub const fn seen(&self) -> u64 {
+        self.seen
+    }
+
+    /// The items kept: the ones its result is over.
+    pub const fn kept(&self) -> u64 {
+        self.right + self.wrong + self.asked
+    }
+
+    /// The policy it was made with.
+    pub const fn keep(&self) -> &Keep {
+        &self.keep
+    }
+
+    /// The fold as ledger fields: `record selective-fold`, `keep`, `right`, `wrong`, `asked`
+    /// and `seen`. [`SelectiveFold::read`] reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "selective-fold");
+        out.extend(field("keep", &self.keep.to_string()));
+        count_field(&mut out, "right", self.right);
+        count_field(&mut out, "wrong", self.wrong);
+        count_field(&mut out, "asked", self.asked);
+        count_field(&mut out, "seen", self.seen);
+        out
+    }
+
+    /// The SHA-256 of [`SelectiveFold::bytes`], in hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A fold read back from [`SelectiveFold::bytes`]. Refused with `OutsideDomain`, naming the
+    /// first field that does not read: what is not ledger fields, a field missing or out of
+    /// place, a policy or count that does not read, a policy the fold does not take, counts that
+    /// do not hold together, and bytes that do not write back the same.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, SELECTIVE_BYTES)?;
+        f.header("selective-fold")?;
+        let keep = read_keep(&mut f)?;
+        let mut fold = Self::new(keep).map_err(|e| f.unread(reason(e)))?;
+        fold.right = f.number("right")?;
+        fold.wrong = f.number("wrong")?;
+        fold.asked = f.number("asked")?;
+        fold.seen = f.number("seen")?;
+        f.end()?;
+        let kept = [fold.wrong, fold.asked]
+            .iter()
+            .try_fold(fold.right, |t, n| t.checked_add(*n));
+        if kept.is_none_or(|k| k > fold.seen || (keep == Keep::All && k != fold.seen)) {
+            return Err(f.unread(format!(
+                "it counts {} right, {} wrong and {} asked of {} seen, keeping {keep}",
+                fold.right, fold.wrong, fold.asked, fold.seen
+            )));
+        }
+        f.written_back(&fold.bytes(), bytes)?;
+        Ok(fold)
+    }
+}
+
+/// [`selective_paired`] as a fold that the caller holds: its result over the items it kept is
+/// [`selective_paired`] over them. It keeps all, or only the items of one key's class. It holds
+/// four numbers, whatever the stream's length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectivePairedFold {
+    keep: Keep,
+    wins: u64,
+    losses: u64,
+    kept: u64,
+    seen: u64,
+}
+
+impl SelectivePairedFold {
+    /// A fold with no items, keeping by `keep`. Refused with `OutsideDomain` for a policy it
+    /// does not take.
+    pub fn new(keep: Keep) -> Result<Self, Error> {
+        keep.check(&count_fold(PAIR_FOLD, [false, false, false, true]))?;
+        Ok(Self {
+            keep,
+            wins: 0,
+            losses: 0,
+            kept: 0,
+            seen: 0,
+        })
+    }
+
+    /// Adds one item: the answers of `a` and `b`, `None` for an abstention, and its key.
+    /// Refused with `Overflow` past 2⁶⁴ − 1 items.
+    pub fn add(&mut self, a: Option<usize>, b: Option<usize>, key: usize) -> Result<(), Error> {
+        one_more(&mut self.seen, PAIR_FOLD)?;
+        let item = Carried {
+            class: Some(key),
+            ..Carried::default()
+        };
+        if self.keep.admits(&item) {
+            self.kept += 1;
+            match outcome(a, key).cmp(&outcome(b, key)) {
+                std::cmp::Ordering::Greater => self.wins += 1,
+                std::cmp::Ordering::Less => self.losses += 1,
+                std::cmp::Ordering::Equal => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds every item of the lists, in order: the same as adding them one by one. Refused
+    /// with `OutsideDomain`, adding nothing, when the answers and keys differ in number.
+    pub fn add_all(
+        &mut self,
+        a: &[Option<usize>],
+        b: &[Option<usize>],
+        key: &[usize],
+    ) -> Result<(), Error> {
+        if a.len() != key.len() || b.len() != key.len() {
+            return Err(refuse(
+                PAIR_FOLD,
+                format!(
+                    "{} and {} for {}; each item has one of each",
+                    amount(a.len(), "answer"),
+                    amount(b.len(), "answer"),
+                    amount(key.len(), "key")
+                ),
+            ));
+        }
+        sum(self.seen, key.len() as u64, PAIR_FOLD)?;
+        for ((x, y), k) in a.iter().zip(b).zip(key) {
+            self.add(*x, *y, *k)?;
+        }
+        Ok(())
+    }
+
+    /// Adds every item of `other`, a fold of the same policy. Refused with `OutsideDomain` for
+    /// a fold declared otherwise.
+    pub fn merge(&mut self, other: &Self) -> Result<(), Error> {
+        if self.keep != other.keep {
+            return Err(refuse(PAIR_FOLD, DECLARED));
+        }
+        let seen = sum(self.seen, other.seen, PAIR_FOLD)?;
+        self.wins += other.wins;
+        self.losses += other.losses;
+        self.kept += other.kept;
+        self.seen = seen;
+        Ok(())
+    }
+
+    /// `(wins, losses)` over the items kept: [`selective_paired`] over them. Refused with
+    /// `OutsideDomain` when none is kept.
+    pub fn result(&self) -> Result<(u64, u64), Error> {
+        if self.kept == 0 {
+            return Err(refuse(PAIR_FOLD, "there are no items"));
+        }
+        Ok((self.wins, self.losses))
+    }
+
+    /// The items added.
+    pub const fn seen(&self) -> u64 {
+        self.seen
+    }
+
+    /// The items kept: the ones its result is over.
+    pub const fn kept(&self) -> u64 {
+        self.kept
+    }
+
+    /// The policy it was made with.
+    pub const fn keep(&self) -> &Keep {
+        &self.keep
+    }
+
+    /// The fold as ledger fields: `record selective-pair-fold`, `keep`, `wins`, `losses`,
+    /// `kept` and `seen`. [`SelectivePairedFold::read`] reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "selective-pair-fold");
+        out.extend(field("keep", &self.keep.to_string()));
+        count_field(&mut out, "wins", self.wins);
+        count_field(&mut out, "losses", self.losses);
+        count_field(&mut out, "kept", self.kept);
+        count_field(&mut out, "seen", self.seen);
+        out
+    }
+
+    /// The SHA-256 of [`SelectivePairedFold::bytes`], in hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A fold read back from [`SelectivePairedFold::bytes`], refused as [`SelectiveFold::read`]
+    /// refuses.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, PAIR_BYTES)?;
+        f.header("selective-pair-fold")?;
+        let keep = read_keep(&mut f)?;
+        let mut fold = Self::new(keep).map_err(|e| f.unread(reason(e)))?;
+        fold.wins = f.number("wins")?;
+        fold.losses = f.number("losses")?;
+        fold.kept = f.number("kept")?;
+        fold.seen = f.number("seen")?;
+        f.end()?;
+        let decided = fold.wins.checked_add(fold.losses);
+        if decided.is_none_or(|d| d > fold.kept)
+            || fold.kept > fold.seen
+            || (keep == Keep::All && fold.kept != fold.seen)
+        {
+            return Err(f.unread(format!(
+                "it counts {} wins and {} losses of {} kept and {} seen, keeping {keep}",
+                fold.wins, fold.losses, fold.kept, fold.seen
+            )));
+        }
+        f.written_back(&fold.bytes(), bytes)?;
+        Ok(fold)
+    }
 }
 
 // ---- A classifier that may abstain, keeping its lean -----------------------------------------
@@ -588,9 +936,12 @@ pub struct SelectiveLean {
 }
 
 /// A count of replies, item by item, that the caller holds and adds to: its result over the
-/// items added is [`selective_lean`] over them, however they are split and merged.
+/// items it kept is [`selective_lean`] over them, however they are split, merged, written and
+/// read back. It keeps all, or only what matches a filter on a reply's form, the outcome of an
+/// answer, or the key's class. It holds eight numbers, whatever the stream's length.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SelectiveLeanFold {
+    keep: Keep,
     right: u64,
     wrong: u64,
     nothing: u64,
@@ -598,14 +949,26 @@ pub struct SelectiveLeanFold {
     lean_wrong: u64,
     no_lean: u64,
     on_tie: u64,
+    seen: u64,
 }
 
 const COUNT: &str = "a lean count";
+const LEAN_BYTES: &str = "a lean count read from bytes";
 
 impl SelectiveLeanFold {
-    /// A fold with no items.
+    /// A fold with no items, keeping all.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A fold with no items, keeping by `keep`. Refused with `OutsideDomain` for a policy it
+    /// does not take.
+    pub fn keeping(keep: Keep) -> Result<Self, Error> {
+        keep.check(&count_fold(COUNT, [false, true, true, true]))?;
+        Ok(Self {
+            keep,
+            ..Self::default()
+        })
     }
 
     /// Adds one item: its reply and its key. Refused with `OutsideDomain` for an ask that leans
@@ -614,68 +977,110 @@ impl SelectiveLeanFold {
         if !reply.valid() {
             return Err(refuse(COUNT, TIE));
         }
-        let one = |n: &mut u64| -> Result<(), Error> {
-            *n = n
-                .checked_add(1)
-                .ok_or(Error::Overflow { operation: COUNT })?;
-            Ok(())
+        one_more(&mut self.seen, COUNT)?;
+        let item = Carried {
+            form: Some(match reply {
+                Reply::Answer(_) => Form::Answer,
+                Reply::Ask { .. } => Form::Ask,
+                Reply::Nothing => Form::Nothing,
+            }),
+            outcome: match reply {
+                Reply::Answer(c) if c == key => Some(Outcome::Right),
+                Reply::Answer(_) => Some(Outcome::Wrong),
+                _ => None,
+            },
+            class: Some(key),
+            ..Carried::default()
         };
-        match reply {
-            Reply::Answer(c) if c == key => one(&mut self.right),
-            Reply::Answer(_) => one(&mut self.wrong),
-            Reply::Nothing => one(&mut self.nothing),
-            Reply::Ask { lean: None, .. } => one(&mut self.no_lean),
+        if !self.keep.admits(&item) {
+            return Ok(());
+        }
+        *match reply {
+            Reply::Answer(c) if c == key => &mut self.right,
+            Reply::Answer(_) => &mut self.wrong,
+            Reply::Nothing => &mut self.nothing,
+            Reply::Ask { lean: None, .. } => &mut self.no_lean,
             Reply::Ask { lean: Some(c), tie } => {
-                if tie {
-                    one(&mut self.on_tie)?;
-                }
-                one(if c == key {
+                self.on_tie += u64::from(tie);
+                if c == key {
                     &mut self.lean_right
                 } else {
                     &mut self.lean_wrong
-                })
+                }
             }
-        }
+        } += 1;
+        Ok(())
     }
 
-    /// Adds every item of `other`. Refused with `Overflow` past 2⁶⁴ − 1 items.
+    /// Adds every item of the lists, in order: the same as adding them one by one. Refused with
+    /// `OutsideDomain`, adding nothing, when the replies and keys differ in number, or a reply
+    /// leans on a tie with no lean.
+    pub fn add_all(&mut self, replies: &[Reply], key: &[usize]) -> Result<(), Error> {
+        if replies.len() != key.len() {
+            return Err(refuse(
+                COUNT,
+                format!(
+                    "{} for {}; each item has one of each",
+                    self::replies(replies.len()),
+                    amount(key.len(), "key")
+                ),
+            ));
+        }
+        if let Some(i) = replies.iter().position(|r| !r.valid()) {
+            return Err(refuse(COUNT, format!("reply {i}: {TIE}")));
+        }
+        sum(self.seen, key.len() as u64, COUNT)?;
+        for (r, k) in replies.iter().zip(key) {
+            self.add(*r, *k)?;
+        }
+        Ok(())
+    }
+
+    /// Adds every item of `other`, a fold of the same policy. Refused with `OutsideDomain` for
+    /// a fold declared otherwise, and with `Overflow` past 2⁶⁴ − 1 items.
     pub fn merge(&mut self, other: &Self) -> Result<(), Error> {
-        let sum = |a: u64, b: u64| a.checked_add(b).ok_or(Error::Overflow { operation: COUNT });
+        if self.keep != other.keep {
+            return Err(refuse(COUNT, DECLARED));
+        }
+        let seen = sum(self.seen, other.seen, COUNT)?;
         let merged = Self {
-            right: sum(self.right, other.right)?,
-            wrong: sum(self.wrong, other.wrong)?,
-            nothing: sum(self.nothing, other.nothing)?,
-            lean_right: sum(self.lean_right, other.lean_right)?,
-            lean_wrong: sum(self.lean_wrong, other.lean_wrong)?,
-            no_lean: sum(self.no_lean, other.no_lean)?,
-            on_tie: sum(self.on_tie, other.on_tie)?,
+            keep: self.keep,
+            right: self.right + other.right,
+            wrong: self.wrong + other.wrong,
+            nothing: self.nothing + other.nothing,
+            lean_right: self.lean_right + other.lean_right,
+            lean_wrong: self.lean_wrong + other.lean_wrong,
+            no_lean: self.no_lean + other.no_lean,
+            on_tie: self.on_tie + other.on_tie,
+            seen,
         };
-        merged.total()?;
         *self = merged;
         Ok(())
     }
 
-    fn total(&self) -> Result<u64, Error> {
-        [
-            self.wrong,
-            self.nothing,
-            self.lean_right,
-            self.lean_wrong,
-            self.no_lean,
-        ]
-        .iter()
-        .try_fold(self.right, |t, n| t.checked_add(*n))
-        .ok_or(Error::Overflow { operation: COUNT })
+    /// The items added. The same as [`SelectiveLeanFold::seen`].
+    pub const fn items(&self) -> u64 {
+        self.seen
     }
 
-    /// The number of items added.
-    pub fn items(&self) -> u64 {
-        self.total().unwrap_or(u64::MAX)
+    /// The items added.
+    pub const fn seen(&self) -> u64 {
+        self.seen
     }
 
-    /// The count of the items added so far. Refused with `OutsideDomain` when there are none.
+    /// The items kept: the ones its result is over.
+    pub const fn kept(&self) -> u64 {
+        self.right + self.wrong + self.nothing + self.lean_right + self.lean_wrong + self.no_lean
+    }
+
+    /// The policy it was made with.
+    pub const fn keep(&self) -> &Keep {
+        &self.keep
+    }
+
+    /// The count of the items kept so far. Refused with `OutsideDomain` when there are none.
     pub fn result(&self) -> Result<SelectiveLean, Error> {
-        if self.total()? == 0 {
+        if self.kept() == 0 {
             return Err(refuse(COUNT, "there are no items"));
         }
         let asked_with_lean = self.lean_right + self.lean_wrong;
@@ -703,6 +1108,75 @@ impl SelectiveLeanFold {
                 Some(whole(self.wrong).checked_div(&whole(answered))?)
             },
         })
+    }
+
+    /// The fold as ledger fields: `record selective-lean-fold`, `keep`, then `right`, `wrong`,
+    /// `nothing`, `lean-right`, `lean-wrong`, `no-lean`, `on-tie` and `seen`.
+    /// [`SelectiveLeanFold::read`] reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "selective-lean-fold");
+        out.extend(field("keep", &self.keep.to_string()));
+        for (name, n) in self.counts() {
+            count_field(&mut out, name, n);
+        }
+        count_field(&mut out, "seen", self.seen);
+        out
+    }
+
+    fn counts(&self) -> [(&'static str, u64); 7] {
+        [
+            ("right", self.right),
+            ("wrong", self.wrong),
+            ("nothing", self.nothing),
+            ("lean-right", self.lean_right),
+            ("lean-wrong", self.lean_wrong),
+            ("no-lean", self.no_lean),
+            ("on-tie", self.on_tie),
+        ]
+    }
+
+    /// The SHA-256 of [`SelectiveLeanFold::bytes`], in hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A fold read back from [`SelectiveLeanFold::bytes`], refused as
+    /// [`SelectiveFold::read`] refuses, and for more asks on a tie than asks that lean.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, LEAN_BYTES)?;
+        f.header("selective-lean-fold")?;
+        let keep = read_keep(&mut f)?;
+        let mut fold = Self::keeping(keep).map_err(|e| f.unread(reason(e)))?;
+        let mut n = [0u64; 7];
+        for (v, (name, _)) in n.iter_mut().zip(fold.counts()) {
+            *v = f.number(name)?;
+        }
+        let seen: u64 = f.number("seen")?;
+        f.end()?;
+        let [right, wrong, nothing, lean_right, lean_wrong, no_lean, on_tie] = n;
+        let kept = n[..6].iter().try_fold(0u64, |t, k| t.checked_add(*k));
+        let leaning = lean_right.checked_add(lean_wrong);
+        if kept.is_none_or(|k| k > seen || (keep == Keep::All && k != seen))
+            || leaning.is_none_or(|l| on_tie > l)
+        {
+            return Err(f.unread(format!(
+                "its counts do not hold together: {} of {seen} seen, keeping {keep}",
+                n.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+            )));
+        }
+        fold = Self {
+            keep,
+            right,
+            wrong,
+            nothing,
+            lean_right,
+            lean_wrong,
+            no_lean,
+            on_tie,
+            seen,
+        };
+        f.written_back(&fold.bytes(), bytes)?;
+        Ok(fold)
     }
 }
 
@@ -2587,5 +3061,256 @@ mod tests {
             reason("best".parse::<PairOrder>(), "a pair order"),
             "\"best\" is no pair order; the orders are right-asked-wrong and right-or-not"
         );
+    }
+
+    // ---- The counts as folds ----
+
+    use crate::law::table::Keep;
+
+    fn keep(text: &str) -> Keep {
+        text.parse().unwrap()
+    }
+
+    /// Answers and abstentions against keys, with every outcome on every class.
+    fn answers(n: usize) -> (Vec<Option<usize>>, Vec<Option<usize>>, Vec<usize>) {
+        let key: Vec<usize> = (0..n).map(|i| (i / 2) % 3).collect();
+        let a = (0..n)
+            .map(|i| match i % 4 {
+                0 => None,
+                1 | 2 => Some(key[i]),
+                _ => Some((key[i] + 1) % 3),
+            })
+            .collect();
+        let b = (0..n)
+            .map(|i| match i % 5 {
+                0 => None,
+                1 | 2 => Some(key[i]),
+                _ => Some((key[i] + 2) % 3),
+            })
+            .collect();
+        (a, b, key)
+    }
+
+    #[test]
+    fn a_selective_fold_is_the_list_form_and_obeys_the_five_laws() {
+        let (a, _, key) = answers(30);
+        let whole = selective(&a, &key).unwrap();
+        let mut one = SelectiveFold::new(Keep::All).unwrap();
+        for (x, k) in a.iter().zip(&key) {
+            one.add(*x, *k).unwrap();
+        }
+        assert_eq!(one.result().unwrap(), whole);
+        assert_eq!((one.seen(), one.kept()), (30, 30));
+        let mut block = SelectiveFold::new(Keep::All).unwrap();
+        block.add_all(&a, &key).unwrap();
+        assert_eq!(block.bytes(), one.bytes());
+        for cut in [0, 11, 30] {
+            let mut left = SelectiveFold::new(Keep::All).unwrap();
+            left.add_all(&a[..cut], &key[..cut]).unwrap();
+            let mut right = SelectiveFold::new(Keep::All).unwrap();
+            right.add_all(&a[cut..], &key[cut..]).unwrap();
+            let mut back = right.clone();
+            back.merge(&left).unwrap();
+            left.merge(&right).unwrap();
+            assert_eq!(left.bytes(), one.bytes(), "cut at {cut}");
+            assert_eq!(back.bytes(), one.bytes(), "cut at {cut}");
+        }
+        let mut resumed = SelectiveFold::read(&one.bytes()).unwrap();
+        resumed.add_all(&a, &key).unwrap();
+        one.add_all(&a, &key).unwrap();
+        assert_eq!(resumed.digest(), one.digest());
+    }
+
+    #[test]
+    fn a_selective_fold_filters_on_form_outcome_and_class() {
+        let (a, _, key) = answers(30);
+        let pick = |want: &dyn Fn(Option<usize>, usize) -> bool| {
+            let (x, k): (Vec<Option<usize>>, Vec<usize>) = a
+                .iter()
+                .zip(&key)
+                .filter(|(x, k)| want(**x, **k))
+                .map(|(x, k)| (*x, *k))
+                .unzip();
+            selective(&x, &k).unwrap()
+        };
+        for (text, want) in [
+            (
+                "only class 2",
+                &(|_, k: usize| k == 2) as &dyn Fn(Option<usize>, usize) -> bool,
+            ),
+            ("only form ask", &|x: Option<usize>, _| x.is_none()),
+            ("only form answer", &|x: Option<usize>, _| x.is_some()),
+            ("only outcome wrong", &|x: Option<usize>, k| {
+                x.is_some_and(|c| c != k)
+            }),
+            ("only outcome right class 1", &|x: Option<usize>, k| {
+                x == Some(k) && k == 1
+            }),
+        ] {
+            let mut f = SelectiveFold::new(keep(text)).unwrap();
+            f.add_all(&a, &key).unwrap();
+            let want = pick(want);
+            assert_eq!(f.result().unwrap(), want, "{text}");
+            assert_eq!(f.seen(), 30);
+            assert_eq!(f.kept(), want.right + want.wrong + want.asked, "{text}");
+            assert_eq!(SelectiveFold::read(&f.bytes()).unwrap().bytes(), f.bytes());
+        }
+    }
+
+    #[test]
+    fn a_paired_fold_is_the_list_form() {
+        let (a, b, key) = answers(40);
+        let mut f = SelectivePairedFold::new(Keep::All).unwrap();
+        for ((x, y), k) in a.iter().zip(&b).zip(&key) {
+            f.add(*x, *y, *k).unwrap();
+        }
+        assert_eq!(f.result().unwrap(), selective_paired(&a, &b, &key).unwrap());
+        let mut g = SelectivePairedFold::new(Keep::All).unwrap();
+        g.add_all(&a[..13], &b[..13], &key[..13]).unwrap();
+        let mut h = SelectivePairedFold::new(Keep::All).unwrap();
+        h.add_all(&a[13..], &b[13..], &key[13..]).unwrap();
+        h.merge(&g).unwrap();
+        assert_eq!(h.bytes(), f.bytes());
+        let mut ones = SelectivePairedFold::new(keep("only class 1")).unwrap();
+        ones.add_all(&a, &b, &key).unwrap();
+        let at: Vec<usize> = (0..40).filter(|&i| key[i] == 1).collect();
+        let pick = |v: &[Option<usize>]| at.iter().map(|&i| v[i]).collect::<Vec<_>>();
+        assert_eq!(
+            ones.result().unwrap(),
+            selective_paired(&pick(&a), &pick(&b), &vec![1; at.len()]).unwrap()
+        );
+        assert_eq!((ones.seen(), ones.kept()), (40, at.len() as u64));
+        let mut resumed = SelectivePairedFold::read(&ones.bytes()).unwrap();
+        resumed.add_all(&a, &b, &key).unwrap();
+        ones.add_all(&a, &b, &key).unwrap();
+        assert_eq!(resumed.bytes(), ones.bytes());
+    }
+
+    #[test]
+    fn a_lean_fold_keeps_a_policy_and_its_bytes() {
+        let (replies, key) = mixed();
+        let mut all = SelectiveLeanFold::new();
+        all.add_all(&replies, &key).unwrap();
+        assert_eq!(
+            all,
+            SelectiveLeanFold::keeping(Keep::All)
+                .unwrap()
+                .tap(&replies, &key)
+        );
+        assert_eq!((all.seen(), all.kept(), all.items()), (9, 9, 9));
+        assert_eq!(all.keep(), &Keep::All);
+        let b = all.bytes();
+        assert_eq!(SelectiveLeanFold::read(&b).unwrap(), all);
+        let mut asks = SelectiveLeanFold::keeping(keep("only form ask")).unwrap();
+        asks.add_all(&replies, &key).unwrap();
+        let (r, k): (Vec<Reply>, Vec<usize>) = replies
+            .iter()
+            .zip(&key)
+            .filter(|(r, _)| r.form() == "ask")
+            .map(|(r, k)| (*r, *k))
+            .unzip();
+        assert_eq!(asks.result().unwrap(), selective_lean(&r, &k).unwrap());
+        assert_eq!((asks.seen(), asks.kept()), (9, 4));
+        let mut nothing = SelectiveLeanFold::keeping(keep("only form nothing")).unwrap();
+        nothing.add_all(&replies, &key).unwrap();
+        assert_eq!(nothing.result().unwrap().nothing, 2);
+        assert_eq!(
+            reason(all.merge(&asks), "a lean count"),
+            "the folds are declared differently"
+        );
+        let mut resumed = SelectiveLeanFold::read(&asks.bytes()).unwrap();
+        resumed.add_all(&replies, &key).unwrap();
+        asks.add_all(&replies, &key).unwrap();
+        assert_eq!(resumed, asks);
+    }
+
+    impl SelectiveLeanFold {
+        fn tap(mut self, r: &[Reply], k: &[usize]) -> Self {
+            for (r, k) in r.iter().zip(k) {
+                self.add(*r, *k).unwrap();
+            }
+            self
+        }
+    }
+
+    #[test]
+    fn what_the_count_folds_refuse() {
+        let ops = ["a selective fold", "a selective pair fold", "a lean count"];
+        let refusals = |text: &str| {
+            let k = keep(text);
+            [
+                reason(SelectiveFold::new(k), ops[0]),
+                reason(SelectivePairedFold::new(k), ops[1]),
+                reason(SelectiveLeanFold::keeping(k), ops[2]),
+            ]
+        };
+        assert_eq!(
+            refusals("commonest 4"),
+            ["it keeps all or only what matches, not commonest 4"; 3]
+        );
+        assert_eq!(
+            refusals("last 9"),
+            ["it keeps all or only what matches, not last 9"; 3]
+        );
+        assert_eq!(refusals("only role select"), ["its items carry no role"; 3]);
+        assert_eq!(
+            reason(SelectivePairedFold::new(keep("only outcome right")), ops[1]),
+            "its items carry no outcome"
+        );
+        let mut f = SelectiveFold::new(Keep::All).unwrap();
+        assert_eq!(reason(f.result(), ops[0]), "there are no items");
+        assert_eq!(
+            reason(f.add_all(&[Some(0)], &[0, 1]), ops[0]),
+            "1 answer for 2 keys; each item has one of each"
+        );
+        let mut p = SelectivePairedFold::new(Keep::All).unwrap();
+        assert_eq!(reason(p.result(), ops[1]), "there are no items");
+        assert_eq!(
+            reason(p.add_all(&[None], &[None, None], &[0]), ops[1]),
+            "1 answer and 2 answers for 1 key; each item has one of each"
+        );
+        let mut lean = SelectiveLeanFold::new();
+        assert_eq!(
+            reason(lean.add_all(&[ans(0), ask(None, true)], &[0, 1]), ops[2]),
+            "reply 1: only an ask that leans can lean on a tie"
+        );
+        assert_eq!(lean.seen(), 0, "a refused list adds nothing");
+        assert_eq!(
+            reason(
+                SelectiveFold::read(b"record 4\nfold\n"),
+                "a selective fold read from bytes"
+            ),
+            "its first field is not `record selective-fold`"
+        );
+        let text = String::from_utf8(SelectiveFold::new(Keep::All).unwrap().bytes()).unwrap();
+        assert_eq!(
+            text,
+            "record 14\nselective-fold\nkeep 3\nall\nright 1\n0\nwrong 1\n0\nasked 1\n0\nseen 1\n0\n"
+        );
+        assert_eq!(
+            reason(
+                SelectiveFold::read(text.replace("seen 1\n0", "seen 1\n3").as_bytes()),
+                "a selective fold read from bytes"
+            ),
+            "it counts 0 right, 0 wrong and 0 asked of 3 seen, keeping all"
+        );
+    }
+
+    #[test]
+    fn a_count_folds_memory_does_not_grow_with_the_stream() {
+        let (a, b, key) = answers(300);
+        let (replies, rkey) = mixed();
+        let mut s = SelectiveFold::new(keep("only class 1")).unwrap();
+        let mut p = SelectivePairedFold::new(Keep::All).unwrap();
+        let mut l = SelectiveLeanFold::new();
+        let mut sizes = std::collections::BTreeSet::new();
+        for _ in 0..100 {
+            s.add_all(&a, &key).unwrap();
+            p.add_all(&a, &b, &key).unwrap();
+            l.add_all(&replies, &rkey).unwrap();
+            let n = |b: Vec<u8>| crate::ground::text::fields(&b).unwrap().len();
+            sizes.insert((n(s.bytes()), n(p.bytes()), n(l.bytes())));
+        }
+        assert_eq!(sizes.into_iter().collect::<Vec<_>>(), [(6, 6, 10)]);
     }
 }

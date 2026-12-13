@@ -747,7 +747,13 @@ pub fn table_support(net: &JsNetwork, domain: JsValue, parts: JsValue) -> Out<Js
         .iter()
         .map(part_inputs)
         .collect::<Out<Vec<_>>>()?;
-    let s = table::support(&net.0, &self::domain(&domain)?, &parts).map_err(refused)?;
+    table::support(&net.0, &self::domain(&domain)?, &parts)
+        .map(|s| support_out(&s))
+        .map_err(refused)
+}
+
+/// A support as `support` gives it: `[places, reached]`.
+fn support_out(s: &table::Support) -> JsValue {
     let places: Vec<JsValue> = s
         .places
         .iter()
@@ -759,7 +765,182 @@ pub fn table_support(net: &JsNetwork, domain: JsValue, parts: JsValue) -> Out<Js
             ])
         })
         .collect();
-    Ok(tuple(&[tuple(&places), exact_out(&s.reached)]))
+    tuple(&[tuple(&places), exact_out(&s.reached)])
+}
+
+/// A fold's policy read from its text, `"all"` when none is given: `all`, `commonest k`,
+/// `last w`, or `only` and a filter.
+fn keep_of(keep: Option<String>) -> Out<table::Keep> {
+    keep.as_deref().unwrap_or("all").parse().map_err(refused)
+}
+
+/// `agreement` as a fold the caller holds: `add(x, y)` and `addAll(points)` add labelled points,
+/// `merge(other)` adds another fold's, and `result()` is the share decided right of the points
+/// kept, as exact text, at any point. `mode` is `"exact"` when none is given, or `"float"`;
+/// `keep` is `"all"` when none is given, or `only` with a filter on `outcome` (right or wrong) or
+/// `class`. `seen` and `kept` count the points. `bytes()`, `digest()` and
+/// `AgreementFold.read(data)` write it, name it and read it back.
+#[wasm_bindgen(js_name = AgreementFold)]
+pub struct JsAgreementFold(table::AgreementFold);
+
+#[wasm_bindgen(js_class = AgreementFold)]
+impl JsAgreementFold {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        net: &JsNetwork,
+        mode: Option<String>,
+        keep: Option<String>,
+    ) -> Out<JsAgreementFold> {
+        let mode: net::Mode = mode
+            .as_deref()
+            .unwrap_or("exact")
+            .parse()
+            .map_err(refused)?;
+        table::AgreementFold::new(net.0.clone(), mode, keep_of(keep)?)
+            .map(JsAgreementFold)
+            .map_err(refused)
+    }
+
+    /// Adds one point: its input and its class.
+    pub fn add(&mut self, x: JsValue, y: JsValue) -> Out<()> {
+        self.0.add(&exacts(&x)?, count(&y)?).map_err(refused)
+    }
+
+    /// Adds every `[x, class]` of the array, in order; a point refused adds none.
+    #[wasm_bindgen(js_name = addAll)]
+    pub fn add_all(&mut self, points: JsValue) -> Out<()> {
+        let points = labelled(&points, "an agreement fold")?;
+        self.0.add_all(&points).map_err(refused)
+    }
+
+    /// Adds every point of `other`, a fold of the same network, mode and policy.
+    pub fn merge(&mut self, other: &JsAgreementFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// The share of the points kept that the network decides right, as exact text.
+    pub fn result(&self) -> Out<JsValue> {
+        self.0.result().map(|r| exact_out(&r)).map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn seen(&self) -> f64 {
+        self.0.seen() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn kept(&self) -> f64 {
+        self.0.kept() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn keep(&self) -> String {
+        self.0.keep().to_string()
+    }
+
+    /// The fold as ledger fields: `record agreement-fold`, `keep`, `mode`, `network`, `right`,
+    /// `kept` and `seen`. `AgreementFold.read` reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have: refused with `OutsideDomain`,
+    /// naming the first field that does not read.
+    pub fn read(data: &[u8]) -> Out<JsAgreementFold> {
+        table::AgreementFold::read(data)
+            .map(JsAgreementFold)
+            .map_err(refused)
+    }
+}
+
+/// `support` as a fold the caller holds: `add(x, part)` adds a point to a part, the part aimed at
+/// being 0, and `addAll(points, part)` adds an array of `[x, label]`, as a split's parts give
+/// them, whose labels are not read. `result()` is `[places, reached]`, as `support` gives it,
+/// over the points kept. `keep` is `"all"` when none is given, or `last w`; `seen` and `kept`
+/// count the points. `bytes()`, `digest()` and `SupportFold.read(data)` write it, name it and
+/// read it back.
+#[wasm_bindgen(js_name = SupportFold)]
+pub struct JsSupportFold(table::SupportFold);
+
+#[wasm_bindgen(js_class = SupportFold)]
+impl JsSupportFold {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        net: &JsNetwork,
+        domain: JsValue,
+        parts: JsValue,
+        keep: Option<String>,
+    ) -> Out<JsSupportFold> {
+        table::SupportFold::new(
+            net.0.clone(),
+            self::domain(&domain)?,
+            count(&parts)?,
+            keep_of(keep)?,
+        )
+        .map(JsSupportFold)
+        .map_err(refused)
+    }
+
+    /// Adds one point to part `part`.
+    pub fn add(&mut self, x: JsValue, part: JsValue) -> Out<()> {
+        self.0.add(&exacts(&x)?, count(&part)?).map_err(refused)
+    }
+
+    /// Adds every `[x, label]` of the array to part `part`, in order; a point refused adds none.
+    #[wasm_bindgen(js_name = addAll)]
+    pub fn add_all(&mut self, points: JsValue, part: JsValue) -> Out<()> {
+        let xs = part_inputs(&points)?;
+        self.0.add_all(&xs, count(&part)?).map_err(refused)
+    }
+
+    /// Adds every point of `other`, a fold of the same network, domain, parts and policy.
+    pub fn merge(&mut self, other: &JsSupportFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// Where the points kept lie: `[places, reached]`, as `support` gives it.
+    pub fn result(&self) -> Out<JsValue> {
+        self.0.result().map(|s| support_out(&s)).map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn seen(&self) -> f64 {
+        self.0.seen() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn kept(&self) -> f64 {
+        self.0.kept() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn keep(&self) -> String {
+        self.0.keep().to_string()
+    }
+
+    /// The fold as ledger fields: `record support-fold`, `keep`, `network`, each input's
+    /// `values`, `parts`, each `place` with points or each `item` kept, and `seen`.
+    /// `SupportFold.read` reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have.
+    pub fn read(data: &[u8]) -> Out<JsSupportFold> {
+        table::SupportFold::read(data)
+            .map(JsSupportFold)
+            .map_err(refused)
+    }
 }
 
 // make.grow
@@ -1005,6 +1186,151 @@ pub fn data_from_points(domain: JsValue, classes: JsValue, points: JsValue) -> O
     )
     .map(JsObserved)
     .map_err(refused)
+}
+
+/// A rule as `[comparisons, action]`, each comparison `[coefficients, relation, rhs]` with the
+/// numbers as exact texts.
+fn rule_out(r: &build::Rule) -> JsValue {
+    let comparisons: Array = r
+        .comparisons
+        .iter()
+        .map(|c| {
+            tuple(&[
+                exacts_out(&c.coefficients),
+                s(&c.relation.to_string()),
+                exact_out(&c.rhs),
+            ])
+        })
+        .collect();
+    tuple(&[comparisons.into(), n(r.action)])
+}
+
+/// What a stream teaches by counting, then compiling: `rules`, one for each input kept, its
+/// commonest class, as `[comparisons, action]`; `default`, the commonest class of all;
+/// `reference`, the list compiled; `ceiling`, as exact text; `slack`, how far under the ceiling of
+/// every point seen `ceiling` may be, `"0"` unless the k commonest dropped points; and
+/// `conflicts`.
+#[wasm_bindgen(js_name = Lookup)]
+pub struct JsLookup(data::Lookup);
+
+#[wasm_bindgen(js_class = Lookup)]
+impl JsLookup {
+    #[wasm_bindgen(getter)]
+    pub fn rules(&self) -> Array {
+        self.0.rules.iter().map(rule_out).collect()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn default(&self) -> usize {
+        self.0.default
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn reference(&self) -> JsNetwork {
+        JsNetwork(self.0.reference.clone())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn ceiling(&self) -> JsValue {
+        exact_out(&self.0.ceiling)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn slack(&self) -> JsValue {
+        exact_out(&self.0.slack)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn conflicts(&self) -> Array {
+        self.0.conflicts.iter().map(|x| exacts_out(x)).collect()
+    }
+}
+
+/// A role a point is added in: `aim` or `select`, or `report`, which is refused.
+fn role_of(role: &str) -> Out<table::Role> {
+    role.parse().map_err(refused)
+}
+
+/// Teaching by counting, then compiling: `fromPoints` as a fold the caller holds. `add(x, y,
+/// role)` and `addAll(points, role)` add labelled points of a role, `aim` or `select`; the report
+/// part never teaches. `result()` is the `Lookup` of the points kept, compiled now. `keep` is
+/// `"all"` when none is given, `commonest k`, `last w`, or `only` with a filter on `role` or
+/// `class`; `seen` and `kept` count the points. `bytes()`, `digest()` and
+/// `ObservedFold.read(data)` write it, name it and read it back.
+#[wasm_bindgen(js_name = ObservedFold)]
+pub struct JsObservedFold(data::ObservedFold);
+
+#[wasm_bindgen(js_class = ObservedFold)]
+impl JsObservedFold {
+    #[wasm_bindgen(constructor)]
+    pub fn new(domain: JsValue, classes: JsValue, keep: Option<String>) -> Out<JsObservedFold> {
+        data::ObservedFold::new(
+            &self::domain(&domain)?,
+            &strings(&classes, "the classes")?,
+            keep_of(keep)?,
+        )
+        .map(JsObservedFold)
+        .map_err(refused)
+    }
+
+    /// Adds one labelled point of a role, `aim` or `select`.
+    pub fn add(&mut self, x: JsValue, y: JsValue, role: &str) -> Out<()> {
+        let role = role_of(role)?;
+        self.0.add(&exacts(&x)?, count(&y)?, role).map_err(refused)
+    }
+
+    /// Adds every `[x, class]` of the array, all of one role, in order; a point refused adds
+    /// none.
+    #[wasm_bindgen(js_name = addAll)]
+    pub fn add_all(&mut self, points: JsValue, role: &str) -> Out<()> {
+        let role = role_of(role)?;
+        let points = labelled(&points, "an observed fold")?;
+        self.0.add_all(&points, role).map_err(refused)
+    }
+
+    /// Adds every point of `other`, a fold of the same domain, classes and policy.
+    pub fn merge(&mut self, other: &JsObservedFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// The majority lookup of the points kept, compiled now.
+    pub fn result(&self) -> Out<JsLookup> {
+        self.0.result().map(JsLookup).map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn seen(&self) -> f64 {
+        self.0.seen() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn kept(&self) -> f64 {
+        self.0.kept() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn keep(&self) -> String {
+        self.0.keep().to_string()
+    }
+
+    /// The fold as ledger fields: `record observed-fold`, `keep`, each input's `values`, each
+    /// `class`, each `count` or `item` kept, `totals` and `drops` for the k commonest, and
+    /// `seen`. `ObservedFold.read` reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have.
+    pub fn read(data: &[u8]) -> Out<JsObservedFold> {
+        data::ObservedFold::read(data)
+            .map(JsObservedFold)
+            .map_err(refused)
+    }
 }
 
 /// A split whose report part was given: `split`, aim and select from the table and report as
@@ -1906,6 +2232,11 @@ fn keys(v: &JsValue) -> Out<Vec<usize>> {
 #[wasm_bindgen]
 pub fn stat_selective(answers: JsValue, key: JsValue) -> Out<JsValue> {
     let got = stat::selective(&self::answers(&answers)?, &keys(&key)?).map_err(refused)?;
+    selective_out(&got)
+}
+
+/// A count as `selective` gives it: `{right, wrong, asked, coverage, risk}`.
+fn selective_out(got: &stat::Selective) -> Out<JsValue> {
     let o = Object::new();
     Reflect::set(&o, &s("right"), &JsValue::from_f64(got.right as f64))?;
     Reflect::set(&o, &s("wrong"), &JsValue::from_f64(got.wrong as f64))?;
@@ -1929,6 +2260,160 @@ pub fn stat_selective_paired(a: JsValue, b: JsValue, key: JsValue) -> Out<JsValu
         JsValue::from_f64(wins as f64),
         JsValue::from_f64(losses as f64),
     ]))
+}
+
+/// `selective` as a fold the caller holds: `add(answer, key)` and `addAll(answers, key)` add
+/// items, `null` an abstention, and `result()` is `{right, wrong, asked, coverage, risk}` over the
+/// items kept, as `selective` gives it. `keep` is `"all"` when none is given, or `only` with a
+/// filter on `form` (answer or ask), `outcome` or `class`; `seen` and `kept` count the items.
+/// `bytes()`, `digest()` and `SelectiveFold.read(data)` write it, name it and read it back.
+#[wasm_bindgen(js_name = SelectiveFold)]
+pub struct JsSelectiveFold(stat::SelectiveFold);
+
+#[wasm_bindgen(js_class = SelectiveFold)]
+impl JsSelectiveFold {
+    #[wasm_bindgen(constructor)]
+    pub fn new(keep: Option<String>) -> Out<JsSelectiveFold> {
+        stat::SelectiveFold::new(keep_of(keep)?)
+            .map(JsSelectiveFold)
+            .map_err(refused)
+    }
+
+    /// Adds one item: its answer, `null` for an abstention, and its key.
+    pub fn add(&mut self, answer: JsValue, key: JsValue) -> Out<()> {
+        let answer = given(&answer).map(count).transpose()?;
+        self.0.add(answer, count(&key)?).map_err(refused)
+    }
+
+    /// Adds every item of the arrays, in order; arrays that differ in length add none.
+    #[wasm_bindgen(js_name = addAll)]
+    pub fn add_all(&mut self, answers: JsValue, key: JsValue) -> Out<()> {
+        self.0
+            .add_all(&self::answers(&answers)?, &keys(&key)?)
+            .map_err(refused)
+    }
+
+    /// Adds every item of `other`, a fold of the same policy.
+    pub fn merge(&mut self, other: &JsSelectiveFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// The measures of the items kept.
+    pub fn result(&self) -> Out<JsValue> {
+        selective_out(&self.0.result().map_err(refused)?)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn seen(&self) -> f64 {
+        self.0.seen() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn kept(&self) -> f64 {
+        self.0.kept() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn keep(&self) -> String {
+        self.0.keep().to_string()
+    }
+
+    /// The fold as ledger fields: `record selective-fold`, `keep`, `right`, `wrong`, `asked` and
+    /// `seen`. `SelectiveFold.read` reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have.
+    pub fn read(data: &[u8]) -> Out<JsSelectiveFold> {
+        stat::SelectiveFold::read(data)
+            .map(JsSelectiveFold)
+            .map_err(refused)
+    }
+}
+
+/// `selectivePaired` as a fold the caller holds: `add(a, b, key)` and `addAll(a, b, key)` add
+/// items, and `result()` is `[wins, losses]` of `a` against `b` over the items kept. `keep` is
+/// `"all"` when none is given, or `only class c`; `seen` and `kept` count the items. `bytes()`,
+/// `digest()` and `SelectivePairedFold.read(data)` write it, name it and read it back.
+#[wasm_bindgen(js_name = SelectivePairedFold)]
+pub struct JsSelectivePairedFold(stat::SelectivePairedFold);
+
+#[wasm_bindgen(js_class = SelectivePairedFold)]
+impl JsSelectivePairedFold {
+    #[wasm_bindgen(constructor)]
+    pub fn new(keep: Option<String>) -> Out<JsSelectivePairedFold> {
+        stat::SelectivePairedFold::new(keep_of(keep)?)
+            .map(JsSelectivePairedFold)
+            .map_err(refused)
+    }
+
+    /// Adds one item: the answers of `a` and `b`, `null` for an abstention, and its key.
+    pub fn add(&mut self, a: JsValue, b: JsValue, key: JsValue) -> Out<()> {
+        let a = given(&a).map(count).transpose()?;
+        let b = given(&b).map(count).transpose()?;
+        self.0.add(a, b, count(&key)?).map_err(refused)
+    }
+
+    /// Adds every item of the arrays, in order; arrays that differ in length add none.
+    #[wasm_bindgen(js_name = addAll)]
+    pub fn add_all(&mut self, a: JsValue, b: JsValue, key: JsValue) -> Out<()> {
+        self.0
+            .add_all(&answers(&a)?, &answers(&b)?, &keys(&key)?)
+            .map_err(refused)
+    }
+
+    /// Adds every item of `other`, a fold of the same policy.
+    pub fn merge(&mut self, other: &JsSelectivePairedFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// `[wins, losses]` of `a` against `b` over the items kept.
+    pub fn result(&self) -> Out<JsValue> {
+        let (wins, losses) = self.0.result().map_err(refused)?;
+        Ok(tuple(&[
+            JsValue::from_f64(wins as f64),
+            JsValue::from_f64(losses as f64),
+        ]))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn seen(&self) -> f64 {
+        self.0.seen() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn kept(&self) -> f64 {
+        self.0.kept() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn keep(&self) -> String {
+        self.0.keep().to_string()
+    }
+
+    /// The fold as ledger fields: `record selective-pair-fold`, `keep`, `wins`, `losses`, `kept`
+    /// and `seen`. `SelectivePairedFold.read` reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have.
+    pub fn read(data: &[u8]) -> Out<JsSelectivePairedFold> {
+        stat::SelectivePairedFold::read(data)
+            .map(JsSelectivePairedFold)
+            .map_err(refused)
+    }
 }
 
 /// What one item got from a classifier that may abstain: `new Reply("answer", c)`, an ask
@@ -2091,17 +2576,21 @@ impl JsSelectiveLean {
     }
 }
 
-/// A count of replies that grows item by item: `add(reply, key)`, `merge(other)`, `items` and
-/// `result()`, which is `selectiveLean` over the items added, however they were split.
+/// `selectiveLean` as a fold the caller holds: `add(reply, key)` and `addAll(replies, key)` add
+/// items, `merge(other)` adds another fold's, and `result()` is `selectiveLean` over the items
+/// kept, however they were split. `keep` is `"all"` when none is given, or `only` with a filter on
+/// `form`, `outcome` or `class`; `seen` and `kept` count the items, and `items` is `seen`.
+/// `bytes()`, `digest()` and `SelectiveLeanFold.read(data)` write it, name it and read it back.
 #[wasm_bindgen(js_name = SelectiveLeanFold)]
 pub struct JsSelectiveLeanFold(stat::SelectiveLeanFold);
 
 #[wasm_bindgen(js_class = SelectiveLeanFold)]
 impl JsSelectiveLeanFold {
     #[wasm_bindgen(constructor)]
-    #[allow(clippy::new_without_default)]
-    pub fn new() -> JsSelectiveLeanFold {
-        JsSelectiveLeanFold(stat::SelectiveLeanFold::new())
+    pub fn new(keep: Option<String>) -> Out<JsSelectiveLeanFold> {
+        stat::SelectiveLeanFold::keeping(keep_of(keep)?)
+            .map(JsSelectiveLeanFold)
+            .map_err(refused)
     }
 
     /// Adds one item: its reply, a `Reply` or an object with its fields, and its key.
@@ -2110,7 +2599,15 @@ impl JsSelectiveLeanFold {
         self.0.add(reply, count(&key)?).map_err(refused)
     }
 
-    /// Adds every item of `other`.
+    /// Adds every item of the arrays, in order; arrays that differ in length add none.
+    #[wasm_bindgen(js_name = addAll)]
+    pub fn add_all(&mut self, replies: JsValue, key: JsValue) -> Out<()> {
+        self.0
+            .add_all(&self::replies(&replies)?, &keys(&key)?)
+            .map_err(refused)
+    }
+
+    /// Adds every item of `other`, a fold of the same policy.
     pub fn merge(&mut self, other: &JsSelectiveLeanFold) -> Out<()> {
         self.0.merge(&other.0).map_err(refused)
     }
@@ -2120,9 +2617,43 @@ impl JsSelectiveLeanFold {
         self.0.items() as f64
     }
 
-    /// The count of the items added so far.
+    #[wasm_bindgen(getter)]
+    pub fn seen(&self) -> f64 {
+        self.0.seen() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn kept(&self) -> f64 {
+        self.0.kept() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn keep(&self) -> String {
+        self.0.keep().to_string()
+    }
+
+    /// The count of the items kept so far.
     pub fn result(&self) -> Out<JsSelectiveLean> {
         self.0.result().map(JsSelectiveLean).map_err(refused)
+    }
+
+    /// The fold as ledger fields: `record selective-lean-fold`, `keep`, `right`, `wrong`,
+    /// `nothing`, `lean-right`, `lean-wrong`, `no-lean`, `on-tie` and `seen`.
+    /// `SelectiveLeanFold.read` reads them back.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have.
+    pub fn read(data: &[u8]) -> Out<JsSelectiveLeanFold> {
+        stat::SelectiveLeanFold::read(data)
+            .map(JsSelectiveLeanFold)
+            .map_err(refused)
     }
 }
 

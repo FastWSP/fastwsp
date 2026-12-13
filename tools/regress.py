@@ -313,6 +313,25 @@ def table_support():
     return support(net, [[0, 1], [0, 1]], [[([0, 0], 0)], [([0, 1], 1)], [([1, 1], 0), ([1, 0], 1)]])
 
 
+@case("law.table.AgreementFold", "law.table.SupportFold")
+def table_folds():
+    from fastwsp.law.table import AgreementFold, SupportFold
+    t = d5()
+    out = []
+    for mode, keep in (("exact", "all"), ("float", "only outcome wrong"), ("exact", "only class 1")):
+        f = AgreementFold(hot(), mode, keep)
+        f.add_all(t.points)
+        out.append((f.result(), f.seen, f.kept, f.keep, f.digest()))
+    out.append(run(lambda: AgreementFold(hot(), keep="last 3")))
+    out.append(run(lambda: AgreementFold(hot()).result()))
+    for keep in ("all", "last 7"):
+        s = SupportFold(hot(), t.domain, 3, keep)
+        for p, part in enumerate((parts().aim, parts().select, parts().report)):
+            s.add_all(part, p)
+        out.append((show(s.result()), s.seen, s.kept, s.digest(), SupportFold.read(s.bytes()).digest()))
+    return out
+
+
 # make
 
 @case("make.build.Recipe", "make.build.realize")
@@ -382,6 +401,21 @@ def data_observed():
     o = from_points([list(range(96))], ["even", "odd"], points)
     g = split_given(o.table, [([x], x % 2) for x in range(0, 40, 2)] + [([5], 1)], SEED)
     return isinstance(o, Observed), isinstance(g, SplitGiven), o.ceiling, o.conflicts, show(o.table), show(g)
+
+
+@case("make.data.ObservedFold", "make.data.Lookup")
+def data_observed_fold():
+    from fastwsp.make.data import Lookup, ObservedFold
+    points = [([x], x % 2) for x in range(96)] + [([3], 0), ([5], 0), ([5], 1)] * 4
+    out = []
+    for keep in ("all", "commonest 4", "last 9", "only role select", "only class 1"):
+        f = ObservedFold([list(range(96))], ["even", "odd"], keep)
+        f.add_all(points[:50], "aim")
+        f.add_all(points[50:], "select")
+        r = f.result()
+        out.append((isinstance(r, Lookup), show(r), f.seen, f.kept, f.digest(), ObservedFold.read(f.bytes()).digest()))
+    out.append(run(lambda: ObservedFold([[0, 1]], ["no", "yes"]).add([0], 1, "report")))
+    return out
 
 
 @case("make.data.feature_twin", "make.data.relabel_twin")
@@ -566,6 +600,29 @@ def stat_selective_lean():
             isinstance(s, SelectiveLean), show(s), show(fold.result()), fold.items,
             isinstance(p, SelectiveLeanPaired), show(p),
             show(selective_lean_paired(replies, list(reversed(replies)), key, "right-or-not")))
+
+
+@case("measure.stat.SelectiveFold", "measure.stat.SelectivePairedFold", "measure.stat.SelectiveLeanFold",
+      "measure.stat.Reply", needs=("measure.stat.SelectiveLeanFold.bytes",))
+def stat_folds():
+    from fastwsp.measure.stat import Reply, SelectiveFold, SelectiveLeanFold, SelectivePairedFold
+    a = [0, 1, None, 2, None, 1, 0, None, 2]
+    b = [None, 1, 2, 2, 0, None, 0, 1, None]
+    key = [0, 0, 1, 2, 2, 1, 0, 1, 2]
+    out = []
+    for keep in ("all", "only form answer outcome right", "only class 2"):
+        s = SelectiveFold(keep)
+        s.add_all(a, key)
+        p = SelectivePairedFold(keep if keep != "only form answer outcome right" else "all")
+        p.add_all(a, b, key)
+        out.append((show(s.result()), s.seen, s.kept, s.digest(), p.result(), p.kept, p.digest()))
+    replies = [Reply("answer", 0), Reply("ask", 1), Reply("ask", 2, tie=True), Reply("nothing"), Reply("ask")]
+    lean = SelectiveLeanFold("only form ask")
+    lean.add_all(replies, [0, 1, 1, 2, 0])
+    out.append((show(lean.result()), lean.items, lean.seen, lean.kept, lean.keep, lean.digest(),
+                SelectiveLeanFold.read(lean.bytes()).digest()))
+    out.append(run(lambda: SelectivePairedFold("only form ask")))
+    return out
 
 
 # know

@@ -1,9 +1,10 @@
-//! `data`: rule tables with reference networks; observed tables with their ceiling and conflicts; every allowed parameter checked; relabelled and feature twins; aim, select, report split.
+//! `data`: rule tables with reference networks; observed tables with their ceiling and conflicts; teaching by counting, then compiling; every allowed parameter checked; relabelled and feature twins; aim, select, report split.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - DATA-RULE-TABLE rule tables with reference networks: [`from_rule`], [`from_rules`], implemented
 //! - DATA-OBSERVED-TABLE observed tables with their ceiling and conflicts: [`from_points`], [`Observed`], [`split_given`], [`SplitGiven`], implemented
+//! - DATA-COUNT-THEN-COMPILE teaching by counting, then compiling: [`ObservedFold`], [`Lookup`], implemented
 //! - DATA-EVERY-DRAW every allowed parameter checked: [`check_every_draw`], implemented
 //! - DATA-TWINS relabelled and feature twins: [`relabel_twin`], [`feature_twin`], implemented
 //! - DATA-SPLIT aim, select, report split: [`split`], implemented
@@ -44,7 +45,9 @@ use crate::ground::text::{
     field, hex, joined, render, sha256, truth, Digits, Fields, Layout as TextLayout,
 };
 use crate::law::count::Layout;
-use crate::law::table::{agreement, Point};
+use crate::law::table::{
+    agreement, one_more, read_keep, reason, sum, Carried, Filter, Keep, Point, Role, Takes,
+};
 use crate::make::build::{
     compile_rules, curve, parity, parse_rules, rules_text, Comparison, Relation, Rule,
 };
@@ -718,8 +721,8 @@ fn shuffle<T>(g: &mut [T], stream: &mut crate::ground::seed::Stream) -> Result<(
 }
 
 /// The commonest class of `counts`, the lowest on a tie (NB §1.1 sends a tie the same way).
-fn commonest(counts: &BTreeMap<usize, usize>) -> usize {
-    let mut best = (0, 0);
+fn commonest<N: Copy + Ord + Default>(counts: &BTreeMap<usize, N>) -> usize {
+    let mut best = (0, N::default());
     for (&y, &k) in counts {
         if k > best.1 {
             best = (y, k);
@@ -864,17 +867,58 @@ pub fn from_points(
         return Err(refuse(OP, "there are no points"));
     }
     on_domain(domain, classes.len(), points, "point", OP)?;
-    let mut seen: BTreeMap<&Vec<Rational>, BTreeMap<usize, usize>> = BTreeMap::new();
-    let mut all: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut seen: BTreeMap<&Vec<Rational>, BTreeMap<usize, u64>> = BTreeMap::new();
+    let mut all: BTreeMap<usize, u64> = BTreeMap::new();
     for (x, y) in points {
         *seen.entry(x).or_default().entry(*y).or_default() += 1;
         *all.entry(*y).or_default() += 1;
     }
-    let (mut best, mut conflicts, mut rules) = (0usize, Vec::new(), Vec::new());
-    for (x, counts) in &seen {
+    let m = majority(
+        domain,
+        classes.len(),
+        seen.iter().map(|(x, c)| (*x, c)),
+        &all,
+    )?;
+    Ok(Observed {
+        table: Table {
+            name: "observed".into(),
+            features: (0..domain.len()).map(|i| format!("x{i}")).collect(),
+            classes: classes.to_vec(),
+            domain: domain.to_vec(),
+            rules: m.rules,
+            default: Some(m.default),
+            points: Points::Classes(points.to_vec()),
+            reference: m.reference,
+        },
+        ceiling: Rational::new(i128::from(m.best), count(points.len(), OP)?)?,
+        conflicts: m.conflicts,
+    })
+}
+
+/// The majority lookup of counted points.
+struct Majority {
+    rules: Vec<Rule>,
+    default: usize,
+    reference: Network<Rational>,
+    best: u64,
+    conflicts: Vec<Vec<Rational>>,
+}
+
+/// The majority lookup of the counts of each input seen, in increasing order, and of each class
+/// over every point: one rule for each input, its commonest class, the lowest on a tie; the
+/// commonest class of all as the default; the list compiled [`Layout::Layered`]; the number of
+/// points in their input's commonest class; and the inputs seen in more than one class.
+fn majority<'a>(
+    domain: &[Vec<Rational>],
+    classes: usize,
+    inputs: impl Iterator<Item = (&'a Vec<Rational>, &'a BTreeMap<usize, u64>)>,
+    all: &BTreeMap<usize, u64>,
+) -> Result<Majority, Error> {
+    let (mut best, mut conflicts, mut rules) = (0u64, Vec::new(), Vec::new());
+    for (x, counts) in inputs {
         best += counts.values().max().copied().unwrap_or(0);
         if counts.len() > 1 {
-            conflicts.push((*x).clone());
+            conflicts.push(x.clone());
         }
         let comparisons = (0..x.len())
             .map(|i| Comparison {
@@ -885,22 +929,481 @@ pub fn from_points(
             .collect();
         rules.push(rule(comparisons, commonest(counts)));
     }
-    let default = commonest(&all);
-    let reference = compile_rules(&rules, default, classes.len(), domain, Layout::Layered)?;
-    Ok(Observed {
-        table: Table {
-            name: "observed".into(),
-            features: (0..domain.len()).map(|i| format!("x{i}")).collect(),
-            classes: classes.to_vec(),
-            domain: domain.to_vec(),
-            rules,
-            default: Some(default),
-            points: Points::Classes(points.to_vec()),
-            reference,
-        },
-        ceiling: Rational::new(count(best, OP)?, count(points.len(), OP)?)?,
+    let default = commonest(all);
+    let reference = if rules.is_empty() {
+        let mut floor = Network::zeros(&[domain.len(), classes], &[Act::Linear])?;
+        floor.set(
+            &crate::ground::net::Address {
+                layer: "L1".into(),
+                place: crate::ground::net::Place::B { row: default },
+            },
+            Rational::ONE,
+        )?;
+        floor
+    } else {
+        compile_rules(&rules, default, classes, domain, Layout::Layered)?
+    };
+    Ok(Majority {
+        rules,
+        default,
+        reference,
+        best,
         conflicts,
     })
+}
+
+// ---- Teaching by counting, then compiling (an extension of NB §4.1) ------------------------
+
+const OBSERVED_FOLD: &str = "an observed fold";
+const OBSERVED_FOLD_BYTES: &str = "an observed fold read from bytes";
+const NO_TEACHING: &str = "the report part never teaches";
+const DECLARED: &str = "the folds are declared differently";
+
+/// What a stream teaches by counting, then compiling: the majority lookup of the points an
+/// [`ObservedFold`] kept, compiled when it is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lookup {
+    /// One rule for each input kept, in increasing order: its commonest class, the lowest on a
+    /// tie.
+    pub rules: Vec<Rule>,
+    /// The commonest class of all, the lowest on a tie: the answer on every input not kept.
+    pub default: usize,
+    /// The rule list compiled exactly, [`Layout::Layered`]; with no rule, which happens only
+    /// when the k commonest have dropped every count, the one-layer network whose weights are
+    /// all zero but the default's output bias, which is 1, so it answers the default everywhere.
+    pub reference: Network<Rational>,
+    /// The share of the points kept that the lookup gets right, exactly. Keeping the k
+    /// commonest, the share of every point seen that the counts kept show right.
+    pub ceiling: Rational,
+    /// How far under the ceiling of every point seen `ceiling` may be: 0, unless the k commonest
+    /// dropped points, and then the points dropped over those seen. The ceiling of every point
+    /// seen lies between `ceiling` and `ceiling + slack`.
+    pub slack: Rational,
+    /// The inputs kept in more than one class, in increasing order.
+    pub conflicts: Vec<Vec<Rational>>,
+}
+
+/// Teaching by counting, then compiling: [`from_points`] as a fold that the caller holds.
+/// Labelled points are added one at a time or as lists, each with its role, and the majority
+/// lookup is compiled from the counts whenever the result is read. Its result over the points it
+/// kept is [`from_points`]'s rules, default, reference, ceiling and conflicts over them, however
+/// they were split, merged, written and read back. The points themselves are not kept.
+///
+/// - **The report part never teaches.** A point whose role is `report` is refused.
+/// - **What it keeps** ([`Keep`]): all, exactly, in memory bounded by the distinct inputs; the
+///   k commonest (input, class) counts, bounded and saying by how much ([`Lookup::slack`]), with
+///   the default exact from a count of each class; the last w points, exactly over them; or only
+///   what matches a filter on a point's role or class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObservedFold {
+    domain: Vec<Vec<Rational>>,
+    classes: Vec<String>,
+    keep: Keep,
+    counts: BTreeMap<Vec<Rational>, BTreeMap<usize, u64>>,
+    totals: Vec<u64>,
+    window: std::collections::VecDeque<Point>,
+    held: usize,
+    drops: u64,
+    kept: u64,
+    seen: u64,
+}
+
+impl ObservedFold {
+    /// A fold with no points, on `domain`, of `classes`, keeping by `keep`. Refused with
+    /// `OutsideDomain`: no classes, a domain that lists a value twice for one input, a policy it
+    /// does not take, and a filter on the report part, which never teaches.
+    pub fn new(domain: &[Vec<Rational>], classes: &[String], keep: Keep) -> Result<Self, Error> {
+        on_domain(domain, classes.len(), &[], "point", OBSERVED_FOLD)?;
+        keep.check(&Takes {
+            fold: OBSERVED_FOLD,
+            commonest: true,
+            last: true,
+            only: true,
+            carries: [true, false, false, true],
+        })?;
+        if let Keep::Only(Filter {
+            role: Some(Role::Report),
+            ..
+        }) = keep
+        {
+            return Err(refuse(OBSERVED_FOLD, NO_TEACHING));
+        }
+        Ok(Self {
+            domain: domain.to_vec(),
+            classes: classes.to_vec(),
+            keep,
+            counts: BTreeMap::new(),
+            totals: vec![0; classes.len()],
+            window: std::collections::VecDeque::new(),
+            held: 0,
+            drops: 0,
+            kept: 0,
+            seen: 0,
+        })
+    }
+
+    /// Refused when the point does not lie on the domain or its class is out of range; `label`
+    /// names it.
+    fn check(&self, x: &[Rational], y: usize, label: &str) -> Result<(), Error> {
+        on_domain(
+            &self.domain,
+            self.classes.len(),
+            &[(x.to_vec(), y)],
+            "point",
+            OBSERVED_FOLD,
+        )
+        .map_err(|e| refuse(OBSERVED_FOLD, reason(e).replacen("point 0", label, 1)))
+    }
+
+    fn up(&mut self, x: &[Rational], y: usize) {
+        *self
+            .counts
+            .entry(x.to_vec())
+            .or_default()
+            .entry(y)
+            .or_default() += 1;
+        self.kept += 1;
+    }
+
+    fn down(&mut self, x: &[Rational], y: usize) {
+        if let Some(c) = self.counts.get_mut(x) {
+            if let Some(n) = c.get_mut(&y) {
+                *n -= 1;
+                if *n == 0 {
+                    c.remove(&y);
+                }
+            }
+            if c.is_empty() {
+                self.counts.remove(x);
+            }
+        }
+        self.kept -= 1;
+    }
+
+    /// Counts a point already checked.
+    fn count(&mut self, x: &[Rational], y: usize, role: Role) -> Result<(), Error> {
+        one_more(&mut self.seen, OBSERVED_FOLD)?;
+        let item = Carried {
+            role: Some(role),
+            class: Some(y),
+            ..Carried::default()
+        };
+        if !self.keep.admits(&item) {
+            return Ok(());
+        }
+        match self.keep {
+            Keep::All | Keep::Only(_) => {
+                self.up(x, y);
+                self.totals[y] += 1;
+            }
+            Keep::Last(w) => {
+                self.up(x, y);
+                self.totals[y] += 1;
+                self.window.push_back((x.to_vec(), y));
+                if self.window.len() > w {
+                    if let Some((old, c)) = self.window.pop_front() {
+                        self.down(&old, c);
+                        self.totals[c] -= 1;
+                    }
+                }
+            }
+            Keep::Commonest(k) => {
+                self.totals[y] += 1;
+                let held = self.counts.get(x).is_some_and(|c| c.contains_key(&y));
+                if held || self.held < k {
+                    self.held += usize::from(!held);
+                    self.up(x, y);
+                } else {
+                    self.drops += 1;
+                    let keys: Vec<(Vec<Rational>, usize)> = self
+                        .counts
+                        .iter()
+                        .flat_map(|(x, c)| c.keys().map(move |y| (x.clone(), *y)))
+                        .collect();
+                    for (x, y) in keys {
+                        self.down(&x, y);
+                        if !self.counts.get(&x).is_some_and(|c| c.contains_key(&y)) {
+                            self.held -= 1;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds one labelled point: its input, its class and its role. Refused with
+    /// `OutsideDomain`: a point of the report part, which never teaches; a point with the wrong
+    /// number of values or a value its input does not list; and a class out of range.
+    pub fn add(&mut self, x: &[Rational], y: usize, role: Role) -> Result<(), Error> {
+        if role == Role::Report {
+            return Err(refuse(OBSERVED_FOLD, NO_TEACHING));
+        }
+        self.check(x, y, "the point")?;
+        self.count(x, y, role)
+    }
+
+    /// Adds every point of the list, all of one role, in order: the same as adding them one by
+    /// one. A point refused, named by its place in the list, leaves the fold as it was.
+    pub fn add_all(&mut self, points: &[Point], role: Role) -> Result<(), Error> {
+        if role == Role::Report {
+            return Err(refuse(OBSERVED_FOLD, NO_TEACHING));
+        }
+        for (j, (x, y)) in points.iter().enumerate() {
+            self.check(x, *y, &format!("point {j}"))?;
+        }
+        sum(self.seen, points.len() as u64, OBSERVED_FOLD)?;
+        for (x, y) in points {
+            self.count(x, *y, role)?;
+        }
+        Ok(())
+    }
+
+    /// Adds every point of `other`, a fold of the same domain, classes and policy: for the last
+    /// w, the points of this fold's stream, then of `other`'s. Refused with `OutsideDomain` for
+    /// a fold declared otherwise, and for two folds that keep the k commonest, since what such a
+    /// fold keeps depends on the order its points came in.
+    pub fn merge(&mut self, other: &Self) -> Result<(), Error> {
+        if (&self.domain, &self.classes, self.keep) != (&other.domain, &other.classes, other.keep) {
+            return Err(refuse(OBSERVED_FOLD, DECLARED));
+        }
+        if let Keep::Commonest(_) = self.keep {
+            return Err(refuse(
+                OBSERVED_FOLD,
+                "two folds that keep the k commonest do not merge: what they keep depends on the order the items came in",
+            ));
+        }
+        let seen = sum(self.seen, other.seen, OBSERVED_FOLD)?;
+        if let Keep::Last(w) = self.keep {
+            for (x, y) in &other.window {
+                self.up(x, *y);
+                self.totals[*y] += 1;
+                self.window.push_back((x.clone(), *y));
+                if self.window.len() > w {
+                    if let Some((old, c)) = self.window.pop_front() {
+                        self.down(&old, c);
+                        self.totals[c] -= 1;
+                    }
+                }
+            }
+        } else {
+            for (x, c) in &other.counts {
+                for (y, n) in c {
+                    *self
+                        .counts
+                        .entry(x.clone())
+                        .or_default()
+                        .entry(*y)
+                        .or_default() += n;
+                }
+            }
+            for (t, n) in self.totals.iter_mut().zip(&other.totals) {
+                *t += n;
+            }
+            self.kept += other.kept;
+        }
+        self.seen = seen;
+        Ok(())
+    }
+
+    /// The majority lookup of the points kept, compiled now. Refused with `OutsideDomain` when
+    /// none is kept, or, keeping the k commonest, when none is seen; and as the rule compiler
+    /// refuses a value that is not whole.
+    pub fn result(&self) -> Result<Lookup, Error> {
+        let none = match self.keep {
+            Keep::Commonest(_) => self.seen == 0,
+            _ => self.kept == 0,
+        };
+        if none {
+            return Err(refuse(OBSERVED_FOLD, "there are no points"));
+        }
+        let all: BTreeMap<usize, u64> = self
+            .totals
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .map(|(c, n)| (c, *n))
+            .collect();
+        let m = majority(&self.domain, self.classes.len(), self.counts.iter(), &all)?;
+        let of = if let Keep::Commonest(_) = self.keep {
+            self.seen
+        } else {
+            self.kept
+        };
+        let whole = |n: u64| Rational::new(i128::from(n), i128::from(of));
+        Ok(Lookup {
+            rules: m.rules,
+            default: m.default,
+            reference: m.reference,
+            ceiling: whole(m.best)?,
+            slack: whole(of - self.kept)?,
+            conflicts: m.conflicts,
+        })
+    }
+
+    /// The points added.
+    pub const fn seen(&self) -> u64 {
+        self.seen
+    }
+
+    /// The points kept: the ones its counts hold.
+    pub const fn kept(&self) -> u64 {
+        self.kept
+    }
+
+    /// The policy it was made with.
+    pub const fn keep(&self) -> &Keep {
+        &self.keep
+    }
+
+    /// The fold as ledger fields: `record observed-fold`; `keep`; one `values` for each input;
+    /// one `class` for each class; then, keeping the last w, one `item` for each point kept,
+    /// oldest first, its values and its class, and otherwise one `count` for each input and
+    /// class kept, in increasing order, its values, its class and its count, with `totals`, the
+    /// count of each class over every point seen, and `drops`, for the k commonest; and `seen`.
+    /// [`ObservedFold::read`] reads them back, and goes on as the fold would.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "observed-fold");
+        out.extend(field("keep", &self.keep.to_string()));
+        for values in &self.domain {
+            out.extend(field("values", &joined(values)));
+        }
+        for c in &self.classes {
+            out.extend(field("class", c));
+        }
+        if let Keep::Last(_) = self.keep {
+            for (x, y) in &self.window {
+                out.extend(field("item", &format!("{} {y}", joined(x))));
+            }
+        } else {
+            for (x, c) in &self.counts {
+                for (y, n) in c {
+                    out.extend(field("count", &format!("{} {y} {n}", joined(x))));
+                }
+            }
+        }
+        if let Keep::Commonest(_) = self.keep {
+            let totals: Vec<String> = self.totals.iter().map(u64::to_string).collect();
+            out.extend(field("totals", &totals.join(" ")));
+            out.extend(field("drops", &self.drops.to_string()));
+        }
+        out.extend(field("seen", &self.seen.to_string()));
+        out
+    }
+
+    /// The SHA-256 of [`ObservedFold::bytes`], in hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A fold read back from [`ObservedFold::bytes`]. Refused with `OutsideDomain`, naming the
+    /// first field that does not read: what is not ledger fields, a field missing or out of
+    /// place, a policy, value or count that does not read, a point off the domain or with a class
+    /// out of range, in [`ObservedFold::add`]'s words, counts that do not hold together, and bytes
+    /// that do not write back the same.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, OBSERVED_FOLD_BYTES)?;
+        f.header("observed-fold")?;
+        let keep = read_keep(&mut f)?;
+        let mut domain = Vec::new();
+        while let Some(v) = f.maybe("values") {
+            domain.push(f.rationals("values", &v)?);
+        }
+        if domain.is_empty() {
+            return Err(f.unread("a fold has at least one input"));
+        }
+        let mut classes = Vec::new();
+        while let Some(c) = f.maybe("class") {
+            classes.push(c);
+        }
+        let mut fold = Self::new(&domain, &classes, keep).map_err(|e| f.unread(reason(e)))?;
+        let (name, extra) = if let Keep::Last(_) = keep {
+            ("item", 1)
+        } else {
+            ("count", 2)
+        };
+        while let Some(v) = f.maybe(name) {
+            let words: Vec<&str> = v.split(' ').collect();
+            let unread = |why: String| f.unread(format!("`{name}` {v:?} does not read: {why}"));
+            if words.len() != domain.len() + extra {
+                return Err(unread(format!(
+                    "it gives {} and the fold has {} and a class{}",
+                    amount(words.len(), "value"),
+                    amount(domain.len(), "input"),
+                    if extra == 2 { " and a count" } else { "" }
+                )));
+            }
+            let x = f.rationals(name, &words[..domain.len()].join(" "))?;
+            let whole = |w: &str| match w.parse::<u64>() {
+                Ok(n) if n.to_string() == w => Ok(n),
+                _ => Err(unread(format!("{w:?} is not a whole number"))),
+            };
+            let y = usize::try_from(whole(words[domain.len()])?).map_err(|_| Error::Overflow {
+                operation: OBSERVED_FOLD_BYTES,
+            })?;
+            fold.check(&x, y, "the point")
+                .map_err(|e| unread(reason(e)))?;
+            if extra == 1 {
+                fold.window.push_back((x.clone(), y));
+                fold.up(&x, y);
+                fold.totals[y] += 1;
+            } else {
+                let n = whole(words[domain.len() + 1])?;
+                if n == 0 {
+                    return Err(unread("a count is at least 1".into()));
+                }
+                let c = fold.counts.entry(x).or_default().entry(y).or_default();
+                *c = c.checked_add(n).ok_or(Error::Overflow {
+                    operation: OBSERVED_FOLD_BYTES,
+                })?;
+                fold.held += 1;
+                fold.kept = sum(fold.kept, n, OBSERVED_FOLD_BYTES)?;
+                if !matches!(keep, Keep::Commonest(_)) {
+                    fold.totals[y] += n;
+                }
+            }
+        }
+        if let Keep::Commonest(_) = keep {
+            let v = f.take("totals")?;
+            let totals: Option<Vec<u64>> = v
+                .split(' ')
+                .map(|w| w.parse::<u64>().ok().filter(|n| n.to_string() == w))
+                .collect();
+            match totals {
+                Some(t) if t.len() == classes.len() => fold.totals = t,
+                _ => {
+                    return Err(f.unread(format!(
+                        "`totals` is not one whole number for each class: {v:?}"
+                    )))
+                }
+            }
+            fold.drops = f.number("drops")?;
+        }
+        fold.seen = f.number("seen")?;
+        f.end()?;
+        let (seen, kept) = (fold.seen, fold.kept);
+        let holds = match keep {
+            Keep::All => kept == seen,
+            Keep::Only(_) => kept <= seen,
+            Keep::Last(w) => kept <= seen && (kept == w as u64 || kept == seen),
+            Keep::Commonest(k) => {
+                let total = fold.totals.iter().try_fold(0u64, |t, n| t.checked_add(*n));
+                let dropped = fold.drops.checked_mul(k as u64 + 1);
+                fold.held <= k
+                    && kept <= seen
+                    && total == Some(seen)
+                    && dropped == Some(seen - kept)
+            }
+        };
+        if !holds {
+            return Err(f.unread(format!(
+                "it keeps {} of {seen} seen, keeping {keep}",
+                amount(kept, "point")
+            )));
+        }
+        f.written_back(&fold.bytes(), bytes)?;
+        Ok(fold)
+    }
 }
 
 /// A split whose report part was given from outside.
@@ -2280,6 +2783,337 @@ mod tests {
         assert_eq!(
             reason(SplitGiven::read(&parts), GIVEN_BYTES),
             "its first field is not `record split-given`"
+        );
+    }
+
+    // ---- Teaching by counting, then compiling ----
+
+    use crate::law::table::{Keep, Role};
+
+    fn keep(text: &str) -> Keep {
+        text.parse().unwrap()
+    }
+
+    /// A stream on two inputs of 0..3 and three classes, with conflicts, labelled by role.
+    type Taught = (Vec<Vec<Rational>>, Vec<String>, Vec<(Point, Role)>);
+
+    fn taught(n: usize) -> Taught {
+        let items = (0..n)
+            .map(|i| {
+                let x = ints(&[(i % 4) as i128, (i / 4 % 4) as i128]);
+                let y = (i % 4 + i / 4 % 4 + usize::from(i % 7 == 0)) % 3;
+                let role = if i % 3 == 2 { Role::Select } else { Role::Aim };
+                ((x, y), role)
+            })
+            .collect();
+        (vec![ints(&[0, 1, 2, 3]); 2], names(&["a", "b", "c"]), items)
+    }
+
+    fn lookup_of(o: &Observed) -> Lookup {
+        Lookup {
+            rules: o.table.rules.clone(),
+            default: o.table.default.unwrap(),
+            reference: o.table.reference.clone(),
+            ceiling: o.ceiling,
+            slack: Rational::ZERO,
+            conflicts: o.conflicts.clone(),
+        }
+    }
+
+    fn fold_of(
+        d: &[Vec<Rational>],
+        c: &[String],
+        k: Keep,
+        items: &[(Point, Role)],
+    ) -> ObservedFold {
+        let mut f = ObservedFold::new(d, c, k).unwrap();
+        for ((x, y), role) in items {
+            f.add(x, *y, *role).unwrap();
+        }
+        f
+    }
+
+    #[test]
+    fn counting_then_compiling_gives_the_observed_tables_lookup() {
+        let (domain, classes, items) = taught(100);
+        let points: Vec<Point> = items.iter().map(|(p, _)| p.clone()).collect();
+        let want = lookup_of(&from_points(&domain, &classes, &points).unwrap());
+        assert!(!want.conflicts.is_empty());
+        let f = fold_of(&domain, &classes, Keep::All, &items);
+        assert_eq!(f.result().unwrap(), want);
+        assert_eq!((f.seen(), f.kept()), (100, 100));
+        let mut block = ObservedFold::new(&domain, &classes, Keep::All).unwrap();
+        block.add_all(&points[..60], Role::Aim).unwrap();
+        block.add_all(&points[60..], Role::Select).unwrap();
+        assert_eq!(block.bytes(), f.bytes());
+        for cut in [0, 37, 100] {
+            let mut left = fold_of(&domain, &classes, Keep::All, &items[..cut]);
+            let right = fold_of(&domain, &classes, Keep::All, &items[cut..]);
+            let mut back = right.clone();
+            back.merge(&left).unwrap();
+            left.merge(&right).unwrap();
+            assert_eq!(left.bytes(), f.bytes(), "cut at {cut}");
+            assert_eq!(back.bytes(), f.bytes(), "cut at {cut}");
+        }
+        let mut resumed = ObservedFold::read(&f.bytes()).unwrap();
+        let mut going = f.clone();
+        resumed.add_all(&points, Role::Aim).unwrap();
+        going.add_all(&points, Role::Aim).unwrap();
+        assert_eq!(resumed.digest(), going.digest());
+        assert_eq!(resumed.result().unwrap(), going.result().unwrap());
+    }
+
+    #[test]
+    fn the_report_part_never_teaches() {
+        let (domain, classes, items) = taught(10);
+        let op = "an observed fold";
+        let mut f = fold_of(&domain, &classes, Keep::All, &items);
+        let before = f.bytes();
+        assert_eq!(
+            reason(f.add(&ints(&[0, 0]), 0, Role::Report), op),
+            "the report part never teaches"
+        );
+        assert_eq!(
+            reason(f.add_all(&[(ints(&[0, 0]), 0)], Role::Report), op),
+            "the report part never teaches"
+        );
+        assert_eq!(f.bytes(), before);
+        assert_eq!(
+            reason(
+                ObservedFold::new(&domain, &classes, keep("only role report")),
+                op
+            ),
+            "the report part never teaches"
+        );
+    }
+
+    #[test]
+    fn a_filter_and_a_window_give_the_lookup_of_what_they_keep() {
+        let (domain, classes, items) = taught(90);
+        let lookup = |pick: Vec<Point>| lookup_of(&from_points(&domain, &classes, &pick).unwrap());
+        let aim = fold_of(&domain, &classes, keep("only role aim"), &items);
+        let aimed: Vec<Point> = items
+            .iter()
+            .filter(|(_, r)| *r == Role::Aim)
+            .map(|(p, _)| p.clone())
+            .collect();
+        assert_eq!(aim.result().unwrap(), lookup(aimed.clone()));
+        assert_eq!((aim.seen(), aim.kept()), (90, aimed.len() as u64));
+        let two = fold_of(&domain, &classes, keep("only class 2"), &items);
+        let r = two.result().unwrap();
+        assert_eq!(
+            (r.ceiling, r.default, r.conflicts.len()),
+            (Rational::ONE, 2, 0)
+        );
+        let last = fold_of(&domain, &classes, keep("last 25"), &items);
+        let tail: Vec<Point> = items[65..].iter().map(|(p, _)| p.clone()).collect();
+        assert_eq!(last.result().unwrap(), lookup(tail));
+        assert_eq!((last.seen(), last.kept()), (90, 25));
+        let mut left = fold_of(&domain, &classes, keep("last 25"), &items[..70]);
+        left.merge(&fold_of(&domain, &classes, keep("last 25"), &items[70..]))
+            .unwrap();
+        assert_eq!(
+            left.bytes(),
+            last.bytes(),
+            "the first stream, then the second"
+        );
+        for f in [&aim, &two, &last] {
+            assert_eq!(ObservedFold::read(&f.bytes()).unwrap().bytes(), f.bytes());
+        }
+    }
+
+    #[test]
+    fn the_k_commonest_are_exact_while_they_fit_and_bounded_after() {
+        let (domain, classes, items) = taught(200);
+        let points: Vec<Point> = items.iter().map(|(p, _)| p.clone()).collect();
+        let all = fold_of(&domain, &classes, Keep::All, &items);
+        let distinct = all
+            .bytes()
+            .split(|&b| b == b'\n')
+            .filter(|l| l.starts_with(b"count "))
+            .count();
+        let fits = fold_of(&domain, &classes, Keep::Commonest(distinct), &items);
+        assert_eq!(fits.result().unwrap(), all.result().unwrap());
+        assert_eq!((fits.seen(), fits.kept()), (200, 200));
+        let truth = from_points(&domain, &classes, &points).unwrap();
+        for k in [1, 2, 5, 9, distinct - 1] {
+            let f = fold_of(&domain, &classes, Keep::Commonest(k), &items);
+            let r = f.result().unwrap();
+            let discarded = f.seen() - f.kept();
+            assert!(discarded > 0, "k = {k}");
+            assert_eq!(
+                discarded % (k as u64 + 1),
+                0,
+                "each drop discards k + 1 items"
+            );
+            assert_eq!(r.slack, Rational::new(i128::from(discarded), 200).unwrap());
+            assert!(r.ceiling <= truth.ceiling, "k = {k}");
+            assert!(
+                truth.ceiling <= r.ceiling.checked_add(&r.slack).unwrap(),
+                "k = {k}"
+            );
+            assert_eq!(
+                r.default,
+                truth.table.default.unwrap(),
+                "the default is exact"
+            );
+            assert!(r.rules.len() <= k);
+            assert_eq!(ObservedFold::read(&f.bytes()).unwrap().bytes(), f.bytes());
+        }
+        let mut empty = ObservedFold::new(&domain, &classes, keep("commonest 1")).unwrap();
+        empty.add(&ints(&[0, 0]), 1, Role::Aim).unwrap();
+        empty.add(&ints(&[3, 3]), 2, Role::Select).unwrap();
+        let r = empty.result().unwrap();
+        assert_eq!((empty.seen(), empty.kept()), (2, 0));
+        assert_eq!(
+            (r.rules.len(), r.default, r.ceiling, r.slack),
+            (0, 1, Rational::ZERO, Rational::ONE)
+        );
+        for x in crate::ground::net::grid(&domain, 2).unwrap() {
+            assert_eq!(crate::ground::net::decide(&r.reference, &x).unwrap(), 1);
+        }
+        let mut f = fold_of(&domain, &classes, keep("commonest 3"), &items[..9]);
+        assert_eq!(
+            reason(f.merge(&f.clone()), "an observed fold"),
+            "two folds that keep the k commonest do not merge: what they keep depends on the order the items came in"
+        );
+    }
+
+    /// Misra & Gries (1982), Theorem 1, with k + 1 for their k: an (input, class) seen more than
+    /// seen / (k + 1) times still holds a counter; and, as their proof counts, each drop takes
+    /// one item of each counter, so a count kept falls short of the true count by at most the
+    /// number of drops.
+    #[test]
+    fn the_k_commonest_keep_every_item_seen_more_than_seen_over_k_plus_one_times() {
+        let domain = vec![ints(&[0, 1, 2, 3]); 2];
+        let classes = names(&["a", "b", "c"]);
+        let stream: Vec<Point> = (0..600i128)
+            .map(|i| match i {
+                _ if i % 3 == 0 => (ints(&[0, 0]), 0),
+                _ if i % 5 == 0 => (ints(&[1, 2]), 1),
+                _ => (ints(&[i % 4, i / 4 % 4]), (i % 7 % 3) as usize),
+            })
+            .collect();
+        let mut truth: BTreeMap<(Vec<Rational>, usize), u64> = BTreeMap::new();
+        for p in &stream {
+            *truth.entry(p.clone()).or_default() += 1;
+        }
+        for k in [1usize, 2, 3, 5, 8, 12] {
+            let mut f = ObservedFold::new(&domain, &classes, Keep::Commonest(k)).unwrap();
+            f.add_all(&stream, Role::Aim).unwrap();
+            let over = |n: u64| n * (k as u64 + 1) > f.seen();
+            if k >= 3 {
+                assert!(truth.values().any(|&n| over(n)), "k = {k} tests something");
+            }
+            for ((x, y), &n) in &truth {
+                let c = f.counts.get(x).and_then(|m| m.get(y)).copied().unwrap_or(0);
+                assert!(c <= n && n - c <= f.drops, "k = {k}, {x:?} {y}: {c} of {n}");
+                assert!(
+                    !over(n) || c > 0,
+                    "k = {k}, {x:?} {y}: {n} seen, no counter"
+                );
+            }
+            assert_eq!(f.seen() - f.kept(), f.drops * (k as u64 + 1));
+        }
+    }
+
+    #[test]
+    fn a_teaching_folds_memory_does_not_grow_with_the_stream() {
+        let domain = vec![ints(&(0..64).collect::<Vec<_>>()); 2];
+        let classes = names(&["a", "b"]);
+        let count = |b: &[u8], name: &str| {
+            crate::ground::text::fields(b)
+                .unwrap()
+                .iter()
+                .filter(|(n, _)| n == name)
+                .count()
+        };
+        let mut most = ObservedFold::new(&domain, &classes, keep("commonest 16")).unwrap();
+        let mut last = ObservedFold::new(&domain, &classes, keep("last 40")).unwrap();
+        let mut small = ObservedFold::new(&domain, &classes, Keep::All).unwrap();
+        for round in 0..40i128 {
+            let values: Vec<i128> = (0..500i128).map(|i| (i * 37 + round * 11) % 4096).collect();
+            let block: Vec<Point> = values
+                .iter()
+                .map(|v| (ints(&[v % 64, v / 64]), usize::from(v % 5 == 0)))
+                .collect();
+            most.add_all(&block, Role::Aim).unwrap();
+            last.add_all(&block, Role::Select).unwrap();
+            let few: Vec<Point> = values
+                .iter()
+                .map(|v| (ints(&[v % 4, v / 64 % 4]), usize::from(v % 5 == 0)))
+                .collect();
+            small.add_all(&few, Role::Aim).unwrap();
+            assert!(count(&most.bytes(), "count") <= 16);
+            assert_eq!(count(&last.bytes(), "item"), 40);
+            assert!(count(&small.bytes(), "count") <= 32);
+        }
+        assert_eq!(
+            (most.seen(), last.seen(), small.seen()),
+            (20_000, 20_000, 20_000)
+        );
+    }
+
+    #[test]
+    fn what_a_teaching_fold_refuses() {
+        let op = "an observed fold";
+        let (domain, classes, _) = taught(0);
+        assert_eq!(
+            reason(ObservedFold::new(&domain, &[], Keep::All), op),
+            "there are no classes"
+        );
+        assert_eq!(
+            reason(ObservedFold::new(&[ints(&[0, 0])], &classes, Keep::All), op),
+            "input 0 lists 0 twice"
+        );
+        assert_eq!(
+            reason(
+                ObservedFold::new(&domain, &classes, keep("only outcome wrong")),
+                op
+            ),
+            "its items carry no outcome"
+        );
+        let mut f = ObservedFold::new(&domain, &classes, Keep::All).unwrap();
+        assert_eq!(reason(f.result(), op), "there are no points");
+        assert_eq!(
+            reason(f.add(&ints(&[0]), 0, Role::Aim), op),
+            "the point gives 1 value and the domain has 2 inputs"
+        );
+        assert_eq!(
+            reason(f.add(&ints(&[0, 9]), 0, Role::Aim), op),
+            "the point has 9 at input 1, which the domain does not list"
+        );
+        assert_eq!(
+            reason(
+                f.add_all(&obs(&[(&[0, 0], 0), (&[0, 1], 3)]), Role::Aim),
+                op
+            ),
+            "point 1 has class 3, and the classes run from 0 to 2"
+        );
+        assert_eq!(f.seen(), 0, "a refused list adds nothing");
+        let other = ObservedFold::new(&domain, &classes, keep("last 3")).unwrap();
+        assert_eq!(
+            reason(f.merge(&other), op),
+            "the folds are declared differently"
+        );
+        f.add(&ints(&[1, 2]), 1, Role::Aim).unwrap();
+        let text = String::from_utf8(f.bytes()).unwrap();
+        assert_eq!(
+            text,
+            "record 13\nobserved-fold\nkeep 3\nall\nvalues 7\n0 1 2 3\nvalues 7\n0 1 2 3\n\
+             class 1\na\nclass 1\nb\nclass 1\nc\ncount 7\n1 2 1 1\nseen 1\n1\n"
+        );
+        let bytes_op = "an observed fold read from bytes";
+        assert_eq!(
+            reason(
+                ObservedFold::read(text.replace("seen 1\n1", "seen 1\n4").as_bytes()),
+                bytes_op
+            ),
+            "it keeps 1 point of 4 seen, keeping all"
+        );
+        assert_eq!(
+            reason(ObservedFold::read(text.replace("count 7\n1 2 1 1", "count 7\n1 9 1 1").as_bytes()), bytes_op),
+            "`count` \"1 9 1 1\" does not read: the point has 9 at input 1, which the domain does not list"
         );
     }
 }

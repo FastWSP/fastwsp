@@ -144,25 +144,25 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 100);
+    assert_eq!(CAPABILITIES.len(), 102);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [76, 7, 8, 3, 6],
+        [77, 7, 9, 3, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 24);
-    assert_eq!(mean_cds(CAPABILITIES.iter()), "88.5");
+    assert_eq!(count(Capability::is_extension), 26);
+    assert_eq!(mean_cds(CAPABILITIES.iter()), "88.4");
     let by_band: Vec<usize> = Band::ALL
         .iter()
         .map(|b| count(|c| c.band() == *b))
         .collect();
     assert_eq!(
         by_band,
-        [56, 28, 7, 7, 2],
+        [56, 30, 7, 7, 2],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -171,8 +171,8 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     let want = [
         (14, "96.9"),
-        (14, "93.1"),
-        (23, "94.5"),
+        (15, "92.5"),
+        (24, "94.3"),
         (15, "88.2"),
         (16, "95.2"),
         (10, "73.2"),
@@ -222,6 +222,7 @@ fn exactly_these_capabilities_are_implemented() {
             "TABLE-SAME-FUNCTION",
             "TABLE-AGREEMENT",
             "TABLE-SUPPORT",
+            "TABLE-KEEP",
             "BUILD-STEP",
             "BUILD-MCCULLOCH-PITTS",
             "BUILD-PARITY",
@@ -239,6 +240,7 @@ fn exactly_these_capabilities_are_implemented() {
             "GROW-SILENT-INPUT",
             "DATA-RULE-TABLE",
             "DATA-OBSERVED-TABLE",
+            "DATA-COUNT-THEN-COMPILE",
             "DATA-EVERY-DRAW",
             "DATA-TWINS",
             "DATA-SPLIT",

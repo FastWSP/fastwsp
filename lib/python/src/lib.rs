@@ -526,6 +526,35 @@ fn table_support<'py>(
         })
         .collect();
     let s = table::support(&net.0, &self::domain(domain), &parts).map_err(refused)?;
+    support_out(py, &s)
+}
+
+fn labelled(points: Vec<(Vec<Exact>, Count<usize>)>) -> Vec<table::Point> {
+    points
+        .into_iter()
+        .map(|(x, y)| (x.into_iter().map(|v| v.0).collect(), y.0))
+        .collect()
+}
+
+/// A fold's policy read from its text: `all`, `commonest k`, `last w`, or `only` and a filter.
+fn keep_of(text: &str) -> PyResult<table::Keep> {
+    text.parse().map_err(refused)
+}
+
+/// A fold held behind a lock, so a frozen class can change it.
+fn locked<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn values(x: Vec<Exact>) -> Vec<num::Rational> {
+    x.into_iter().map(|v| v.0).collect()
+}
+
+/// A support as `support` gives it: `(places, reached)`.
+fn support_out<'py>(
+    py: Python<'py>,
+    s: &table::Support,
+) -> PyResult<(Vec<Place<'py>>, Bound<'py, PyAny>)> {
     let places = s
         .places
         .iter()
@@ -540,11 +569,194 @@ fn table_support<'py>(
     Ok((places, fraction(py, &s.reached)?))
 }
 
-fn labelled(points: Vec<(Vec<Exact>, Count<usize>)>) -> Vec<table::Point> {
-    points
-        .into_iter()
-        .map(|(x, y)| (x.into_iter().map(|v| v.0).collect(), y.0))
-        .collect()
+/// `agreement` as a fold the caller holds: `add(x, y)` and `add_all(points)` add labelled points,
+/// `merge(other)` adds another fold's, and `result()` is the share decided right of the points
+/// kept, an exact `Fraction`, at any point. `keep` is `all`, or `only` with a filter on
+/// `outcome` (right or wrong) or `class`; `seen` and `kept` count the points. `bytes()`,
+/// `digest()` and `AgreementFold.read(data)` write it, name it and read it back.
+#[pyclass(frozen, module = "fastwsp.law.table", name = "AgreementFold")]
+struct PyAgreementFold(std::sync::Mutex<table::AgreementFold>);
+
+#[pymethods]
+impl PyAgreementFold {
+    #[new]
+    #[pyo3(signature = (net, mode = "exact", keep = "all"))]
+    fn new(net: &PyNetwork, mode: &str, keep: &str) -> PyResult<Self> {
+        let mode: net::Mode = mode.parse().map_err(refused)?;
+        table::AgreementFold::new(net.0.clone(), mode, keep_of(keep)?)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    /// Adds one point: its input and its class.
+    fn add(&self, x: Vec<Exact>, y: Count<usize>) -> PyResult<()> {
+        let added = locked(&self.0).add(&values(x), y.0);
+        added.map_err(refused)
+    }
+
+    /// Adds every `(point, class)` of the list, in order; a point refused adds none.
+    fn add_all(&self, points: Vec<(Vec<Exact>, Count<usize>)>) -> PyResult<()> {
+        let added = locked(&self.0).add_all(&labelled(points));
+        added.map_err(refused)
+    }
+
+    /// Adds every point of `other`, a fold of the same network, mode and policy.
+    fn merge(&self, other: &PyAgreementFold) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// The share of the points kept that the network decides right, a `Fraction`.
+    fn result<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let got = locked(&self.0).result();
+        fraction(py, &got.map_err(refused)?)
+    }
+
+    #[getter]
+    fn seen(&self) -> u64 {
+        locked(&self.0).seen()
+    }
+
+    #[getter]
+    fn kept(&self) -> u64 {
+        locked(&self.0).kept()
+    }
+
+    #[getter]
+    fn keep(&self) -> String {
+        locked(&self.0).keep().to_string()
+    }
+
+    /// The fold as ledger fields: `record agreement-fold`, `keep`, `mode`, `network`, `right`,
+    /// `kept` and `seen`. `AgreementFold.read` reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &locked(&self.0).bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        locked(&self.0).digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have. Refused with `OutsideDomain`,
+    /// naming the first field that does not read.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        table::AgreementFold::read(data)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        let f = locked(&self.0);
+        format!(
+            "AgreementFold(seen={}, kept={}, keep={:?})",
+            f.seen(),
+            f.kept(),
+            f.keep().to_string()
+        )
+    }
+}
+
+/// `support` as a fold the caller holds: `add(x, part)` adds a point to a part, the part aimed at
+/// being 0, and `add_all(points, part)` adds a list of `(point, label)` pairs, as a split's parts
+/// give them, whose labels are not read. `result()` is `(places, reached)`, as `support` gives
+/// it, over the points kept. `keep` is `all` or `last w`; `seen` and `kept` count the points.
+/// `bytes()`, `digest()` and `SupportFold.read(data)` write it, name it and read it back.
+#[pyclass(frozen, module = "fastwsp.law.table", name = "SupportFold")]
+struct PySupportFold(std::sync::Mutex<table::SupportFold>);
+
+#[pymethods]
+impl PySupportFold {
+    #[new]
+    #[pyo3(signature = (net, domain, parts, keep = "all"))]
+    fn new(
+        net: &PyNetwork,
+        domain: Vec<Vec<Exact>>,
+        parts: Count<usize>,
+        keep: &str,
+    ) -> PyResult<Self> {
+        table::SupportFold::new(net.0.clone(), self::domain(domain), parts.0, keep_of(keep)?)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    /// Adds one point to part `part`.
+    fn add(&self, x: Vec<Exact>, part: Count<usize>) -> PyResult<()> {
+        let added = locked(&self.0).add(&values(x), part.0);
+        added.map_err(refused)
+    }
+
+    /// Adds every `(point, label)` of the list to part `part`, in order; a point refused adds
+    /// none.
+    fn add_all(
+        &self,
+        points: Vec<(Vec<Exact>, Bound<'_, PyAny>)>,
+        part: Count<usize>,
+    ) -> PyResult<()> {
+        let xs: Vec<Vec<num::Rational>> = points.into_iter().map(|(x, _)| values(x)).collect();
+        let added = locked(&self.0).add_all(&xs, part.0);
+        added.map_err(refused)
+    }
+
+    /// Adds every point of `other`, a fold of the same network, domain, parts and policy.
+    fn merge(&self, other: &PySupportFold) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// Where the points kept lie: `(places, reached)`, as `support` gives it.
+    fn result<'py>(&self, py: Python<'py>) -> PyResult<(Vec<Place<'py>>, Bound<'py, PyAny>)> {
+        let got = locked(&self.0).result();
+        support_out(py, &got.map_err(refused)?)
+    }
+
+    #[getter]
+    fn seen(&self) -> u64 {
+        locked(&self.0).seen()
+    }
+
+    #[getter]
+    fn kept(&self) -> u64 {
+        locked(&self.0).kept()
+    }
+
+    #[getter]
+    fn keep(&self) -> String {
+        locked(&self.0).keep().to_string()
+    }
+
+    /// The fold as ledger fields: `record support-fold`, `keep`, `network`, each input's
+    /// `values`, `parts`, each `place` with points or each `item` kept, and `seen`.
+    /// `SupportFold.read` reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &locked(&self.0).bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        locked(&self.0).digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        table::SupportFold::read(data)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        let f = locked(&self.0);
+        format!(
+            "SupportFold(seen={}, kept={}, keep={:?})",
+            f.seen(),
+            f.kept(),
+            f.keep().to_string()
+        )
+    }
 }
 
 /// A copy drawn from the network's symmetries, from the stream `sym.copy` of `seed`: each hidden
@@ -2207,6 +2419,150 @@ fn data_from_points(
     data::from_points(&self::domain(domain), &classes, &labelled(points))
         .map(PyObserved)
         .map_err(refused)
+}
+
+/// What a stream teaches by counting, then compiling: `rules`, one for each input kept, its
+/// commonest class; `default`, the commonest class of all; `reference`, the list compiled;
+/// `ceiling`, a `Fraction`; `slack`, how far under the ceiling of every point seen `ceiling` may
+/// be, 0 unless the k commonest dropped points; and `conflicts`.
+#[pyclass(frozen, module = "fastwsp.make.data", name = "Lookup")]
+struct PyLookup(data::Lookup);
+
+#[pymethods]
+impl PyLookup {
+    #[getter]
+    fn rules<'py>(&self, py: Python<'py>) -> PyResult<Vec<PlainRule<'py>>> {
+        self.0.rules.iter().map(|r| py_rule(py, r)).collect()
+    }
+
+    #[getter]
+    fn default(&self) -> usize {
+        self.0.default
+    }
+
+    #[getter]
+    fn reference(&self) -> PyNetwork {
+        PyNetwork(self.0.reference.clone())
+    }
+
+    #[getter]
+    fn ceiling<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.ceiling)
+    }
+
+    #[getter]
+    fn slack<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.slack)
+    }
+
+    #[getter]
+    fn conflicts<'py>(&self, py: Python<'py>) -> PyResult<Vec<Vec<Bound<'py, PyAny>>>> {
+        self.0.conflicts.iter().map(|x| point(py, x)).collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Lookup({} rules, default {}, ceiling {}, slack {}, {} conflicts)",
+            self.0.rules.len(),
+            self.0.default,
+            self.0.ceiling,
+            self.0.slack,
+            self.0.conflicts.len()
+        )
+    }
+}
+
+/// Teaching by counting, then compiling: `from_points` as a fold the caller holds. `add(x, y,
+/// role)` and `add_all(points, role)` add labelled points of a role, `aim` or `select`; the
+/// report part never teaches. `result()` is the `Lookup` of the points kept, compiled now. `keep`
+/// is `all`, `commonest k`, `last w`, or `only` with a filter on `role` or `class`; `seen` and
+/// `kept` count the points. `bytes()`, `digest()` and `ObservedFold.read(data)` write it, name it
+/// and read it back.
+#[pyclass(frozen, module = "fastwsp.make.data", name = "ObservedFold")]
+struct PyObservedFold(std::sync::Mutex<data::ObservedFold>);
+
+#[pymethods]
+impl PyObservedFold {
+    #[new]
+    #[pyo3(signature = (domain, classes, keep = "all"))]
+    fn new(domain: Vec<Vec<Exact>>, classes: Vec<String>, keep: &str) -> PyResult<Self> {
+        data::ObservedFold::new(&self::domain(domain), &classes, keep_of(keep)?)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    /// Adds one labelled point of a role, `aim` or `select`.
+    fn add(&self, x: Vec<Exact>, y: Count<usize>, role: &str) -> PyResult<()> {
+        let role: table::Role = role.parse().map_err(refused)?;
+        let added = locked(&self.0).add(&values(x), y.0, role);
+        added.map_err(refused)
+    }
+
+    /// Adds every `(point, class)` of the list, all of one role, in order; a point refused adds
+    /// none.
+    fn add_all(&self, points: Vec<(Vec<Exact>, Count<usize>)>, role: &str) -> PyResult<()> {
+        let role: table::Role = role.parse().map_err(refused)?;
+        let added = locked(&self.0).add_all(&labelled(points), role);
+        added.map_err(refused)
+    }
+
+    /// Adds every point of `other`, a fold of the same domain, classes and policy.
+    fn merge(&self, other: &PyObservedFold) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// The majority lookup of the points kept, compiled now.
+    fn result(&self) -> PyResult<PyLookup> {
+        let got = locked(&self.0).result();
+        got.map(PyLookup).map_err(refused)
+    }
+
+    #[getter]
+    fn seen(&self) -> u64 {
+        locked(&self.0).seen()
+    }
+
+    #[getter]
+    fn kept(&self) -> u64 {
+        locked(&self.0).kept()
+    }
+
+    #[getter]
+    fn keep(&self) -> String {
+        locked(&self.0).keep().to_string()
+    }
+
+    /// The fold as ledger fields: `record observed-fold`, `keep`, each input's `values`, each
+    /// `class`, each `count` or `item` kept, `totals` and `drops` for the k commonest, and
+    /// `seen`. `ObservedFold.read` reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &locked(&self.0).bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        locked(&self.0).digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        data::ObservedFold::read(data)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        let f = locked(&self.0);
+        format!(
+            "ObservedFold(seen={}, kept={}, keep={:?})",
+            f.seen(),
+            f.kept(),
+            f.keep().to_string()
+        )
+    }
 }
 
 /// Aim and select from the table, input by input, from the stream `data.split` of `seed`, and
@@ -4036,6 +4392,191 @@ fn stat_selective_paired(
     stat::selective_paired(&answers(a), &answers(b), &keys(key)).map_err(refused)
 }
 
+/// `selective` as a fold the caller holds: `add(answer, key)` and `add_all(answers, key)` add
+/// items, `None` an abstention, and `result()` is the `Selective` of the items kept. `keep` is
+/// `all`, or `only` with a filter on `form` (answer or ask), `outcome` or `class`; `seen` and
+/// `kept` count the items. `bytes()`, `digest()` and `SelectiveFold.read(data)` write it, name it
+/// and read it back.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "SelectiveFold")]
+struct PySelectiveFold(std::sync::Mutex<stat::SelectiveFold>);
+
+#[pymethods]
+impl PySelectiveFold {
+    #[new]
+    #[pyo3(signature = (keep = "all"))]
+    fn new(keep: &str) -> PyResult<Self> {
+        stat::SelectiveFold::new(keep_of(keep)?)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    /// Adds one item: its answer, `None` for an abstention, and its key.
+    fn add(&self, answer: Option<Count<usize>>, key: Count<usize>) -> PyResult<()> {
+        let added = locked(&self.0).add(answer.map(|a| a.0), key.0);
+        added.map_err(refused)
+    }
+
+    /// Adds every item of the lists, in order; lists that differ in length add none.
+    fn add_all(&self, answers: Vec<Option<Count<usize>>>, key: Vec<Count<usize>>) -> PyResult<()> {
+        let added = locked(&self.0).add_all(&self::answers(answers), &keys(key));
+        added.map_err(refused)
+    }
+
+    /// Adds every item of `other`, a fold of the same policy.
+    fn merge(&self, other: &PySelectiveFold) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// The measures of the items kept.
+    fn result(&self) -> PyResult<PySelective> {
+        let got = locked(&self.0).result();
+        got.map(PySelective).map_err(refused)
+    }
+
+    #[getter]
+    fn seen(&self) -> u64 {
+        locked(&self.0).seen()
+    }
+
+    #[getter]
+    fn kept(&self) -> u64 {
+        locked(&self.0).kept()
+    }
+
+    #[getter]
+    fn keep(&self) -> String {
+        locked(&self.0).keep().to_string()
+    }
+
+    /// The fold as ledger fields: `record selective-fold`, `keep`, `right`, `wrong`, `asked` and
+    /// `seen`. `SelectiveFold.read` reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &locked(&self.0).bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        locked(&self.0).digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        stat::SelectiveFold::read(data)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        let f = locked(&self.0);
+        format!(
+            "SelectiveFold(seen={}, kept={}, keep={:?})",
+            f.seen(),
+            f.kept(),
+            f.keep().to_string()
+        )
+    }
+}
+
+/// `selective_paired` as a fold the caller holds: `add(a, b, key)` and `add_all(a, b, key)` add
+/// items, and `result()` is `(wins, losses)` of `a` against `b` over the items kept. `keep` is
+/// `all`, or `only class c`; `seen` and `kept` count the items. `bytes()`, `digest()` and
+/// `SelectivePairedFold.read(data)` write it, name it and read it back.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "SelectivePairedFold")]
+struct PySelectivePairedFold(std::sync::Mutex<stat::SelectivePairedFold>);
+
+#[pymethods]
+impl PySelectivePairedFold {
+    #[new]
+    #[pyo3(signature = (keep = "all"))]
+    fn new(keep: &str) -> PyResult<Self> {
+        stat::SelectivePairedFold::new(keep_of(keep)?)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    /// Adds one item: the answers of `a` and `b`, `None` for an abstention, and its key.
+    fn add(
+        &self,
+        a: Option<Count<usize>>,
+        b: Option<Count<usize>>,
+        key: Count<usize>,
+    ) -> PyResult<()> {
+        let added = locked(&self.0).add(a.map(|x| x.0), b.map(|x| x.0), key.0);
+        added.map_err(refused)
+    }
+
+    /// Adds every item of the lists, in order; lists that differ in length add none.
+    fn add_all(
+        &self,
+        a: Vec<Option<Count<usize>>>,
+        b: Vec<Option<Count<usize>>>,
+        key: Vec<Count<usize>>,
+    ) -> PyResult<()> {
+        let added = locked(&self.0).add_all(&answers(a), &answers(b), &keys(key));
+        added.map_err(refused)
+    }
+
+    /// Adds every item of `other`, a fold of the same policy.
+    fn merge(&self, other: &PySelectivePairedFold) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// `(wins, losses)` of `a` against `b` over the items kept.
+    fn result(&self) -> PyResult<(u64, u64)> {
+        let got = locked(&self.0).result();
+        got.map_err(refused)
+    }
+
+    #[getter]
+    fn seen(&self) -> u64 {
+        locked(&self.0).seen()
+    }
+
+    #[getter]
+    fn kept(&self) -> u64 {
+        locked(&self.0).kept()
+    }
+
+    #[getter]
+    fn keep(&self) -> String {
+        locked(&self.0).keep().to_string()
+    }
+
+    /// The fold as ledger fields: `record selective-pair-fold`, `keep`, `wins`, `losses`, `kept`
+    /// and `seen`. `SelectivePairedFold.read` reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &locked(&self.0).bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        locked(&self.0).digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        stat::SelectivePairedFold::read(data)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        let f = locked(&self.0);
+        format!(
+            "SelectivePairedFold(seen={}, kept={}, keep={:?})",
+            f.seen(),
+            f.kept(),
+            f.keep().to_string()
+        )
+    }
+}
+
 /// What one item got from a classifier that may abstain: `Reply("answer", c)`, an ask
 /// `Reply("ask", lean, tie=False)` whose lean may be `None`, or `Reply("nothing")`. `form` is
 /// `answer`, `ask` or `nothing`; `choice` is the class an answer names or an ask leans to; `tie`
@@ -4201,24 +4742,28 @@ impl PySelectiveLean {
     }
 }
 
-/// A count of replies that grows item by item: `add(reply, key)`, `merge(other)`, `items` and
-/// `result()`, which is `selective_lean` over the items added, however they were split.
+/// A count of replies that grows item by item: `add(reply, key)`, `add_all(replies, key)`,
+/// `merge(other)`, and `result()`, which is `selective_lean` over the items kept, however they
+/// were split. `keep` is `all`, or `only` with a filter on `form`, `outcome` or `class`; `seen`
+/// and `kept` count the items, and `items` is `seen`. `bytes()`, `digest()` and
+/// `SelectiveLeanFold.read(data)` write it, name it and read it back.
 #[pyclass(frozen, module = "fastwsp.measure.stat", name = "SelectiveLeanFold")]
 struct PySelectiveLeanFold(std::sync::Mutex<stat::SelectiveLeanFold>);
 
 impl PySelectiveLeanFold {
     fn get(&self) -> std::sync::MutexGuard<'_, stat::SelectiveLeanFold> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        locked(&self.0)
     }
 }
 
 #[pymethods]
 impl PySelectiveLeanFold {
     #[new]
-    fn new() -> Self {
-        Self(std::sync::Mutex::new(stat::SelectiveLeanFold::new()))
+    #[pyo3(signature = (keep = "all"))]
+    fn new(keep: &str) -> PyResult<Self> {
+        stat::SelectiveLeanFold::keeping(keep_of(keep)?)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
     }
 
     /// Adds one item: its reply and its key.
@@ -4227,7 +4772,13 @@ impl PySelectiveLeanFold {
         added.map_err(refused)
     }
 
-    /// Adds every item of `other`.
+    /// Adds every item of the lists, each reply a `Reply`, in order; a refused item adds none.
+    fn add_all(&self, replies: Vec<Bound<'_, PyReply>>, key: Vec<Count<usize>>) -> PyResult<()> {
+        let added = self.get().add_all(&self::replies(&replies), &keys(key));
+        added.map_err(refused)
+    }
+
+    /// Adds every item of `other`, a fold of the same policy.
     fn merge(&self, other: &PySelectiveLeanFold) -> PyResult<()> {
         let theirs = other.get().clone();
         let merged = self.get().merge(&theirs);
@@ -4239,14 +4790,59 @@ impl PySelectiveLeanFold {
         self.get().items()
     }
 
-    /// The count of the items added so far.
+    #[getter]
+    fn seen(&self) -> u64 {
+        self.get().seen()
+    }
+
+    #[getter]
+    fn kept(&self) -> u64 {
+        self.get().kept()
+    }
+
+    #[getter]
+    fn keep(&self) -> String {
+        self.get().keep().to_string()
+    }
+
+    /// The count of the items kept so far.
     fn result(&self) -> PyResult<PySelectiveLean> {
         let got = self.get().result();
         got.map(PySelectiveLean).map_err(refused)
     }
 
+    /// The fold as ledger fields: `record selective-lean-fold`, `keep`, `right`, `wrong`,
+    /// `nothing`, `lean-right`, `lean-wrong`, `no-lean`, `on-tie` and `seen`.
+    /// `SelectiveLeanFold.read` reads them back.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.get().bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.get().digest()
+    }
+
+    /// A fold read back from `bytes()`, to go on as it would have.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        stat::SelectiveLeanFold::read(data)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
     fn __repr__(&self) -> String {
-        format!("SelectiveLeanFold(items={})", self.get().items())
+        let f = self.get();
+        if *f.keep() == table::Keep::All {
+            format!("SelectiveLeanFold(items={})", f.items())
+        } else {
+            format!(
+                "SelectiveLeanFold(seen={}, kept={}, keep={:?})",
+                f.seen(),
+                f.kept(),
+                f.keep().to_string()
+            )
+        }
     }
 }
 
@@ -5051,6 +5647,8 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(table_tabulate, m)?)?;
     m.add_function(wrap_pyfunction!(table_same_function, m)?)?;
     m.add_function(wrap_pyfunction!(table_support, m)?)?;
+    m.add("table_AgreementFold", py.get_type::<PyAgreementFold>())?;
+    m.add("table_SupportFold", py.get_type::<PySupportFold>())?;
     m.add_function(wrap_pyfunction!(table_agreement, m)?)?;
     m.add_function(wrap_pyfunction!(table_majority_floor, m)?)?;
     m.add_function(wrap_pyfunction!(sym_permute, m)?)?;
@@ -5106,6 +5704,8 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("data_Split", py.get_type::<PySplit>())?;
     m.add("data_Draws", py.get_type::<PyDraws>())?;
     m.add("data_Observed", py.get_type::<PyObserved>())?;
+    m.add("data_ObservedFold", py.get_type::<PyObservedFold>())?;
+    m.add("data_Lookup", py.get_type::<PyLookup>())?;
     m.add("data_SplitGiven", py.get_type::<PySplitGiven>())?;
     m.add_function(wrap_pyfunction!(read_grade, m)?)?;
     m.add_function(wrap_pyfunction!(read_by_structure, m)?)?;
@@ -5140,6 +5740,11 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add(
         "stat_SelectiveLeanFold",
         py.get_type::<PySelectiveLeanFold>(),
+    )?;
+    m.add("stat_SelectiveFold", py.get_type::<PySelectiveFold>())?;
+    m.add(
+        "stat_SelectivePairedFold",
+        py.get_type::<PySelectivePairedFold>(),
     )?;
     m.add_function(wrap_pyfunction!(stat_selective_lean, m)?)?;
     m.add(
