@@ -7,6 +7,7 @@ Python name, each a constructor or function placed in js/api.js or a type declar
 names each one.
 """
 import importlib
+import inspect
 import json
 import re
 import unittest
@@ -41,6 +42,39 @@ def type_names(text):
     types = js_names(text, r"^    type (\w+) = m\.(\w+);")
     consts = {(s, m, n) for s, m, n, _ in js_names(text, r"const (\w+): typeof m\.(\w+);")}
     return {(s, m, n, f) for s, m, n, f in types if (s, m, n) not in consts}
+
+
+def camel(name):
+    """A Python name in JavaScript's camel case: `max_params` is `maxParams`."""
+    head, *rest = name.split("_")
+    return head + "".join(w[:1].upper() + w[1:] for w in rest)
+
+
+def js_classes():
+    """Each JavaScript class lib/js/src/lib.rs exports, by its JavaScript name: its members' JavaScript names, and,
+    where its constructor takes a settings object, how many arguments come before it and the object's fields."""
+    source = (JS / "src" / "lib.rs").read_text(encoding="utf-8")
+    classes = {}
+    for block in re.finditer(r"(?ms)^#\[wasm_bindgen\(js_class = (\w+)\)\]\nimpl (\w+) \{\n(.*?)^\}", source):
+        name, rust, body = block.groups()
+        entry = classes.setdefault(name, {"rust": rust, "members": set(), "settings": None})
+        for member in re.finditer(r"(?m)^(?:    #\[wasm_bindgen\(([^)]*)\)\]\n)?    pub fn (\w+)", body):
+            attrs, fn = member.group(1) or "", member.group(2)
+            named = re.search(r'\b(?:js_name|getter) = "?(\w+)', attrs)
+            if "constructor" not in attrs:
+                entry["members"].add(named.group(1) if named else fn)
+        new = re.search(r"(?ms)^    #\[wasm_bindgen\(constructor\)\]\n    pub fn new\((.*?)\) -> [^{]*\{\n(.*?)^    \}", body)
+        if new and "options: JsValue" in new.group(1):
+            before = [p for p in re.split(r",\s*", new.group(1).strip().rstrip(",")) if p]
+            keys = set(re.findall(r'option\(&options, "(\w+)"\)', new.group(2)))
+            keys |= {"mode"} if "mode_of(&options)" in new.group(2) else set()
+            delegate = re.search(r"\b(Js\w+)::new\([^;()]*\boptions\)", new.group(2))
+            entry["settings"] = (before.index("options: JsValue"), keys, delegate and delegate.group(1))
+    for entry in classes.values():
+        if entry["settings"] and entry["settings"][2]:
+            count, keys, rust = entry["settings"]
+            keys |= next(e["settings"][1] for e in classes.values() if e["rust"] == rust)
+    return classes
 
 
 def js_names(text, pattern):
@@ -97,6 +131,42 @@ class Layout(unittest.TestCase):
         }
         self.assertEqual(sorted(python - carried), [], "a name new to Python lands in npm in the same change")
         self.assertEqual(len(carried), len(python))
+
+    def test_each_javascript_class_has_every_attribute_of_its_python_class(self):
+        """A class the npm package places has each public attribute of the Python class of the same name, in camelCase:
+        a property, a method or a static one, as lib/js/src/lib.rs exports it."""
+        classes = js_classes()
+        placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")
+        missing, seen = [], 0
+        for stratum, module, name, flat in sorted(placed):
+            if not name[0].isupper():
+                continue
+            cls = getattr(importlib.import_module(f"fastwsp.{stratum}.{module}"), name)
+            if issubclass(cls, BaseException):
+                continue
+            seen += 1
+            members = classes[flat]["members"]
+            missing += [f"{stratum}.{module}.{name}.{camel(a)}" for a in dir(cls)
+                        if not a.startswith("_") and camel(a) not in members]
+        self.assertGreater(seen, 30)
+        self.assertEqual(missing, [])
+
+    def test_each_javascript_settings_object_holds_the_python_keyword_settings(self):
+        """Where Python takes a class's settings by keyword, its JavaScript constructor takes the same arguments before
+        one settings object, whose fields are those keywords in camelCase."""
+        classes = js_classes()
+        placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")
+        found = []
+        for stratum, module, name, flat in sorted(placed):
+            settings = classes.get(flat, {}).get("settings")
+            if not name[0].isupper() or not settings:
+                continue
+            params = inspect.signature(getattr(importlib.import_module(f"fastwsp.{stratum}.{module}"), name)).parameters
+            given = [p for p in params.values() if p.default is inspect.Parameter.empty]
+            keywords = {camel(p.name) for p in params.values() if p.default is not inspect.Parameter.empty}
+            found.append(f"{stratum}.{module}.{name}")
+            self.assertEqual((settings[0], settings[1]), (len(given), keywords), f"{stratum}.{module}.{name}")
+        self.assertEqual(found, ["host.socket.Session", "measure.ledger.Session", "measure.oracle.Host"])
 
     def test_every_name_the_npm_package_places_is_named_by_a_node_test(self):
         # Named: tests/test_js.mjs calls it, checks that a result is an instance of it, or holds a type to its record.

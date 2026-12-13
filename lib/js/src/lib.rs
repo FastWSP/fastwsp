@@ -11,7 +11,8 @@
 //! Exact numbers cross as text in the one grammar, `"3/4"` or `"-2"`. Going in, a safe integer,
 //! a `BigInt`, such a text or an object whose text it is, a `Rational`, is read exactly; any
 //! other JavaScript number is refused with `InexactRefused`, never approximated. A `u64` crosses
-//! as a `BigInt`, a `u128` or an `i128` as its decimal text; counts and indices as numbers.
+//! as a `BigInt`, a `u128` or an `i128` as its decimal text, which a `u128` going in may also be;
+//! counts and indices as numbers.
 
 use fastwsp::ground::{edit, gate, net, num, seed, text};
 use fastwsp::host::{protocol, socket, task};
@@ -224,6 +225,19 @@ fn whole(v: &JsValue, least: u8, what: &'static str) -> Out<u128> {
 /// A count or an index: a whole number of at least 0.
 fn count<T: TryFrom<u128>>(v: &JsValue) -> Out<T> {
     T::try_from(whole(v, 0, "a count")?).map_err(|_| overflow("a count"))
+}
+
+/// A `u128` going in, such as the size gate's limit or a parameter count: its decimal text, as it
+/// comes out, or a count. A text that is not decimal digits is `OutsideDomain`, and one past
+/// 128 bits `Overflow`.
+fn wide_count(v: &JsValue, what: &'static str) -> Out<u128> {
+    let Some(t) = v.as_string() else {
+        return whole(v, 0, what);
+    };
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(outside(what, format!("{} is not a whole number", show(v))));
+    }
+    t.parse().map_err(|_| overflow(what))
 }
 
 /// A signed integer: a safe integer or a `BigInt` that fits in 128 bits.
@@ -794,7 +808,7 @@ pub fn gate_check(
         &self::candidate(&candidate),
         count(&inputs)?,
         count(&outputs)?,
-        count(&max_params)?,
+        wide_count(&max_params, "the size gate's limit")?,
     )
     .into_iter()
     .map(|g| g.name().to_string())
@@ -924,9 +938,12 @@ pub fn count_edit_size(a: &JsNetwork, b: &JsNetwork) -> Out<usize> {
 /// The share `changed / total`, as exact text.
 #[wasm_bindgen]
 pub fn count_edit_share(changed: JsValue, total: JsValue) -> Out<JsValue> {
-    count::edit_share(count(&changed)?, count(&total)?)
-        .map(|r| exact_out(&r))
-        .map_err(refused)
+    count::edit_share(
+        wide_count(&changed, "a count")?,
+        wide_count(&total, "a count")?,
+    )
+    .map(|r| exact_out(&r))
+    .map_err(refused)
 }
 
 /// The signature of a network: `[zeros, distinct]`, its share of zero weights as exact text and
@@ -1624,8 +1641,8 @@ fn points_out(p: &data::Points) -> JsValue {
 }
 
 /// A rule table and its reference network: `name`, `features`, `classes` (empty for a curve),
-/// `domain`, `default` (`undefined` when the table is not a rule list), `points`, `length` and
-/// `reference`. A point is `[x, label]`, or `[x, value]` on a curve.
+/// `domain`, `rules` and `default` (`null` and `undefined` when the table is not a rule list),
+/// `points`, `length` and `reference`. A point is `[x, label]`, or `[x, value]` on a curve.
 #[wasm_bindgen(js_name = Table)]
 pub struct JsTable(data::Table);
 
@@ -1654,6 +1671,16 @@ impl JsTable {
     #[wasm_bindgen(getter)]
     pub fn default(&self) -> Option<usize> {
         self.0.default
+    }
+
+    /// The rule list the table was made from, as `Lookup.rules` gives one, or `null` when the
+    /// table is not a rule list.
+    #[wasm_bindgen(getter)]
+    pub fn rules(&self) -> JsValue {
+        match self.0.default {
+            Some(_) => self.0.rules.iter().map(rule_out).collect::<Array>().into(),
+            None => JsValue::NULL,
+        }
     }
 
     #[wasm_bindgen(getter)]
@@ -3981,7 +4008,7 @@ impl JsHost {
             .transpose()?
             .map(seed::Seed);
         let max_params = option(&options, "maxParams")?
-            .map(|v| count(&v))
+            .map(|v| wide_count(&v, "the size gate's limit"))
             .transpose()?;
         oracle::Host::new(
             &table.0,
@@ -4520,7 +4547,7 @@ impl JsEvidence {
     pub fn write(agreement: JsValue, params: JsValue) -> Out<JsEvidence> {
         Ok(JsEvidence(stat::Evidence::Write {
             agreement: exact(&agreement)?,
-            params: count(&params)?,
+            params: wide_count(&params, "a parameter count")?,
         }))
     }
 
@@ -4561,7 +4588,7 @@ impl JsEvidence {
     pub fn read(agreement: JsValue, size: JsValue, same: JsValue) -> Out<JsEvidence> {
         Ok(JsEvidence(stat::Evidence::Read {
             agreement: exact(&agreement)?,
-            size: count(&size)?,
+            size: wide_count(&size, "a reading's size")?,
             same: flag(&same, "evidence")?,
         }))
     }

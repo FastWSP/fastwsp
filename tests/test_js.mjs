@@ -392,6 +392,39 @@ test("the counts are Python's, and a u128 count is its decimal text, past a safe
   assert.throws(() => params([3, 0]), refusal("OutsideDomain", { operation: "a width" }));
 });
 
+test("a u128 goes in as the decimal text it comes out as, wherever one goes in", () => {
+  const { editShare, params } = law.count;
+  const big = params([2 ** 30, 2 ** 30, 2 ** 30]);
+  assert.equal(editShare("3", "12"), "1/4");
+  assert.equal(editShare(big, big), "1");
+  assert.deepEqual([ground.gate.check(ref, 3, 3, params(ref)), ground.gate.check(ref, 3, 3, "56")], [[], ["size"]]);
+  const parts = make.data.split(table, SEED, 16);
+  const { Budget, Host } = measure.oracle;
+  const wide = new Host(table, parts, new Budget(0), { maxParams: big });
+  assert.equal(wide.maxParams, big);
+  assert.equal(new Host(table, parts, new Budget(0), { maxParams: wide.maxParams }).maxParams, big);
+  const once = Task.write(table, NAMES, "arch 3-6-3-3 relu relu linear", 57, 0);
+  assert.ok(new host.socket.Session("once", once, table, parts, new Budget(0), { maxParams: "12" }));
+  const { Evidence, SuccessRule, judge } = measure.stat;
+  const p1 = new SuccessRule("P1", { "size-limit": 57 });
+  for (const used of [26, 58]) {
+    assert.deepEqual(judge(p1, Evidence.write(1, String(used)), p1.digest), judge(p1, Evidence.write(1, used), p1.digest));
+  }
+  const p4 = new SuccessRule("P4", { "size-factor": 1, "rule-size": 4 });
+  assert.deepEqual(judge(p4, Evidence.read(1, "3", true), p4.digest), judge(p4, Evidence.read(1, 3, true), p4.digest));
+  assert.throws(() => editShare("1.5", 2), refusal("OutsideDomain"));
+  assert.throws(() => editShare("-1", 2), refusal("OutsideDomain"));
+  assert.throws(() => editShare(" 3", 4), refusal("OutsideDomain"));
+  assert.throws(() => editShare((2n ** 128n).toString(), 1), refusal("Overflow"));
+});
+
+test("a table gives its rules as a rule list gives them, and null when it is not a rule list", () => {
+  assert.deepEqual(table.rules, [[[[["1", "0", "0"], "<", "2"]], 1],
+    [[[["0", "1", "0"], ">=", "1"], [["1", "0", "-1"], ">=", "1"]], 2], [[[["0", "1", "0"], ">=", "1"]], 1]]);
+  assert.deepEqual(make.data.fromRule("D3", SEED).rules.length, 1);
+  for (const name of ["D4", "D8"]) assert.equal(make.data.fromRule(name, SEED).rules, null);
+});
+
 test("a symmetric copy computes the same function, and its canonical form is the network's", () => {
   const { canonical, flip, permute, rescale, symmetricCopy } = law.sym;
   const copy = symmetricCopy(ref, SEED);
