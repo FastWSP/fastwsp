@@ -3200,11 +3200,27 @@ fn build_realize(recipe: &PyRecipe) -> PyResult<PyNetwork> {
     build::realize(&recipe.0).map(PyNetwork).map_err(refused)
 }
 
-/// A programmer's answer as Python hands it: a `Recipe`; a `str`, read as the task's kind asks;
-/// an `int` (not a `bool`) of at least 0, a choice; anything else, nothing.
+/// A programmer's answer as Python hands it: a `Recipe`, or a `dict` whose key `"recipe"` holds a
+/// `Recipe` or a recipe's text, a recipe, or nothing when it does not read; a `str`, read as the
+/// task's kind asks; an `int` (not a `bool`) of at least 0, a choice; anything else, nothing. A
+/// recipe is taken in both shapes, as JavaScript takes it.
 fn socket_answer(kind: task::Kind, ob: &Bound<'_, PyAny>) -> socket::Answer {
     if let Ok(r) = ob.cast::<PyRecipe>() {
         return socket::Answer::Recipe(r.get().0.clone());
+    }
+    if let Ok(d) = ob.cast::<PyDict>() {
+        let recipe = d
+            .get_item("recipe")
+            .ok()
+            .flatten()
+            .and_then(|v| match v.cast::<PyRecipe>() {
+                Ok(r) => Some(r.get().0.clone()),
+                Err(_) => v
+                    .extract::<String>()
+                    .ok()
+                    .and_then(|t| build::Recipe::parse(&t).ok()),
+            });
+        return recipe.map_or(socket::Answer::Nothing, socket::Answer::Recipe);
     }
     if let Ok(t) = ob.extract::<String>() {
         return socket::Answer::text(kind, &t);
@@ -3450,8 +3466,9 @@ impl PySocketSession {
         self.with(|s| s.remaining())
     }
 
-    /// Submits the one answer, read as a socket reads a programmer's (a `Recipe`, a `str` for the
-    /// task's kind, an `int` choice, anything else nothing), and ends the session.
+    /// Submits the one answer, read as a socket reads a programmer's (a `Recipe` or
+    /// `{"recipe": ...}`, a `str` for the task's kind, an `int` choice, anything else nothing), and
+    /// ends the session.
     fn submit(&self, answer: &Bound<'_, PyAny>) -> PyResult<PySocketOutcome> {
         let session = self
             .0

@@ -1051,6 +1051,17 @@ test("a session the caller drives writes the ledger and the record of the same a
   assert.deepEqual([byRecipe.form, byRecipe.answer, byRecipe.verdict], ["recipe", { recipe }, ["1", 26, true]]);
   assert.deepEqual(new Session("recipe", write, table, parts, new Budget(0)).submit(d5).verdict,
     ["refused", ["not a recipe"]]);
+  // A recipe is taken in Python's shape too, the Recipe itself, which stays the caller's.
+  const made = new make.build.Recipe(recipe);
+  for (const given of [made, { recipe: made }]) {
+    const took = new Session("recipe", write, table, parts, new Budget(0)).submit(given);
+    assert.deepEqual([took.form, took.answer, took.verdict], ["recipe", { recipe: String(made) }, ["1", 26, true]]);
+  }
+  assert.equal(made.name, "compile_rules");
+  for (const given of [{}, { recipe: "x" }, { recipe: d5 }, ref]) {
+    const took = new Session("recipe", write, table, parts, new Budget(0)).submit(given);
+    assert.deepEqual([took.form, took.verdict], ["nothing", ["refused", ["not a recipe"]]]);
+  }
   // The reader, answered in any order.
   const r = new Reader(Task.read(table, ref), SEED, 4);
   assert.deepEqual(r.order, ["random", "twin", "copy", "network"]);

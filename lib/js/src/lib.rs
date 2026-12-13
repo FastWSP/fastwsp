@@ -2839,12 +2839,32 @@ pub fn task_score(task: &JsTask, answer: JsValue) -> Out<JsValue> {
 
 // host.socket
 
+thread_local! {
+    /// The prototype of this package's `Recipe`, taken from one made here.
+    static RECIPE: JsValue = build::Recipe::parse("ident(1)")
+        .map(|r| Object::get_prototype_of(&JsValue::from(JsRecipe(r))).into())
+        .unwrap_or(JsValue::NULL);
+}
+
+/// Whether `v` is a `Recipe` of this package, as `instanceof` would say: its prototype is the
+/// class's. Nothing is taken from `v`, which stays the caller's.
+fn is_recipe(v: &JsValue) -> bool {
+    v.is_object()
+        && RECIPE.with(|p| !p.is_null() && JsValue::from(Object::get_prototype_of(v)) == *p)
+}
+
 /// A programmer's answer as JavaScript gives it: a text, read as the task's kind asks; a whole
-/// number, a choice; `{recipe}`, a recipe by its text, or nothing when it does not read; anything
-/// else, nothing.
+/// number, a choice; a `Recipe`, or `{recipe}` with a recipe or its text, a recipe, or nothing when
+/// it does not read; anything else, nothing. A recipe is taken in both shapes, as Python takes it.
 fn submitted(v: &JsValue, kind: task::Kind) -> socket::Answer {
     if let Some(t) = v.as_string() {
         return socket::Answer::text(kind, &t);
+    }
+    if is_recipe(v) {
+        return text_of(v, "a recipe")
+            .ok()
+            .and_then(|t| build::Recipe::parse(&t).ok())
+            .map_or(socket::Answer::Nothing, socket::Answer::Recipe);
     }
     if v.is_object() && !Array::is_array(v) {
         let recipe = Reflect::get(v, &s("recipe")).ok();
@@ -3077,8 +3097,8 @@ impl JsSocketSession {
         evaluated(ticket.answer(|t| session.score(t)))
     }
 
-    /// Submits the one answer (a text, a number for a choice, `{recipe}`, or `null`), and ends
-    /// the session.
+    /// Submits the one answer (a text, a number for a choice, a `Recipe` or `{recipe}`, or
+    /// `null`), and ends the session.
     pub fn submit(&mut self, answer: JsValue) -> Out<JsOutcome> {
         let session = self.0.take().ok_or_else(submitted_already)?;
         let answer = submitted(&answer, session.kind());

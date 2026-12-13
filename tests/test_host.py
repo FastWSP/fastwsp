@@ -455,6 +455,14 @@ class Sockets(unittest.TestCase):
         self.assertEqual(self.pose("recipe", task, lambda view, aim: d5, 0).verdict, (1, 26, True))
         self.assertEqual(self.pose("recipe", task, lambda view, aim: self.right, 0).verdict,
                          ("refused", ["not a recipe"]))
+        # A recipe is taken in JavaScript's shape too, holding the recipe or its text; that shape holding anything else
+        # is nothing.
+        for given in ({"recipe": d5}, {"recipe": str(d5)}):
+            out = self.pose("recipe", task, lambda view, aim, given=given: given, 0)
+            self.assertEqual((out.form, out.answer, out.verdict), ("recipe", d5, (1, 26, True)))
+        for given in ({}, {"recipe": "x"}, {"recipe": self.right}, {"recipe": 3}):
+            out = self.pose("recipe", task, lambda view, aim, given=given: given, 0)
+            self.assertEqual((out.form, out.verdict), ("nothing", ("refused", ["not a recipe"])))
         with self.assertRaises(fastwsp.OutsideDomain):
             self.pose("recipe", Task.healthy(self.table, self.table.reference, 0), lambda view, aim: d5, 0)
 

@@ -1150,7 +1150,7 @@ impl Reader {                                          // the reader setting, dr
 - `Budgeted` refuses a host with no calls left, which is `Once`'s setting.
 - `Recipe` and `Healthy` take the budget the host holds, 0 or more. `Recipe` refuses a task other than write or grow, and `Healthy` a task other than P5.
 
-**The recipe setting** takes a `Recipe` and nothing else. Another answer, even a right network as text, is refused in the verdict as "not a recipe", a result like any other. A recipe that does not realize does not read.
+**The recipe setting** takes a `Recipe` and nothing else. Another answer, even a right network as text, is refused in the verdict as "not a recipe", a result like any other. A recipe that does not realize does not read. Python and JavaScript each take a recipe in both their shapes, the `Recipe` itself or `{recipe}` holding a recipe or its text (in Python a `dict` with the key `"recipe"`), so a program moved from one to the other is read the same; that shape holding anything else is nothing.
 
 **The reader** poses P4 four times, with no oracle: P4 forbids the table, so a `Reader` takes no candidates.
 - **The four networks:**
@@ -1276,7 +1276,7 @@ A table, a split, an observed table, a run and a reply give their bytes as `byte
    - A rule is `[comparisons, action]`, each comparison `[coefficients, op, rhs]`, the shape `Lookup.rules` gives; an objective is `[coefficients, constant]`.
    - A certificate is `{bound, x, tree, leaves, branches, fixed}`, with its tree as nested arrays, `["branch", active, inactive]` and the like; `verify` reads one back by its fields, giving a reason for what does not read.
    - A run, like a reply, is the object or an object with its fields. A ledger record, a view, and the bytes of a table, a split, a run, replies or a fold cross as a `Uint8Array`.
-   - An answer is a text, read as the task's kind asks: a whole number for a choice, `{recipe}` with a recipe's text, or `null`. An outcome handed to `judge` is read by its fields, `form`, `answer`, `calls` and `view`, and its verdict is scored again from its answer.
+   - An answer is a text, read as the task's kind asks: a whole number for a choice, a `Recipe`, or `{recipe}` with a recipe or its text, or `null`. A `Recipe` is known by its class and read as a recipe, not as its text, and it stays the caller's. An outcome handed to `judge` is read by its fields, `form`, `answer`, `calls` and `view`, and its verdict is scored again from its answer.
    - What Python passes by keyword, a host's or a session's settings, is one object: `{batch, mode, seed, maxParams}` and `{batch, mode, rule, view, before}`, where a `Batch` is read by its `size`.
 5. Errors (L13): every refusal is an `Error` whose `name` is the variant's name, with the fields Python gives its exception. A count or an index is a whole number of at least 0: anything else is `OutsideDomain`, and one too large for its Rust type `Overflow`. A bad answer to a task is a refused score, as in Python, never an error.
 6. The garbage collector frees the module's objects (weak references). It does not see the memory they hold inside the module, so a loop that reads many large results, such as a `Lookup`, gives each one back with `free()` when it is done with it. The memory test of the folds does this (§6.20).
