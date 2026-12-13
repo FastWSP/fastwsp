@@ -365,14 +365,14 @@ fn the_conformance_groups_hold_the_notebooks_checks() {
     let chapters: Vec<u8> = CONFORMANCE.iter().map(|g| g.chapter).collect();
     assert_eq!(
         chapters,
-        (1..=13).collect::<Vec<u8>>(),
+        (1..=15).collect::<Vec<u8>>(),
         "one group per chapter"
     );
     assert_eq!(
         CONFORMANCE.iter().map(|g| g.total()).sum::<u16>(),
         NOTEBOOK_CHECKS
     );
-    assert_eq!(NOTEBOOK_CHECKS, 125);
+    assert_eq!(NOTEBOOK_CHECKS, 164);
 }
 
 #[test]

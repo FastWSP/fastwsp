@@ -8,12 +8,14 @@ use fastwsp::ground::gate::{Candidate, Gate, Value};
 use fastwsp::ground::net::{Mode, Network};
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
+use fastwsp::ground::text::{render, Digits, Layout};
 use fastwsp::law::table::{agreement, Point};
 use fastwsp::make::data::{from_rule, split, Points, Split, Table, MINIMUM};
 use fastwsp::make::fault::{plant, Fault};
 use fastwsp::make::grow::add_silent_unit;
-use fastwsp::measure::oracle::{rescore_exact, Batch, Budget, Host};
+use fastwsp::measure::oracle::{rescore_exact, Batch, Budget, Host, Run};
 use fastwsp::measure::stat::se;
+use fastwsp::search::arm::{no_edit, random_search, reference};
 use fastwsp::Error;
 
 /// The seed the notebook's checks use.
@@ -240,5 +242,58 @@ pub fn scores_on_fresh_batches_scatter_as_the_law_says_under(seed: Seed) -> Resu
         .powf(0.5);
     assert!((spread / law - 1.0).abs() < 0.20);
     assert!(mean.checked_sub(&truth)?.checked_abs()? < Rational::from_f64(5.0 * law / 20.0)?);
+    Ok(())
+}
+
+/// an arm's run is kept as bytes: the runs of no edit, the reference and random search on each of
+/// the four faults read back from their bytes and write those bytes again, with their calls, scores
+/// and final network; a field changed is refused
+#[test]
+fn an_arms_run_is_kept_as_bytes() -> Result<(), Error> {
+    an_arms_run_is_kept_as_bytes_under(NOTEBOOK)
+}
+
+pub fn an_arms_run_is_kept_as_bytes_under(seed: Seed) -> Result<(), Error> {
+    let (table, parts) = d5_split(seed)?;
+    let d5 = &table.reference;
+    let host = |budget| {
+        Host::new(
+            &table,
+            parts.clone(),
+            Budget(budget),
+            None,
+            Mode::Exact,
+            None,
+            None,
+        )
+    };
+    let mut runs = Vec::new();
+    for fault in [
+        Fault::HotUnit { unit: 3 },
+        Fault::OutputBias { row: 0 },
+        Fault::SwappedOutputs { rows: (1, 2) },
+        Fault::MirroredInputs { columns: (0, 2) },
+    ] {
+        let start = plant(d5, fault)?;
+        runs.push(no_edit(&mut host(0)?, &start)?);
+        runs.push(reference(&mut host(0)?, &start, d5)?);
+        runs.push(random_search(&mut host(10)?, &start, 2, seed)?);
+    }
+    let text = |n: &Network<Rational>| render(n, Layout::Dense, Digits::Exact);
+    for run in &runs {
+        let back = Run::read(&run.bytes())?;
+        assert_eq!(back.bytes(), run.bytes());
+        assert_eq!(
+            (back.calls, back.reported, text(&back.r#final)),
+            (run.calls, run.reported, text(&run.r#final))
+        );
+    }
+    let kept = runs[0].bytes();
+    let at = kept
+        .windows(7)
+        .position(|w| w == b"\ncalls ")
+        .expect("a calls field");
+    let changed = [&kept[..at], b"\ncallz ".as_slice(), &kept[at + 7..]].concat();
+    assert_eq!(Run::read(&changed).unwrap_err().name(), "OutsideDomain");
     Ok(())
 }

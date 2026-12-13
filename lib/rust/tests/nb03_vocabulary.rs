@@ -4,10 +4,10 @@ use fastwsp::ground::edit::apply;
 use fastwsp::ground::net::{decide, evaluate, forward, Mode, Network, Outputs};
 use fastwsp::ground::num::Rational;
 use fastwsp::law::count::Layout;
-use fastwsp::law::table::tabulate;
+use fastwsp::law::table::{same_function, tabulate};
 use fastwsp::make::build::{
-    compile_rules, conj, curve, disj, parity, priority, soft_step, step, xor, Comparison, Relation,
-    Rule,
+    compile_rules, compile_symmetric, conj, curve, disj, parity, priority, soft_step, step, xor,
+    Comparison, Relation, Rule,
 };
 use fastwsp::Error;
 
@@ -140,6 +140,24 @@ fn parity_of_6_bits() -> Result<(), Error> {
 #[test]
 fn parity_of_8_bits() -> Result<(), Error> {
     parity_of(8)
+}
+
+/// any function of the number of 1 bits compiles as parity does, with n hidden units: on 5 bits,
+/// exactly two, at least three and parity itself, each right on all 32 inputs, the last the same
+/// function as parity(5)
+#[test]
+fn any_function_of_the_count_of_ones_compiles_as_parity_does() -> Result<(), Error> {
+    for values in [[0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1], [0, 1, 0, 1, 0, 1]] {
+        let net = compile_symmetric(&values.map(r))?;
+        assert_eq!(net.widths(), [5, 5, 1]);
+        for (x, out) in tabulate(&net, &bits(5))? {
+            let ones = x.iter().filter(|&&v| v == r(1)).count();
+            assert_eq!(out, [r(values[ones])]);
+        }
+    }
+    let parity5 = compile_symmetric(&[0, 1, 0, 1, 0, 1].map(r))?;
+    assert!(same_function(&parity5, &parity(5)?, &bits(5))?);
+    Ok(())
 }
 
 /// priority: rule i of r, counted from 1, weighs 2^(r-i+1); that exceeds all later weights

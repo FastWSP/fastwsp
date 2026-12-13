@@ -1,13 +1,17 @@
 //! The notebook's checks of NB §6, growth: one test for each, under the claim it ports.
 
-use fastwsp::ground::net::{evaluate, Mode, Network, Outputs};
+use fastwsp::ground::net::{evaluate, forward, Mode, Network, Outputs};
 use fastwsp::ground::num::Rational;
-use fastwsp::ground::text::parse;
+use fastwsp::ground::text::{parse, render, Digits, Layout};
+use fastwsp::know::bound::{unit_status, Status};
+use fastwsp::know::shrink::{
+    drop_dead, drop_identity_layers, drop_unheard, drop_unheard_input, merge_duplicates,
+};
 use fastwsp::law::count::params;
 use fastwsp::law::table::same_function;
-use fastwsp::make::data::from_rule;
+use fastwsp::make::data::{from_rule, Points};
 use fastwsp::make::grow::{
-    add_identity_layer, add_near_identity_layer, add_silent_unit, split_unit,
+    add_identity_layer, add_near_identity_layer, add_silent_input, add_silent_unit, split_unit,
 };
 use fastwsp::Error;
 
@@ -22,6 +26,10 @@ fn r(n: i128) -> Rational {
 fn size(net: &Network<Rational>) -> Result<u128, Error> {
     let widths: Vec<u64> = net.widths().iter().map(|&w| w as u64).collect();
     params(&widths)
+}
+
+fn text(net: &Network<Rational>) -> String {
+    render(net, Layout::Dense, Digits::Exact)
 }
 
 /// -3 … 3 in steps of 1/2: values on both sides of zero.
@@ -120,5 +128,104 @@ fn a_tanh_near_identity_stays_within_e2_x3_over_3() -> Result<(), Error> {
             assert!((out[0] - x.to_f64()).abs() <= bound.to_f64() + 1e-12);
         }
     }
+    Ok(())
+}
+
+/// the silent unit run backwards: removing the units nothing hears gives D5 back from each of the
+/// three wider networks, and leaves D5, whose every unit is heard, as it is
+#[test]
+fn removing_the_units_nothing_hears_gives_d5_back() -> Result<(), Error> {
+    let d5 = from_rule("D5", None)?.reference;
+    for incoming in [[0; 6], [1, -2, 3, 0, -1, 2], [3; 6]] {
+        let wider = add_silent_unit(&d5, "L2", &incoming.map(r), &r(-3))?;
+        assert_eq!(text(&drop_unheard(&wider)?), text(&d5));
+    }
+    assert_eq!(text(&drop_unheard(&d5)?), text(&d5));
+    Ok(())
+}
+
+/// the split run backwards: merging proportional duplicates gives D5 back from each unit of L1 and
+/// L2 split in two, and leaves D5, which has none, as it is
+#[test]
+fn merging_proportional_duplicates_gives_d5_back() -> Result<(), Error> {
+    let d5 = from_rule("D5", None)?.reference;
+    for (layer, units) in [("L1", 6), ("L2", 3)] {
+        for unit in 0..units {
+            assert_eq!(
+                text(&merge_duplicates(&split_unit(&d5, layer, unit)?)?),
+                text(&d5)
+            );
+        }
+    }
+    assert_eq!(text(&merge_duplicates(&d5)?), text(&d5));
+    Ok(())
+}
+
+/// the identity layer run backwards: removing exact identity layers gives D5 back from either
+/// deeper network, and the line back from the pair relu(x) - relu(-x)
+#[test]
+fn removing_exact_identity_layers_gives_the_network_back() -> Result<(), Error> {
+    let d5 = from_rule("D5", None)?.reference;
+    for after in ["L1", "L2"] {
+        let deeper = add_identity_layer(&d5, after, false)?;
+        assert_eq!(text(&drop_identity_layers(&deeper)?), text(&d5));
+    }
+    let line = parse(LINE)?;
+    let pair = add_identity_layer(&line, "L1", true)?;
+    assert_eq!(text(&drop_identity_layers(&pair)?), text(&line));
+    Ok(())
+}
+
+/// an input nobody listens to: D5 reading a fourth input gives D5's outputs on all 512 states
+/// whatever that input holds, and removing it gives D5 back; an input a unit hears is not removed
+#[test]
+fn an_input_nobody_listens_to_changes_nothing() -> Result<(), Error> {
+    let table = from_rule("D5", None)?;
+    let d5 = &table.reference;
+    let wider = add_silent_input(d5)?;
+    assert_eq!(wider.widths(), [4, 6, 3, 3]);
+    let Points::Classes(points) = &table.points else {
+        unreachable!("D5 has classes")
+    };
+    for (x, _) in points {
+        for v in [r(-5), r(0), Rational::new(7, 3)?] {
+            let more: Vec<Rational> = x.iter().copied().chain([v]).collect();
+            assert_eq!(forward(&wider, &more)?, forward(d5, x)?);
+        }
+    }
+    assert_eq!(text(&drop_unheard_input(&wider, 3)?), text(d5));
+    assert_eq!(
+        drop_unheard_input(d5, 0).unwrap_err().name(),
+        "OutsideDomain"
+    );
+    Ok(())
+}
+
+/// units certified dead on a box are removed with no change on it: with fuel in 0..1 and load 0,
+/// five of L1's six units and two of L2's three are dead, and the 3-1-1-3 network left gives D5's
+/// outputs on the 16 points of the box; on the whole domain none is dead and nothing is removed
+#[test]
+fn units_certified_dead_on_a_box_are_removed_with_no_change_on_it() -> Result<(), Error> {
+    let d5 = from_rule("D5", None)?.reference;
+    let span = |lo, hi| (r(lo), r(hi));
+    let small_box = [span(0, 1), span(0, 0), span(0, 7)];
+    let status = unit_status(&d5, &small_box)?;
+    let dead = |s: &Option<Vec<Status>>| {
+        s.as_ref()
+            .map(|u| u.iter().filter(|&&v| v == Status::Dead).count())
+    };
+    assert_eq!(
+        status.iter().map(dead).collect::<Vec<_>>(),
+        [Some(5), Some(2), None]
+    );
+    let small = drop_dead(&d5, &small_box)?;
+    assert_eq!(small.widths(), [3, 1, 1, 3]);
+    let ranges = |hi: [i128; 3]| hi.map(|h| (0..=h).map(r).collect::<Vec<_>>()).to_vec();
+    assert!(same_function(&small, &d5, &ranges([1, 0, 7]))?);
+    let whole = [span(0, 7), span(0, 7), span(0, 7)];
+    assert!(unit_status(&d5, &whole)?
+        .iter()
+        .all(|s| dead(s).unwrap_or(0) == 0));
+    assert_eq!(drop_dead(&d5, &whole)?.widths(), d5.widths());
     Ok(())
 }

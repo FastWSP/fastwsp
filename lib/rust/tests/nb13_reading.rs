@@ -6,9 +6,14 @@
 use fastwsp::ground::net::Network;
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
-use fastwsp::know::read::{by_position, by_structure, grade, RuleList};
+use fastwsp::know::read::{
+    by_position, by_structure, general, grade, smallest, RuleList, GENERAL_CAP,
+};
+use fastwsp::law::count::{params, Layout};
 use fastwsp::law::sym::symmetric_copy;
 use fastwsp::law::table::same_function;
+use fastwsp::law::table::tabulate;
+use fastwsp::make::build::{compile_truth_table, parity};
 use fastwsp::make::build::{Comparison, Relation, Rule};
 use fastwsp::make::data::{from_rule, relabel_twin, Points, Table};
 use fastwsp::make::fault::{plant, Fault};
@@ -35,6 +40,17 @@ fn specification(t: &Table) -> Result<RuleList, Error> {
 
 fn d5() -> Result<Network<Rational>, Error> {
     Ok(from_rule("D5", None)?.reference)
+}
+
+/// `m` inputs, each 0 or 1.
+fn bits(m: usize) -> Vec<Vec<Rational>> {
+    vec![vec![Rational::ZERO, Rational::ONE]; m]
+}
+
+/// The number of weights of a network.
+fn size(net: &Network<Rational>) -> Result<u128, Error> {
+    let widths: Vec<u64> = net.widths().iter().map(|&w| w as u64).collect();
+    params(&widths)
 }
 
 /// each of the six rule lists comes back exactly from its program text
@@ -279,5 +295,65 @@ fn the_reader_finds_no_rule_list_in_random_weights() -> Result<(), Error> {
 pub fn the_reader_finds_no_rule_list_in_random_weights_under(seed: Seed) -> Result<(), Error> {
     let net = Network::random(&[3, 6, 3, 3], seed, None, None, None)?;
     assert_eq!(by_structure(&net)?, None);
+    Ok(())
+}
+
+/// a truth table compiles into a network as large as the table, one rule for each entry that is not
+/// the default: parity of 2 to 5 bits takes 28, 62, 130 and 270 weights from its table, with 2, 4,
+/// 8 and 16 rule units, against 9, 16, 25 and 36 from the parity construction, each right on all
+/// its inputs
+#[test]
+fn a_truth_table_compiles_into_a_network_as_large_as_the_table() -> Result<(), Error> {
+    let mut sizes = Vec::new();
+    for n in 2..=5 {
+        let table: Vec<usize> = (0..1usize << n)
+            .map(|i| (i.count_ones() % 2) as usize)
+            .collect();
+        let net = compile_truth_table(&table, 0, 2, Layout::Weighted, 16)?;
+        for (i, (_, out)) in tabulate(&net, &bits(n))?.iter().enumerate() {
+            let top = out.iter().max().expect("two outputs");
+            assert_eq!(out.iter().position(|v| v == top), Some(table[i]));
+        }
+        sizes.push((size(&net)?, net.widths()[2], size(&parity(n)?)?));
+    }
+    assert_eq!(
+        sizes,
+        [(28, 2, 9), (62, 4, 16), (130, 8, 25), (270, 16, 36)]
+    );
+    Ok(())
+}
+
+/// a general reader: D5 and its symmetric copy are read as D5's rule list, and the network compiled
+/// from the multiplexer's truth table, which no rule list wrote, is read as a list that agrees at
+/// all 8 inputs; the smallest reading of D5 with whole coefficients has 3 comparisons, one fewer
+/// than D5's own, and is proven least in that class
+#[test]
+fn a_general_reader_reads_what_no_rule_list_wrote() -> Result<(), Error> {
+    a_general_reader_reads_what_no_rule_list_wrote_under(NOTEBOOK)
+}
+
+pub fn a_general_reader_reads_what_no_rule_list_wrote_under(seed: Seed) -> Result<(), Error> {
+    let table = from_rule("D5", None)?;
+    let (d5, rules) = (&table.reference, specification(&table)?);
+    assert_eq!(
+        general(d5, &table.domain, GENERAL_CAP)?.as_ref(),
+        Some(&rules)
+    );
+    let copy = symmetric_copy(d5, seed)?;
+    assert_eq!(
+        general(&copy, &table.domain, GENERAL_CAP)?.as_ref(),
+        Some(&rules)
+    );
+    let mux: Vec<usize> = (0..8)
+        .map(|i| if i >> 2 == 1 { i >> 1 & 1 } else { i & 1 })
+        .collect();
+    let net = compile_truth_table(&mux, 0, 2, Layout::Weighted, 16)?;
+    let reading = general(&net, &bits(3), GENERAL_CAP)?.expect("a reading");
+    assert_eq!(grade(&reading, &net, &bits(3))?.0, Rational::ONE);
+    let least = smallest(d5, &table.domain, 1, GENERAL_CAP)?;
+    assert_eq!((least.lower, least.exact), (3, true));
+    let best = least.best.expect("a smallest reading");
+    assert_eq!(grade(&best, d5, &table.domain)?, (Rational::ONE, 3));
+    assert_eq!(grade(&rules, d5, &table.domain)?, (Rational::ONE, 4));
     Ok(())
 }

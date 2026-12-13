@@ -682,20 +682,22 @@ const fn group(chapter: u8, name: &'static str, checks: &'static [u16]) -> Check
 /// The notebook's checks, one group per chapter, each ported one for one as a Rust test file.
 #[rustfmt::skip]
 pub static CONFORMANCE: &[CheckGroup] = &[
-    group(1, "count", &[10]),
-    group(2, "symmetry", &[7]),
-    group(3, "vocabulary", &[17]),
-    group(4, "datasets", &[13, 8]),
-    group(5, "faults", &[5]),
-    group(6, "growth", &[7]),
-    group(7, "gates", &[9]),
-    group(8, "measurement", &[7]),
-    group(9, "cost", &[4]),
+    group(1, "count", &[13]),
+    group(2, "symmetry", &[8]),
+    group(3, "vocabulary", &[18]),
+    group(4, "datasets", &[17, 9]),
+    group(5, "faults", &[7]),
+    group(6, "growth", &[12]),
+    group(7, "gates", &[10]),
+    group(8, "measurement", &[9]),
+    group(9, "cost", &[8]),
     group(10, "text", &[9]),
-    group(11, "oracle", &[7]),
-    group(12, "arms", &[10]),
-    group(13, "reading", &[12]),
+    group(11, "oracle", &[8]),
+    group(12, "arms", &[13]),
+    group(13, "reading", &[14]),
+    group(14, "protocol", &[7]),
+    group(15, "ledger", &[2]),
 ];
 
 /// The number of checks in the notebook, as its last cell reports them.
-pub const NOTEBOOK_CHECKS: u16 = 125;
+pub const NOTEBOOK_CHECKS: u16 = 164;

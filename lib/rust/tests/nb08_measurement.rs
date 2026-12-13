@@ -6,9 +6,16 @@
 //! Where the notebook rounds a float with Python's `round`, a test rounds its exact value with
 //! [`Rational::round`], which rounds as `round` does.
 
+use fastwsp::ground::net::{decide_or_abstain, Mode, Network};
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
-use fastwsp::measure::stat::{depth, offer, random_pick, se, se_paired, selection_gain, width};
+use fastwsp::law::table::{agreement, Keep, Point};
+use fastwsp::make::data::{from_rule, Points};
+use fastwsp::make::fault::{plant, Fault};
+use fastwsp::measure::stat::{
+    depth, offer, random_pick, reply, se, se_paired, selection_gain, selective, selective_lean,
+    selective_paired, width, Reply, SelectiveFold, SelectiveLeanFold, SelectivePairedFold,
+};
 use fastwsp::Error;
 
 /// The seed the notebook's checks use.
@@ -21,6 +28,19 @@ fn q(n: i128, d: i128) -> Result<Rational, Error> {
 /// `x` rounded to one decimal place, as Python's `round(x, 1)` rounds it.
 fn one_place(x: f64) -> Result<Rational, Error> {
     Rational::from_f64(x)?.round(1)
+}
+
+fn r(n: i128) -> Rational {
+    Rational::integer(n)
+}
+
+/// D5's points and the hot-unit fault of NB §5.
+fn d5_and_the_hot_unit() -> Result<(Vec<Point>, Network<Rational>), Error> {
+    let table = from_rule("D5", None)?;
+    let Points::Classes(points) = table.points else {
+        unreachable!("D5 has classes")
+    };
+    Ok((points, plant(&table.reference, Fault::HotUnit { unit: 3 })?))
 }
 
 /// Varam et al.: one standard error on 128 trials is 3.2 to 4.3 points for accuracies from 0.60
@@ -121,5 +141,97 @@ fn revising_wins_when_a_revision_succeeds_more_often() -> Result<(), Error> {
     assert_eq!(depth(&q(1, 5)?, &q(2, 5)?, 4)?, q(517, 625)?);
     assert_eq!(width(&q(1, 5)?, 4)?, q(369, 625)?);
     assert_eq!(depth(&q(1, 5)?, &q(1, 10)?, 4)?, q(521, 1250)?);
+    Ok(())
+}
+
+/// the hot-unit fault abstaining at margin 1 answers 155 of D5's 512 states and is wrong on none:
+/// coverage 155/512 at risk 0, against coverage 1 at risk 9/16 with no margin; item by item it wins
+/// the 288 it no longer gets wrong and loses the 69 right answers it now asks on, and the folds
+/// count the same
+#[test]
+fn abstaining_at_margin_1_the_hot_unit_is_wrong_on_none() -> Result<(), Error> {
+    let (points, hot) = d5_and_the_hot_unit()?;
+    let key: Vec<usize> = points.iter().map(|(_, y)| *y).collect();
+    let answers = |m: Rational| {
+        points
+            .iter()
+            .map(|(x, _)| decide_or_abstain(&hot, x, &m, Mode::Exact))
+            .collect::<Result<Vec<_>, Error>>()
+    };
+    let (wary, bold) = (answers(r(1))?, answers(r(0))?);
+    let counts = |a: &[Option<usize>]| -> Result<_, Error> {
+        let s = selective(a, &key)?;
+        Ok((s.right, s.wrong, s.asked, s.coverage, s.risk))
+    };
+    assert_eq!(counts(&wary)?, (155, 0, 357, q(155, 512)?, Some(r(0))));
+    assert_eq!(counts(&bold)?, (224, 288, 0, r(1), Some(q(9, 16)?)));
+    assert_eq!(selective_paired(&wary, &bold, &key)?, (288, 69));
+    let mut fold = SelectiveFold::new(Keep::All)?;
+    let mut paired = SelectivePairedFold::new(Keep::All)?;
+    for ((a, b), k) in wary.iter().zip(&bold).zip(&key) {
+        fold.add(*a, *k)?;
+        paired.add(*a, *b, *k)?;
+    }
+    let folded = fold.result()?;
+    assert_eq!((folded.right, folded.wrong, folded.asked), (155, 0, 357));
+    assert_eq!(paired.result()?, (288, 69));
+    Ok(())
+}
+
+/// an ask keeps its lean: the hot-unit fault's 357 asks at margin 1 all lean, 69 of them right, so
+/// the lean's accuracy (155 + 69)/512 is the arg max's 7/16; with every eighth answer never coming,
+/// coverage and risk are counted over the other 448, the 64 are reported beside them, and two folds
+/// merged count the same
+#[test]
+fn an_ask_keeps_its_lean() -> Result<(), Error> {
+    let (points, hot) = d5_and_the_hot_unit()?;
+    let key: Vec<usize> = points.iter().map(|(_, y)| *y).collect();
+    let replies = points
+        .iter()
+        .map(|(x, _)| reply(&hot, x, &r(1), Mode::Exact))
+        .collect::<Result<Vec<_>, Error>>()?;
+    let lean = selective_lean(&replies, &key)?;
+    assert_eq!(
+        (
+            lean.right,
+            lean.asked,
+            lean.asked_with_lean,
+            lean.asked_lean_right
+        ),
+        (155, 357, 357, 69)
+    );
+    let top = q(i128::from(lean.top_right), i128::from(lean.top_of))?;
+    assert_eq!(
+        (top, agreement(&hot, &points, Mode::Exact)?),
+        (q(7, 16)?, q(7, 16)?)
+    );
+    let some: Vec<Reply> = replies
+        .iter()
+        .enumerate()
+        .map(|(i, &r)| if i % 8 == 0 { Reply::Nothing } else { r })
+        .collect();
+    let partial = selective_lean(&some, &key)?;
+    let answered = i128::from(partial.right + partial.wrong);
+    assert_eq!(
+        (partial.nothing, partial.coverage),
+        (64, Some(q(answered, 448)?))
+    );
+    let mut first = SelectiveLeanFold::new();
+    first.add_all(&some[..200], &key[..200])?;
+    let mut second = SelectiveLeanFold::new();
+    second.add_all(&some[200..], &key[200..])?;
+    first.merge(&second)?;
+    let merged = first.result()?;
+    let fields = |s: &fastwsp::measure::stat::SelectiveLean| {
+        (
+            s.right,
+            s.wrong,
+            s.asked,
+            s.nothing,
+            s.asked_lean_right,
+            s.coverage,
+        )
+    };
+    assert_eq!(fields(&merged), fields(&partial));
     Ok(())
 }

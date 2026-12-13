@@ -8,8 +8,9 @@ use fastwsp::ground::net::{evaluate, grid, Mode, Network, Outputs};
 use fastwsp::ground::num::{float_error, Rational};
 use fastwsp::ground::seed::Seed;
 use fastwsp::ground::text::{parse, render, Digits, Layout};
-use fastwsp::law::sym::{flip, permute, rescale};
+use fastwsp::law::sym::{canonical, flip, permute, rescale};
 use fastwsp::law::table::same_function;
+use fastwsp::make::fault::{plant, Fault};
 use fastwsp::Error;
 
 /// The seed the notebook's checks use.
@@ -170,5 +171,42 @@ pub fn float_mode_stays_within_its_bound_of_exact_mode_under(seed: Seed) -> Resu
             assert!((f - e.to_f64()).abs() <= bound);
         }
     }
+    Ok(())
+}
+
+/// one representative of all the copies: the 576 reorderings of the random 3-4-4-2 network, each
+/// with a unit scaled by 7/3, share its canonical form, which computes the same function and is its
+/// own canonical form; the network with its two outputs exchanged has another
+#[test]
+fn every_copy_shares_one_canonical_form() -> Result<(), Error> {
+    every_copy_shares_one_canonical_form_under(NOTEBOOK)
+}
+
+pub fn every_copy_shares_one_canonical_form_under(seed: Seed) -> Result<(), Error> {
+    let net = random_3_4_4_2(seed)?;
+    let text = |n: &Network<Rational>| render(n, Layout::Dense, Digits::Exact);
+    let form = text(&canonical(&net)?);
+    let orders: Vec<[usize; 4]> = (0..4usize.pow(4))
+        .map(|i| [i / 64, i / 16 % 4, i / 4 % 4, i % 4])
+        .filter(|o| (0..4).all(|u| o.contains(&u)))
+        .collect();
+    let mut copies = Vec::new();
+    for p in &orders {
+        for q in &orders {
+            let moved = permute(&permute(&net, "L1", p)?, "L2", q)?;
+            copies.push(rescale(&moved, "L2", q[0], &Rational::new(7, 3)?)?);
+        }
+    }
+    let mut texts: Vec<String> = copies.iter().map(text).collect();
+    texts.sort();
+    texts.dedup();
+    assert_eq!(texts.len(), 576);
+    for c in &copies {
+        assert_eq!(text(&canonical(c)?), form);
+    }
+    assert!(same_function(&canonical(&net)?, &net, &cube())?);
+    assert_eq!(text(&canonical(&canonical(&net)?)?), form);
+    let swapped = plant(&net, Fault::SwappedOutputs { rows: (0, 1) })?;
+    assert!(text(&canonical(&swapped)?) != form && !same_function(&swapped, &net, &cube())?);
     Ok(())
 }

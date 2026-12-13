@@ -2,7 +2,8 @@
 //!
 //! Every check here draws from a seed, so each is a public function of the seed, `…_under`: its
 //! test runs it under the notebook's seed, and `seeds.rs` under seeds 0 … 99. The seed is the
-//! one that splits the table; each run's own seed is its index, as in the notebook.
+//! one that splits the table; each run's own seed is its index, as in the notebook. The repairs
+//! by structure draw nothing, and are plain tests.
 //!
 //! Where the notebook compares an exact score with a float, Python compares the float's exact
 //! value; a test does the same with [`Rational::from_f64`].
@@ -10,14 +11,20 @@
 use fastwsp::ground::net::{decide, Mode, Network};
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
+use fastwsp::ground::text::{render, Digits, Layout};
+use fastwsp::know::read::RuleList;
 use fastwsp::law::count::edit_size;
 use fastwsp::law::table::{agreement, Point};
 use fastwsp::make::data::{from_rule, split, Points, Split, Table, MINIMUM};
 use fastwsp::make::fault::{plant, Fault};
 use fastwsp::measure::oracle::{rescore_exact, Batch, Budget, Host, Run};
 use fastwsp::measure::stat::gains;
-use fastwsp::search::arm::{placebo, random_search, reference};
+use fastwsp::search::arm::{majority, no_edit, placebo, random_search, reference};
+use fastwsp::search::repair::{
+    from_reading, invisible, invisible_candidates, visible, Move, Repair,
+};
 use fastwsp::Error;
+use std::collections::BTreeSet;
 
 /// The seed the notebook's checks use.
 const NOTEBOOK: Seed = Seed(20_261_204);
@@ -93,6 +100,17 @@ fn classes(points: &Points) -> &[Point] {
         unreachable!("a rule table has classes")
     };
     p
+}
+
+fn text(net: &Network<Rational>) -> String {
+    render(net, Layout::Dense, Digits::Exact)
+}
+
+/// D5's table, its rule list as the specification, and its reference.
+fn d5_spec() -> Result<(Table, RuleList), Error> {
+    let table = from_rule("D5", None)?;
+    let spec = RuleList::from_rules(&table.rules, table.default.expect("a rule table"), 3, 3)?;
+    Ok((table, spec))
 }
 
 /// the all-zero network answers the first class everywhere, so it scores that class's share: the
@@ -316,6 +334,111 @@ pub fn on_the_healthy_network_the_search_changes_nothing_under(seed: Seed) -> Re
         assert_eq!(run.r#final, table.reference);
         assert_eq!(run.reported, Rational::ONE);
         assert_eq!(run.calls, 50);
+    }
+    Ok(())
+}
+
+/// the two arms that fix the ends of the scale spend no call: no edit leaves each fault in place,
+/// reporting the fault's own score on the report part, and majority answers the aim part's
+/// commonest class at all 512 states, reporting that class's share of the report part
+#[test]
+fn the_two_arms_that_fix_the_ends_of_the_scale_spend_no_call() -> Result<(), Error> {
+    the_two_arms_that_fix_the_ends_of_the_scale_spend_no_call_under(NOTEBOOK)
+}
+
+pub fn the_two_arms_that_fix_the_ends_of_the_scale_spend_no_call_under(
+    seed: Seed,
+) -> Result<(), Error> {
+    let (table, parts, faults) = d5_faults(seed)?;
+    let (aim, report) = (classes(&parts.aim), classes(&parts.report));
+    for (fault, _) in &faults {
+        let kept = no_edit(&mut no_budget(&table, &parts)?, fault)?;
+        assert_eq!(
+            (kept.calls, text(&kept.r#final), kept.reported),
+            (0, text(fault), agreement(fault, report, Mode::Exact)?)
+        );
+        let floor = majority(&mut no_budget(&table, &parts)?, fault)?;
+        let answers = classes(&table.points)
+            .iter()
+            .map(|(x, _)| decide(&floor.r#final, x))
+            .collect::<Result<BTreeSet<_>, Error>>()?;
+        assert_eq!((answers.len(), floor.calls), (1, 0));
+        let c = *answers.first().expect("one class");
+        let count = |part: &[Point], k: usize| part.iter().filter(|(_, y)| *y == k).count();
+        assert_eq!(
+            count(aim, c),
+            (0..3).map(|k| count(aim, k)).max().expect("three classes")
+        );
+        let share = Rational::new(count(report, c) as i128, report.len() as i128)?;
+        assert_eq!(floor.reported, share);
+    }
+    Ok(())
+}
+
+/// a visible fault is repaired by the structure it breaks, with no model and no call: the hot unit
+/// divided by its factor 20 and the output bias set to 1 by the margin law give D5 back exactly;
+/// the two exchanges, which break no structure, are not repaired, and D5 is left as it is
+#[test]
+fn a_visible_fault_is_repaired_by_the_structure_it_breaks() -> Result<(), Error> {
+    let (table, spec) = d5_spec()?;
+    let d5 = &table.reference;
+    let program = |p: &str| Some(Move::Program(p.to_string()));
+    for (fault, step) in [
+        (
+            Fault::HotUnit { unit: 3 },
+            program("L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"),
+        ),
+        (Fault::OutputBias { row: 0 }, program("L3.b[0] = 1")),
+    ] {
+        let (net, made) = visible(&plant(d5, fault)?, &spec, &table.domain)?.expect("a repair");
+        assert_eq!((text(&net), made), (text(d5), step));
+    }
+    for fault in [
+        Fault::SwappedOutputs { rows: (1, 2) },
+        Fault::MirroredInputs { columns: (0, 2) },
+    ] {
+        assert!(visible(&plant(d5, fault)?, &spec, &table.domain)?.is_none());
+    }
+    let (net, made) = visible(d5, &spec, &table.domain)?.expect("the network itself");
+    assert_eq!((text(&net), made), (text(d5), None));
+    Ok(())
+}
+
+/// an invisible fault is repaired by its class: of the six exchanges, three of outputs and then
+/// three of inputs, the first that agrees exchanges outputs 1 and 2 back, or inputs x0 and x2,
+/// giving D5 exactly; the repair guided by the reading makes the same move, and neither repairs a
+/// visible fault
+#[test]
+fn an_invisible_fault_is_repaired_by_its_class() -> Result<(), Error> {
+    let (table, spec) = d5_spec()?;
+    let d5 = &table.reference;
+    let swapped = plant(d5, Fault::SwappedOutputs { rows: (1, 2) })?;
+    let mirrored = plant(d5, Fault::MirroredInputs { columns: (0, 2) })?;
+    let kinds: Vec<&str> = invisible_candidates(&swapped)?
+        .iter()
+        .map(|(_, m)| match m {
+            Move::Outputs(_) => "outputs",
+            Move::Inputs(_) => "inputs",
+            Move::Program(_) => "program",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        ["outputs", "outputs", "outputs", "inputs", "inputs", "inputs"]
+    );
+    type Repairer = fn(&Network<Rational>, &RuleList, &[Vec<Rational>]) -> Result<Repair, Error>;
+    let repairs: [Repairer; 2] = [invisible, from_reading];
+    for repair in repairs {
+        for (fault, step) in [
+            (&swapped, Move::Outputs(vec![0, 2, 1])),
+            (&mirrored, Move::Inputs(vec![2, 1, 0])),
+        ] {
+            let (net, made) = repair(fault, &spec, &table.domain)?.expect("a repair");
+            assert_eq!((text(&net), made), (text(d5), Some(step)));
+        }
+        for fault in [Fault::HotUnit { unit: 3 }, Fault::OutputBias { row: 0 }] {
+            assert!(repair(&plant(d5, fault)?, &spec, &table.domain)?.is_none());
+        }
     }
     Ok(())
 }

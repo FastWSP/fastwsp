@@ -4,8 +4,8 @@
 //! lists, a test builds the [`Candidate`] those lists read as.
 
 use fastwsp::ground::edit::apply;
-use fastwsp::ground::gate::{check, Candidate, Gate, Value, Written};
-use fastwsp::ground::net::{Mode, Network};
+use fastwsp::ground::gate::{check, spot_check, Candidate, Gate, Stated, Value, Written};
+use fastwsp::ground::net::{decide, forward, Mode, Network};
 use fastwsp::ground::num::Rational;
 use fastwsp::law::count::{edit_share, edit_size, params, Layout};
 use fastwsp::law::table::agreement;
@@ -200,5 +200,50 @@ fn one_edit_statement_repairs_the_output_bias_fault() -> Result<(), Error> {
     let weights: Vec<u64> = net.widths().iter().map(|&w| w as u64).collect();
     assert_eq!(edit_size(&shifted, &net)?, 1);
     assert_eq!(edit_share(1, params(&weights)?)?, Rational::new(1, 57)?);
+    Ok(())
+}
+
+/// the programmer's own check before any call: stating D5's decision at the 8 corners of its
+/// domain, the healthy network passes and each of the four faults fails, at corners 6 and 7, 6 and
+/// 7, six corners and four; stating the outputs instead catches the output-bias fault at every
+/// corner
+#[test]
+fn the_programmers_own_check_catches_each_fault_at_the_corners() -> Result<(), Error> {
+    let d5 = d5()?;
+    let corners: Vec<Vec<Rational>> = (0..8)
+        .map(|i| [i / 4, i / 2 % 2, i % 2].map(|b| r(7 * b)).to_vec())
+        .collect();
+    let faults = [
+        Fault::HotUnit { unit: 3 },
+        Fault::OutputBias { row: 0 },
+        Fault::SwappedOutputs { rows: (1, 2) },
+        Fault::MirroredInputs { columns: (0, 2) },
+    ]
+    .map(|f| plant(&d5, f));
+    let stated = corners
+        .iter()
+        .map(|x| Ok((x.clone(), Stated::Decision(decide(&d5, x)?))))
+        .collect::<Result<Vec<_>, Error>>()?;
+    assert!(spot_check(&d5, &stated)?.is_empty());
+    let caught = faults
+        .iter()
+        .map(|f| spot_check(f.as_ref().map_err(Clone::clone)?, &stated))
+        .collect::<Result<Vec<_>, Error>>()?;
+    assert_eq!(
+        caught,
+        [
+            vec![6, 7],
+            vec![6, 7],
+            vec![0, 1, 2, 3, 6, 7],
+            vec![1, 3, 4, 6]
+        ]
+    );
+    let outputs = corners
+        .iter()
+        .map(|x| Ok((x.clone(), Stated::Outputs(forward(&d5, x)?))))
+        .collect::<Result<Vec<_>, Error>>()?;
+    assert!(spot_check(&d5, &outputs)?.is_empty());
+    let bias = faults[1].as_ref().map_err(Clone::clone)?;
+    assert_eq!(spot_check(bias, &outputs)?, (0..8).collect::<Vec<_>>());
     Ok(())
 }

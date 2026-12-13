@@ -37,7 +37,7 @@
   - The mean is **88.4**.
   - The bands are **Law 56 · Proof 30 · Bound 7 · Trial 7 · Frontier 2**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 88 or more.
-- **Conformance.** The notebook's **125 checks** are cells that run through fastwsp: 125 of 125 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
+- **Conformance.** The notebook's **164 checks** are cells that run through fastwsp: 164 of 164 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
 - **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries every name of the Python package (§6.10). What remains before 1.0.0 is set out in §8.
 - **Build pipeline.** A tag `v<version>` on `main` releases all three packages. The gate runs inside each crate; seven wheel platforms are built, and three of them run the cross-library tests against the installed wheel; the npm package is built once and tested from Node. All three registries are published by trusted publishing, with attestations while the repository is public (§9.3).
 
@@ -177,7 +177,7 @@ Two module names, `stat` and `socket`, coincide with Python standard-library mod
 fastwsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
 ├── FASTWSP-SPEC-LLD.md              this document
-├── FASTWSP-NOTEBOOK.ipynb        the mathematics, proven through fastwsp: its 125 checks are cells
+├── FASTWSP-NOTEBOOK.ipynb        the mathematics, proven through fastwsp: its 164 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── FASTWSP-DETERMINISM-SCORE-INDEX.csv  the index as data, generated (tools/cds.py --csv)
 ├── .github/workflows/release.yml      a tag on main releases to crates.io, PyPI and npm
@@ -200,7 +200,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   │   └── tests/
 │   │       ├── registry.rs            the index is consistent and reproduces this document's figures
 │   │       ├── architecture.rs        files, strata order, module docs, no unsafe code, no dependencies
-│   │       ├── nb01_count.rs …        the notebook's 125 checks, added as each group's modules ship (§9.1)
+│   │       ├── nb01_count.rs …        the notebook's 164 checks, added as each group's modules ship (§9.1)
 │   │       ├── seeds.rs               every seeded check under seeds 0 … 99
 │   │       ├── identity.rs            one fixed run, whose digest every platform must print alike
 │   │       └── timing.rs              one fixed workload, timed as in every library (§9.5)
@@ -2130,7 +2130,7 @@ Every capability in the index is implemented, every notebook check is green, and
 
 | Release | Objective | Done when |
 |---|---|---|
-| **0.4.13** | **The notebook runs every capability.** | Each capability the notebook only describes runs in a check cell beside its law, the protocol (NB §14) gains a check group, and each new check is ported to Rust one for one. |
+| **0.4.14** | **Exact fractions at integer speed.** | A rational relu network is scaled to an integer network over one constant C, since relu(cz) = c·relu(z) for c > 0, and evaluated in f64 where a bound proves every unit below 2⁵³. The scaled network gives C times the outputs at every point, and the bound refuses where f64 could round. The capability has its law, gate, check, registry entry, notebook anchor and credit read at the source, and the timing run (§9.5) gains its column. |
 | **0.5.0** | **The surface settled.** Nothing is left to rename. | The names of Rust, Python and JavaScript are reviewed together. A programmer may answer asynchronously. The open questions that touch the API (§10) are decided. A registry entry is a list of paths that `architecture.rs` resolves against the crate's public items. Each capability's CDS is re-scored on its implementation. |
 | **1.0.0-rc.1** | **The freeze candidate.** | It is published to crates.io, PyPI and npm, and a second, independent scoring of the capabilities is published with its disagreements. |
 | **1.0.0** | **The API frozen.** | The release candidate, unchanged or with fixes only. |
@@ -2154,14 +2154,14 @@ Every capability in the index is implemented, every notebook check is green, and
 | `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; a method is named exactly when the capability is not fastwsp's own, an extended one names its departure, and every named method is credited; **the figures this document publishes** (102 capabilities; 77, 7, 9, 3 and 6 by guarantee; 26 extensions; 10 methods as published, 23 extended and 69 fastwsp's own; mean 88.4; bands 56, 30, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. |
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). |
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. |
-| `lib/rust/tests/nb01_count.rs` … `nb13_reading.rs` | **The 125 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). |
+| `lib/rust/tests/nb01_count.rs` … `nb15_ledger.rs` | **The 164 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). |
 | `lib/rust/tests/seeds.rs` | Every seed-dependent claim under seeds 0 … 99. NB §15.2 asks that a seeded claim hold for every seed; this test is that sweep, inside the gate. A check that names `SEED-STREAMS` is ported as a function of the seed, which its test runs under the notebook's seed; `seeds.rs` runs each such function under every seed. `cargo test` leaves it out; the gate runs it under the `sweep` profile, optimised, with a test build's overflow checks and debug assertions kept on. |
 | `lib/rust/tests/identity.rs` | **The identity run**: P1 on D5 with two arms over four repeats, in exact mode, under one seed. It prints `identity <digest>`, the SHA-256 of the record's bytes, and requires only that the run is one run: written twice it writes the same bytes, read back it writes them again, and each replays the other. No digest is typed into the repository; CI requires every platform's to be equal (§9.3). `cargo test` leaves it out; the gate runs it here and as `wasm32-wasip1` under `tools/wasi.mjs` and requires the two to agree. |
 | `lib/rust/tests/timing.rs` | **The timing run** (§9.5): the workload timed in Rust, printing a line a kind of weight with its exact sum. Nothing judges its times; it has no test harness, and `cargo test` leaves it out. |
 | `lib/rust/tests/refusals.rs` | Every variant of `Error` is returned by a public function (L5). One test for each variant holds a refusal to its exact error, fields included; one more holds the refusals to `Error::NAMES`, so a variant without a refusal fails it. |
 | each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). |
 
-**Group sizes.** Group nbNN ports the checks of NB chapter NN: count 10, symmetry 7, vocabulary 17, datasets 13 + 8 = 21, faults 5, growth 7, gates 9, measurement 7, cost 4, text 9, oracle 7, arms 10, reading 12. That makes 125, the number the notebook's last cell prints.
+**Group sizes.** Group nbNN ports the checks of NB chapter NN: count 13, symmetry 8, vocabulary 18, datasets 17 + 9 = 26, faults 7, growth 12, gates 10, measurement 9, cost 8, text 9, oracle 8, arms 13, reading 14, protocol 7, ledger 2. That makes 164, the number the notebook's last cell prints.
 
 ### 9.2 Tests across the libraries
 
@@ -2246,7 +2246,7 @@ Every capability in the index is implemented, every notebook check is green, and
 
 1. **Gate**, inside each crate. Every crate version and the npm package's equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature (clippy also on `seeds.rs`, `identity.rs` and `timing.rs` by name, since `--all-targets` leaves out a target `cargo test` skips), then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
 2. **Wheels** for seven platforms, each built and proven on its own platform by `platforms.yml`, and an **sdist**. On Linux x86_64 and arm64, musllinux x86_64 and arm64, Windows x64, and macOS x86_64 and arm64, `tools/platform.sh` runs:
-   - `lib/rust`'s tests with the 125 checks, the seed sweep, and the identity run (§9.1);
+   - `lib/rust`'s tests with the 164 checks, the seed sweep, and the identity run (§9.1);
    - the wheel, which must carry the tag's version, installed into a fresh virtualenv, with `import fastwsp` resolving to it, and **the cross-library tests against it** (§9.2);
    - **the regression suite** against that wheel and against the last release installed from PyPI, each in its own virtualenv, compared, and the names each carries. The last release is the newest tag before the commit that PyPI serves, so a tag whose release is still publishing, or never published, is passed over;
    - **the timing run** (§9.5) in Rust, and in Python against that wheel and against the last release, set side by side in the job's summary.

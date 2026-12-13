@@ -17,11 +17,13 @@ default = []
 trained = []
 
 # The seed sweep: every seeded check of the notebook under seeds 0 … 99. It has no test harness, and `cargo test`
-# leaves it out; the gate runs it with `cargo test --profile sweep --all-features --locked --test seeds`.
+# leaves it out; the gate runs it with `cargo test --profile sweep --all-features --locked --test seeds`. It needs the
+# trained arm, whose check is one of them.
 [[test]]
 name = "seeds"
 harness = false
 test = false
+required-features = ["trained"]
 
 [[test]]
 name = "identity"
