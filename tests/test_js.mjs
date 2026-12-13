@@ -304,6 +304,60 @@ test("a silent input comes last, and an unheard input goes again", () => {
 
 const textDigest = (net) => measure.ledger.sha256(new TextEncoder().encode(String(net)));
 
+test("a Rational is exact, reduced and refuses what Python's refuses, and reads as an exact number anywhere", () => {
+  const { Rational } = ground.num;
+  const r = new Rational(6, -8);
+  assert.deepEqual([String(r), r.numerator, r.denominator], ["-3/4", "-3", "4"]);
+  assert.deepEqual([String(Rational.parse("-2.5")), String(new Rational(1n, 3n))], ["-5/2", "1/3"]);
+  assert.deepEqual([r.add("1/4"), r.sub(1), r.mul(r), r.div("3/2"), r.neg(), r.abs()].map(String),
+    ["-1/2", "-7/4", "9/16", "-1/2", "3/4", "3/4"]);
+  assert.deepEqual([new Rational(5, 2).round(), new Rational(7, 2).round(), new Rational(-5, 2).round()], ["2", "4", "-2"]);
+  assert.deepEqual([String(Rational.parse("3.14159").round(2)), String(new Rational(1234).round(-1))], ["157/50", "1230"]);
+  assert.deepEqual([r.compare("-1/2"), r.compare(r), r.compare(-1), r.equals(new Rational(-3, 4)), r.toNumber()],
+    [-1, 0, 1, true, -0.75]);
+  assert.deepEqual(ground.net.forward(ref, [new Rational(1), new Rational(4, 2), 3]), ["1", "10", "0"]);
+  assert.throws(() => new Rational(1, 0), refusal("OutsideDomain", { operation: "a rational",
+    reason: "the denominator is zero" }));
+  assert.throws(() => new Rational(2n ** 126n).mul(4), refusal("Overflow", { operation: "rational multiplication" }));
+  assert.throws(() => Rational.parse("1/x"), refusal("GrammarError", { errors: [[1, "\"1/x\" is not a rational number"]] }));
+  assert.throws(() => new Rational(1).div(0), refusal("OutsideDomain", { operation: "rational division",
+    reason: "division by zero" }));
+  assert.throws(() => ground.net.forward(ref, [{}, 2, 3]), refusal("OutsideDomain",
+    { operation: "an exact number", reason: "an object is not a number, a BigInt or a text" }));
+});
+
+test("an Interval of doubles holds its exact value, as Python's does", () => {
+  const { Interval } = ground.num;
+  const a = new Interval(1, 2);
+  assert.deepEqual([a.lo, a.hi, a.contains("3/2"), a.contains(3), String(a)], [1, 2, true, false, "[1e0, 2e0]"]);
+  const third = Interval.of("1/3");
+  assert.deepEqual([third.lo, third.hi, third.contains("1/3")], [0.3333333333333333, 0.33333333333333337, true]);
+  assert.equal(String(third), "[3.333333333333333e-1, 3.3333333333333337e-1]");
+  const near = Interval.around(1, "1/1000");
+  assert.deepEqual([near.lo, near.hi, Interval.of(3).lo, Interval.of(3).hi], [0.999, 1.0010000000000001, 3, 3]);
+  assert.ok(a.equals(new Interval(1, 2)) && !a.equals(new Interval(1, 3)));
+  for (const [lo, hi, shown] of [[2, 1, "[2, 1]"], [NaN, 1, "[NaN, 1]"]]) {
+    assert.throws(() => new Interval(lo, hi), refusal("OutsideDomain", { operation: "an interval",
+      reason: `${shown} is not a finite interval with lo ≤ hi` }));
+  }
+});
+
+test("Selective is the type of the record selective and its fold give, field for field", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const types = readFileSync(join(here, "node_modules/@fastwsp/fastwsp/pkg/fastwsp.d.ts"), "utf8");
+  const declared = types.match(/export type Selective = \{([^}]*)\}/);
+  assert.ok(declared, "pkg/fastwsp.d.ts declares the type Selective");
+  const fields = [...declared[1].matchAll(/(\w+):/g)].map((f) => f[1]);
+  assert.deepEqual(fields, ["right", "wrong", "asked", "coverage", "risk"]);
+  const counted = measure.stat.selective([0, 1, null, 2, null], [0, 0, 1, 2, 2]);
+  const fold = new measure.stat.SelectiveFold();
+  fold.addAll([0, 1, null, 2, null], [0, 0, 1, 2, 2]);
+  assert.deepEqual([Object.keys(counted), Object.keys(fold.result())], [fields, fields]);
+  assert.match(types, /export function stat_selective\([^)]*\): Selective;/);
+  const index = readFileSync(join(here, "node_modules/@fastwsp/fastwsp/js/index.d.ts"), "utf8");
+  assert.match(index, /namespace stat \{[^}]*type Selective = m\.Selective;/);
+});
+
 test("a projection, the spot check and the float error bound are Python's", () => {
   assert.ok(ref instanceof ground.net.Network);
   const e = ground.edit.projectOut(ref, "L1", [1, 1, 0, 0, 0, 0], [0, 1]);

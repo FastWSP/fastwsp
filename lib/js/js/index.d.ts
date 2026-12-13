@@ -28,6 +28,10 @@ export declare namespace ground {
     const forward: typeof m.net_forward;
   }
   namespace num {
+    const Interval: typeof m.Interval;
+    type Interval = m.Interval;
+    const Rational: typeof m.Rational;
+    type Rational = m.Rational;
     const floatError: typeof m.num_float_error;
   }
   namespace seed {
@@ -197,6 +201,8 @@ export declare namespace measure {
     type SelectiveLeanPaired = m.SelectiveLeanPaired;
     const SelectivePairedFold: typeof m.SelectivePairedFold;
     type SelectivePairedFold = m.SelectivePairedFold;
+    /** The record `selective` and `SelectiveFold.result` give; a type only, as Rust's `Selective` is a struct. */
+    type Selective = m.Selective;
     const SuccessRule: typeof m.SuccessRule;
     type SuccessRule = m.SuccessRule;
     const above: typeof m.stat_above;

@@ -2,8 +2,9 @@
 
 Every module exists in both languages under the same stratum, every crate and the npm package carry one version, every
 Rust error is a Python exception of the same name, the registry reads the same from Python as the crate holds it, and
-each name the JavaScript package places is a Python name of the same module, in camelCase. The npm package's share of the
-Python names only grows: tests/npm-gap.txt lists exactly the names it does not carry yet.
+each name the JavaScript package places is a Python name of the same module, in camelCase. The npm package carries every
+Python name, each a constructor or function placed in js/api.js or a type declared in js/index.d.ts, and a Node test
+names each one.
 """
 import importlib
 import json
@@ -22,10 +23,6 @@ JS = ROOT / "lib" / "js"
 # A capability code: a module prefix, then capital words joined by dashes (GROW-NET2WIDER).
 _PREFIXES = "|".join(sorted({c.module.upper() for c in registry.capabilities()}, key=len, reverse=True))
 CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
-# The ratchet on the npm package: it carries at least this many names, and leaves at most this many Python names out.
-# Raise the first and lower the second as names land in npm; never the other way.
-NPM_AT_LEAST = 152
-NPM_GAP_AT_MOST = 3
 
 
 def crate_version(manifest):
@@ -36,6 +33,14 @@ def crate_version(manifest):
 def python_name(name):
     """The Python name of a JavaScript name: a class keeps its name, and a function's camel case is snake case."""
     return name if name[0].isupper() else re.sub(r"(?<=[a-z0-9])([A-Z])", lambda c: "_" + c.group(1).lower(), name)
+
+
+def type_names(text):
+    """The (stratum, module, name, flat name) js/index.d.ts declares as a type only: a `type name = m.flat;` with no
+    `const` of that name beside it, a record the module gives, as Rust's struct is."""
+    types = js_names(text, r"^    type (\w+) = m\.(\w+);")
+    consts = {(s, m, n) for s, m, n, _ in js_names(text, r"const (\w+): typeof m\.(\w+);")}
+    return {(s, m, n, f) for s, m, n, f in types if (s, m, n) not in consts}
 
 
 def js_names(text, pattern):
@@ -67,7 +72,7 @@ class Layout(unittest.TestCase):
         typed = js_names((JS / "js" / "index.d.ts").read_text(encoding="utf-8"), r"const (\w+): typeof m\.(\w+);")
         self.assertEqual(placed, typed, "js/api.js and js/index.d.ts place different names")
         self.assertTrue(placed)
-        for stratum, module, name, flat in sorted(placed):
+        for stratum, module, name, flat in sorted(placed | type_names((JS / "js" / "index.d.ts").read_text(encoding="utf-8"))):
             with self.subTest(name=f"{stratum}.{module}.{name}"):
                 snake = python_name(name)
                 self.assertIn(snake, importlib.import_module(f"fastwsp.{stratum}.{module}").__all__)
@@ -75,8 +80,9 @@ class Layout(unittest.TestCase):
                 classes = [name, f"{module}_{name}"] if name[0].isupper() else [f"{module}_{snake}"]
                 self.assertIn(flat, classes)
 
-    def test_the_npm_package_only_ever_carries_more_of_the_python_names(self):
+    def test_the_npm_package_carries_every_python_name(self):
         placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")
+        placed |= type_names((JS / "js" / "index.d.ts").read_text(encoding="utf-8"))
         carried = {f"{stratum}.{module}.{python_name(name)}" for stratum, module, name, _ in placed}
         python = {
             f"{s.name}.{m}.{name}"
@@ -84,20 +90,13 @@ class Layout(unittest.TestCase):
             for m in s.modules
             for name in importlib.import_module(f"fastwsp.{s.name}.{m}").__all__
         }
-        lines = (ROOT / "tests" / "npm-gap.txt").read_text(encoding="utf-8").splitlines()
-        listed = [line for line in lines if line and not line.startswith("#")]
-        self.assertEqual(listed, sorted(set(listed)), "tests/npm-gap.txt lists each name once, in order")
-        self.assertEqual(
-            sorted(python - carried),
-            listed,
-            "a name new to Python lands in npm in the same change, and a name npm now carries leaves tests/npm-gap.txt",
-        )
-        self.assertGreaterEqual(len(carried), NPM_AT_LEAST)
-        self.assertLessEqual(len(listed), NPM_GAP_AT_MOST)
+        self.assertEqual(sorted(python - carried), [], "a name new to Python lands in npm in the same change")
+        self.assertEqual(len(carried), len(python))
 
     def test_every_name_the_npm_package_places_is_named_by_a_node_test(self):
-        # Named: tests/test_js.mjs calls it, or checks that a result is an instance of it.
+        # Named: tests/test_js.mjs calls it, checks that a result is an instance of it, or holds a type to its record.
         placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")
+        placed |= type_names((JS / "js" / "index.d.ts").read_text(encoding="utf-8"))
         tests = (ROOT / "tests" / "test_js.mjs").read_text(encoding="utf-8")
         unnamed = sorted(f"{s}.{m}.{n}" for s, m, n, _ in placed if not re.search(rf"\b{n}\b", tests))
         self.assertEqual(unnamed, [], "each name npm places is named by a test in tests/test_js.mjs")

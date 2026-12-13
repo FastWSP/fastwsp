@@ -85,6 +85,7 @@ NOTEBOOK_CHECK = re.compile(r'@check\(\s*"\w+"((?:\s*,\s*"[A-Z0-9-]+")*)')
 SPEC_URL = REPO_URL + "FASTWSP-SPEC-LLD.md"
 CSV_NAME = "FASTWSP-DETERMINISM-SCORE-INDEX.csv"
 JS_API = Path(__file__).resolve().parents[1] / "lib" / "js" / "js" / "api.js"
+JS_TYPES = JS_API.with_name("index.d.ts")
 CSV_COLUMNS = ["code", "stratum", "module", "name", "entry", "class", "G", "K", "C", "S", "CDS", "band", "anchor",
                "status", "credit", "method", "relation", "departure"]
 
@@ -199,13 +200,27 @@ def methods_table(ix):
 
 
 def js_placed(ix):
-    """The names js/api.js places, by (stratum, module): `name: m.flat` inside `module: { ... }` inside a stratum."""
+    """The names the npm package carries, by (stratum, module): each `name: m.flat` js/api.js places inside
+    `module: { ... }` inside a stratum, and each type js/index.d.ts declares with no value beside it, a record the
+    module gives, as Rust's struct is."""
     text = JS_API.read_text(encoding="utf-8")
     placed = {}
     for stratum, body in re.findall(r"export const (\w+) = frozen\(\{(.*?)\}\);", text, re.S):
         for module, entries in re.findall(r"(\w+): \{([^}]*)\}", body):
             assert ix.stratum_of.get(module) == stratum, f"api.js places {stratum}.{module}"
             placed[(stratum, module)] = re.findall(r"(\w+): m\.", entries)
+    stratum = module = None
+    types, values = set(), set()
+    for line in JS_TYPES.read_text(encoding="utf-8").splitlines():
+        if top := re.match(r"export declare namespace (\w+)", line):
+            stratum, module = top.group(1), None
+        elif inner := re.match(r"  namespace (\w+)", line):
+            module = inner.group(1)
+        elif stratum and module and (entry := re.match(r"    (type|const) (\w+)", line)):
+            (types if entry.group(1) == "type" else values).add((stratum, module, entry.group(2)))
+    for stratum, module, name in sorted(types - values):
+        assert ix.stratum_of.get(module) == stratum, f"index.d.ts declares {stratum}.{module}"
+        placed.setdefault((stratum, module), []).append(name)
     return placed
 
 
@@ -383,6 +398,9 @@ def readme_section(ix):
         "",
         "### In JavaScript",
         "",
+        f"The npm package carries every one of the Python package's {py} names: the core compiles unchanged to "
+        "WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is."
+        if js == py else
         f"The npm package carries {js} of the Python package's {py} names. None is left out for a technical "
         f"reason: the core compiles unchanged to WebAssembly, and [the road to 1.0]({SPEC_URL}#8-the-road-to-10) "
         "brings the rest.",

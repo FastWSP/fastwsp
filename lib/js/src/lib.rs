@@ -9,9 +9,9 @@
 //!   fields Python gives its exception.
 //!
 //! Exact numbers cross as text in the one grammar, `"3/4"` or `"-2"`. Going in, a safe integer,
-//! a `BigInt` or such a text is read exactly; any other JavaScript number is refused with
-//! `InexactRefused`, never approximated. A `u64` crosses as a `BigInt`; counts and indices as
-//! numbers.
+//! a `BigInt`, such a text or an object whose text it is, a `Rational`, is read exactly; any
+//! other JavaScript number is refused with `InexactRefused`, never approximated. A `u64` crosses
+//! as a `BigInt`, a `u128` or an `i128` as its decimal text; counts and indices as numbers.
 
 use fastwsp::ground::{edit, gate, net, num, seed, text};
 use fastwsp::host::{protocol, socket, task};
@@ -144,7 +144,8 @@ fn given(v: &JsValue) -> Option<&JsValue> {
     (!v.is_undefined() && !v.is_null()).then_some(v)
 }
 
-/// A JavaScript number, `BigInt` or text read as an exact rational.
+/// A JavaScript number, `BigInt` or text read as an exact rational, or an object read by its
+/// text, as a `Rational` is.
 fn exact(v: &JsValue) -> Out<Rational> {
     if let Some(t) = v.as_string() {
         return t.parse().map_err(refused);
@@ -159,6 +160,12 @@ fn exact(v: &JsValue) -> Out<Rational> {
             }));
         };
         return Rational::new(i, 1).map_err(refused);
+    }
+    if v.is_object() && !Array::is_array(v) {
+        let text: String = v.unchecked_ref::<Object>().to_string().into();
+        if let Ok(r) = text.parse() {
+            return Ok(r);
+        }
     }
     Err(outside(
         "an exact number",
@@ -493,6 +500,168 @@ pub fn net_decide_or_abstain(
 #[wasm_bindgen]
 pub fn num_float_error(net: &JsNetwork, domain: JsValue) -> Out<f64> {
     num::float_error(&net.0, &self::domain(&domain)?).map_err(refused)
+}
+
+/// An exact rational, `new Rational(numerator, denominator)` from whole numbers, the denominator
+/// 1 when not given: a numerator and a positive denominator, always reduced. JavaScript has no
+/// operators to give it, so its arithmetic is by method, exact; overflow and division by zero
+/// are refused, never approximated. Every call that takes an exact number takes a `Rational`.
+#[wasm_bindgen(js_name = Rational)]
+pub struct JsRational(Rational);
+
+#[wasm_bindgen(js_class = Rational)]
+impl JsRational {
+    #[wasm_bindgen(constructor)]
+    pub fn new(numerator: JsValue, denominator: JsValue) -> Out<JsRational> {
+        let d = given(&denominator).map(signed).transpose()?.unwrap_or(1);
+        Rational::new(signed(&numerator)?, d)
+            .map(JsRational)
+            .map_err(refused)
+    }
+
+    /// Reads `p`, `p/q` or a decimal such as `-2.5`, exactly.
+    pub fn parse(text: &str) -> Out<JsRational> {
+        text.parse().map(JsRational).map_err(refused)
+    }
+
+    /// The numerator, as its decimal text.
+    #[wasm_bindgen(getter)]
+    pub fn numerator(&self) -> String {
+        self.0.numerator().to_string()
+    }
+
+    /// The denominator, at least 1, as its decimal text.
+    #[wasm_bindgen(getter)]
+    pub fn denominator(&self) -> String {
+        self.0.denominator().to_string()
+    }
+
+    pub fn add(&self, o: JsValue) -> Out<JsRational> {
+        self.0
+            .checked_add(&exact(&o)?)
+            .map(JsRational)
+            .map_err(refused)
+    }
+
+    pub fn sub(&self, o: JsValue) -> Out<JsRational> {
+        self.0
+            .checked_sub(&exact(&o)?)
+            .map(JsRational)
+            .map_err(refused)
+    }
+
+    pub fn mul(&self, o: JsValue) -> Out<JsRational> {
+        self.0
+            .checked_mul(&exact(&o)?)
+            .map(JsRational)
+            .map_err(refused)
+    }
+
+    pub fn div(&self, o: JsValue) -> Out<JsRational> {
+        self.0
+            .checked_div(&exact(&o)?)
+            .map(JsRational)
+            .map_err(refused)
+    }
+
+    pub fn neg(&self) -> Out<JsRational> {
+        self.0.checked_neg().map(JsRational).map_err(refused)
+    }
+
+    pub fn abs(&self) -> Out<JsRational> {
+        self.0.checked_abs().map(JsRational).map_err(refused)
+    }
+
+    /// With no `ndigits`, the nearest whole number as its decimal text, a tie going to the even
+    /// one, as Python's `round(r)` gives an `int`. With `ndigits`, a `Rational` with that many
+    /// decimal places; a negative `ndigits` rounds to tens, hundreds and so on.
+    pub fn round(&self, ndigits: JsValue) -> Out<JsValue> {
+        let Some(nd) = given(&ndigits) else {
+            let r = self.0.round(0).map_err(refused)?;
+            return Ok(s(&r.numerator().to_string()));
+        };
+        let digits = i32::try_from(signed(nd)?).map_err(|_| overflow("rational rounding"))?;
+        let r = self.0.round(digits).map_err(refused)?;
+        Ok(JsRational(r).into())
+    }
+
+    /// -1, 0 or 1, as this number is below, equal to or above the exact number `o`.
+    pub fn compare(&self, o: JsValue) -> Out<i32> {
+        Ok(match self.0.cmp(&exact(&o)?) {
+            std::cmp::Ordering::Less => -1,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => 1,
+        })
+    }
+
+    /// True when this number equals the exact number `o`.
+    pub fn equals(&self, o: JsValue) -> Out<bool> {
+        Ok(self.0 == exact(&o)?)
+    }
+
+    /// The nearest double.
+    #[wasm_bindgen(js_name = toNumber)]
+    pub fn to_number(&self) -> f64 {
+        self.0.to_f64()
+    }
+
+    /// `p` for a whole number, otherwise `p/q`.
+    #[wasm_bindgen(js_name = toString)]
+    pub fn text(&self) -> String {
+        self.0.to_string()
+    }
+}
+
+/// An interval `[lo, hi]` of doubles holding a true value, `new Interval(lo, hi)` with finite ends
+/// and `lo <= hi`. Interval mode rounds every `+` and `×` outward by one unit in the last place, so
+/// the exact output stays inside; `net.forward` gives its intervals as `{lo, hi}`.
+#[wasm_bindgen(js_name = Interval)]
+pub struct JsInterval(num::Interval);
+
+#[wasm_bindgen(js_class = Interval)]
+impl JsInterval {
+    #[wasm_bindgen(constructor)]
+    pub fn new(lo: f64, hi: f64) -> Out<JsInterval> {
+        num::Interval::new(lo, hi).map(JsInterval).map_err(refused)
+    }
+
+    /// The tightest interval of doubles around an exact value.
+    pub fn of(x: JsValue) -> Out<JsInterval> {
+        Ok(JsInterval(num::Interval::of(&exact(&x)?)))
+    }
+
+    /// An interval holding every value within `radius` of `x`.
+    pub fn around(x: JsValue, radius: JsValue) -> Out<JsInterval> {
+        num::Interval::around(&exact(&x)?, &exact(&radius)?)
+            .map(JsInterval)
+            .map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn lo(&self) -> f64 {
+        self.0.lo()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn hi(&self) -> f64 {
+        self.0.hi()
+    }
+
+    /// True when the exact value `x` lies inside, ends included.
+    pub fn contains(&self, x: JsValue) -> Out<bool> {
+        Ok(self.0.contains(&exact(&x)?))
+    }
+
+    /// True when the two intervals have the same ends.
+    pub fn equals(&self, other: &JsInterval) -> bool {
+        self.0 == other.0
+    }
+
+    /// The ends in scientific notation, `[1e0, 2e0]`.
+    #[wasm_bindgen(js_name = toString)]
+    pub fn text(&self) -> String {
+        self.0.to_string()
+    }
 }
 
 // ground.text
@@ -3211,13 +3380,22 @@ fn keys(v: &JsValue) -> Out<Vec<usize>> {
 /// Counts `answers` against `key`, item by item, where `null` is an abstention:
 /// `{right, wrong, asked, coverage, risk}`, with the exact shares as texts and `risk` `null` when
 /// nothing was answered.
-#[wasm_bindgen]
+#[wasm_bindgen(unchecked_return_type = "Selective")]
 pub fn stat_selective(answers: JsValue, key: JsValue) -> Out<JsValue> {
     let got = stat::selective(&self::answers(&answers)?, &keys(&key)?).map_err(refused)?;
     selective_out(&got)
 }
 
-/// A count as `selective` gives it: `{right, wrong, asked, coverage, risk}`.
+#[wasm_bindgen(typescript_custom_section)]
+const SELECTIVE: &str = r#"
+/** What a classifier that may abstain did, as `selective` and `SelectiveFold.result` give it: the
+ * counts `right`, `wrong` and `asked`, with `coverage`, the share answered, and `risk`, the share
+ * of the answers that are wrong (`null` when nothing was answered), as exact texts. A record, as
+ * Rust's `Selective` is a struct. */
+export type Selective = { right: number; wrong: number; asked: number; coverage: string; risk: string | null };
+"#;
+
+/// A count as `selective` gives it: `{right, wrong, asked, coverage, risk}`, typed `Selective`.
 fn selective_out(got: &stat::Selective) -> Out<JsValue> {
     let o = Object::new();
     Reflect::set(&o, &s("right"), &JsValue::from_f64(got.right as f64))?;
@@ -3281,6 +3459,7 @@ impl JsSelectiveFold {
     }
 
     /// The measures of the items kept.
+    #[wasm_bindgen(unchecked_return_type = "Selective")]
     pub fn result(&self) -> Out<JsValue> {
         selective_out(&self.0.result().map_err(refused)?)
     }

@@ -93,15 +93,15 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 
 ### In JavaScript
 
-The npm package carries 152 of the Python package's 155 names. None is left out for a technical reason: the core compiles unchanged to WebAssembly, and [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) brings the rest.
+The npm package carries every one of the Python package's 155 names: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.
 
 | Stratum | Names in JavaScript | Modules in full | In part | Not yet |
 |---|--:|---|---|---|
-| **ground** | 16 of 18 | `seed` `net` `text` `edit` `gate` | `num` (1 of 3) | — |
+| **ground** | 18 of 18 | `num` `seed` `net` `text` `edit` `gate` | — | — |
 | **law** | 18 of 18 | `count` `sym` `table` | — | — |
 | **make** | 36 of 36 | `build` `grow` `data` `fault` | — | — |
 | **know** | 18 of 18 | `bound` `read` `shrink` | — | — |
-| **measure** | 40 of 41 | `oracle` `ledger` | `stat` (27 of 28) | — |
+| **measure** | 41 of 41 | `oracle` `stat` `ledger` | — | — |
 | **search** | 11 of 11 | `arm` `repair` `choose` | — | — |
 | **host** | 13 of 13 | `task` `protocol` `socket` | — | — |
 

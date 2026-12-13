@@ -1,6 +1,0 @@
-# The Python names the npm package does not carry yet, one `stratum.module.name` a line, in order.
-# tests/test_layout.py holds this list to the packages exactly: a name leaves it when npm carries it, and a name new
-# to Python lands in npm in the same change, so the list never grows.
-ground.num.Interval
-ground.num.Rational
-measure.stat.Selective
