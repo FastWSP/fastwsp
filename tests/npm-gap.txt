@@ -3,12 +3,6 @@
 # to Python lands in npm in the same change, so the list never grows.
 ground.num.Interval
 ground.num.Rational
-host.protocol.run
-host.socket.budgeted
-host.socket.healthy
-host.socket.once
-host.socket.reader
-host.socket.recipe
 know.bound.complete
 know.bound.decision_safe
 know.bound.interval

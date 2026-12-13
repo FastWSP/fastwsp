@@ -3105,9 +3105,6 @@ impl PyProtocolRecord {
     }
 }
 
-/// A Python programmer, boxed for a run.
-type Boxed<'a> = Box<dyn FnMut(&[u8], &mut dyn socket::Oracle) -> socket::Answer + 'a>;
-
 /// The arms' order in each repeat: a cyclic Latin square drawn on the stream `protocol.order`.
 #[pyfunction]
 fn protocol_order(
@@ -3116,72 +3113,6 @@ fn protocol_order(
     repeats: Count<usize>,
 ) -> PyResult<Vec<Vec<usize>>> {
     protocol::order(seed::Seed(seed.0), k.0, repeats.0).map_err(refused)
-}
-
-/// A protocol run. `arms` is a list of `(name, programmer)`; a programmer is called as
-/// `programmer(view, aim)`, with the view's bytes and the `Aim` of the call's own host, at the
-/// task's budget, and returns an answer. A programmer that raises gives nothing for that call.
-/// For a read task each arm's slot is three adjacent calls, on the network, the repeat's
-/// symmetric copy and the relabelled twin, in that order rotated left by the repeat mod 3.
-#[pyfunction]
-#[pyo3(signature = (task, rule, recorded, arms, repeats, seed, before = Count(0)))]
-#[allow(clippy::too_many_arguments)]
-fn protocol_run(
-    py: Python<'_>,
-    task: &PyTask,
-    rule: &PySuccessRule,
-    recorded: &str,
-    arms: Vec<(String, Bound<'_, PyAny>)>,
-    repeats: Count<usize>,
-    seed: Count<u64>,
-    before: Count<u64>,
-) -> PyResult<PyProtocolRecord> {
-    for (name, f) in &arms {
-        two_arguments(f, "a protocol run", &format!("the arm {name:?}"))?;
-    }
-    let kind = task.0.kind();
-    let current: std::cell::RefCell<Option<Py<PyHost>>> = std::cell::RefCell::new(None);
-    let mut bench = |h: oracle::Host| -> Result<Box<dyn socket::Oracle>, fastwsp::Error> {
-        let host = Py::new(py, PyHost(std::sync::Mutex::new(h))).map_err(|e| {
-            fastwsp::Error::OutsideDomain {
-                operation: "a protocol run",
-                reason: e.to_string(),
-            }
-        })?;
-        *current.borrow_mut() = Some(host.clone_ref(py));
-        Ok(Box::new(HostOracle(host)))
-    };
-    let mut calls: Vec<Boxed<'_>> = arms
-        .iter()
-        .map(|(_, f)| {
-            let current = &current;
-            Box::new(move |view: &[u8], _: &mut dyn socket::Oracle| {
-                let py = f.py();
-                let Some(host) = current.borrow().as_ref().map(|h| h.clone_ref(py)) else {
-                    return socket::Answer::Nothing;
-                };
-                f.call1((PyBytes::new(py, view), PyAim::of(host.bind(py))))
-                    .map_or(socket::Answer::Nothing, |a| socket_answer(kind, &a))
-            }) as Boxed<'_>
-        })
-        .collect();
-    let mut programmers: Vec<(&str, protocol::Programmer<'_>)> = arms
-        .iter()
-        .map(|(n, _)| n.as_str())
-        .zip(calls.iter_mut().map(|f| f as protocol::Programmer<'_>))
-        .collect();
-    protocol::run(
-        &task.0,
-        &rule.0,
-        recorded,
-        &mut programmers,
-        &mut bench,
-        repeats.0,
-        seed::Seed(seed.0),
-        before.0,
-    )
-    .map(PyProtocolRecord)
-    .map_err(refused)
 }
 
 /// Whether `b` replays `a`: `("yes", equal answers)` or `("no", the first difference)`. It is the
@@ -3239,52 +3170,6 @@ fn build_realize(recipe: &PyRecipe) -> PyResult<PyNetwork> {
     build::realize(&recipe.0).map(PyNetwork).map_err(refused)
 }
 
-/// The Python host as a socket's oracle: each call locks it for that call only, so the
-/// programmer's `Aim` on the same host counts the same calls.
-struct HostOracle(Py<PyHost>);
-
-impl socket::Oracle for HostOracle {
-    fn evaluate(
-        &mut self,
-        candidate: &gate::Candidate,
-    ) -> Result<(Option<num::Rational>, Vec<gate::Gate>), fastwsp::Error> {
-        self.0.get().host().aim().evaluate(candidate)
-    }
-
-    fn calls(&self) -> u32 {
-        self.0.get().host().calls()
-    }
-
-    fn remaining(&self) -> u32 {
-        self.0.get().host().remaining()
-    }
-
-    fn expire(&mut self) {
-        self.0.get().host().expire();
-    }
-}
-
-/// Refuses a programmer that Python can tell cannot be called as `programmer(view, aim)`, so an
-/// interface error is never turned into a verdict. A callable whose signature Python cannot read
-/// is taken as it is.
-fn two_arguments(f: &Bound<'_, PyAny>, operation: &'static str, who: &str) -> PyResult<()> {
-    let py = f.py();
-    let fits = py
-        .import("inspect")
-        .and_then(|inspect| inspect.call_method1("signature", (f,)))
-        .map_or(true, |sig| {
-            sig.call_method1("bind", (py.None(), py.None())).is_ok()
-        });
-    if fits {
-        Ok(())
-    } else {
-        Err(refused(fastwsp::Error::OutsideDomain {
-            operation,
-            reason: format!("{who} cannot be called as programmer(view, aim)"),
-        }))
-    }
-}
-
 /// A programmer's answer as Python hands it: a `Recipe`; a `str`, read as the task's kind asks;
 /// an `int` (not a `bool`) of at least 0, a choice; anything else, nothing.
 fn socket_answer(kind: task::Kind, ob: &Bound<'_, PyAny>) -> socket::Answer {
@@ -3302,35 +3187,7 @@ fn socket_answer(kind: task::Kind, ob: &Bound<'_, PyAny>) -> socket::Answer {
     socket::Answer::Nothing
 }
 
-/// Poses `task` to a Python programmer through `setting`, one of the sockets. The programmer is called with the view's bytes and the host's `Aim`;
-/// one that raises gives nothing.
-fn socket_pose(
-    task: &PyTask,
-    programmer: &Bound<'_, PyAny>,
-    host: &Bound<'_, PyHost>,
-    setting: fn(
-        &task::Task,
-        &mut dyn socket::Programmer,
-        &mut dyn socket::Oracle,
-    ) -> Result<socket::Outcome, fastwsp::Error>,
-) -> PyResult<PySocketOutcome> {
-    two_arguments(programmer, "a socket", "the programmer")?;
-    let kind = task.0.kind();
-    let aim = Py::new(programmer.py(), PyAim::of(host))?;
-    let mut p = |view: &[u8], _: &mut dyn socket::Oracle| {
-        programmer
-            .call1((
-                PyBytes::new(programmer.py(), view),
-                aim.clone_ref(programmer.py()),
-            ))
-            .map_or(socket::Answer::Nothing, |a| socket_answer(kind, &a))
-    };
-    setting(&task.0, &mut p, &mut HostOracle(host.clone().unbind()))
-        .map(PySocketOutcome)
-        .map_err(refused)
-}
-
-/// What a socket gives back: the answer as given, its verdict (a tuple in the kind's order, or
+/// What a session gives back: the answer as given, its verdict (a tuple in the kind's order, or
 /// `("refused", [reasons])`), the scored calls the programmer spent, and the view's digest.
 #[pyclass(frozen, eq, module = "fastwsp.host.socket", name = "Outcome")]
 #[derive(PartialEq)]
@@ -3385,51 +3242,7 @@ impl PySocketOutcome {
     }
 }
 
-/// The zero-feedback setting, B = 0: `programmer(view, aim)` answers once, with no look at a
-/// score. The host must have no calls left.
-#[pyfunction]
-fn socket_once(
-    task: &PyTask,
-    programmer: &Bound<'_, PyAny>,
-    host: &Bound<'_, PyHost>,
-) -> PyResult<PySocketOutcome> {
-    socket_pose(task, programmer, host, socket::once)
-}
-
-/// The budgeted setting, B >= 1: `programmer(view, aim)` may call `aim.evaluate` up to the
-/// host's budget before it answers.
-#[pyfunction]
-fn socket_budgeted(
-    task: &PyTask,
-    programmer: &Bound<'_, PyAny>,
-    host: &Bound<'_, PyHost>,
-) -> PyResult<PySocketOutcome> {
-    socket_pose(task, programmer, host, socket::budgeted)
-}
-
-/// The recipe setting: `programmer(view, aim)` must answer a `Recipe`; any other answer is
-/// refused in the verdict as "not a recipe". The budget is the host's, 0 or more.
-#[pyfunction]
-fn socket_recipe(
-    task: &PyTask,
-    programmer: &Bound<'_, PyAny>,
-    host: &Bound<'_, PyHost>,
-) -> PyResult<PySocketOutcome> {
-    socket_pose(task, programmer, host, socket::recipe)
-}
-
-/// The healthy-network control, P5: `None` is the permitted answer, the empty edit, and scores
-/// as unchanged. The budget is the host's, 0 or more.
-#[pyfunction]
-fn socket_healthy(
-    task: &PyTask,
-    programmer: &Bound<'_, PyAny>,
-    host: &Bound<'_, PyHost>,
-) -> PyResult<PySocketOutcome> {
-    socket_pose(task, programmer, host, socket::healthy)
-}
-
-/// What the reader socket gives back: the four outcomes (`network`, `twin`, `copy`, `random`),
+/// What a `Reader` gives back: the four outcomes (`network`, `twin`, `copy`, `random`),
 /// whether the copy reads the same, whether the random network has a reading within the cap,
 /// whether the answer on it is right, and the order they were posed in.
 #[pyclass(frozen, eq, module = "fastwsp.host.socket", name = "Readings")]
@@ -3498,29 +3311,6 @@ impl PyReadings {
     }
 }
 
-/// The reader setting, P4: `programmer(view, None)` reads the network, its relabelled twin, a
-/// symmetric copy and random weights, in an order drawn from `seed`, with no oracle. A
-/// programmer that raises gives nothing.
-#[pyfunction]
-#[pyo3(signature = (task, programmer, seed, cap = Count(read::GENERAL_CAP)))]
-fn socket_reader(
-    task: &PyTask,
-    programmer: &Bound<'_, PyAny>,
-    seed: Count<u64>,
-    cap: Count<usize>,
-) -> PyResult<PyReadings> {
-    two_arguments(programmer, "a socket", "the programmer")?;
-    let kind = task.0.kind();
-    let mut p = |view: &[u8], _: &mut dyn socket::Oracle| {
-        programmer
-            .call1((PyBytes::new(programmer.py(), view), programmer.py().None()))
-            .map_or(socket::Answer::Nothing, |a| socket_answer(kind, &a))
-    };
-    socket::reader(&task.0, &mut p, seed::Seed(seed.0), cap.0)
-        .map(PyReadings)
-        .map_err(refused)
-}
-
 fn session_over() -> PyErr {
     refused(fastwsp::Error::OutsideDomain {
         operation: "a session",
@@ -3531,7 +3321,7 @@ fn session_over() -> PyErr {
 /// A task posed in a setting (`"once"`, `"budgeted"`, `"recipe"` or `"healthy"`) on a host of its
 /// own, made from the host's arguments, and driven by the caller with no call outward: show
 /// `view` to the programmer, `offer` the candidates it sends and `score` them in any order or at
-/// once, then `submit` its answer for the `Outcome` the setting's socket gives. The session holds
+/// once, then `submit` its answer for its `Outcome`. The session holds
 /// the host, with the select and the report part, and nothing else reaches it.
 #[pyclass(frozen, module = "fastwsp.host.socket", name = "Session")]
 struct PySocketSession(std::sync::Mutex<Option<socket::Session>>);
@@ -3659,8 +3449,7 @@ impl PySocketSession {
 /// The reader setting driven by the caller: the four networks (`network`, `twin`, `copy`,
 /// `random`), the `order` to pose them in, drawn from `seed`, and whether the random one has a
 /// reading within `cap`, all fixed at the start. `view(name)` gives a network's view, and
-/// `submit({name: answer})` the `Readings` the reader socket gives for the same answers; a name
-/// not given is answered with nothing.
+/// `submit({name: answer})` gives their `Readings`; a name not given is answered with nothing.
 #[pyclass(frozen, module = "fastwsp.host.socket", name = "Reader")]
 struct PyReader(socket::Reader);
 
@@ -3904,8 +3693,7 @@ impl PyHost {
         .map_err(refused)
     }
 
-    /// The programmer's only handle: it scores on the aim part and reaches nothing else. It is
-    /// of the host's current generation, and expires when a socket's answer returns.
+    /// The programmer's only handle: it scores on the aim part and reaches nothing else.
     #[getter]
     fn aim(slf: &Bound<'_, Self>) -> PyAim {
         PyAim::of(slf)
@@ -3951,14 +3739,13 @@ impl PyHost {
     }
 }
 
-/// The programmer's view of a host: `evaluate`, `calls` and `remaining`, and nothing else. It
-/// carries the generation it was made under, so it scores only until the host expires it.
+/// The programmer's view of a host: `evaluate`, `calls` and `remaining`, and nothing else.
 #[pyclass(frozen, module = "fastwsp.measure.oracle", name = "Aim")]
-struct PyAim(Py<PyHost>, u64);
+struct PyAim(Py<PyHost>);
 
 impl PyAim {
     fn of(host: &Bound<'_, PyHost>) -> Self {
-        Self(host.clone().unbind(), host.get().host().generation())
+        Self(host.clone().unbind())
     }
 }
 
@@ -3966,15 +3753,13 @@ impl PyAim {
 impl PyAim {
     /// Scores a candidate (a `Network`, a text, or plain layers) on the aim part: `(score, [])`
     /// with `score` a `Fraction`, or `(None, failed)` naming the gates it fails, which costs no
-    /// call. The call after the last raises `BudgetSpent`; a call on an expired handle raises
-    /// `OutsideDomain`, and costs and counts nothing.
+    /// call. The call after the last raises `BudgetSpent`.
     fn evaluate<'py>(
         &self,
         py: Python<'py>,
         candidate: Candidate,
     ) -> PyResult<(Option<Bound<'py, PyAny>>, Vec<&'static str>)> {
-        let answer =
-            (self.0.get().host().aim_at(self.1)).and_then(|mut a| a.evaluate(&candidate.0));
+        let answer = self.0.get().host().aim().evaluate(&candidate.0);
         let (score, failed) = answer.map_err(refused)?;
         let score = score.map(|s| fraction(py, &s)).transpose()?;
         Ok((score, failed.into_iter().map(gate::Gate::name).collect()))
@@ -5771,18 +5556,12 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(build_realize, m)?)?;
     m.add("protocol_Record", py.get_type::<PyProtocolRecord>())?;
     m.add_function(wrap_pyfunction!(protocol_order, m)?)?;
-    m.add_function(wrap_pyfunction!(protocol_run, m)?)?;
     m.add_function(wrap_pyfunction!(protocol_replay, m)?)?;
     m.add("protocol_Plan", py.get_type::<PyPlan>())?;
     m.add_function(wrap_pyfunction!(protocol_plan, m)?)?;
     m.add_function(wrap_pyfunction!(protocol_judge, m)?)?;
     m.add("socket_Outcome", py.get_type::<PySocketOutcome>())?;
-    m.add_function(wrap_pyfunction!(socket_once, m)?)?;
-    m.add_function(wrap_pyfunction!(socket_budgeted, m)?)?;
-    m.add_function(wrap_pyfunction!(socket_recipe, m)?)?;
-    m.add_function(wrap_pyfunction!(socket_healthy, m)?)?;
     m.add("socket_Readings", py.get_type::<PyReadings>())?;
-    m.add_function(wrap_pyfunction!(socket_reader, m)?)?;
     m.add("socket_Session", py.get_type::<PySocketSession>())?;
     m.add("socket_Reader", py.get_type::<PyReader>())?;
     m.add_function(wrap_pyfunction!(repair_visible, m)?)?;

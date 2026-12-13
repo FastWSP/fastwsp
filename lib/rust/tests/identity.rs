@@ -17,8 +17,8 @@
 use fastwsp::ground::gate::Candidate;
 use fastwsp::ground::seed::Seed;
 use fastwsp::ground::text::{render, Digits, Layout};
-use fastwsp::host::protocol::{own, replay, run, Programmer, Record, Replay};
-use fastwsp::host::socket::{Answer, Oracle};
+use fastwsp::host::protocol::{judge, plan, replay, Record, Replay};
+use fastwsp::host::socket::Answer;
 use fastwsp::host::task::Task;
 use fastwsp::make::data::from_rule;
 use fastwsp::measure::stat::SuccessRule;
@@ -28,8 +28,9 @@ const SEED: Seed = Seed(152);
 const ARCH: &str = "arch 3-6-3-3 relu relu linear";
 const REPEATS: usize = 4;
 
-/// The run: P1 on D5, two arms over four repeats. `right` scores the reference once through its
-/// oracle before giving it; `zero` gives the zero network without a call.
+/// The run: P1 on D5, two arms over four repeats, each call's session driven in the plan's order.
+/// `right` offers the reference once and scores it before giving it; `zero` gives the zero
+/// network without a call.
 fn identity() -> Record {
     let table = from_rule("D5", Some(SEED)).expect("D5 builds");
     let names = |v: &[&str]| v.iter().map(|n| (*n).to_string()).collect::<Vec<_>>();
@@ -41,16 +42,30 @@ fn identity() -> Record {
     let rule = SuccessRule::read("rule P1\nsize-limit 57\n").expect("the rule reads");
     let recorded = rule.digest();
     let reference = render(&table.reference, Layout::Dense, Digits::Exact);
-    let mut right = |_: &[u8], oracle: &mut dyn Oracle| {
-        let _ = oracle.evaluate(&Candidate::read(&reference));
-        Answer::Network(reference.clone())
-    };
-    let mut zero = |_: &[u8], _: &mut dyn Oracle| Answer::Network(ARCH.to_string());
-    let mut arms: Vec<(&str, Programmer<'_>)> = vec![("right", &mut right), ("zero", &mut zero)];
-    run(
-        &task, &rule, &recorded, &mut arms, &mut own, REPEATS, SEED, 0,
+    let plan = plan(
+        &task,
+        &rule,
+        &recorded,
+        &["right", "zero"],
+        REPEATS,
+        SEED,
+        0,
     )
-    .expect("the run runs")
+    .expect("the run plans");
+    let outcomes: Vec<_> = (0..plan.calls().len())
+        .map(|i| {
+            let mut session = plan.start(i).expect("the call starts");
+            let answer = if plan.calls()[i].arm == "right" {
+                let ticket = session.offer(&Candidate::read(&reference));
+                let _ = session.score(&ticket);
+                Answer::Network(reference.clone())
+            } else {
+                Answer::Network(ARCH.to_string())
+            };
+            session.submit(answer).expect("the answer is taken")
+        })
+        .collect();
+    judge(&plan, &outcomes).expect("the run is judged")
 }
 
 fn main() -> ExitCode {

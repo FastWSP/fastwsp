@@ -96,7 +96,6 @@ pub struct Host {
     mode: Mode,
     batch: Option<(usize, Stream)>,
     reference: Network<Rational>,
-    generation: u64,
     offers: u64,
 }
 
@@ -148,7 +147,6 @@ impl Host {
             mode,
             batch,
             reference: table.reference.clone(),
-            generation: 0,
             offers: 0,
         })
     }
@@ -156,31 +154,6 @@ impl Host {
     /// The programmer's handle: it scores on the aim part and nothing else.
     pub fn aim(&mut self) -> Aim<'_> {
         Aim { host: self }
-    }
-
-    /// The handles' generation: it starts at 0, and [`Host::expire`] moves it on.
-    pub const fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    /// Expires every handle made before now: a socket calls it when the answer returns, so a
-    /// handle kept past its answer scores nothing. In Rust the borrow already ends there; a
-    /// binding's handle, which cannot borrow, carries its generation to [`Host::aim_at`].
-    pub const fn expire(&mut self) {
-        self.generation = self.generation.saturating_add(1);
-    }
-
-    /// The handle of `generation`, if it is the current one. Refused with `OutsideDomain`: a
-    /// handle that expired when its answer returned. The refusal costs no call and counts for
-    /// nothing.
-    pub fn aim_at(&mut self, generation: u64) -> Result<Aim<'_>, Error> {
-        if generation != self.generation {
-            return Err(refuse(
-                "a handle",
-                "the handle expired: its answer has returned",
-            ));
-        }
-        Ok(self.aim())
     }
 
     /// The scored calls made so far.
@@ -541,11 +514,6 @@ impl Aim<'_> {
     /// The scored calls left.
     pub fn remaining(&self) -> u32 {
         self.host.remaining()
-    }
-
-    /// Expires the host's handles, as [`Host::expire`]: a socket's last act on the handle.
-    pub const fn expire(&mut self) {
-        self.host.expire();
     }
 }
 

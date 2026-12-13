@@ -571,13 +571,13 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("CHOOSE-BEST-OF-K", Search, "choose among k candidates", G::Bounded, K::Statistical, C::Linear, S::Core, "P6, 8.3", "choose::pick", ""),
         // host
         implemented("TASK-PROBLEMS", Host, "problems P1-P6 as typed values", G::Exact, K::Independent, C::Linear, S::Core, "5", "task::Task", ""),
-        implemented("PROTOCOL-RUN", Host, "arms x controls x repeats", G::Exact, K::Statistical, C::Linear, S::Core, "14.1, 14.2", "protocol::run, protocol::plan, protocol::judge", "Gross 2026"),
-        implemented("SOCKET-PROGRAMMER", Host, "the programmer interface", G::Open, K::Statistical, C::Open, S::Core, "1.3", "socket::Programmer, socket::Session", "Takehi, Teoh, Zhang & Khattab 2026"),
-        implemented("SOCKET-ZERO-FEEDBACK", Host, "zero-feedback programmer (B = 0)", G::Open, K::Exhaustive, C::Linear, S::Core, "1.5, 14.1", "socket::once", "Takehi, Teoh, Zhang & Khattab 2026"),
-        implemented("SOCKET-BUDGETED", Host, "budgeted programmer (B > 0)", G::Open, K::Statistical, C::Open, S::Core, "14.1", "socket::budgeted", ""),
-        implemented("SOCKET-RECIPE", Host, "recipe programmer", G::Open, K::Exhaustive, C::Linear, S::Core, "9.2, 14.5", "socket::recipe", "Takehi, Teoh, Zhang & Khattab 2026"),
-        implemented("SOCKET-READER", Host, "reader programmer with controls", G::Open, K::Exhaustive, C::Exponential, S::Core, "P4, 13", "socket::reader, socket::Reader", "Ahmed 2026"),
-        implemented("SOCKET-HEALTHY", Host, "healthy-network control", G::Open, K::Exhaustive, C::Linear, S::Core, "P5, 12.3", "socket::healthy", "Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026"),
+        implemented("PROTOCOL-RUN", Host, "arms x controls x repeats", G::Exact, K::Statistical, C::Linear, S::Core, "14.1, 14.2", "protocol::plan, protocol::judge", "Gross 2026"),
+        implemented("SOCKET-PROGRAMMER", Host, "the programmer interface", G::Open, K::Statistical, C::Open, S::Core, "1.3", "socket::Session, socket::Setting", "Takehi, Teoh, Zhang & Khattab 2026"),
+        implemented("SOCKET-ZERO-FEEDBACK", Host, "zero-feedback programmer (B = 0)", G::Open, K::Exhaustive, C::Linear, S::Core, "1.5, 14.1", "socket::Setting::Once", "Takehi, Teoh, Zhang & Khattab 2026"),
+        implemented("SOCKET-BUDGETED", Host, "budgeted programmer (B > 0)", G::Open, K::Statistical, C::Open, S::Core, "14.1", "socket::Setting::Budgeted", ""),
+        implemented("SOCKET-RECIPE", Host, "recipe programmer", G::Open, K::Exhaustive, C::Linear, S::Core, "9.2, 14.5", "socket::Setting::Recipe", "Takehi, Teoh, Zhang & Khattab 2026"),
+        implemented("SOCKET-READER", Host, "reader programmer with controls", G::Open, K::Exhaustive, C::Exponential, S::Core, "P4, 13", "socket::Reader", "Ahmed 2026"),
+        implemented("SOCKET-HEALTHY", Host, "healthy-network control", G::Open, K::Exhaustive, C::Linear, S::Core, "P5, 12.3", "socket::Setting::Healthy", "Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026"),
     ]
 };
 

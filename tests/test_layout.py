@@ -25,7 +25,7 @@ CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 # The ratchet on the npm package: it carries at least this many names, and leaves at most this many Python names out.
 # Raise the first and lower the second as names land in npm; never the other way.
 NPM_AT_LEAST = 97
-NPM_GAP_AT_MOST = 64
+NPM_GAP_AT_MOST = 58
 
 
 def crate_version(manifest):
@@ -110,6 +110,35 @@ class Layout(unittest.TestCase):
                  if p.name != "__pycache__" and not p.name.startswith("_fastwsp.")}
         want = {"__init__.py", "registry.py"} | {s.name for s in registry.strata()}
         self.assertEqual(found, want)
+
+    def test_the_core_calls_no_caller_and_starts_no_thread(self):
+        # The core takes values and gives values: no public signature (a `pub fn`, a `pub type` or a public field)
+        # takes a closure or a trait object through which it would call the caller, and nothing starts a thread.
+        # Network::map's closure is the one exception: a pure function over the network's own values. A file's tests
+        # come last, in its one `#[cfg(test)]` module.
+        allowed = {("ground/net.rs", "pub fn map<T: Clone>(&self, f: impl Fn(&S) -> T) -> Network<T> {")}
+        reach = re.compile(r"\bdyn\b|\bFn(?:Mut|Once)?\s*\(")
+        public = re.compile(r"pub(?:\s+const)?\s+fn\b|pub\s+type\b|pub\s+[a-z_]\w*\s*:")
+        for path in sorted((RUST / "src").rglob("*.rs")):
+            name = path.relative_to(RUST / "src").as_posix()
+            text = path.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"\bthread::|std::thread", name)
+            body, _, tests = text.partition("#[cfg(test)]")
+            if tests:
+                self.assertRegex(tests, r"^\nmod tests \{", name)
+                self.assertNotRegex(tests, r"\n(?:pub |fn |impl|struct |enum |trait |const |static |use )", name)
+            signature, ends = None, ()
+            for line in body.splitlines():
+                code = line.split("//", 1)[0].strip()
+                if signature is None and public.match(code):
+                    # A function or a type runs to its body or its semicolon; a field ends at its comma.
+                    signature, ends = "", ((";",) if re.match(r"pub(?:\s+const)?\s+fn|pub\s+type", code) else (",", ";"))
+                if signature is not None:
+                    signature += (" " if signature else "") + code
+                    if "{" in code or code.endswith(ends):
+                        if reach.search(signature) and (name, signature) not in allowed:
+                            self.fail(f"{name}: {signature}")
+                        signature = None
 
     def test_each_python_module_names_exactly_its_capabilities(self):
         for s in registry.strata():

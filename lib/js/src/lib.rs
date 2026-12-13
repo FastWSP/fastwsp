@@ -1698,7 +1698,7 @@ fn answer_of(form: &str, v: &JsValue) -> Out<socket::Answer> {
     })
 }
 
-/// What a socket gives back: the `answer` as given, its `form`, its `verdict` (an array in the
+/// What a session gives back: the `answer` as given, its `form`, its `verdict` (an array in the
 /// kind's order, or `["refused", reasons]`), the scored `calls` spent, and the `view`'s digest.
 #[wasm_bindgen(js_name = Outcome)]
 pub struct JsOutcome(socket::Outcome);
@@ -1806,7 +1806,7 @@ fn submitted_already() -> JsValue {
 /// own, made from the host's arguments: `new Session(setting, task, table, parts, budget, {batch,
 /// mode, seed, maxParams})`. The caller drives it, with no call outward: show `view` to the
 /// programmer, `offer` the candidates it sends and `score` them in any order or at once, then
-/// `submit` its answer for the `Outcome` the setting's socket gives.
+/// `submit` its answer for its `Outcome`.
 #[wasm_bindgen(js_name = socket_Session)]
 pub struct JsSocketSession(Option<socket::Session>);
 
@@ -2835,12 +2835,10 @@ impl JsHost {
         .map_err(refused)
     }
 
-    /// The programmer's only handle: it scores on the aim part and reaches nothing else. It is
-    /// of the host's current generation, and expires when a socket's answer returns.
+    /// The programmer's only handle: it scores on the aim part and reaches nothing else.
     #[wasm_bindgen(getter)]
     pub fn aim(&self) -> JsAim {
-        let generation = self.0.borrow().generation();
-        JsAim(Rc::clone(&self.0), generation)
+        JsAim(Rc::clone(&self.0))
     }
 
     /// The scored calls made so far.
@@ -2941,22 +2939,18 @@ impl JsTicket {
     }
 }
 
-/// The programmer's view of a host: `evaluate`, `calls` and `remaining`, and nothing else. It
-/// carries the generation it was made under, so it scores only until the host expires it.
+/// The programmer's view of a host: `evaluate`, `calls` and `remaining`, and nothing else.
 #[wasm_bindgen(js_name = Aim)]
-pub struct JsAim(Rc<RefCell<oracle::Host>>, u64);
+pub struct JsAim(Rc<RefCell<oracle::Host>>);
 
 #[wasm_bindgen(js_class = Aim)]
 impl JsAim {
     /// Scores a candidate (a `Network`, a text, or plain layers) on the aim part: `[score, []]`
     /// with `score` an exact text, or `[null, failed]` naming the gates it fails, which costs no
-    /// call. The call after the last is refused with `BudgetSpent`; a call on an expired handle
-    /// with `OutsideDomain`, and it costs and counts nothing.
+    /// call. The call after the last is refused with `BudgetSpent`.
     pub fn evaluate(&self, candidate: JsValue) -> Out<JsValue> {
         let mut host = self.0.borrow_mut();
-        let answer = host
-            .aim_at(self.1)
-            .and_then(|mut a| a.evaluate(&self::candidate(&candidate)));
+        let answer = host.aim().evaluate(&self::candidate(&candidate));
         let (score, failed) = answer.map_err(refused)?;
         Ok(scored(score, failed))
     }

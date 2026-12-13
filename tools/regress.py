@@ -727,6 +727,44 @@ def tasks():
     }
 
 
+class Through:
+    """The `aim` a programmer is given over a session: each call offered, then scored."""
+
+    def __init__(self, session):
+        self.session = session
+
+    def evaluate(self, candidate):
+        return self.session.score(self.session.offer(candidate))
+
+
+def posed(setting, task, programmer, budget):
+    """One call in a setting, answered by `programmer(view, aim)`. A release that still has the socket's callback form
+    (0.3.13 and before) is called through it; a later one through a session driven the same way. The regression job
+    holds the session to what the callback gave."""
+    callback = the(f"host.socket.{setting}")
+    if callback is not None:
+        return callback(task, programmer, host(budget))
+    from fastwsp.host.socket import Session
+    from fastwsp.measure.oracle import Budget
+    session = Session(setting, task, d5(), parts(), Budget(budget))
+    return session.submit(programmer(session.view, Through(session)))
+
+
+def protocol(task, rule, arms, repeats, before):
+    """A run of `arms`, each `(name, programmer)`: through `protocol.run` where the release has it, else its plan, each
+    call's session in the plan's order, and the judgement."""
+    run = the("host.protocol.run")
+    if run is not None:
+        return run(task, rule, rule.digest, arms, repeats, SEED, before)
+    from fastwsp.host.protocol import judge, plan
+    p = plan(task, rule, rule.digest, [n for n, _ in arms], repeats, SEED, before)
+    answer, outcomes = dict(arms), []
+    for i, call in enumerate(p.calls):
+        session = p.start(i)
+        outcomes.append(session.submit(answer[call[3]](session.view, Through(session))))
+    return judge(p, outcomes)
+
+
 @case("host.task.Task", "host.task.view", "host.task.score")
 def task_problems():
     from fastwsp.host.task import Task, score, view
@@ -741,9 +779,9 @@ def task_problems():
              score(t["choose"], 1), score(t["choose"], 3)])
 
 
-@case("host.protocol.order", "host.protocol.run", "host.protocol.Record", "host.protocol.replay")
+@case("host.protocol.order", "host.protocol.Record", "host.protocol.replay")
 def protocol_run():
-    from fastwsp.host.protocol import Record, order, replay, run
+    from fastwsp.host.protocol import Record, order, replay
     from fastwsp.host.task import Task
     from fastwsp.measure.stat import SuccessRule
     task = Task.write(d5(), NAMES, ARCH, 57, 0)
@@ -757,7 +795,7 @@ def protocol_run():
             count[0] += 1
             return right if (count[0] - 1) % 2 == 0 else ARCH
 
-        return run(task, rule, rule.digest, [(n, server) for n in names], repeats, SEED, before)
+        return protocol(task, rule, [(n, server) for n in names], repeats, before)
 
     a, b = served(["A", "B"], 0), served(["A", "B"], 1)
     back = Record.read(a.bytes())
@@ -765,39 +803,43 @@ def protocol_run():
             replay(a, served(["A", "B"], 0)), replay(a, b), back.digest() == a.digest())
 
 
-@case("host.socket.once", "host.socket.budgeted", "host.socket.Outcome")
+@case("host.socket.Outcome")
 def socket_calls():
-    from fastwsp.host.socket import Outcome, budgeted, once
+    from fastwsp.host.socket import Outcome
     from fastwsp.host.task import Task
     t = tasks()
     ref = text(d5().reference)
-    a = once(Task.write(d5(), NAMES, ARCH, 57, 0), lambda view, aim: ref, host())
+    a = posed("once", Task.write(d5(), NAMES, ARCH, 57, 0), lambda view, aim: ref, 0)
 
     def spender(view, aim):
         aim.evaluate(text(hot()))
         return ref
 
-    b = budgeted(t["write"], spender, host(10))
+    b = posed("budgeted", t["write"], spender, 10)
     return isinstance(a, Outcome), show(a), show(b)
 
 
-@case("host.socket.healthy", "host.socket.recipe")
+@case("host.socket.Session")
 def socket_healthy_and_recipe():
-    from fastwsp.host.socket import healthy, recipe
     from fastwsp.make.build import Recipe
     t = tasks()
     rules = "if x0 < 2: 1\\nelif x1 >= 1 and x0 - x2 >= 1: 2\\nelif x1 >= 1: 1\\nelse: 0"
-    return (show(healthy(t["healthy"], lambda view, aim: None, host(10))),
-            show(healthy(t["healthy"], lambda view, aim: "L3.b[0] += 3", host(10))),
-            show(recipe(t["write"], lambda view, aim: Recipe(f'compile_rules("{rules}", 0, [[0, 7], [0, 7], [0, 7]])'),
-                        host(10))))
+    return (show(posed("healthy", t["healthy"], lambda view, aim: None, 10)),
+            show(posed("healthy", t["healthy"], lambda view, aim: "L3.b[0] += 3", 10)),
+            show(posed("recipe", t["write"],
+                       lambda view, aim: Recipe(f'compile_rules("{rules}", 0, [[0, 7], [0, 7], [0, 7]])'), 10)))
 
 
-@case("host.socket.reader", "host.socket.Readings")
+@case("host.socket.Reader", "host.socket.Readings")
 def socket_reader():
-    from fastwsp.host.socket import Readings, reader
+    from fastwsp.host.socket import Reader, Readings
     rule = str(spec())
-    r = reader(tasks()["read"], lambda view, aim: rule, SEED, 4)
+    reader = the("host.socket.reader")
+    if reader is not None:
+        r = reader(tasks()["read"], lambda view, aim: rule, SEED, 4)
+    else:
+        driven = Reader(tasks()["read"], SEED, 4)
+        r = driven.submit({name: rule for name in driven.order})
     return isinstance(r, Readings), show(r)
 
 

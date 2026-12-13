@@ -58,7 +58,7 @@ fastwsp makes both halves into an API. The general rule is to keep each part's s
 | A construction | a compiler that refuses inputs outside its domain |
 | A problem statement (NB §5) | a typed value. The programmer sees its "Given"; its "Scored by" is never shown to the programmer |
 | The oracle (NB §11) | a state machine whose separations are enforced by the type system |
-| The protocol (NB §14) | a runner. It records every call and judgement, writes the record as ledger fields that read back in any process, and replays it |
+| The protocol (NB §14) | a plan and a judgement: every refusal and the order before any call, then the calls the caller makes, judged in one report pass. It records every call and judgement, writes the record as ledger fields that read back in any process, and replays it |
 
 The repository has this shape (§3.3):
 
@@ -89,6 +89,7 @@ NB §14.5 lists what the notebook did not take on, as "a decision to stop and th
 | automatic differentiation | **Not in the core.** One optional arm, ARM-TRAINED (the trained control of NB §14.1), sits behind the cargo feature `trained`. It is a few dozen lines of in-crate gradient code for networks of a hundred weights or so (NB §14.5 says as much), and it is off by default. |
 | a plotting library | **No.** fastwsp's output is tables, typed values and ledger bytes. |
 | a client for a language model | **Never.** fastwsp hosts a programmer (SOCKET-PROGRAMMER) and never is one. Whoever plugs a programmer in brings their own. |
+| a call to the programmer, a thread, or an async runtime | **None in the core.** fastwsp is synchronous: values in, values out. It never calls the programmer: the caller drives each session, step by step, and awaits whatever it likes between the steps (§6.10). Whatever embeds fastwsp decides the concurrency. |
 | a tokenizer | **No.** Lengths are counted in characters (TEXT-LENGTH), as in NB §10, takeaway 7. |
 | a boundary for code that a model writes | **Not needed.** fastwsp never runs code it is handed. A reading is data the grader interprets, never run (NB §13.2). fastwsp extends that rule to every recipe (BUILD-RECIPE), edit and rule list: closed forms, interpreted by the crate. |
 
@@ -115,7 +116,7 @@ These are fourteen rules. Each one is checked, most of them by the test suite (�
 | L11 | **No unsafe code.** The crate root carries `#![forbid(unsafe_code)]`. | (none) | the compiler, and `lib/rust/tests/architecture.rs` (**in place**) |
 | L12 | **One numeric trait.** `Scalar` is implemented by `Rational`, `Float` and `Interval`, and every network algorithm is written once, over `Scalar`. | NB §11.3, the two modes | the type system (**in place**) |
 | L13 | **Errors cross intact.** There is one Rust `Error` enum, and each variant maps to one Python exception with the same name and fields. | (none) | tests: the names match in `tests/test_layout.py`, and every variant crosses with its fields in `tests/test_refusals.py` (**in place**) |
-| L14 | **The programmer is passed in; the budget stays out.** A Python callable is wrapped as a Rust `Programmer`. The budget, the select part and the report part live in Rust, where the callable cannot reach them. | NB §11.1 | type-level: a `Programmer` answers from a view and an `Oracle`, and never holds the budget (**in place**); the Python handle (§6.9, §6.10), in `tests/test_host.py` (**in place**) |
+| L14 | **The programmer stays outside; the budget stays in.** The caller drives a session and shows its programmer the view; fastwsp never calls the programmer. The budget, the select part and the report part live in Rust, in the session's host, where the programmer cannot reach them. | NB §11.1 | type-level: a `Session` holds its host, is never read as a value, and ends with its answer (**in place**); no public signature calls out (guard 5, `tests/test_layout.py`); the Python sessions (§6.10), in `tests/test_host.py` (**in place**) |
 
 ---
 
@@ -161,7 +162,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 | Operation | verb_object | `compile_rules`, `add_silent_unit`, `drop_dead`, `project_out` |
 | Law, a closed-form quantity | a noun | `params`, `edit_size`, `selection_gain`, `rounding_shift` |
 | Predicate | `is_`, `same_` or `check` | `is_invisible`, `same_function`, `gate::check` |
-| Type | an UpperCamel noun | `Network`, `Architecture`, `Address`, `Edit`, `Rational`, `Interval`, `RuleList`, `Certificate`, `Budget`, `Ledger`, `Task`, `Programmer` |
+| Type | an UpperCamel noun | `Network`, `Architecture`, `Address`, `Edit`, `Rational`, `Interval`, `RuleList`, `Certificate`, `Budget`, `Ledger`, `Task`, `Session` |
 | Capability code | `MODULE-NAME`: the module in capitals, a dash, then the method's name in capital words joined by dashes; at most 24 characters; stable and never reused. The name is the method's established name where the field has one, a person's or a duo's name where the field names the method after them, and a plain description otherwise. The people whose work a capability rests on are named in its **credit**, and in full in [ATTRIBUTIONS.md](ATTRIBUTIONS.md) | `GROW-NET2WIDER`, `BUILD-DECISION-LIST` |
 | Python path | `fastwsp.<stratum>.<module>.<name>`, mirroring Rust's `fastwsp::<stratum>::<module>::<name>` | `fastwsp.know.read.by_structure` |
 | Error | a noun phrase naming what was refused | `GrammarError`, `BudgetSpent`, `ReportRead`, `InexactRefused`, `Overflow`, `OutsideDomain` |
@@ -449,13 +450,13 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | Code | Capability | Rust entry (`fastwsp::host::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
 | TASK-PROBLEMS | problems P1-P6 as typed values | `task::Task` | E | 40·25·20·15 | **100** | §5 |  |
-| PROTOCOL-RUN | arms x controls x repeats | `protocol::run, protocol::plan, protocol::judge` | E | 40·10·20·15 | **85** | §14.1, §14.2 | Gross 2026 |
-| SOCKET-PROGRAMMER | the programmer interface | `socket::Programmer, socket::Session` | O | 0·10·0·15 | **25** | §1.3 | Takehi, Teoh, Zhang & Khattab 2026 |
-| SOCKET-ZERO-FEEDBACK | zero-feedback programmer (B = 0) | `socket::once` | O | 0·18·20·15 | **53** | §1.5, §14.1 | Takehi, Teoh, Zhang & Khattab 2026 |
-| SOCKET-BUDGETED | budgeted programmer (B > 0) | `socket::budgeted` | O | 0·10·0·15 | **25** | §14.1 |  |
-| SOCKET-RECIPE | recipe programmer | `socket::recipe` | O | 0·18·20·15 | **53** | §9.2, §14.5 | Takehi, Teoh, Zhang & Khattab 2026 |
-| SOCKET-READER | reader programmer with controls | `socket::reader, socket::Reader` | O | 0·18·8·15 | **41** | P4, §13 | Ahmed 2026 |
-| SOCKET-HEALTHY | healthy-network control | `socket::healthy` | O | 0·18·20·15 | **53** | P5, §12.3 | Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026 |
+| PROTOCOL-RUN | arms x controls x repeats | `protocol::plan, protocol::judge` | E | 40·10·20·15 | **85** | §14.1, §14.2 | Gross 2026 |
+| SOCKET-PROGRAMMER | the programmer interface | `socket::Session, socket::Setting` | O | 0·10·0·15 | **25** | §1.3 | Takehi, Teoh, Zhang & Khattab 2026 |
+| SOCKET-ZERO-FEEDBACK | zero-feedback programmer (B = 0) | `socket::Setting::Once` | O | 0·18·20·15 | **53** | §1.5, §14.1 | Takehi, Teoh, Zhang & Khattab 2026 |
+| SOCKET-BUDGETED | budgeted programmer (B > 0) | `socket::Setting::Budgeted` | O | 0·10·0·15 | **25** | §14.1 |  |
+| SOCKET-RECIPE | recipe programmer | `socket::Setting::Recipe` | O | 0·18·20·15 | **53** | §9.2, §14.5 | Takehi, Teoh, Zhang & Khattab 2026 |
+| SOCKET-READER | reader programmer with controls | `socket::Reader` | O | 0·18·8·15 | **41** | P4, §13 | Ahmed 2026 |
+| SOCKET-HEALTHY | healthy-network control | `socket::Setting::Healthy` | O | 0·18·20·15 | **53** | P5, §12.3 | Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026 |
 
 ### 5.8 From deterministic to open
 
@@ -913,7 +914,7 @@ The notebook's two readers "read only networks that the compiler wrote" (NB §15
   - **Found at size $s \le$ cap:** `lower` $= s = s^\ast$, `best` that list, `exact` true. Every size below was searched in full.
   - **Nothing within the cap:** `lower` $=$ cap $+ 1 \le s^\ast$, and `exact` false. `best` is `general`'s reading at the same cap when every comparison in it lies in $\mathcal{L}_w$, so it is larger than the cap; otherwise there is none.
 - **Never a size it has not proved.** The bound holds for $\mathcal{L}_w$ only: a list with a larger weight may be smaller.
-- **Refused** (`OutsideDomain`): a weight of 0, and more than `DIRECTIONS` $= 4096$ directions, $((2w + 1)^n - 1)/2$. On three inputs, weight 9 is taken and weight 10 is refused. Whatever `general` refuses is refused too. In Python a `cap` or `weight` that is not a count, such as −1, `True` or `1.0`, is `OutsideDomain`, as for `general` and `socket.reader`.
+- **Refused** (`OutsideDomain`): a weight of 0, and more than `DIRECTIONS` $= 4096$ directions, $((2w + 1)^n - 1)/2$. On three inputs, weight 9 is taken and weight 10 is refused. Whatever `general` refuses is refused too. In Python a `cap` or `weight` that is not a count, such as −1, `True` or `1.0`, is `OutsideDomain`, as for `general` and the socket's `Reader`.
 
 **Vectors of the smallest reading** (seed 20261204, cap 4):
 - **D1**, weight 1: exact at 1, `if x0 >= 10: 1`, `else: 0`. **D2**: exact at 2, `if x0 < 4: 0`, `elif x0 >= 8: 0`, `else: 1`.
@@ -969,16 +970,13 @@ In Python a repair is `(network, move)` or `(None, None)`, with the move written
 ```rust
 pub struct Budget(pub u32);                 // at most B scored calls; Budget(0) is the zero-feedback setting
 pub struct Batch(usize);                    // Batch::new(n), n ≥ 1; n may exceed the aim part
-pub struct Host { /* parts, gate limits, budget and calls, report_read, mode, batch stream, generation */ }
+pub struct Host { /* parts, gate limits, budget and calls, report_read, mode, batch stream, offers */ }
 pub struct Aim<'h> { host: &'h mut Host }  // the only handle a programmer ever holds
 
 impl Host {
     pub fn new(table: &Table, parts: Split, budget: Budget, batch: Option<Batch>, mode: Mode,
                seed: Option<Seed>, max_params: Option<u128>) -> Result<Self, Error>;
     pub fn aim(&mut self) -> Aim<'_>;
-    pub fn generation(&self) -> u64;                                 // the handles' generation, from 0
-    pub fn expire(&mut self);                                        // a socket's answer has returned
-    pub fn aim_at(&mut self, generation: u64) -> Result<Aim<'_>, Error>;  // a binding's handle
     pub fn offer(&mut self, candidate: &Candidate) -> Ticket;        // the gates, the budget, the count, the batch
     pub fn score(&self, ticket: &Ticket) -> Result<(Option<Rational>, Vec<Gate>), Error>;  // changes nothing
     pub fn keeps(&self, candidate: &Network<Rational>, incumbent: &Network<Rational>) -> Result<bool, Error>;
@@ -991,7 +989,6 @@ impl Aim<'_> {
     pub fn evaluate(&mut self, candidate: &Candidate) -> Result<(Option<Rational>, Vec<Gate>), Error>;
     pub fn calls(&self) -> u32;
     pub fn remaining(&self) -> u32;
-    pub fn expire(&mut self);
 }
 pub struct Ticket { /* the offer's place, the call's place, the network, the batch's indices */ }
 impl Ticket {
@@ -1008,7 +1005,6 @@ pub fn rescore_exact(net: &Network<Rational>, points: &[Point]) -> Result<Ration
 - **`keeps`** is true when the candidate's score on the select part is at least the incumbent's. It costs nothing and changes no count, and its answer never reaches the programmer.
 - **`report`** scores the report part. It costs no call and may be read after the budget is spent, but only once: the second reading is refused with `ReportRead`, whatever the network.
 - **`record`** is the same one reading, made for a run (§6.14): it takes every report-part score the gains need at once, and after it the report part cannot be read again.
-- **The generation** starts at 0, and `expire` moves it on. A socket expires the handles when its answer returns (§6.10). In Rust the borrow already ends there. A binding's handle cannot borrow, so it carries the generation it was made under and scores through `aim_at`. `aim_at` refuses a past generation with `OutsideDomain` before the gates run, so a call on an expired handle costs no call and counts for nothing.
 
 **What `evaluate` does, in order:**
 1. **Gates.** The candidate is a network, layers as written, or text, which is read under the grammar (L6) and is unreadable when it does not parse. An unreadable candidate fails the shape gate; `text::parse` names each unreadable line and its reason, such as `line 2 does not read: 1 value for 2 places`, and costs no call. The four gates run first. A candidate that fails them is answered `(None, gates)` and does not change the call count (NB §11.1, item 2; NB §7.3). The gates answer even after the budget is spent.
@@ -1096,23 +1092,10 @@ Every score is exact, `p/q` in lowest terms, in either mode: a score counts the 
 ### 6.10 The socket and the Python carrier (SOCKET-PROGRAMMER, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-READER, SOCKET-HEALTHY)
 
 ```rust
-pub trait Oracle {                                 // Aim is one; a binding gives another over its host
-    fn evaluate(&mut self, candidate: &Candidate) -> Result<(Option<Rational>, Vec<Gate>)>;
-    fn calls(&self) -> u32;
-    fn remaining(&self) -> u32;
-}
-pub trait Programmer {                             // a closure of this shape is one
-    fn answer(&mut self, view: &[u8], oracle: &mut dyn Oracle) -> Answer;
-}
 pub enum Answer { Network(String), Edit(String), Recipe(Recipe), Reading(String), Choice(usize), Nothing }
 pub struct Outcome { pub answer: Answer, pub verdict: Verdict, pub calls: u32, pub view: String }
-pub fn once(task: &Task, programmer: &mut dyn Programmer, oracle: &mut dyn Oracle) -> Result<Outcome>;
-pub fn budgeted(task: &Task, programmer: &mut dyn Programmer, oracle: &mut dyn Oracle) -> Result<Outcome>;
-pub fn recipe(task: &Task, programmer: &mut dyn Programmer, oracle: &mut dyn Oracle) -> Result<Outcome>;
-pub fn healthy(task: &Task, programmer: &mut dyn Programmer, oracle: &mut dyn Oracle) -> Result<Outcome>;
 pub struct Readings { pub network: Outcome, pub twin: Outcome, pub copy: Outcome, pub random: Outcome,
                       pub same: bool, pub exists: bool, pub random_right: bool, pub order: [usize; 4] }
-pub fn reader(task: &Task, programmer: &mut dyn Programmer, seed: Seed, cap: usize) -> Result<Readings>;
 
 pub enum Setting { Once, Budgeted, Recipe, Healthy }   // name() and FromStr: "once", "budgeted", "recipe", "healthy"
 impl Session {                                         // a task posed in a setting, driven by the caller
@@ -1135,7 +1118,9 @@ impl Reader {                                          // the reader setting, dr
 
 **The view** is `Task::bytes` (§6.17): exactly the **Given** and the **Find** of a problem statement (NB §5) and nothing of its **Scored by**. The programmer reads it as bytes; the outcome keeps its digest.
 
-**A socket's steps.** It writes the view, counts the oracle's calls, takes the one answer, and scores it with `Task::score`. `Answer::reply` gives the reply scored:
+**The library never calls the programmer.** The programmer is whoever answers: code, a person, or a model behind a server, which may answer asynchronously. The caller drives a socket as a value, a `Session` in its `Setting` or a `Reader`, and awaits anything it likes between the steps; fastwsp takes values and gives values (§1.2). Guard 5 in `tests/test_layout.py` holds the core to it: no public signature takes a closure or a trait object through which it would call the caller, `Network::map`'s pure function over its own values excepted, and nothing starts a thread.
+
+**A session's steps.** `Session::start(setting, task, host)` refuses what the setting refuses, writes the view and holds the host, with its select and report parts; it is never read as a value. The caller shows `view` to its programmer, `offer`s the candidates it sends and `score`s them when it likes, in any order or at once (§6.9), and `submit`s the one answer, which is scored with `Task::score`. `submit` takes the session, so no call can be offered after the answer, and a run's calls are exactly the calls that informed its answer. A zero-budget call is `start`, then `submit`: an offer is answered `BudgetSpent` at once. `Answer::reply` gives the reply scored:
 - a network, an edit or a reading is its text;
 - a recipe is realized (§6.19) and written as network text, and one that does not realize is nothing;
 - a choice is its index;
@@ -1143,22 +1128,21 @@ impl Reader {                                          // the reader setting, dr
 
 `Answer::text(kind, text)` reads a text as the task's kind asks: a network for write and grow, an edit for repair and healthy, a reading for read, and nothing for choose. `Answer::form` names the variant. The oracle scores networks: a programmer scores an edit by applying it to the network in its view with `edit::apply`, which costs no call and refuses an edit that does not read with its reason, such as `an edit has no arch line`. `Outcome::calls` is the scored calls the programmer spent.
 
-**Refusals.**
-- Every socket refuses an oracle whose calls left are not the budget the view states, so the view never lies about the budget.
-- Every socket calls `Oracle::expire` when the answer returns. No call after the answer is counted or scored, so a run's calls are exactly the calls that informed its answer.
-- `once` refuses an oracle with calls left, so every call the programmer tries is `BudgetSpent` and costs nothing.
-- `budgeted` refuses an oracle with no calls left, which is `once`'s setting.
-- `recipe` and `healthy` take the budget the oracle holds, 0 or more. `recipe` refuses a task other than write or grow, and `healthy` a task other than P5.
+**Refusals at the start.**
+- Every setting refuses a host whose calls left are not the budget the view states, so the view never lies about the budget.
+- `Once` refuses a host with calls left, so every offer is `BudgetSpent` and costs nothing.
+- `Budgeted` refuses a host with no calls left, which is `Once`'s setting.
+- `Recipe` and `Healthy` take the budget the host holds, 0 or more. `Recipe` refuses a task other than write or grow, and `Healthy` a task other than P5.
 
-**The recipe socket** takes a `Recipe` and nothing else. Another answer, even a right network as text, is refused in the verdict as "not a recipe", a result like any other. A recipe that does not realize does not read.
+**The recipe setting** takes a `Recipe` and nothing else. Another answer, even a right network as text, is refused in the verdict as "not a recipe", a result like any other. A recipe that does not realize does not read.
 
-**The reader socket** poses P4 four times, with no oracle: P4 forbids the table, so every call is `BudgetSpent`.
+**The reader** poses P4 four times, with no oracle: P4 forbids the table, so a `Reader` takes no candidates.
 - **The four networks:**
   - the network itself;
   - its relabelled twin, with the output rows moved $y \to (y + 1) \bmod a$ and every number kept, so a reading that follows the weights moves its actions the same way and a recalled rule does not;
   - a symmetric copy (`sym::symmetric_copy` with the seed), the same function under other weights;
   - random weights at the network's widths and activations (`Network::random` with the seed).
-- **The order** is drawn on the stream `socket.reader`, so a programmer that remembers its last answer cannot pass the copy by repeating it. All four tasks are built before the first call.
+- **The order** is drawn on the stream `socket.reader`, so a programmer that remembers its last answer cannot pass the copy by repeating it. `Reader::start(task, seed, cap)` builds the four tasks, draws the order and decides "exists", all at the start. The caller poses `view(i)` in `order`, or in any order it likes, and `submit`s the four answers by network.
 - **What the controls report:**
   - `same` is true when the copy's reading and the network's both read and are one rule list (equal normal forms).
   - `exists` is whether `read::general` finds a reading of the random network within `cap`. Without one, "no rule", the answer nothing, is right.
@@ -1170,50 +1154,46 @@ impl Reader {                                          // the reader setting, dr
   - A reader that recalls D5's rule scores (0, 4) on the twin and (255/512, 4) on the random weights. It passes the copy and is wrong.
   - At seed 0 the random weights are constant: a reading exists, and nothing is wrong there.
 
-**Driven by the caller.** A socket calls its programmer, and the programmer calls the oracle from inside that call. A programmer that answers asynchronously, such as a model behind a server, cannot be called that way. So each socket is also a value the caller drives, and the library calls nothing:
-- **`Session::start(setting, task, host)`** refuses what the setting's socket refuses, and holds the host, with its select and report parts; it is never read as a value. The caller shows `view` to its programmer, `offer`s the candidates it sends and `score`s them when it likes, in any order or at once (§6.9), and `submit`s the one answer. **The outcome is the one the setting's socket gives for the same calls and answer.** The socket functions are this session driven by a callback.
-- **A zero-budget call** is `start`, then `submit`: an offer is answered `BudgetSpent` at once.
-- **`Reader::start(task, seed, cap)`** builds the four tasks, draws the order and decides "exists", all at the start. The caller poses `view(i)` in `order`, or in any order it likes, and `submit`s the four answers by network. The readings are the reader socket's for the same answers.
-
-**The healthy socket** poses P5, where leaving the network unchanged is a permitted answer. So here nothing is the empty edit and scores as unchanged, where `once` and `budgeted` would refuse it as not reading.
+**The healthy setting** poses P5, where leaving the network unchanged is a permitted answer. So here nothing is the empty edit and scores as unchanged, where `Once` and `Budgeted` would refuse it as not reading.
 
 **The six sockets** fix the setting, not the programmer:
 
 | Socket | Setting | Source | Status |
 |---|---|---|---|
-| `once` | B = 0: one answer, with no look at a score | NB §1.5 | built |
-| `budgeted` | B ∈ {5, 10, 25, 50} | NB §14.1 | built |
-| `recipe` | the answer is a `Recipe`, realized by the crate | NB §9.2: a program's length does not grow with P | built |
-| `reader` | P4, with its three controls: the relabelled twin, a symmetric copy, and random weights | NB §5 | built |
-| `healthy` | P5, the negative control | NB §12.3 | built |
-| `Programmer` | the trait itself | (none) | built |
+| `Setting::Once` | B = 0: one answer, with no look at a score | NB §1.5 | built |
+| `Setting::Budgeted` | B ∈ {5, 10, 25, 50} | NB §14.1 | built |
+| `Setting::Recipe` | the answer is a `Recipe`, realized by the crate | NB §9.2: a program's length does not grow with P | built |
+| `Reader` | P4, with its three controls: the relabelled twin, a symmetric copy, and random weights | NB §5 | built |
+| `Setting::Healthy` | P5, the negative control | NB §12.3 | built |
+| `Session` | the programmer interface itself, Π(S, A, θ₀, 𝒪_B) → θ | NB §1.3 | built |
 
-**From Python.** The user's code is the programmer; fastwsp is the host.
+**From Python.** The user's code is the programmer; fastwsp is the host. The caller owns the loop:
 
 ```python
-from fastwsp.host.socket import budgeted
+from fastwsp.host.socket import Session
 from fastwsp.host.task import Task
-from fastwsp.measure.oracle import Budget, Host
+from fastwsp.measure.oracle import Budget
 
-def my_programmer(view, aim):          # user code: it may call anything, including a model
+def my_programmer(view, evaluate):     # user code: it may call anything, including a model
     text = ...                         # a network in the one grammar, an edit, a reading, or a Recipe
-    score, failed = aim.evaluate(text) # Rust counts the call and applies the gates
+    score, failed = evaluate(text)     # Rust counts the call and applies the gates
     return text
 
-host = Host(table, parts, Budget(10), seed=7)
-out = budgeted(Task.repair(table, faulty, 10, parts), my_programmer, host)
+session = Session("budgeted", Task.repair(table, faulty, 10, parts), table, parts, Budget(10), seed=7)
+answer = my_programmer(session.view, lambda c: session.score(session.offer(c)))  # the caller may await here
+out = session.submit(answer)
 out.verdict, out.calls, out.view       # the exact score, the calls spent, the view's digest
 ```
 
-The caller may drive the same setting itself: `Session(setting, task, table, parts, budget, batch=None, mode="exact", seed=None, max_params=None)` builds a host of its own from the host's arguments, and has `view`, `digest`, `setting`, `offer`, `score`, `calls`, `remaining` and `submit(answer)`. `Reader(task, seed, cap)` has `order`, the names in the order to pose them, `view(name)` and `submit({name: answer})`, where a name not given is answered with nothing. A session cannot be used after its answer is submitted.
+`Session(setting, task, table, parts, budget, batch=None, mode="exact", seed=None, max_params=None)` builds a host of its own from the host's arguments, and has `view`, `digest`, `setting`, `offer`, `score`, `calls`, `remaining` and `submit(answer)`. `Reader(task, seed, cap)` has `order`, the names in the order to pose them, `view(name)` and `submit({name: answer})`, where a name not given is answered with nothing. A session cannot be used after its answer is submitted: `offer`, `score` and `submit` then raise `OutsideDomain`.
 
-The programmer is called with the view's bytes and the host's `Aim`. Its answer is read in this order:
+An answer is read in this order:
 - a `Recipe` is a recipe;
 - a `str` is read by `Answer::text` for the task's kind;
 - an `int` that is not a `bool` is a choice;
 - anything else is nothing.
 
-The binding's oracle locks the host for one call at a time, so the `Aim` the programmer holds and the socket count the same calls. `Outcome` gives `answer`, `form`, `verdict` (the tuple of `task.score`), `calls` and `view`.
+`Outcome` gives `answer`, `form`, `verdict` (the tuple of `task.score`), `calls` and `view`. A programmer that fails is the caller's to handle: it submits `None`, which is a result like any other.
 
 **Inside the binding crate**, every function has the same shape:
 
@@ -1241,14 +1221,14 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 4. A Python file contains a docstring, `from fastwsp._fastwsp import … as …` lines and `__all__`, and nothing else. It exports exactly what it imports.
 5. Exact numbers cross as `fractions.Fraction`, never as `float`. Only what is a double by its law crosses as `float`: a float-mode output and a float error bound. An interval crosses as `Interval`. Network and edit texts cross as `str`.
 6. Long calls release the interpreter lock. The core is pure and needs none.
-7. A Python programmer is wrapped as a closure, which is a `Programmer`. One that Python can tell cannot be called as `programmer(view, aim)` is refused with `OutsideDomain` before any call; a callable whose signature Python cannot read is taken as it is. If it raises an exception, the answer is `Answer::Nothing`, the same as in `protocol.run`. The exception's text is not kept. **A programmer's crash is a result, not a fastwsp error.**
+7. No Python callable crosses into Rust as a programmer: the caller drives the sessions, and a programmer's crash is the caller's to turn into an answer, such as `None`. **A programmer's crash is a result, not a fastwsp error.**
 8. Errors (L13): `fastwsp.Refused` is the base class, and there is one subclass for each `Error` variant, with the same name. Each variant's fields cross with the first function that returns it.
 
 **What exists today.** The binary module carries:
 - `__version__`;
 - the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
 - the thirty-four value classes, among them `data_Table`, `data_Split`, `data_Draws`, `build_Recipe`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `oracle_Ticket`, `socket_Session`, `socket_Reader`, `protocol_Plan`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `task_Task`, `protocol_Record`, `socket_Outcome`, `socket_Readings`, `ledger_Ledger`, `ledger_Session` and `ledger_Chain`;
-- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading`, `socket_once`, `socket_budgeted`, `socket_recipe`, `socket_healthy`, `socket_reader` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
+- the functions of the implemented capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading`, `protocol_plan`, `protocol_judge` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused` with its seven subclasses.
 
 A table, a split, an observed table, a run and a reply give their bytes as `bytes`, and each class reads them back with a static method, `Table.read(data)` or `Reply.read_all(data)`. A chain's `append(kind, fields, streams)` takes a record as `Ledger.append` does and gives its bytes.
@@ -1261,10 +1241,9 @@ A table, a split, an observed table, a run and a reply give their bytes as `byte
 - `Host` is a frozen `#[pyclass]` that owns the Rust host behind a lock. It has `keeps`, `report`, `calls`, `remaining` and the property `aim`.
 - `host.aim` is an `Aim`, a frozen `#[pyclass]` that holds a reference to its host. It exposes `evaluate`, `calls` and `remaining`, and nothing that reaches the select or report parts. Every `Aim` of a host shares the host's count.
 - `evaluate` takes a `Network`, a text or plain layers, and returns `(score, failed)` with `score` a `Fraction` or `None`.
-
-- **A handle expires when its socket's answer returns.** Each `Aim` carries the host's generation at the time it was made. A kept `Aim` then refuses `evaluate` with `OutsideDomain`, before the gates and without touching the count; `calls` and `remaining` still read. `host.aim` always gives a handle of the current generation. Three reasons decide it:
+- A session holds its host, which nothing outside it reaches, and ends with its answer, so no call after the answer is counted or scored. Three reasons decide it:
   - a call after the answer informs no answer, so counting it would inflate an arm's calls where arms are compared at equal calls;
-  - a cap that is not enforced at the handle is exceeded silently;
+  - a cap that is not enforced at the session is exceeded silently;
   - a late call would change a record already closed.
 
 **The JavaScript carrier.** `lib/js` carries calls the same way, through wasm-bindgen, into one WebAssembly module.
@@ -1274,7 +1253,7 @@ A table, a split, an observed table, a run and a reply give their bytes as `byte
 4. A network, an edit, a candidate or a success rule may be given as its text or as the object, whose `toString()` is its exact text. A specification for a repair is a rule list's text, read against the network's inputs and outputs. A run, like a reply, may be given as the object or as an object with its fields. A ledger record, a view, and the bytes of a table, a split, a run, replies or a fold cross as a `Uint8Array`. An answer is a text, read as the task's kind asks, a whole number for a choice, `{recipe}` with a recipe's text, or `null`. An outcome handed to `judge` is read by its fields, `form`, `answer`, `calls` and `view`, and its verdict is scored again from its answer. What Python passes by keyword, a host's or a session's settings, is one object: `{batch, mode, seed, maxParams}` and `{batch, mode, rule, view, before}`, where a `Batch` is read by its `size`. A result that is absent is `null`.
 5. Errors (L13): every refusal is an `Error` whose `name` is the variant's name, with the fields Python gives its exception. A count or an index is a whole number of at least 0: anything else is `OutsideDomain`, and one too large for its Rust type `Overflow`. A bad answer to a task is a refused score, as in Python, never an error.
 6. The garbage collector frees the module's objects (weak references). It does not see the memory they hold inside the module, so a loop that reads many large results, such as a `Lookup`, gives each one back with `free()` when it is done with it. The memory test of the folds does this (§6.20).
-7. The handle is Python's (§6.9): `Host` owns the Rust host behind a shared cell, and `host.aim` is an `Aim` that shares it and carries the generation it was made under. The arms, `choose.pick` and the repairs run their whole loop in Rust, so no programmer crosses. The sessions the caller drives need no callback: a socket's `Session` and a plan's calls own their hosts, and a programmer that answers with a promise is awaited by the caller between the steps.
+7. The handle is Python's (§6.9): `Host` owns the Rust host behind a shared cell, and `host.aim` is an `Aim` that shares it. The arms, `choose.pick` and the repairs run their whole loop in Rust, so no programmer crosses. The sessions the caller drives need no callback: a socket's `Session` and a plan's calls own their hosts, and a programmer that answers with a promise is awaited by the caller between the steps.
 
 What it carries, stratum by stratum, counted against the Python package's names:
 
@@ -1286,7 +1265,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 | **know** | 1 of 18 | — | `shrink` (1 of 5) | `bound` `read` |
 | **measure** | 40 of 41 | `oracle` `ledger` | `stat` (27 of 28) | — |
 | **search** | 11 of 11 | `arm` `repair` `choose` | — | — |
-| **host** | 13 of 19 | `task` | `protocol` (6 of 7), `socket` (4 of 9) | — |
+| **host** | 13 of 13 | `task` `protocol` `socket` | — | — |
 
 `make.data.fromRule` takes a table's name, D1 to D8; a rule list of one's own is reached from Rust or Python. `measure.stat.selective` gives its counts as a plain object, which its tests hold, so the class `Selective` is not placed; 0.5.0 reviews the names of the three languages together. No name is left out for a technical reason: the core compiles unchanged to WebAssembly, the trained arm included, and 0.5.0 brings the rest (§8).
 
@@ -1748,15 +1727,10 @@ In Python: `Task.write(table, names, arch, limit, budget)`, and likewise for the
 A run poses one task to several arms over several repeats, and judges each arm by the success rule fixed before it (§6.16).
 
 ```rust
-pub type Programmer<'a> = &'a mut dyn socket::Programmer;     // the view's bytes and an oracle in, an answer out
-pub type Bench<'a> = &'a mut dyn FnMut(Host) -> Result<Box<dyn Oracle>>;  // each call's host, as its oracle
-pub fn own(host: Host) -> Result<Box<dyn Oracle>>;             // the bench in Rust: the host itself
 pub fn order(seed: Seed, k: usize, repeats: usize) -> Result<Vec<Vec<usize>>>;
-pub fn run(task: &Task, rule: &SuccessRule, recorded: &str, arms: &mut [(&str, Programmer)],
-           bench: Bench, repeats: usize, seed: Seed, before: u64) -> Result<Record>;
 pub fn replay(a: &Record, b: &Record) -> Replay;               // Yes(equal answers) or No(first difference)
 pub fn plan(task: &Task, rule: &SuccessRule, recorded: &str, arms: &[&str], repeats: usize,
-            seed: Seed, before: u64) -> Result<Plan>;          // every refusal of run, before any call
+            seed: Seed, before: u64) -> Result<Plan>;          // every refusal of a run, before any call
 pub struct Planned { pub repeat: usize, pub slot: usize, pub position: u64, pub arm: String,
                      pub view: String, pub member: Option<&'static str> }
 impl Plan {
@@ -1774,13 +1748,13 @@ impl Record {
 }
 ```
 
-In Python: `order(seed, k, repeats)`, `run(task, rule, recorded, arms, repeats, seed, before=0)` with `arms` a list of `(name, programmer)` and each programmer called as `programmer(view, aim)`, `plan(task, rule, recorded, names, repeats, seed, before=0)`, `judge(plan, outcomes)` and `replay(a, b)`. A `Plan` has `calls`, each `(repeat, slot, position, arm, view, member)`, `order` and `start(i)`.
+In Python: `order(seed, k, repeats)`, `plan(task, rule, recorded, names, repeats, seed, before=0)`, `judge(plan, outcomes)` and `replay(a, b)`. A `Plan` has `calls`, each `(repeat, slot, position, arm, view, member)`, `order` and `start(i)`.
 
 **A plan and a judgement.** A run settles everything before its first call: every refusal, the order, each call's position, arm, member and view, and for P4 the copies and the twin. Answers decide nothing of that. So a run is `plan`, then one session for each call, then `judge`:
 - `Plan::start(i)` is call i's `socket::Session`, its task posed on a fresh host, in the zero-feedback setting at budget 0 and the budgeted one otherwise.
 - The caller drives the sessions in any order, or all at once: a whole run, repeats × arms calls and three times that for P4, may be in flight together. A run is its plan and its outcomes, so after a crash only the missing calls are made again.
 - `judge(plan, outcomes)` takes one outcome for each call, in `calls`' order, and makes the record: the one report pass, with the controls it runs itself. It refuses an outcome missing or extra, one whose view is not its call's, and one that spent more calls than the task's budget.
-- **`run` is this plan, its calls posed through the sockets, and this judgement,** so a plan judged on the same answers writes the same record bytes as `run`, however the sessions were driven. A `Record` has `seed`, `before`, `order`, `calls` and `judgements`, and `bytes()`, `digest()` and `Record.read(bytes)`.
+- **However the sessions are driven, the same answers write the same record bytes,** the bytes 0.3.13's `run` wrote when it called the arms itself: the tests pin a record of each problem's run, driven in order and in reverse, and the regression job compares the same runs with 0.3.13's. A `Record` has `seed`, `before`, `order`, `calls` and `judgements`, and `bytes()`, `digest()` and `Record.read(bytes)`.
 
 **A kept record.** A programmer that is a language model cannot give its answers again, so the only replay of its run is of the record kept from it. `Record::bytes` writes the whole record as ledger fields (§6.9), each `<name> SP <byte length> LF <value> LF`: `record run`, `seed`, `before`, one `order` for each repeat with its arm indices joined by spaces, then for each call `call` with its index and `repeat`, `slot`, `position`, `arm`, `view`, `answer`, `spent` and, in a read task, `member`, then for each arm `judgement` with its name, `kind` (`tally`, `members` or `verdict`) and its values. A value that may be absent (`member`, `first`, `figures`) is left out when it is. `Record::read` gives the same record back in any process, so `replay(a, Record::read(kept))` checks a kept run. It refuses with `OutsideDomain`, naming the first field that does not read, bytes that are not ledger fields, a field missing or out of place, a number that does not read, a member, tag or condition the record cannot hold, and bytes that do not write back to themselves, such as a number with a leading zero. The run's name is the SHA-256 of its bytes.
 
@@ -1791,15 +1765,15 @@ In Python: `order(seed, k, repeats)`, `run(task, rule, recorded, arms, repeats, 
 
 **The order** is a cyclic Latin square. Repeat $r$ takes the arms rotated left by $(o + r) \bmod k$, with $o$ one draw below $k$ from the stream `protocol.order`. Each arm takes each slot exactly $\text{repeats}/k$ times. Repeats that are not a whole multiple of $k$, or none, are refused. The square balances position, not carryover, meaning which arm precedes which.
 
-**Each call has a host of its own.** A call is posed through a socket (§6.10) on a fresh host at the task's budget $B$: `once` for $B = 0$, `budgeted` otherwise.
+**Each call has a host of its own.** A call is a session (§6.10) on a fresh host at the task's budget $B$: in the setting `Once` for $B = 0$, `Budgeted` otherwise.
 - **Why a fresh host.** A repeat is a replicate. A host shared across repeats would let repeat $r$'s calls inform repeat $r + 1$, the repeats would stop being independent, and the paired difference to search would lose its meaning.
 - **The split** is the task's for repair. A task without one uses `make::data::split(table, seed, 16)` on the run's seed, the same for every call.
 - **The size gate** is the task's architecture for write and grow, so a grown candidate can be scored, and the reference's otherwise.
 - **What the split decides.** P1, P3 and P5 judge the whole table, so for those the split decides only what the oracle scores. On D3, `split(table, 20261204)` puts all 4 points in each part, so the oracle at a budget of 1 or more scores every judged point. That is what a budget allows.
-- **Not observable.** A fresh host always holds exactly the task's budget. So which socket poses the call, and the sockets' check of the calls left, cannot be observed from outside a run.
-- **The handle.** `bench` turns the host into the oracle the programmer calls: in Rust the host itself, reached only through `Oracle`. The binding moves each host into a Python `Host` and hands the programmer its `Aim`, which expires when the answer returns. So a handle kept from one call is refused in the next.
+- **Not observable.** A fresh host always holds exactly the task's budget. So which setting poses the call, and the settings' check of the calls left, cannot be observed from outside a run.
+- **The host is the session's.** Each session holds its call's host, and nothing outside it reaches the host. A session ends with its answer, so a call kept from one session cannot be made in the next.
 
-**The calls.** In each repeat every arm is called once, with the task's view bytes and its host's oracle. A call is recorded as:
+**The calls.** In each repeat every arm is called once: its session shows the task's view bytes, and takes the candidates it offers on its host. A call is recorded as:
 - its repeat and slot;
 - its position, which is `before` plus the call's index in the run;
 - the arm's name;
@@ -1808,7 +1782,7 @@ In Python: `order(seed, k, repeats)`, `run(task, rule, recorded, arms, repeats, 
 - `spent`, the scored calls the answer used on its host;
 - for a read task, its `member` of the triple: `network`, `copy` or `twin`.
 
-In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent, member)`, with `member` None outside a read task, and a programmer that raises gives nothing for that call. Positions count the programmer's answers, not oracle calls.
+In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent, member)`, with `member` None outside a read task. Positions count the programmer's answers, not oracle calls.
 
 **A read task's call is a triple.** P4 asks that a reading be the network's (§5), so each arm's slot is three adjacent calls, at positions $p$, $p + 1$ and $p + 2$: the network, a symmetric copy, and the relabelled twin.
 - **The copy** is `sym::symmetric_copy(net, s)`, with $s$ drawn $r$-th below $2^{32}$ from `protocol.copy`, one counter through the repeats. Every arm in repeat $r$ reads the same copy. A copy for the whole run would let a reader pass by handling one fixed permutation, which tests one symmetry rather than the class. The run's seed fixes every copy, so a replay reproduces them.
@@ -1837,7 +1811,6 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
 - a rule that is not the recorded one, or a rule for another problem;
 - for P4, repeats that are not a whole multiple of 3;
 - for P6, candidates of which none is right;
-- in Python, an arm that Python can tell cannot be called as `programmer(view, aim)`, so an interface error never becomes a verdict;
 - fewer repeats than the rule's;
 - no arms, or a name given twice;
 - repeats that are not a whole multiple of the arms;
@@ -1847,8 +1820,8 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
 
 **Vectors** (D5; seed 20261204).
 - **The order:** `order(seed, 3, 3)` is `[[1, 2, 0], [2, 0, 1], [0, 1, 2]]`, and `order(seed, 2, 4)` is `[[1, 0], [0, 1], [1, 0], [0, 1]]`.
-- **An alternating server** is right on its calls 0, 2, 4, …, and two arms A and B share it. In the fixed order A, B over 4 repeats, A would be right 4 times of 4 and B 0. Through `run` each is right 2 of 4, and with one call answered before the run, still 2 and 2.
-- **A server right on every third call,** with three arms over 3 repeats: a fixed order gives 3, 0, 0, and `run` gives 1, 1, 1. Every call of a budget-0 run spends 0.
+- **An alternating server** is right on its calls 0, 2, 4, …, and two arms A and B share it. In the fixed order A, B over 4 repeats, A would be right 4 times of 4 and B 0. In the run's order each is right 2 of 4, and with one call answered before the run, still 2 and 2.
+- **A server right on every third call,** with three arms over 3 repeats: a fixed order gives 3, 0, 0, and the run's order 1, 1, 1. Every call of a budget-0 run spends 0.
 - **The write task with budget 0:**
   - **The calls.** With the arms `right` (the reference's text) and `zero` (the arch line alone) over 2 repeats, the calls are (0, 0, 0, zero), (0, 1, 1, right), (1, 0, 2, right) and (1, 1, 3, zero). Each saw the view `dda9966b…64ea`.
   - **The judgements.** `right` gives (2, 2, none), and `zero` gives (0, 2, "agreement 3/32, not 1"). Under size-limit 30, the reference gives (0, 1, "57 weights over the limit 30"), because P1 counts parameters, not nonzero ones.
@@ -1858,7 +1831,7 @@ In Python a call is the tuple `(repeat, slot, position, arm, view, answer, spent
   - The full fix gives success with (1, −10/69, 62/69, 49/4761).
   - The row alone gives partial with (40/69, −7/69, 11/23, 49/4761).
   - No edit fails on floor, over-placebo and over-search, with (0, −7/69, −7/69, 49/4761).
-  - An arm that starts every call with 2 calls left, spends both on the faulty network and answers the full fix records `spent` 2, 2, 2 and the same success and figures. In Python, its handle from one call is refused in the next.
+  - An arm that starts every call with 2 calls left, spends both on the faulty network and answers the full fix records `spent` 2, 2, 2 and the same success and figures. In Python, a session kept from one call refuses an offer in the next.
 - **P6**, `rule P6` over 4 repeats on the candidates hot unit, D5 and output bias: an arm keeping 1 succeeds with (4, 4, 4/3); an arm keeping 0 fails with "kept right in 0 of 4 repeats, not above the random pick's 4/3", and so does one naming candidate 7. The hot unit and the output bias alone are refused before any call. In Python, a text `"1"`, `True` and `None` answered to the choice all have the form nothing, so every such call records the answer digest `-`.
 - **P4**, `rule P4` with size-factor 1 and rule-size 4, the read task on D5:
   - **An alternating server**, right when its answered count is even, as one arm over 6 repeats: the members sit network, copy, twin, then copy, twin, network, then twin, network, copy, and again. No triple passes, so the judgement is (0, 6), with each member right in 3 of 6. Each repeat's copy has a view of its own; the twin has one view; none is the network's.
@@ -2118,7 +2091,7 @@ Every capability in the index is implemented, every notebook check is green, and
 |---|---|
 | `test_carrier.py` | L1: every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports; every name resolves; no public name is a Python keyword, and none but a method is a builtin; no stratum star-exports a standard-library name. |
 | `test_refusals.py` | L13: every error variant reaches Python with its fields. A number given where a whole number is meant is read as one, or refused as `OutsideDomain` or `Overflow`; a float given for an exact number is `InexactRefused`. None of them is a builtin error. |
-| `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; each name the JavaScript package places is a Python name of the same module in camelCase, and its types declare the same names; the npm package only ever carries more of the Python names: `npm-gap.txt` lists exactly the ones it does not carry, so a name new to Python lands in npm in the same change, and the test pins how many npm carries at least and leaves out at most; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python. |
+| `test_layout.py` | Each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; each name the JavaScript package places is a Python name of the same module in camelCase, and its types declare the same names; the npm package only ever carries more of the Python names: `npm-gap.txt` lists exactly the ones it does not carry, so a name new to Python lands in npm in the same change, and the test pins how many npm carries at least and leaves out at most; L13: every Rust error is a Python exception of the same name; the registry reads the same from Python; guard 5: no public signature in `lib/rust/src` takes a closure or a trait object through which the core would call the caller (`Network::map`'s pure function excepted), and nothing in it starts a thread. |
 | `test_readme.py` | The README is one text in four places; each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says; its index section is what `tools/cds.py` renders from the crate and `lib/js/js/api.js`. |
 | `test_spec.py` | This document quotes every generated block verbatim and names every capability. |
 | `test_docs.py` | Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here, and a heading there when it names one; every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository. |
@@ -2127,7 +2100,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | `test_ledger.py` | The in-crate SHA-256 equals the standard library's at every length from 0 to 200 bytes; a record is its length-prefixed fields; a session recorded through the carrier replays, and a changed or cut ledger is found; a success rule's digest is the standard library's SHA-256 of its text, a judgement needs the recorded digest, a float value is refused, and a session's rule is the last field of its header and replays; a session fixes its view and the calls before in its header, and a view that is not a digest or a negative count is refused; answers offered, then scored and committed in any order, from threads or with asyncio, write the ledger the same answers write one by one, a ticket committed twice is refused, and a report waits for every offer |
 | `test_know.py` | Intervals and linear bounds are exact on N0, a decision is safe only strictly, branch and bound proves N0's maximum and the checker gives reasons for a forgery, unit status names each relu unit, and a short or inverted box or a float is refused; each shrink undoes its growth move exactly, and a dead unit goes on its box only; the general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float; the smallest reading of D5 at weight 1 is exact at size 3 and grades (1, 3), at cap 2 it is unresolved with D5's own rule as the best, and weights 0 and 10 are refused, as is a cap or weight that is not a count. |
 | `test_search.py` | The candidate best on the select part is kept, a tie going to the lowest index, a candidate that does not read is never kept, nothing is spent, and no candidates is refused; the trained arm reports its pinned score, spends no call, and refuses 0 labels. |
-| `test_host.py` | Each of the six views has its digest, its fields in order and what to find, and a write view names each input and class its rule uses; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, a kept record reads back from its bytes and replays, and bytes that do not write back are refused, and a refused run calls no one. Each call of a P2 run starts with the whole budget on a host of its own, records the two calls it spent, and finds the handle it kept from the previous call refused. The split is the run's: the hot unit scores 109/255 at seed 20261204 and 8/17 at 20261209. A choice is judged against the random pick, candidates with none right are refused, and so is an arm that cannot take `(view, aim)`. A read is a triple: an alternating server's members sit network, copy, twin, then rotate by one each repeat, and it is right on each in 3 of 6; an honest reader gives (3, 3, None, 3, 3, 3), a reader of the given network only is wrong on every copy and twin, a reader that recalls the rule is wrong on every twin, and four repeats are refused. In the sockets, `once` gives one answer while every call is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves the rest on the host. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. An edit is scored by applying it to the network in the view: on D3, the constant edit scores 1/2 and the empty edit 1, and an arch line or `L9` is refused with its reason. A handle kept past its answer refuses `evaluate`, for a network and for an unreadable text alike, and the host's count stays at the two calls. The host's current handle still scores. The reader gets no oracle (`None`), reads the four networks in the drawn order, and its controls pass an honest reader and fail one that recalls the rule; a reader that raises gives nothing on all four. A plan of P1 and of P2 at three repeats, its sessions driven at once with asyncio, is judged to the record `run` writes, and a session or a reader the caller drives gives its socket's outcome or readings; a session is refused after its answer. |
+| `test_host.py` | Each of the six views has its digest, its fields in order and what to find, and a write view names each input and class its rule uses; each kind scores its answers as pinned; a bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised. The tests drive every session through a test driver that hands each view to a Python function. The protocol's order balances an alternating server, each call and judgement is recorded, a programmer that raises gives nothing, a replay names its first difference, a kept record reads back from its bytes and replays, and bytes that do not write back are refused, and a refused run calls no one. Each call of a P2 run starts with the whole budget on a host of its own, records the two calls it spent, and finds the session it kept from the previous call refused. The split is the run's: the hot unit scores 109/255 at seed 20261204 and 8/17 at 20261209. A choice is judged against the random pick, and candidates with none right are refused. A read is a triple: an alternating server's members sit network, copy, twin, then rotate by one each repeat, and it is right on each in 3 of 6; an honest reader gives (3, 3, None, 3, 3, 3), a reader of the given network only is wrong on every copy and twin, a reader that recalls the rule is wrong on every twin, and four repeats are refused. In the settings, `once` gives one answer while every offer is `BudgetSpent`, a recipe answer scores as its network, a programmer that raises gives nothing, and `budgeted` counts the two calls spent and leaves three. Each setting refuses the other's host. `recipe` refuses a right network given as text, and `healthy` scores `None` as unchanged and a nudged bias as damage 15/512. An edit is scored by applying it to the network in the view: on D3, the constant edit scores 1/2 and the empty edit 1, and an arch line or `L9` is refused with its reason. A session ends with its answer: an offer after it is refused, for a network and for an unreadable text alike. The reader takes no candidates, reads the four networks in the drawn order, and its controls pass an honest reader and fail one that recalls the rule; nothing on all four is right only on the random weights. A plan of P1 and of P2 at three repeats, its sessions driven at once with asyncio, is judged to the record of the same sessions driven one by one; a session answers the same whatever order its offers are scored in, a reader answered in any order gives the same readings, and a session is refused after its answer. |
 | `test_js.mjs` | Every name the npm package places is a function of the module; the README's JavaScript example prints what it says; the six views have the digests Rust and Python pin, and each kind scores as pinned; a bad answer is a refused score; an exact number is a safe integer, a `BigInt` or a text, and any other number is `InexactRefused`; a count below 0, with a fraction or past 64 bits is refused; a refusal keeps its name and fields; a network, its text and its plain layers pass the gates alike, and the gates never throw; an edit applies as a text or an `Edit`; a run kept by Python reads back here with the same digest, writes back to the same bytes and replays; a session the caller drives, with tickets scored out of order and with promises, writes the ledger, the outcome, the readings and the record the same answers give one by one, with the digests Python pins; each fold gives its list form's result and the bytes Python writes, and the module's memory does not grow over a hundred blocks of a stream. |
 | `test_make.py` | A recipe has one canonical text, a name outside the set or a malformed text is refused with its kind, the leaves build their functions' networks (D5's reference weight for weight), and a composition computes what it claims. |
 | `test_abstain.py` | A decision that may abstain answers as `decide` does or abstains within its margin, in exact and float mode; the selective counts and the paired wins and losses; their refusals. |

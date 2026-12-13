@@ -91,7 +91,7 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 
 ### In JavaScript
 
-The npm package carries 97 of the Python package's 161 names. None is left out for a technical reason: the core compiles unchanged to WebAssembly, and [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) brings the rest.
+The npm package carries 97 of the Python package's 155 names. None is left out for a technical reason: the core compiles unchanged to WebAssembly, and [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) brings the rest.
 
 | Stratum | Names in JavaScript | Modules in full | In part | Not yet |
 |---|--:|---|---|---|
@@ -101,7 +101,7 @@ The npm package carries 97 of the Python package's 161 names. None is left out f
 | **know** | 1 of 18 | — | `shrink` (1 of 5) | `bound` `read` |
 | **measure** | 40 of 41 | `oracle` `ledger` | `stat` (27 of 28) | — |
 | **search** | 11 of 11 | `arm` `repair` `choose` | — | — |
-| **host** | 13 of 19 | `task` | `protocol` (6 of 7), `socket` (4 of 9) | — |
+| **host** | 13 of 13 | `task` `protocol` `socket` | — | — |
 
 ### The road to 1.0
 
@@ -145,22 +145,24 @@ print(len(registry.capabilities()))
 ```
 
 ```python
-from fastwsp.host.socket import budgeted
+from fastwsp.host.socket import Session
 from fastwsp.host.task import Task
 from fastwsp.make.data import from_rule, split
 from fastwsp.make.fault import plant
-from fastwsp.measure.oracle import Budget, Host
+from fastwsp.measure.oracle import Budget
 
 table = from_rule("D5", 20261204)
 parts = split(table, 20261204, 16)
 hot = plant(table.reference, "hot_unit", unit=3)
 task = Task.repair(table, hot, 5, parts)
 
-def programmer(view, aim):                   # code, a person, or a model behind a server
-    score, failed = aim.evaluate(hot)        # one scored call on the aim part
+def programmer(view, evaluate):              # code, a person, or a model behind a server
+    score, failed = evaluate(hot)            # one scored call on the aim part
     return "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"
 
-out = budgeted(task, programmer, Host(table, parts, Budget(5), seed=20261204))
+session = Session("budgeted", task, table, parts, Budget(5), seed=20261204)
+answer = programmer(session.view, lambda c: session.score(session.offer(c)))  # the caller drives, and may await
+out = session.submit(answer)
 print(*out.verdict, out.calls, out.form)
 # 1 2/57 True 1 edit
 ```
