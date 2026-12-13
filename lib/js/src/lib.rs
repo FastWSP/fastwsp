@@ -526,6 +526,68 @@ pub fn net_decide_or_abstain_among(
     Ok(answer.map_or(JsValue::NULL, n))
 }
 
+/// `net` scaled to whole weights over `domain`, one array of exact values per input: exact
+/// fractions at integer speed. A tanh layer and a domain that does not give each input a
+/// non-empty array are refused with `OutsideDomain`, and a scale past 127 bits with `Overflow`.
+#[wasm_bindgen]
+pub fn net_scaled(net: &JsNetwork, domain: JsValue) -> Out<JsScaled> {
+    net::scaled(&net.0, &self::domain(&domain)?)
+        .map(JsScaled)
+        .map_err(refused)
+}
+
+/// A network scaled to whole weights: `network` has whole weights and gives `scale` times the
+/// outputs at `x` times `inputScale`; `bound` is the largest magnitude any weight, input, product
+/// or partial sum reaches over the domain's box, as decimal text, and `exact` says it is below
+/// 2^53, so that `forward` computes the outputs exactly in floats.
+#[wasm_bindgen(js_name = Scaled)]
+pub struct JsScaled(net::Scaled);
+
+#[wasm_bindgen(js_class = Scaled)]
+impl JsScaled {
+    /// The network with whole weights.
+    #[wasm_bindgen(getter)]
+    pub fn network(&self) -> JsNetwork {
+        JsNetwork(self.0.network().clone())
+    }
+
+    /// The outputs' scale, C, as exact text.
+    #[wasm_bindgen(getter)]
+    pub fn scale(&self) -> JsValue {
+        exact_out(&self.0.scale())
+    }
+
+    /// The inputs' scale, D, as exact text: the lcm of the domain's denominators.
+    #[wasm_bindgen(getter, js_name = inputScale)]
+    pub fn input_scale(&self) -> JsValue {
+        exact_out(&self.0.input_scale())
+    }
+
+    /// The largest magnitude reached over the domain's box, in whole units, as decimal text.
+    #[wasm_bindgen(getter)]
+    pub fn bound(&self) -> JsValue {
+        wide(self.0.bound())
+    }
+
+    /// Whether the bound is below 2^53.
+    #[wasm_bindgen(getter)]
+    pub fn exact(&self) -> bool {
+        self.0.exact()
+    }
+
+    /// The given network's outputs at `x`, exactly, as texts, computed in floats on the whole
+    /// network. Refused with `InexactRefused` when the bound reaches 2^53, and with
+    /// `OutsideDomain` for a point of another length or off the domain's box.
+    pub fn forward(&self, x: JsValue) -> Out<JsValue> {
+        Ok(exacts_out(&self.0.forward(&exacts(&x)?).map_err(refused)?))
+    }
+
+    /// True when the two are the same scaling of the same network over the same box.
+    pub fn equals(&self, other: &JsScaled) -> bool {
+        self.0 == other.0
+    }
+}
+
 // ground.num
 
 /// A bound on how far float mode's outputs can lie from the exact ones, over every point of

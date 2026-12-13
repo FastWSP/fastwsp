@@ -35,8 +35,20 @@ class Table(unittest.TestCase):
         new = OLD.replace("40.00", "20.00").replace("python 0.4.11", "python 0.4.12")
         ok, out, err = self.table(OLD, new)
         self.assertTrue(ok, err)
-        self.assertIn("| kind | python 0.4.11 exact | python 0.4.11 float | python 0.4.12 exact | python 0.4.12 float |", out)
-        self.assertIn("| binary | 40.00 | 30.00 | 20.00 (×0.50) | 30.00 (×1.00) |", out)
+        self.assertIn("| kind | python 0.4.11 exact | python 0.4.11 float | python 0.4.11 scaled | python 0.4.12 exact "
+                      "| python 0.4.12 float | python 0.4.12 scaled |", out)
+        self.assertIn("| binary | 40.00 | 30.00 |  | 20.00 (×0.50) | 30.00 (×1.00) |  |", out)
+
+    def test_a_scaled_time_is_set_beside_a_run_without_one_and_against_the_first_run_that_has_it(self):
+        new = OLD.replace("float 30.00", "float 30.00 scaled 5.00").replace("python 0.4.11", "python 0.4.14")
+        later = new.replace("scaled 5.00", "scaled 10.00").replace("python 0.4.14", "python 0.4.15")
+        ok, out, err = self.table(OLD, new, later)
+        self.assertTrue(ok, err)
+        self.assertIn("| binary | 40.00 | 30.00 |  | 40.00 (×1.00) | 30.00 (×1.00) | 5.00 | 40.00 (×1.00) | "
+                      "30.00 (×1.00) | 10.00 (×2.00) |", out)
+        ok, out, err = self.table(new, OLD)
+        self.assertTrue(ok, err)
+        self.assertIn("| fractions | 700.00 | 30.00 | 5.00 | 700.00 (×1.00) | 30.00 (×1.00) |  |", out)
 
     def test_a_kind_whose_sums_differ_fails_the_table(self):
         new = OLD.replace("sum -847420", "sum -847421").replace("python 0.4.11", "python 0.4.12")

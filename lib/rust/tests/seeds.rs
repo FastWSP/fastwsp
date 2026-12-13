@@ -70,13 +70,14 @@ macro_rules! claims {
     };
 }
 
-const CLAIMS: [(&str, Claim); 65] = claims![
+const CLAIMS: [(&str, Claim); 66] = claims![
     nb01_count::with_no_feedback_the_programmer_has_the_view_and_nothing_else_under,
     nb02_symmetry::reordering_hidden_units_keeps_the_function_under,
     nb02_symmetry::scaling_a_relu_unit_in_and_out_keeps_the_function_under,
     nb02_symmetry::a_negative_factor_changes_the_function_under,
     nb02_symmetry::a_3_4_4_2_network_has_576_reorderings_under,
     nb02_symmetry::float_mode_stays_within_its_bound_of_exact_mode_under,
+    nb02_symmetry::every_layer_at_once_gives_c_times_the_outputs_exactly_in_floats_under,
     nb02_symmetry::every_copy_shares_one_canonical_form_under,
     nb04_datasets::d1_the_reference_is_right_on_all_16_points_under,
     nb04_datasets::d2_the_reference_is_right_on_all_32_points_under,

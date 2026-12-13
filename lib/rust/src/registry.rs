@@ -543,6 +543,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("NET-VALUE", Ground, "network value, architecture, addresses", G::Exact, K::Independent, C::Linear, S::Core, "1.1, 2.4", "net::Network, net::Address", ""),
         implemented("NET-FORWARD", Ground, "forward pass and decision", G::Exact, K::Independent, C::Linear, S::Subclass, "1.1", "net::forward, net::decide", ""),
         implemented("NET-REJECT-OPTION", Ground, "decide, or abstain within a margin", G::Exact, K::Independent, C::Linear, S::Subclass, "ext 1.1", "net::decide_or_abstain, net::decide_or_abstain_among", "Chow 1957; LeCun et al. 1990").extended("the decision to reject", "the margin is the gap between the two largest outputs, one of LeCun et al.'s three conditions, in place of Chow's fraction of the largest; a tie always abstains; the decision may be among the outputs legal at the point, and then the others count for nothing"),
+        implemented("NET-SCALED", Ground, "exact fractions at integer speed", G::Exact, K::Independent, C::Linear, S::Subclass, "ext 2.2", "net::scaled, net::Scaled", "Jacob et al. 2018; Neyshabur, Salakhutdinov & Srebro 2015").extended("integer-arithmetic-only inference", "exact: nothing is quantized; each layer is scaled by the lcm of its denominators, relu's positive rescaling carrying the scale through, so whole numbers carry the rational network itself, and they run in f64 only where a bound over the domain proves that no sum or product is rounded"),
         implemented("TEXT-GRAMMAR", Ground, "one strict grammar: parse and render", G::Exact, K::Independent, C::Linear, S::Core, "10.2, 10.3", "text::parse, text::render", "Reini 2026").extended("the edit language of the car-policy replication", "fractions added, so a text is exact; a network is written in it from all zeros; one unreadable line refuses the whole text, where the source's parser skips it"),
         implemented("TEXT-LENGTH", Ground, "text-length law", G::Exact, K::Independent, C::Linear, S::Core, "9.1, 10", "text::length", "Reini 2026; Farnschläder 2026"),
         implemented("EDIT-PROGRAM", Ground, "edits as short programs", G::Exact, K::Independent, C::Linear, S::Core, "7.1, 10.2", "edit::Edit, edit::apply", "Reini 2026").extended("the edit language of the car-policy replication", "fractions added, so an edit is exact"),
@@ -683,7 +684,7 @@ const fn group(chapter: u8, name: &'static str, checks: &'static [u16]) -> Check
 #[rustfmt::skip]
 pub static CONFORMANCE: &[CheckGroup] = &[
     group(1, "count", &[13]),
-    group(2, "symmetry", &[8]),
+    group(2, "symmetry", &[9]),
     group(3, "vocabulary", &[18]),
     group(4, "datasets", &[17, 9]),
     group(5, "faults", &[7]),
@@ -700,4 +701,4 @@ pub static CONFORMANCE: &[CheckGroup] = &[
 ];
 
 /// The number of checks in the notebook, as its last cell reports them.
-pub const NOTEBOOK_CHECKS: u16 = 164;
+pub const NOTEBOOK_CHECKS: u16 = 165;

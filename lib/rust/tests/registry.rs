@@ -199,30 +199,30 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 102);
+    assert_eq!(CAPABILITIES.len(), 103);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [77, 7, 9, 3, 6],
+        [78, 7, 9, 3, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 26);
+    assert_eq!(count(Capability::is_extension), 27);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 23, 69], "as published, extended, own");
-    assert_eq!(mean_cds(CAPABILITIES.iter()), "88.4");
+    assert_eq!(by_relation, [10, 24, 69], "as published, extended, own");
+    assert_eq!(mean_cds(CAPABILITIES.iter()), "88.5");
     let by_band: Vec<usize> = Band::ALL
         .iter()
         .map(|b| count(|c| c.band() == *b))
         .collect();
     assert_eq!(
         by_band,
-        [56, 30, 7, 7, 2],
+        [57, 30, 7, 7, 2],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -230,7 +230,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
         .collect();
     let want = [
-        (14, "96.9"),
+        (15, "96.7"),
         (15, "92.5"),
         (24, "94.3"),
         (15, "88.2"),
@@ -261,6 +261,7 @@ fn exactly_these_capabilities_are_implemented() {
             "NET-VALUE",
             "NET-FORWARD",
             "NET-REJECT-OPTION",
+            "NET-SCALED",
             "TEXT-GRAMMAR",
             "TEXT-LENGTH",
             "EDIT-PROGRAM",
@@ -372,7 +373,7 @@ fn the_conformance_groups_hold_the_notebooks_checks() {
         CONFORMANCE.iter().map(|g| g.total()).sum::<u16>(),
         NOTEBOOK_CHECKS
     );
-    assert_eq!(NOTEBOOK_CHECKS, 164);
+    assert_eq!(NOTEBOOK_CHECKS, 165);
 }
 
 #[test]

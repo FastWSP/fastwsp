@@ -27,6 +27,9 @@ export declare namespace ground {
     const decideOrAbstain: typeof m.net_decide_or_abstain;
     const decideOrAbstainAmong: typeof m.net_decide_or_abstain_among;
     const forward: typeof m.net_forward;
+    const Scaled: typeof m.Scaled;
+    type Scaled = m.Scaled;
+    const scaled: typeof m.net_scaled;
   }
   namespace num {
     const Interval: typeof m.Interval;

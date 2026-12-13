@@ -1,6 +1,6 @@
 """The notebook proves its claims through fastwsp, and holds exactly the registry's checks.
 
-FASTWSP-NOTEBOOK.ipynb states the mathematics in its markdown cells. Each of its 164 checks is a function under
+FASTWSP-NOTEBOOK.ipynb states the mathematics in its markdown cells. Each of its 165 checks is a function under
 `@check(group, *codes, claim=...)`, which runs once the installed fastwsp implements every capability the check names,
 and is reported as pending until then. This test runs the notebook from the top, as tools/notebook.py does, and reads
 its check cells as source, so that it can hold the checks to the registry even while they are pending.

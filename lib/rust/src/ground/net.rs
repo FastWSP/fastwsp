@@ -1,10 +1,11 @@
-//! `net`: network value, architecture, addresses; forward pass and decision; decide, or abstain within a margin.
+//! `net`: network value, architecture, addresses; forward pass and decision; decide, or abstain within a margin; exact fractions at integer speed.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - NET-VALUE network value, architecture, addresses: [`Network`], [`Address`], implemented
 //! - NET-FORWARD forward pass and decision: [`forward`], [`decide`], implemented
 //! - NET-REJECT-OPTION decide, or abstain within a margin: [`decide_or_abstain`], [`decide_or_abstain_among`], implemented
+//! - NET-SCALED exact fractions at integer speed: [`scaled`], [`Scaled`], implemented
 //!
 //! A network is a chain of fully connected layers. Layer ℓ has a weight matrix `W` with one row
 //! per unit and one column per input, a bias `b`, and an activation, so it computes
@@ -892,6 +893,208 @@ pub fn to_float(net: &Network<Rational>) -> Network<Float> {
     net.map(|r| Float(r.to_f64()))
 }
 
+/// The bound below which `f64` holds every whole number and computes on whole numbers exactly:
+/// 2⁵³. A sum or product of whole numbers whose magnitude is below it is never rounded.
+pub const EXACT_IN_F64: u128 = 1 << 53;
+
+/// A network scaled to whole weights (NET-SCALED): exact fractions at integer speed.
+///
+/// relu(c·z) = c·relu(z) for c > 0, and a linear layer passes c through likewise, so a network of
+/// relu and linear layers is the same function up to one constant when each layer is multiplied
+/// by a positive number. [`scaled`] takes the inputs to whole numbers by `D` (the input scale)
+/// and multiplies layer ℓ by the lcm `d_ℓ` of the denominators of its `W` and of `c_{ℓ−1}·b`,
+/// where `c_0 = D` and `c_ℓ = c_{ℓ−1}·d_ℓ`. Every weight of the result is then whole, and at
+/// every point
+///
+/// ```text
+/// whole(D·x) = C · net(x),   C = c_L
+/// ```
+///
+/// Over the box the domain spans, every unit's magnitude is at most `Σ |W'| · bound + |b'|`,
+/// layer by layer, and every product and partial sum of a unit is at most its row's sum, so
+/// when the largest of them, the inputs and the weights is below [`EXACT_IN_F64`], `f64`
+/// computes the whole network with no rounding, and [`Scaled::forward`] gives `net(x)` exactly
+/// at the speed of floats.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scaled {
+    whole: Network<Rational>,
+    float: Network<Float>,
+    input: Rational,
+    scale: Rational,
+    reach: Vec<u128>,
+    bound: u128,
+}
+
+fn lcm(a: i128, b: i128) -> Result<i128, Error> {
+    let (mut x, mut y) = (a.unsigned_abs(), b.unsigned_abs());
+    while y != 0 {
+        (x, y) = (y, x % y);
+    }
+    let g = i128::try_from(x).map_err(|_| Error::Overflow {
+        operation: OP_SCALED,
+    })?;
+    (a / g)
+        .checked_mul(b)
+        .map(i128::abs)
+        .ok_or(Error::Overflow {
+            operation: OP_SCALED,
+        })
+}
+
+const OP_SCALED: &str = "a scaled network";
+
+/// `net` scaled to whole weights over `domain`, each input's list of values (NET-SCALED; see
+/// [`Scaled`]). Refused with `OutsideDomain`: a tanh layer, since tanh(c·z) is not c·tanh(z), and
+/// a domain that does not give each input a non-empty list of values. A scale or a weight past
+/// `i128` is `Overflow`. A bound past `u128` is kept as `u128::MAX`: the network is then scaled,
+/// and only its `f64` path is refused.
+pub fn scaled(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<Scaled, Error> {
+    let refuse = |reason: String| Error::OutsideDomain {
+        operation: OP_SCALED,
+        reason,
+    };
+    let inputs = net.layers[0].cols;
+    if domain.len() != inputs || domain.iter().any(Vec::is_empty) {
+        return Err(refuse(format!(
+            "the network reads {}, and the domain must give each a non-empty list of values",
+            amount(inputs, "input")
+        )));
+    }
+    if let Some(l) = net.layers.iter().find(|l| l.act == Act::Tanh) {
+        return Err(refuse(format!(
+            "{} is tanh, and tanh(c·z) is not c·tanh(z), so it cannot be scaled",
+            l.name
+        )));
+    }
+    let mut input = 1;
+    for v in domain.iter().flatten() {
+        input = lcm(input, v.denominator())?;
+    }
+    let input = Rational::integer(input);
+    let mut reach = Vec::with_capacity(inputs);
+    for values in domain {
+        let mut most = 0u128;
+        for v in values {
+            most = most.max(v.checked_mul(&input)?.numerator().unsigned_abs());
+        }
+        reach.push(most);
+    }
+    let mut bound = reach.iter().copied().max().unwrap_or(0);
+    let mut below = reach.clone();
+    let mut c = input;
+    let mut layers = Vec::with_capacity(net.layers.len());
+    for l in &net.layers {
+        let mut d = 1;
+        for w in &l.w {
+            d = lcm(d, w.denominator())?;
+        }
+        for b in &l.b {
+            d = lcm(d, b.checked_mul(&c)?.denominator())?;
+        }
+        let d = Rational::integer(d);
+        let w =
+            l.w.iter()
+                .map(|v| v.checked_mul(&d))
+                .collect::<Result<Vec<_>, _>>()?;
+        let cd = c.checked_mul(&d)?;
+        let b =
+            l.b.iter()
+                .map(|v| v.checked_mul(&cd))
+                .collect::<Result<Vec<_>, _>>()?;
+        let mut next = Vec::with_capacity(l.rows);
+        for i in 0..l.rows {
+            let mut sum = b[i].numerator().unsigned_abs();
+            bound = bound.max(sum);
+            for (j, h) in below.iter().enumerate() {
+                let m = w[i * l.cols + j].numerator().unsigned_abs();
+                bound = bound.max(m);
+                sum = sum.saturating_add(m.saturating_mul(*h));
+            }
+            bound = bound.max(sum);
+            next.push(sum);
+        }
+        below = next;
+        c = cd;
+        layers.push(Layer::new(l.name.clone(), l.rows, l.cols, w, b, l.act)?);
+    }
+    let whole = Network::new(layers)?;
+    Ok(Scaled {
+        float: to_float(&whole),
+        whole,
+        input,
+        scale: c,
+        reach,
+        bound,
+    })
+}
+
+impl Scaled {
+    /// The network with whole weights: at every point, `C` times the given one's outputs at
+    /// `x / D`.
+    pub const fn network(&self) -> &Network<Rational> {
+        &self.whole
+    }
+
+    /// `C`, the outputs' scale.
+    pub const fn scale(&self) -> Rational {
+        self.scale
+    }
+
+    /// `D`, the inputs' scale: the lcm of the domain's denominators, 1 for whole inputs.
+    pub const fn input_scale(&self) -> Rational {
+        self.input
+    }
+
+    /// The largest magnitude any weight, input, product or partial sum reaches over the domain's
+    /// box, in the whole network's units; `u128::MAX` when it is larger.
+    pub const fn bound(&self) -> u128 {
+        self.bound
+    }
+
+    /// Whether the bound is below [`EXACT_IN_F64`], so that `f64` computes the whole network
+    /// exactly over the box.
+    pub const fn exact(&self) -> bool {
+        self.bound < EXACT_IN_F64
+    }
+
+    /// The given network's outputs at `x`, exactly, computed in `f64` on the whole network.
+    /// Refused with `InexactRefused` when the bound is not below 2⁵³, and with `OutsideDomain`
+    /// for a point of another length, or with a value that `D` does not make whole or that lies
+    /// past the box's magnitude.
+    pub fn forward(&self, x: &[Rational]) -> Result<Vec<Rational>, Error> {
+        if !self.exact() {
+            return Err(Error::InexactRefused {
+                operation: "a scaled network's f64 path, whose bound reaches 2⁵³",
+            });
+        }
+        let refuse = |reason: String| Error::OutsideDomain {
+            operation: "a scaled network's forward pass",
+            reason,
+        };
+        if x.len() != self.reach.len() {
+            return Err(refuse(format!(
+                "the network reads {}, and the point holds {}",
+                amount(self.reach.len(), "input"),
+                amount(x.len(), "value")
+            )));
+        }
+        let mut point = Vec::with_capacity(x.len());
+        for (k, (v, reach)) in x.iter().zip(&self.reach).enumerate() {
+            let w = v.checked_mul(&self.input)?;
+            if w.denominator() != 1 || w.numerator().unsigned_abs() > *reach {
+                return Err(refuse(format!(
+                    "x[{k}] = {v} lies off the domain the bound was proved on"
+                )));
+            }
+            point.push(Float(w.to_f64()));
+        }
+        forward(&self.float, &point)?
+            .into_iter()
+            .map(|y| Rational::from_f64(y.0)?.checked_div(&self.scale))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1457,5 +1660,127 @@ mod tests {
             refused(grid(&[vec![], vec![Rational::ONE]], 2), "a table"),
             "input 0 has no values"
         );
+    }
+
+    fn frac(v: &[(i128, i128)]) -> Vec<Rational> {
+        v.iter().map(|&(n, d)| q(n, d)).collect()
+    }
+
+    /// A 2-2-1 network of fractions, relu then linear.
+    fn fractions() -> Network<Rational> {
+        Network::new(vec![
+            Layer::new(
+                "L1",
+                2,
+                2,
+                frac(&[(1, 2), (-1, 3), (2, 5), (1, 7)]),
+                frac(&[(1, 5), (-1, 4)]),
+                Act::Relu,
+            )
+            .unwrap(),
+            Layer::new(
+                "L2",
+                1,
+                2,
+                frac(&[(3, 4), (-5, 6)]),
+                frac(&[(1, 9)]),
+                Act::Linear,
+            )
+            .unwrap(),
+        ])
+        .unwrap()
+    }
+
+    #[test]
+    fn a_scaled_network_has_whole_weights_and_gives_c_times_the_outputs() {
+        let domain = vec![frac(&[(0, 1), (1, 2), (1, 1), (3, 2)]), ints(&[-2, 0, 3])];
+        for net in [d1(), fractions()] {
+            let domain = &domain[..net.layers[0].cols];
+            let s = scaled(&net, domain).unwrap();
+            assert!(s.network().weights().iter().all(Rational::is_integer));
+            assert!(s.exact() && s.scale() > Rational::ZERO);
+            for x in grid(domain, domain.len()).unwrap() {
+                let at: Vec<Rational> = x
+                    .iter()
+                    .map(|v| v.checked_mul(&s.input_scale()).unwrap())
+                    .collect();
+                let want = forward(&net, &x).unwrap();
+                let times: Vec<Rational> = want
+                    .iter()
+                    .map(|v| v.checked_mul(&s.scale()).unwrap())
+                    .collect();
+                assert_eq!(forward(s.network(), &at).unwrap(), times);
+                assert_eq!(s.forward(&x).unwrap(), want);
+            }
+        }
+        let s = scaled(&d1(), &[ints(&[0, 5, 12])]).unwrap();
+        assert_eq!(
+            (s.scale(), s.input_scale(), s.network()),
+            (q(1, 1), q(1, 1), &d1())
+        );
+        let s = scaled(&fractions(), &domain).unwrap();
+        // D = 2; d_1 = lcm(2, 3, 5, 7) = 210, the biases 2/5 and -1/2 adding nothing; d_2 = lcm(4, 6) and
+        // 420 · 1/9 = 140/3, so 12. C = 2 · 210 · 12.
+        assert_eq!((s.input_scale(), s.scale()), (q(2, 1), q(5040, 1)));
+    }
+
+    #[test]
+    fn a_scaled_network_refuses_what_its_bound_does_not_hold() {
+        let net = fractions();
+        let domain = vec![ints(&[0, 1]), ints(&[0, 1])];
+        let s = scaled(&net, &domain).unwrap();
+        for x in [ints(&[2, 0]), frac(&[(1, 2), (0, 1)]), ints(&[0])] {
+            assert_eq!(s.forward(&x).unwrap_err().name(), "OutsideDomain");
+        }
+        let tanh = Network::new(vec![Layer::new(
+            "L1",
+            1,
+            1,
+            ints(&[1]),
+            ints(&[0]),
+            Act::Tanh,
+        )
+        .unwrap()])
+        .unwrap();
+        assert_eq!(
+            scaled(&tanh, &[ints(&[0])]).unwrap_err().name(),
+            "OutsideDomain"
+        );
+        for bad in [vec![], vec![ints(&[0]), vec![]]] {
+            assert_eq!(scaled(&net, &bad).unwrap_err().name(), "OutsideDomain");
+        }
+        // 2^27 · 2^27 reaches 2^54: scaled, and its f64 path refused.
+        let big = 1i128 << 27;
+        let wide = Network::new(vec![Layer::new(
+            "L1",
+            1,
+            1,
+            ints(&[big]),
+            ints(&[0]),
+            Act::Linear,
+        )
+        .unwrap()])
+        .unwrap();
+        let s = scaled(&wide, &[ints(&[0, big])]).unwrap();
+        assert_eq!((s.bound(), s.exact()), (1u128 << 54, false));
+        assert_eq!(s.forward(&ints(&[1])).unwrap_err().name(), "InexactRefused");
+        let s = scaled(&wide, &[ints(&[0, big >> 2])]).unwrap();
+        assert_eq!((s.bound(), s.exact()), (1u128 << 52, true));
+        assert_eq!(s.forward(&ints(&[big >> 2])).unwrap(), ints(&[1 << 52]));
+        // Denominators 2^100 and 3^40 need a scale past i128.
+        let far = Network::new(vec![
+            Layer::new("L1", 1, 1, vec![q(1, 1 << 100)], ints(&[0]), Act::Relu).unwrap(),
+            Layer::new(
+                "L2",
+                1,
+                1,
+                vec![q(1, 3i128.pow(40))],
+                ints(&[0]),
+                Act::Linear,
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        assert_eq!(scaled(&far, &[ints(&[0])]).unwrap_err().name(), "Overflow");
     }
 }

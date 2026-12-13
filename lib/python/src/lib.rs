@@ -1776,6 +1776,75 @@ fn net_decide_or_abstain_among(
     net::decide_or_abstain_among(&net.0, &x, &legal, &margin.0, mode).map_err(refused)
 }
 
+/// `net` scaled to whole weights over `domain`, one list of exact values per input: exact
+/// fractions at integer speed. A tanh layer and a domain that does not give each input a
+/// non-empty list are refused with `OutsideDomain`, and a scale past 127 bits with `Overflow`.
+#[pyfunction]
+fn net_scaled(net: &PyNetwork, domain: Vec<Vec<Exact>>) -> PyResult<PyScaled> {
+    net::scaled(&net.0, &self::domain(domain))
+        .map(PyScaled)
+        .map_err(refused)
+}
+
+/// A network scaled to whole weights: `network` has whole weights and gives `scale` times the
+/// outputs at `x * input_scale`; `bound` is the largest magnitude any weight, input, product or
+/// partial sum reaches over the domain's box, and `exact` says it is below 2**53, so that
+/// `forward` computes the outputs exactly in floats.
+#[pyclass(frozen, eq, module = "fastwsp.ground.net", name = "Scaled")]
+#[derive(PartialEq)]
+struct PyScaled(net::Scaled);
+
+#[pymethods]
+impl PyScaled {
+    /// The network with whole weights.
+    #[getter]
+    fn network(&self) -> PyNetwork {
+        PyNetwork(self.0.network().clone())
+    }
+
+    /// The outputs' scale, C.
+    #[getter]
+    fn scale<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.scale())
+    }
+
+    /// The inputs' scale, D: the lcm of the domain's denominators.
+    #[getter]
+    fn input_scale<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.input_scale())
+    }
+
+    /// The largest magnitude reached over the domain's box, in whole units.
+    #[getter]
+    fn bound(&self) -> u128 {
+        self.0.bound()
+    }
+
+    /// Whether the bound is below 2**53.
+    #[getter]
+    fn exact(&self) -> bool {
+        self.0.exact()
+    }
+
+    /// The given network's outputs at `x`, exactly, as `Fraction`s, computed in floats on the
+    /// whole network. Refused with `InexactRefused` when the bound reaches 2**53, and with
+    /// `OutsideDomain` for a point of another length or off the domain's box.
+    fn forward<'py>(&self, py: Python<'py>, x: Vec<Exact>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
+        fractions(py, &self.0.forward(&x).map_err(refused)?)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Scaled(scale={}, input_scale={}, bound={}, exact={})",
+            self.0.scale(),
+            self.0.input_scale(),
+            self.0.bound(),
+            if self.0.exact() { "True" } else { "False" }
+        )
+    }
+}
+
 /// Reads a network from its text. `GrammarError.errors` lists every unreadable line.
 #[pyfunction]
 fn text_parse(text: &str) -> PyResult<PyNetwork> {
@@ -5638,6 +5707,8 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(net_decide, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide_or_abstain, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide_or_abstain_among, m)?)?;
+    m.add_function(wrap_pyfunction!(net_scaled, m)?)?;
+    m.add("net_Scaled", py.get_type::<PyScaled>())?;
     m.add_function(wrap_pyfunction!(text_parse, m)?)?;
     m.add_function(wrap_pyfunction!(text_render, m)?)?;
     m.add_function(wrap_pyfunction!(text_length, m)?)?;

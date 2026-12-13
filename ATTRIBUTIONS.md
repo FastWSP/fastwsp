@@ -154,9 +154,13 @@ In order of publication. The notebook cites each one in the section that uses it
   Generators](https://doi.org/10.1145/2660193.2660195). OOPSLA 2014. SplitMix and its golden gamma, read at a counter.
   Credited in `SEED-STREAMS`.
 - Neyshabur, B., Salakhutdinov, R., & Srebro, N. (2015). [Path-SGD: Path-Normalized Optimization in Deep Neural
-  Networks](https://arxiv.org/abs/1506.02617). NeurIPS 28. Credited in `SYM-RESCALE`.
+  Networks](https://arxiv.org/abs/1506.02617). NeurIPS 28. Credited in `SYM-RESCALE` and `NET-SCALED`.
 - Dinh, L., Pascanu, R., Bengio, S., & Bengio, Y. (2017). [Sharp Minima Can Generalize For Deep
   Nets](https://proceedings.mlr.press/v70/dinh17b.html). ICML, PMLR 70, 1019–1028. Credited in `SYM-RESCALE`.
+- Jacob, B., Kligys, S., Chen, B., Zhu, M., Tang, M., Howard, A., Adam, H., & Kalenichenko, D. (2018). [Quantization
+  and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference](https://arxiv.org/abs/1712.05877).
+  CVPR 2018, 2704–2713. Inference carried out in integer-only arithmetic, by a quantization scheme. Credited in
+  `NET-SCALED`, extended: nothing is quantized, since each layer's scale is the lcm of its denominators.
 - Katz, G., Barrett, C., Dill, D. L., Julian, K., & Kochenderfer, M. J. (2017). [Reluplex: An efficient SMT solver for
   verifying deep neural networks](https://doi.org/10.1007/978-3-319-63387-9_5). CAV 2017, LNCS 10426, 97–117.
   Credited in `BOUND-UNIT-STATUS`.

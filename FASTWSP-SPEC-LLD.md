@@ -29,15 +29,15 @@
   **ground → law → make → know → measure → search → host**
 
   The 25 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **102 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 77 are exact, 7 certified, 9 bounded, 3 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 26 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 23 extend one with the departure named, and 69 are fastwsp's own (§7.4).
+- **103 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 78 are exact, 7 certified, 9 bounded, 3 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 27 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 24 extend one with the departure named, and 69 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **88.4**.
-  - The bands are **Law 56 · Proof 30 · Bound 7 · Trial 7 · Frontier 2**.
+  - The mean is **88.5**.
+  - The bands are **Law 57 · Proof 30 · Bound 7 · Trial 7 · Frontier 2**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 88 or more.
-- **Conformance.** The notebook's **164 checks** are cells that run through fastwsp: 164 of 164 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
+- **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
 - **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries every name of the Python package (§6.10). What remains before 1.0.0 is set out in §8.
 - **Build pipeline.** A tag `v<version>` on `main` releases all three packages. The gate runs inside each crate; seven wheel platforms are built, and three of them run the cross-library tests against the installed wheel; the npm package is built once and tested from Node. All three registries are published by trusted publishing, with attestations while the repository is public (§9.3).
 
@@ -129,7 +129,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 14 | 96.9 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 15 | 96.7 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.5 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 94.3 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 88.2 |
@@ -286,7 +286,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 56 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 57 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 30 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 7 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 7 |
@@ -318,7 +318,7 @@ The published method each capability computes, and how it relates to it, is §7.
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-### 5.1 ground: 14 capabilities, mean CDS 96.9
+### 5.1 ground: 15 capabilities, mean CDS 96.7
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -329,6 +329,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | NET-VALUE | network value, architecture, addresses | `net::Network, net::Address` | E | 40·25·20·15 | **100** | §1.1, §2.4 |  |
 | NET-FORWARD | forward pass and decision | `net::forward, net::decide` | E | 40·25·20·10 | **95** | §1.1 |  |
 | NET-REJECT-OPTION | decide, or abstain within a margin | `net::decide_or_abstain, net::decide_or_abstain_among` | E | 40·25·20·10 | **95** | ext of §1.1 | Chow 1957; LeCun et al. 1990 |
+| NET-SCALED | exact fractions at integer speed | `net::scaled, net::Scaled` | E | 40·25·20·10 | **95** | ext of §2.2 | Jacob et al. 2018; Neyshabur, Salakhutdinov & Srebro 2015 |
 | TEXT-GRAMMAR | one strict grammar: parse and render | `text::parse, text::render` | E | 40·25·20·15 | **100** | §10.2, §10.3 | Reini 2026 |
 | TEXT-LENGTH | text-length law | `text::length` | E | 40·25·20·15 | **100** | §9.1, §10 | Reini 2026; Farnschläder 2026 |
 | EDIT-PROGRAM | edits as short programs | `edit::Edit, edit::apply` | E | 40·25·20·15 | **100** | §7.1, §10.2 | Reini 2026 |
@@ -464,11 +465,11 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 102 capabilities, ordered by CDS.
+These are the same 103 capabilities, ordered by CDS.
 
-- **Law (56)**
+- **Law (57)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, GATE-SPOT-CHECK, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-SILENT-INPUT, DATA-TWINS, DATA-SPLIT, DATA-TABLE-BYTES, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, ORACLE-RUN-BYTES, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-SELECTIVE-LEAN, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
-  - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, EDIT-PROJECT, SYM-RESCALE, SYM-SIGN-FLIP, BUILD-SYMMETRIC, GROW-NET2DEEPER, FAULT-INVISIBLE, SHRINK-IDENTITY
+  - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, EDIT-PROJECT, SYM-RESCALE, SYM-SIGN-FLIP, BUILD-SYMMETRIC, GROW-NET2DEEPER, FAULT-INVISIBLE, SHRINK-IDENTITY
 - **Proof (30)**
   - **92:** NUM-INTERVAL, COUNT-ROUNDING, BOUND-INTERVAL, BOUND-SAFE-DECISION
   - **90:** SYM-CANONICAL, DATA-RULE-TABLE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, SHRINK-MERGE
@@ -565,6 +566,13 @@ pub struct Address { layer: LayerName, place: Place }  // Place::W { row, col } 
 - With none legal it abstains, and with one it gives that one, whatever the margin.
 - With more, it gives the largest legal output when it leads every other legal output by more than $m$, and `None` otherwise, so a tie among them abstains and the outputs that are not legal count for nothing. With every output legal it is `decide_or_abstain`.
 - The network is run whatever is legal, so a wrong input is refused even with none legal. A negative margin, interval mode, an index past the outputs and an index given twice are refused with `OutsideDomain`; a network with one output is not, since one legal output needs no second.
+
+**Exact fractions at integer speed (NET-SCALED).** `scaled(net, domain)` gives a `Scaled`: the network with whole weights, the inputs' scale $D$ and the outputs' scale $C$, and a bound over the domain's box. relu$(cz) = c\,$relu$(z)$ for $c > 0$, and a linear layer passes $c$ through likewise (NB §2.2), so layer $\ell$ is multiplied by $d_\ell$, the lcm of the denominators of its $W$ and of $c_{\ell-1} b$, with $c_0 = D$, the lcm of the domain's denominators, and $c_\ell = c_{\ell-1} d_\ell$. Every weight is then whole, and $N'(D x) = C\, N(x)$ with $C = c_L$.
+- **The bound** is the largest magnitude any input, weight, product or partial sum of a unit reaches over the box, $|h_\ell| \le \sum |W'_\ell|\,|h_{\ell-1}| + |b'_\ell|$ unit by unit, in whole units; past `u128` it is kept as `u128::MAX`. `exact` says it is below $2^{53}$ (`EXACT_IN_F64`), where a double holds every whole number and a sum or product of them is never rounded.
+- **`Scaled::forward(x)`** runs the whole network in `f64`, converted once when the network is scaled, and gives $N'(Dx)/C$, which is then $N(x)$ exactly. It is refused with `InexactRefused` when the bound reaches $2^{53}$, and with `OutsideDomain` for a point of another length or with a value that $D$ does not make whole or that lies past the box's magnitude.
+- **Refused when scaling:** a tanh layer, since tanh$(cz) \ne c\,$tanh$(z)$, and a domain that does not give each input a non-empty list, with `OutsideDomain`; a scale or a weight past `i128` with `Overflow`.
+- Python has `fastwsp.ground.net.scaled` and `Scaled`, with `network`, `scale`, `input_scale`, `bound`, `exact` and `forward`; JavaScript has `ground.net.scaled` and `Scaled`, whose `scale` and `inputScale` are exact texts and whose `bound` is decimal text.
+- [Jacob et al. (2018)](https://arxiv.org/abs/1712.05877) run networks in integer-only arithmetic by a scale for each tensor, quantizing to get there. Here nothing is quantized: the scale is chosen so that the whole numbers carry the rational network itself, and they run in floats only where the bound proves that nothing is rounded.
 
 **Text.** The grammar is the notebook's, character for character. The D1 reference network, as the notebook prints it (NB §10), reads unchanged:
 
@@ -1286,7 +1294,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
-| **ground** | 19 of 19 | `num` `seed` `net` `text` `edit` `gate` |
+| **ground** | 21 of 21 | `num` `seed` `net` `text` `edit` `gate` |
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 36 of 36 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
@@ -2091,6 +2099,7 @@ The method's name is the one its source gives it, or, where the source names non
 | NUM-INTERVAL | interval arithmetic | as published |  | Young 1931; Sunaga 1958; Moore 1966 |
 | SEED-STREAMS | SplitMix, with the Mix13 finalizer and FNV-1a | extended | a stream is keyed by the seed and its name hashed with FNV-1a, in place of a split | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
 | NET-REJECT-OPTION | the decision to reject | extended | the margin is the gap between the two largest outputs, one of LeCun et al.'s three conditions, in place of Chow's fraction of the largest; a tie always abstains; the decision may be among the outputs legal at the point, and then the others count for nothing | Chow 1957; LeCun et al. 1990 |
+| NET-SCALED | integer-arithmetic-only inference | extended | exact: nothing is quantized; each layer is scaled by the lcm of its denominators, relu's positive rescaling carrying the scale through, so whole numbers carry the rational network itself, and they run in f64 only where a bound over the domain proves that no sum or product is rounded | Jacob et al. 2018; Neyshabur, Salakhutdinov & Srebro 2015 |
 | TEXT-GRAMMAR | the edit language of the car-policy replication | extended | fractions added, so a text is exact; a network is written in it from all zeros; one unreadable line refuses the whole text, where the source's parser skips it | Reini 2026 |
 | EDIT-PROGRAM | the edit language of the car-policy replication | extended | fractions added, so an edit is exact | Reini 2026 |
 | EDIT-PROJECT | a direction removed from a matrix's columns | extended | computed exactly as d d^T / (d^T d), so d need not have length 1 | Takehi, Teoh, Zhang & Khattab 2026 |
@@ -2130,7 +2139,6 @@ Every capability in the index is implemented, every notebook check is green, and
 
 | Release | Objective | Done when |
 |---|---|---|
-| **0.4.14** | **Exact fractions at integer speed.** | A rational relu network is scaled to an integer network over one constant C, since relu(cz) = c·relu(z) for c > 0, and evaluated in f64 where a bound proves every unit below 2⁵³. The scaled network gives C times the outputs at every point, and the bound refuses where f64 could round. The capability has its law, gate, check, registry entry, notebook anchor and credit read at the source, and the timing run (§9.5) gains its column. |
 | **0.5.0** | **The surface settled.** Nothing is left to rename. | The names of Rust, Python and JavaScript are reviewed together. A programmer may answer asynchronously. The open questions that touch the API (§10) are decided. A registry entry is a list of paths that `architecture.rs` resolves against the crate's public items. Each capability's CDS is re-scored on its implementation. |
 | **1.0.0-rc.1** | **The freeze candidate.** | It is published to crates.io, PyPI and npm, and a second, independent scoring of the capabilities is published with its disagreements. |
 | **1.0.0** | **The API frozen.** | The release candidate, unchanged or with fixes only. |
@@ -2161,7 +2169,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | `lib/rust/tests/refusals.rs` | Every variant of `Error` is returned by a public function (L5). One test for each variant holds a refusal to its exact error, fields included; one more holds the refusals to `Error::NAMES`, so a variant without a refusal fails it. |
 | each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). |
 
-**Group sizes.** Group nbNN ports the checks of NB chapter NN: count 13, symmetry 8, vocabulary 18, datasets 17 + 9 = 26, faults 7, growth 12, gates 10, measurement 9, cost 8, text 9, oracle 8, arms 13, reading 14, protocol 7, ledger 2. That makes 164, the number the notebook's last cell prints.
+**Group sizes.** Group nbNN ports the checks of NB chapter NN: count 13, symmetry 9, vocabulary 18, datasets 17 + 9 = 26, faults 7, growth 12, gates 10, measurement 9, cost 8, text 9, oracle 8, arms 13, reading 14, protocol 7, ledger 2. That makes 165, the number the notebook's last cell prints.
 
 ### 9.2 Tests across the libraries
 
@@ -2274,10 +2282,10 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 
 ### 9.5 The timing run
 
-The timing run times one fixed workload the same way in each library, so that each release shows whether the exact forward pass got faster or slower. It is `lib/rust/tests/timing.rs` in Rust, `tools/timing.py` in Python and `tools/timing.mjs` in JavaScript.
+The timing run times one fixed workload the same way in each library, so that each release shows whether the exact forward pass, and the scaled one, got faster or slower. It is `lib/rust/tests/timing.rs` in Rust, `tools/timing.py` in Python and `tools/timing.mjs` in JavaScript.
 - **The workload.** Five networks of widths 16-64-64-16, relu, relu, linear, each `Network.random` under seed 1 with its own kind of weight: `binary` (±1), `ternary` (−1, 0, 1), `sparse-whole` (two in three zero, the rest ±1 … ±3), `dyadic` (the defaults, ±1 … ±4 over 1, 2 and 4) and `fractions` (±1 … ±5 over 7, 9 and 10). Each runs over 1,000 points, input $i$ of point $p$ being the whole number $(7p + 3i + pi) \bmod 6$.
-- **A line a kind**: `timing <library> <version> <kind> exact <µs> float <µs> sum <text>`. Each time is the best of five passes over the points, one with `--quick`, in microseconds a point, through `forward` as a caller calls it; in float mode that includes converting the network on each call. The sum is that of every exact output at every point, so equal sums say the work was the same.
-- **The table.** `tools/timing.py --table` sets runs side by side, a row a kind, each time after the first run's followed by its multiple of it. It fails only when two runs of one kind give different sums. How fast is fast enough depends on the machine, so no time is judged; a later run of the first run's library more than half as slow again marks a GitHub Actions run with a warning, without failing it.
+- **A line a kind**: `timing <library> <version> <kind> exact <µs> float <µs> scaled <µs> sum <text>`. Each time is the best of five passes over the points, one with `--quick`, in microseconds a point. Exact and float go through `forward` as a caller calls it; in float mode that includes converting the network on each call. Scaled goes through `Scaled.forward`, the network scaled to whole weights once over the inputs 0 … 5 (NET-SCALED, §6.2). The sum is that of every exact output at every point, so equal sums say the work was the same, and the scaled outputs must give the same sum. A release before 0.4.14 has no scaled network, and its line leaves `scaled <µs>` out.
+- **The table.** `tools/timing.py --table` sets runs side by side, a row a kind and three columns a run, each time after the first run's followed by its multiple of the first run's that has the column; a run without a scaled time leaves that cell empty. It fails only when two runs of one kind give different sums. How fast is fast enough depends on the machine, so no time is judged; a later run of the first run's library more than half as slow again marks a GitHub Actions run with a warning, without failing it.
 - **Where it runs.** The gate runs it once a pass in all three libraries and sets them side by side (`tools/gate.sh`). In CI each wheel platform runs it in Rust and in Python against the new wheel and against the last release, on the same machine, so the comparison with the last release is free of the differences between machines; the npm job runs it in JavaScript. Each table goes to its job's summary, and the lines and tables are kept with the run.
 
 ---

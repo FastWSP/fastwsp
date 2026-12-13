@@ -255,6 +255,16 @@ def net_forward():
     return forward(n0(), x), forward(n0(), x, mode="float")
 
 
+@case("ground.net.scaled", "ground.net.Scaled")
+def net_scaled():
+    from fastwsp.ground.net import Network, scaled
+    net = Network.random([3, 4, 4, 2], seed=20261204, denominators=[7, 9, 10])
+    s = scaled(net, [range(-2, 3)] * 3)
+    xs = [[0, 0, 0], [1, -2, 2], [-2, -2, -2]]
+    wide = scaled(n0(), [[0, F(1, 2)]] * 3)
+    return s, [s.forward(x) for x in xs], s.network, wide, wide.forward([F(1, 2), 0, F(1, 2)])
+
+
 @case("ground.num.Rational")
 def num_rational():
     from fastwsp.ground.num import Rational

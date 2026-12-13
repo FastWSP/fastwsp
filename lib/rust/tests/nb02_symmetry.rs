@@ -4,7 +4,7 @@
 //! under the notebook's seed, and `seeds.rs` under seeds 0 … 99.
 
 use fastwsp::ground::edit::apply;
-use fastwsp::ground::net::{evaluate, grid, Mode, Network, Outputs};
+use fastwsp::ground::net::{evaluate, forward, grid, scaled, Mode, Network, Outputs};
 use fastwsp::ground::num::{float_error, Rational};
 use fastwsp::ground::seed::Seed;
 use fastwsp::ground::text::{parse, render, Digits, Layout};
@@ -171,6 +171,36 @@ pub fn float_mode_stays_within_its_bound_of_exact_mode_under(seed: Seed) -> Resu
             assert!((f - e.to_f64()).abs() <= bound);
         }
     }
+    Ok(())
+}
+
+/// every layer at once: the random 3-4-4-2 network with weights in sevenths, ninths and tenths,
+/// scaled to whole weights, gives C times its outputs at all 125 inputs, and floats on the whole
+/// network give its exact outputs; a network whose bound reaches 2^53 is refused the float path
+#[test]
+fn every_layer_at_once_gives_c_times_the_outputs_exactly_in_floats() -> Result<(), Error> {
+    every_layer_at_once_gives_c_times_the_outputs_exactly_in_floats_under(NOTEBOOK)
+}
+
+pub fn every_layer_at_once_gives_c_times_the_outputs_exactly_in_floats_under(
+    seed: Seed,
+) -> Result<(), Error> {
+    let net = Network::random(&[3, 4, 4, 2], seed, None, Some(&[7, 9, 10]), None)?;
+    let s = scaled(&net, &cube())?;
+    assert!(s.exact() && s.network().weights().iter().all(Rational::is_integer));
+    for x in grid(&cube(), 3)? {
+        let want = forward(&net, &x)?;
+        let times = want
+            .iter()
+            .map(|v| v.checked_mul(&s.scale()))
+            .collect::<Result<Vec<_>, Error>>()?;
+        assert_eq!(forward(s.network(), &x)?, times);
+        assert_eq!(s.forward(&x)?, want);
+    }
+    let wide = parse("arch 1-1 linear\nL1.W[:, :] = [134217728]\nL1.b[:] = [0]")?;
+    let wide = scaled(&wide, &[vec![Rational::ZERO, Rational::integer(1 << 27)]])?;
+    let refused = wide.forward(&[Rational::ONE]);
+    assert_eq!(refused.unwrap_err().name(), "InexactRefused");
     Ok(())
 }
 

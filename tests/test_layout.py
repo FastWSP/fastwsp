@@ -278,7 +278,7 @@ class Layout(unittest.TestCase):
             self.assertEqual(c.cds, c.g + c.k + c.c + c.s, c.code)
             self.assertEqual(c.module, c.code.split("-")[0].lower(), c.code)
             self.assertIn(c.module, next(s for s in registry.strata() if s.name == c.stratum).modules, c.code)
-        self.assertEqual(sum(g.total for g in registry.conformance()), 164)
+        self.assertEqual(sum(g.total for g in registry.conformance()), 165)
 
 
 if __name__ == "__main__":

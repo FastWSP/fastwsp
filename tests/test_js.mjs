@@ -1167,3 +1167,39 @@ test("tables, splits, runs and replies read back from their bytes, and a chain g
   assert.throws(() => resumed.append("evaluate", []), refusal("OutsideDomain"));
   assert.throws(() => Chain.resume("0".repeat(64), 1), refusal("OutsideDomain"));
 });
+
+test("a network scaled to whole weights gives C times the outputs, and floats compute it exactly under its bound", () => {
+  const { Scaled, forward, scaled } = ground.net;
+  const { parse } = ground.text;
+  // The 2-2-1 network of fractions of the Rust unit tests and tests/test_ground.py.
+  const fractions = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1/2, -1/3, 2/5, 1/7]\nL1.b[:] = [1/5, -1/4]\n"
+    + "L2.W[:, :] = [3/4, -5/6]\nL2.b[:] = [1/9]");
+  const domain = [[0, "1/2", 1, "3/2"], [-2, 0, 3]];
+  const s = scaled(fractions, domain);
+  assert.ok(s instanceof Scaled);
+  assert.deepEqual([s.inputScale, s.scale, s.exact], ["2", "5040", true]);
+  const times = (v, k) => ground.num.Rational.parse(v).mul(k).toString();
+  for (const a of domain[0]) {
+    for (const b of domain[1]) {
+      const want = forward(fractions, [a, b]);
+      const at = [a, b].map((v) => ground.num.Rational.parse(String(v)).mul(2));
+      assert.deepEqual(forward(s.network, at), want.map((v) => times(v, 5040)));
+      assert.deepEqual(s.forward([a, b]), want);
+    }
+  }
+  assert.ok(s.equals(scaled(fractions, domain)));
+  const unit = scaled(fractions, [[0, 1], [0, 1]]);
+  for (const x of [[2, 0], ["1/2", 0], [0]]) assert.throws(() => unit.forward(x), refusal("OutsideDomain"));
+  assert.throws(() => scaled(parse("arch 1-1 tanh\nL1.W[:, :] = [1]\nL1.b[:] = [0]"), [[0]]), refusal("OutsideDomain"));
+  assert.throws(() => scaled(fractions, [[0], []]), refusal("OutsideDomain"));
+  // 2^27 · 2^27 reaches 2^54: scaled, and its float path refused.
+  const wide = parse(`arch 1-1 linear\nL1.W[:, :] = [${2 ** 27}]\nL1.b[:] = [0]`);
+  const far = scaled(wide, [[0, 2 ** 27]]);
+  assert.deepEqual([far.bound, far.exact], [String(2n ** 54n), false]);
+  assert.throws(() => far.forward([1]), refusal("InexactRefused"));
+  const near = scaled(wide, [[0, 2 ** 25]]);
+  assert.deepEqual([near.bound, near.exact, near.forward([2 ** 25])], [String(2 ** 52), true, [String(2 ** 52)]]);
+  const deep = parse(`arch 1-1-1 relu linear\nL1.W[:, :] = [1/${2n ** 100n}]\nL1.b[:] = [0]\n`
+    + `L2.W[:, :] = [1/${3n ** 40n}]\nL2.b[:] = [0]`);
+  assert.throws(() => scaled(deep, [[0]]), refusal("Overflow"));
+});
