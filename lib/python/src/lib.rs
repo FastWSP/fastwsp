@@ -1755,6 +1755,27 @@ fn net_decide_or_abstain(
     net::decide_or_abstain(&net.0, &x, &margin.0, mode).map_err(refused)
 }
 
+/// The decision at input `x` among the outputs `legal`, the indices of the outputs allowed
+/// there, or `None`. With none legal it abstains, with one it gives that one, and with more it
+/// gives the largest legal output when it leads every other legal one by more than `margin`,
+/// so a tie among them abstains. With every output legal it is `decide_or_abstain`. `mode` is
+/// `exact` or `float`. A negative margin, an index past the outputs, an index given twice and
+/// interval mode are refused with `OutsideDomain`.
+#[pyfunction]
+#[pyo3(signature = (net, x, legal, margin, mode = "exact"))]
+fn net_decide_or_abstain_among(
+    net: &PyNetwork,
+    x: Vec<Exact>,
+    legal: Vec<Count<usize>>,
+    margin: Exact,
+    mode: &str,
+) -> PyResult<Option<usize>> {
+    let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
+    let legal: Vec<usize> = legal.into_iter().map(|i| i.0).collect();
+    let mode = net::Mode::named(mode, None).map_err(refused)?;
+    net::decide_or_abstain_among(&net.0, &x, &legal, &margin.0, mode).map_err(refused)
+}
+
 /// Reads a network from its text. `GrammarError.errors` lists every unreadable line.
 #[pyfunction]
 fn text_parse(text: &str) -> PyResult<PyNetwork> {
@@ -5599,6 +5620,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide_or_abstain, m)?)?;
+    m.add_function(wrap_pyfunction!(net_decide_or_abstain_among, m)?)?;
     m.add_function(wrap_pyfunction!(text_parse, m)?)?;
     m.add_function(wrap_pyfunction!(text_render, m)?)?;
     m.add_function(wrap_pyfunction!(text_length, m)?)?;

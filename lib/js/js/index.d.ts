@@ -25,6 +25,7 @@ export declare namespace ground {
     type Network = m.Network;
     const decide: typeof m.net_decide;
     const decideOrAbstain: typeof m.net_decide_or_abstain;
+    const decideOrAbstainAmong: typeof m.net_decide_or_abstain_among;
     const forward: typeof m.net_forward;
   }
   namespace num {

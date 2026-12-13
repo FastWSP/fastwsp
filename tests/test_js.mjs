@@ -627,6 +627,40 @@ test("a decision abstains within its margin, and answers as decide does when it 
       reason: "a margin of -1/2; a margin is at least 0" }));
 });
 
+test("a decision among the legal outputs decides only among them, as Python's does", () => {
+  const among = ground.net.decideOrAbstainAmong;
+  // One input, and the outputs [x, 2, 3 - x]: at 0 they are [0, 2, 3], at 1 [1, 2, 2].
+  const net = ground.text.parse("arch 1-3 linear\nL1.W[:, :] = [1, 0, -1]\nL1.b[:] = [0, 2, 3]");
+  const cases = [[0, [], 0, null], [0, [0], 5, 0], [0, [0, 1], 0, 1], [0, [1, 0], 2, null],
+    [0, [1, 0], "3/2", 1], [0, [2, 0, 1], 0, 2], [1, [1, 2], 0, null], [1, [0, 2], 0, 2]];
+  for (const mode of ["exact", "float"]) {
+    for (const [x, legal, m, answer] of cases) {
+      assert.equal(among(net, [x], legal, m, mode), answer, `${x} ${legal} ${m} ${mode}`);
+    }
+  }
+  const d1 = ground.text.parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n" +
+    "L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]");
+  for (const x of ["41/4", "21/2", "43/4", 12]) {
+    for (const m of [0, "1/4", "1/2", 2]) {
+      assert.equal(among(d1, [x], [0, 1], m), ground.net.decideOrAbstain(d1, [x], m));
+    }
+  }
+  const op = "a decision among the legal outputs";
+  for (const [args, reason] of [
+    [[[1], [0], "-1/2"], "a margin of -1/2; a margin is at least 0"],
+    [[[1], [0, 2], 0], "output 2 is legal, and the network gives 2 outputs"],
+    [[[1], [1, 0, 1], 0], "output 1 is legal twice"],
+    [[[1], [], 0, "interval"], "intervals bound the outputs and may overlap, so they decide nothing"],
+  ]) {
+    assert.throws(() => among(d1, ...args), refusal("OutsideDomain", { operation: op, reason }));
+  }
+  assert.throws(() => among(d1, [1, 2], [], 0), refusal("OutsideDomain"));
+  assert.throws(() => among(d1, [1], [-1], 0), refusal("OutsideDomain"));
+  const single = ground.text.parse("arch 1-1 linear\nL1.W[:, :] = [1]\nL1.b[:] = [0]");
+  assert.equal(among(single, [1], [0], 0), 0);
+  assert.equal(among(single, [1], [], 0), null);
+});
+
 test("a classifier that may abstain is counted, and two are compared item by item", () => {
   assert.deepEqual(measure.stat.selective([0, 1, null, 2, null], [0, 0, 1, 2, 2]),
     { right: 2, wrong: 1, asked: 2, coverage: "3/5", risk: "1/3" });

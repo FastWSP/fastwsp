@@ -4,7 +4,7 @@
 //!
 //! - NET-VALUE network value, architecture, addresses: [`Network`], [`Address`], implemented
 //! - NET-FORWARD forward pass and decision: [`forward`], [`decide`], implemented
-//! - NET-REJECT-OPTION decide, or abstain within a margin: [`decide_or_abstain`], implemented
+//! - NET-REJECT-OPTION decide, or abstain within a margin: [`decide_or_abstain`], [`decide_or_abstain_among`], implemented
 //!
 //! A network is a chain of fully connected layers. Layer ℓ has a weight matrix `W` with one row
 //! per unit and one column per input, a bias `b`, and an activation, so it computes
@@ -672,6 +672,71 @@ pub fn decide_or_abstain(
     }
 }
 
+/// The decision at input `x` among the outputs `legal`, the indices of the outputs allowed
+/// there, or an abstention. With none legal it abstains, and with one it gives that one,
+/// whatever the margin. With more, it gives the largest legal output when it leads every other
+/// legal output by more than `margin`, and `None` otherwise, so a tie among them abstains and
+/// the outputs that are not legal count for nothing. With every output legal it is
+/// [`decide_or_abstain`]. The network is run whatever is legal, so what [`forward`] refuses is
+/// refused alike. Refused with `OutsideDomain` for a negative margin, an index past the
+/// outputs, an index given twice, and interval mode.
+pub fn decide_or_abstain_among(
+    net: &Network<Rational>,
+    x: &[Rational],
+    legal: &[usize],
+    margin: &Rational,
+    mode: Mode,
+) -> Result<Option<usize>, Error> {
+    const OP: &str = "a decision among the legal outputs";
+    let refuse = |reason: String| Error::OutsideDomain {
+        operation: OP,
+        reason,
+    };
+    if *margin < Rational::ZERO {
+        return Err(refuse(format!(
+            "a margin of {margin}; a margin is at least 0"
+        )));
+    }
+    let outputs = net.layers().last().map_or(0, Layer::rows);
+    let mut seen = vec![false; outputs];
+    for &i in legal {
+        match seen.get_mut(i) {
+            None => {
+                return Err(refuse(format!(
+                    "output {i} is legal, and the network gives {}",
+                    amount(outputs, "output")
+                )))
+            }
+            Some(true) => return Err(refuse(format!("output {i} is legal twice"))),
+            Some(s) => *s = true,
+        }
+    }
+    match mode {
+        Mode::Exact => {
+            let out = forward(net, x)?;
+            let pick: Vec<&Rational> = legal.iter().map(|&i| &out[i]).collect();
+            if pick.len() < 2 {
+                return Ok(legal.first().copied());
+            }
+            let (best, second) = leaders(&pick);
+            Ok((pick[best].checked_sub(pick[second])? > *margin).then_some(legal[best]))
+        }
+        Mode::Float => {
+            let x: Vec<Float> = x.iter().map(|v| Float(v.to_f64())).collect();
+            let out = forward(&to_float(net), &x)?;
+            let pick: Vec<f64> = legal.iter().map(|&i| out[i].0).collect();
+            if pick.len() < 2 {
+                return Ok(legal.first().copied());
+            }
+            let (best, second) = leaders(&pick);
+            Ok((pick[best] - pick[second] > margin.to_f64()).then_some(legal[best]))
+        }
+        Mode::Interval(_) => Err(refuse(
+            "intervals bound the outputs and may overlap, so they decide nothing".into(),
+        )),
+    }
+}
+
 /// The indices of the largest of two or more values, a tie going to the lowest, and of the
 /// largest of the rest.
 fn leaders<T: PartialOrd>(out: &[T]) -> (usize, usize) {
@@ -1246,6 +1311,111 @@ mod tests {
         );
         let e = decide_or_abstain(&net, &ints(&[1, 2]), &Rational::ZERO, Mode::Exact).unwrap_err();
         assert_eq!(e.name(), "OutsideDomain");
+    }
+
+    #[test]
+    fn deciding_among_the_legal_outputs_decides_only_among_them() {
+        // One input, and the outputs [x, 2, 3 − x].
+        let net = Network::new(vec![Layer::new(
+            "L1",
+            3,
+            1,
+            ints(&[1, 0, -1]),
+            ints(&[0, 2, 3]),
+            Act::Linear,
+        )
+        .unwrap()])
+        .unwrap();
+        let zero = Rational::ZERO;
+        for mode in [Mode::Exact, Mode::Float] {
+            let at = |x: i128, legal: &[usize], m: Rational| {
+                decide_or_abstain_among(&net, &[q(x, 1)], legal, &m, mode).unwrap()
+            };
+            // At 0 the outputs are [0, 2, 3].
+            assert_eq!(at(0, &[], zero), None, "{mode:?}");
+            assert_eq!(at(0, &[0], q(5, 1)), Some(0), "{mode:?}");
+            assert_eq!(at(0, &[0, 1], zero), Some(1), "{mode:?}");
+            assert_eq!(at(0, &[1, 0], q(2, 1)), None, "{mode:?}");
+            assert_eq!(at(0, &[1, 0], q(3, 2)), Some(1), "{mode:?}");
+            assert_eq!(at(0, &[2, 0, 1], zero), Some(2), "{mode:?}");
+            // At 1 they are [1, 2, 2]: a tie among the legal abstains, and one outside them
+            // does not count.
+            assert_eq!(at(1, &[1, 2], zero), None, "{mode:?}");
+            assert_eq!(at(1, &[0, 2], zero), Some(2), "{mode:?}");
+        }
+        // With every output legal it is `decide_or_abstain`.
+        let d1 = d1();
+        for x in [q(41, 4), q(21, 2), q(43, 4), q(12, 1)] {
+            for m in [q(0, 1), q(1, 4), q(1, 2), q(2, 1)] {
+                for mode in [Mode::Exact, Mode::Float] {
+                    assert_eq!(
+                        decide_or_abstain_among(&d1, &[x], &[0, 1], &m, mode),
+                        decide_or_abstain(&d1, &[x], &m, mode),
+                        "x = {x}, m = {m}, {mode:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_deciding_among_the_legal_outputs_refuses() {
+        const OP: &str = "a decision among the legal outputs";
+        let net = d1();
+        let one = [Rational::ONE];
+        let zero = Rational::ZERO;
+        assert_eq!(
+            refused(
+                decide_or_abstain_among(&net, &one, &[0], &q(-1, 2), Mode::Exact),
+                OP
+            ),
+            "a margin of -1/2; a margin is at least 0"
+        );
+        assert_eq!(
+            refused(
+                decide_or_abstain_among(&net, &one, &[], &zero, Mode::Interval(zero)),
+                OP
+            ),
+            "intervals bound the outputs and may overlap, so they decide nothing"
+        );
+        assert_eq!(
+            refused(
+                decide_or_abstain_among(&net, &one, &[0, 2], &zero, Mode::Exact),
+                OP
+            ),
+            "output 2 is legal, and the network gives 2 outputs"
+        );
+        assert_eq!(
+            refused(
+                decide_or_abstain_among(&net, &one, &[1, 0, 1], &zero, Mode::Exact),
+                OP
+            ),
+            "output 1 is legal twice"
+        );
+        // The network is run whatever is legal, so a wrong input is refused with none legal.
+        let e = decide_or_abstain_among(&net, &ints(&[1, 2]), &[], &zero, Mode::Exact).unwrap_err();
+        assert_eq!(e.name(), "OutsideDomain");
+        // One output needs no second when it is the one legal output.
+        let single = Network::new(vec![Layer::new(
+            "L1",
+            1,
+            1,
+            ints(&[1]),
+            ints(&[0]),
+            Act::Linear,
+        )
+        .unwrap()])
+        .unwrap();
+        for mode in [Mode::Exact, Mode::Float] {
+            assert_eq!(
+                decide_or_abstain_among(&single, &one, &[0], &zero, mode),
+                Ok(Some(0))
+            );
+            assert_eq!(
+                decide_or_abstain_among(&single, &one, &[], &zero, mode),
+                Ok(None)
+            );
+        }
     }
 
     #[test]

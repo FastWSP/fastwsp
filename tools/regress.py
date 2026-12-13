@@ -239,6 +239,15 @@ def net_decide():
             [decide_or_abstain(d5().reference, x, m) for x in xs for m in (F(0), F(1, 4), F(4))])
 
 
+@case("ground.net.decide_or_abstain_among")
+def net_decide_or_abstain_among():
+    from fastwsp.ground.net import decide_or_abstain_among
+    xs = [[0, 0, 0], [1, 2, 3], [7, 7, 7], [3, 0, 5]]
+    legal = [[], [0], [1], [0, 2], [2, 1], [0, 1, 2]]
+    return [decide_or_abstain_among(d5().reference, x, a, m, mode)
+            for x in xs for a in legal for m in (F(0), F(1, 4)) for mode in ("exact", "float")]
+
+
 @case("ground.net.forward")
 def net_forward():
     from fastwsp.ground.net import forward

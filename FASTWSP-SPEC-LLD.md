@@ -326,7 +326,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | SEED-STREAMS | one seed, named substreams | `seed::Seed::stream` | E | 40·25·20·15 | **100** | §15.2 | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
 | NET-VALUE | network value, architecture, addresses | `net::Network, net::Address` | E | 40·25·20·15 | **100** | §1.1, §2.4 |  |
 | NET-FORWARD | forward pass and decision | `net::forward, net::decide` | E | 40·25·20·10 | **95** | §1.1 |  |
-| NET-REJECT-OPTION | decide, or abstain within a margin | `net::decide_or_abstain` | E | 40·25·20·10 | **95** | ext of §1.1 | Chow 1957; LeCun et al. 1990 |
+| NET-REJECT-OPTION | decide, or abstain within a margin | `net::decide_or_abstain, net::decide_or_abstain_among` | E | 40·25·20·10 | **95** | ext of §1.1 | Chow 1957; LeCun et al. 1990 |
 | TEXT-GRAMMAR | one strict grammar: parse and render | `text::parse, text::render` | E | 40·25·20·15 | **100** | §10.2, §10.3 | Reini 2026 |
 | TEXT-LENGTH | text-length law | `text::length` | E | 40·25·20·15 | **100** | §9.1, §10 | Reini 2026; Farnschläder 2026 |
 | EDIT-PROGRAM | edits as short programs | `edit::Edit, edit::apply` | E | 40·25·20·15 | **100** | §7.1, §10.2 | Reini 2026 |
@@ -557,6 +557,11 @@ pub struct Address { layer: LayerName, place: Place }  // Place::W { row, col } 
 **Decision.** `decide` is the arg max, and **a tie goes to the lowest index**. This is the notebook's convention: its engine's `predict` carries that comment (NB §1.1). It is stated as a law and tested.
 
 **Deciding or abstaining (NET-REJECT-OPTION).** `decide_or_abstain(net, x, m, mode)` gives `decide`'s answer when the largest output leads every other by more than the exact margin $m \ge 0$, and `None` otherwise, so a tie always abstains, at $m = 0$ too. Raising $m$ never turns an abstention into an answer. It takes exact and float mode; interval mode, a negative margin and a network with one output are refused with `OutsideDomain`. It sits beside `decide` and never changes it. The decision to reject is Chow's (1957), and the test on the gap between the two largest outputs is one of the three conditions of LeCun et al. (1990).
+
+`decide_or_abstain_among(net, x, legal, m, mode)` takes the same decision over the outputs `legal`, the indices of the outputs allowed at the point (NB §1.1).
+- With none legal it abstains, and with one it gives that one, whatever the margin.
+- With more, it gives the largest legal output when it leads every other legal output by more than $m$, and `None` otherwise, so a tie among them abstains and the outputs that are not legal count for nothing. With every output legal it is `decide_or_abstain`.
+- The network is run whatever is legal, so a wrong input is refused even with none legal. A negative margin, interval mode, an index past the outputs and an index given twice are refused with `OutsideDomain`; a network with one output is not, since one legal output needs no second.
 
 **Text.** The grammar is the notebook's, character for character. The D1 reference network, as the notebook prints it (NB §10), reads unchanged:
 
@@ -1278,7 +1283,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
-| **ground** | 18 of 18 | `num` `seed` `net` `text` `edit` `gate` |
+| **ground** | 19 of 19 | `num` `seed` `net` `text` `edit` `gate` |
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 36 of 36 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
@@ -2037,7 +2042,7 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | Code | Extension | Derived from |
 |---|---|---|
 | NUM-INTERVAL | Outward-rounded intervals | NB §9.4 bounds the effect of rounding at one point; an interval carries the bound through a whole network |
-| NET-REJECT-OPTION | A decision that may abstain | NB §1.1's decision, which abstains when the largest output does not lead by more than a margin |
+| NET-REJECT-OPTION | A decision that may abstain | NB §1.1's decision, which abstains when the largest output does not lead by more than a margin, over every output or over those legal at the point |
 | BUILD-SYMMETRIC | The symmetric-function compiler | NB §3.3 (parity is one symmetric function) and §3.6 (hinges make all of them) |
 | BUILD-TRUTH-TABLE | The truth-table compiler | NB §3.2 (gates) and §13.3 (a lookup table is the size to beat) |
 | BOUND-INTERVAL | Interval propagation | NB §9.4, taken from a point to a box |
@@ -2082,7 +2087,7 @@ The method's name is the one its source gives it, or, where the source names non
 |---|---|---|---|---|
 | NUM-INTERVAL | interval arithmetic | as published |  | Young 1931; Sunaga 1958; Moore 1966 |
 | SEED-STREAMS | SplitMix, with the Mix13 finalizer and FNV-1a | extended | a stream is keyed by the seed and its name hashed with FNV-1a, in place of a split | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
-| NET-REJECT-OPTION | the decision to reject | extended | the margin is the gap between the two largest outputs, one of LeCun et al.'s three conditions, in place of Chow's fraction of the largest; a tie always abstains | Chow 1957; LeCun et al. 1990 |
+| NET-REJECT-OPTION | the decision to reject | extended | the margin is the gap between the two largest outputs, one of LeCun et al.'s three conditions, in place of Chow's fraction of the largest; a tie always abstains; the decision may be among the outputs legal at the point, and then the others count for nothing | Chow 1957; LeCun et al. 1990 |
 | TEXT-GRAMMAR | the edit language of the car-policy replication | extended | fractions added, so a text is exact; a network is written in it from all zeros; one unreadable line refuses the whole text, where the source's parser skips it | Reini 2026 |
 | EDIT-PROGRAM | the edit language of the car-policy replication | extended | fractions added, so an edit is exact | Reini 2026 |
 | EDIT-PROJECT | a direction removed from a matrix's columns | extended | computed exactly as d d^T / (d^T d), so d need not have length 1 | Takehi, Teoh, Zhang & Khattab 2026 |
@@ -2122,7 +2127,6 @@ Every capability in the index is implemented, every notebook check is green, and
 
 | Release | Objective | Done when |
 |---|---|---|
-| **0.4.10** | **A decision among the legal outputs.** | A decision that may abstain takes the outputs legal at the point: with none it abstains, with one it gives that one, and with more it decides among them by the margin, as `decide_or_abstain` does over every output. It is in Rust, Python and JavaScript, with its refusals. |
 | **0.4.11** | **Whole numbers at full speed.** | Exact addition and multiplication take a short path when both numbers are whole or one is zero, giving the same reduced value and the same overflow as the general path. Every test and the identity run are unchanged, and a whole-number network's forward pass is measured faster. |
 | **0.4.12** | **The notebook runs every capability.** | Each capability the notebook only describes runs in a check cell beside its law, the protocol (NB §14) gains a check group, and each new check is ported to Rust one for one. |
 | **0.5.0** | **The surface settled.** Nothing is left to rename. | The names of Rust, Python and JavaScript are reviewed together. A programmer may answer asynchronously. The open questions that touch the API (§10) are decided. A registry entry is a list of paths that `architecture.rs` resolves against the crate's public items. Each capability's CDS is re-scored on its implementation. |
@@ -2204,7 +2208,7 @@ Every capability in the index is implemented, every notebook check is green, and
   - Success rules: a rule's digest is the standard library's SHA-256 of its text; a judgement needs the recorded digest; a float value is refused; a session's rule is the last field of its header, and replays.
   - Headers: a session fixes its view and the calls before in its header; a view that is not a digest, or a negative count, is refused.
   - Order: answers offered, then scored and committed in any order, from threads or with asyncio, write the ledger the same answers write one by one. A ticket committed twice is refused, and a report waits for every offer.
-- `test_abstain.py`: a decision that may abstain answers as `decide` does, or abstains within its margin, in exact and float mode; the selective counts and the paired wins and losses; their refusals.
+- `test_abstain.py`: a decision that may abstain answers as `decide` does, or abstains within its margin, in exact and float mode; among the legal outputs it decides only among them, and with every output legal it is `decide_or_abstain`; the selective counts and the paired wins and losses; their refusals.
 - `test_observed.py`: an observed table has its ceiling and conflicts, a recount gives them again, and each of its refusals is held. A split keeps every observation of an input in one part, and a report part given from outside is kept apart, with its shared inputs named.
 - `test_lean.py`: a reply is an answer, an ask that may lean, or nothing, and a network's reply keeps its lean. The four cases with the lean and its divisor are, without nothing, the selective counts. A fold gives the list form however the items are split. In a pair, nothing is never right, what it touches is counted, and an order is declared by name.
 - `test_bytes.py`:
@@ -2224,7 +2228,7 @@ Every capability in the index is implemented, every notebook check is green, and
   - Refusals and gates: a refusal keeps its name and fields; a network, its text and its plain layers pass the gates alike, and the gates never throw; an edit applies as a text or an `Edit`.
   - Records: a run kept by Python reads back here with the same digest, writes back to the same bytes and replays. A session the caller drives, with tickets scored out of order and with promises, writes the ledger, the outcome, the readings and the record the same answers give one by one, with the digests Python pins.
   - Folds: each fold gives its list form's result and the bytes Python writes, and the module's memory does not grow over a hundred blocks of a stream.
-  - Parity: the counts, symmetries, tables, constructions, recipes, compiled rule lists, growth and shrinking, twins and draws, the bounds and the readers give what Python gives, network text for network text, with a `u128` count as its decimal text. A table gives its rules as a rule list gives them, and `null` when it is not a rule list. A certificate's tree has the digest Python's has, and `verify` reads a forgery back as reasons. A projection, the spot check and the float error bound are Python's. `Selective` is the type of the record `selective` and its fold give, field for field.
+  - Parity: the counts, symmetries, tables, constructions, recipes, compiled rule lists, growth and shrinking, twins and draws, the bounds and the readers give what Python gives, network text for network text, with a `u128` count as its decimal text. A table gives its rules as a rule list gives them, and `null` when it is not a rule list. A decision among the legal outputs gives Python's answers and refusals. A certificate's tree has the digest Python's has, and `verify` reads a forgery back as reasons. A projection, the spot check and the float error bound are Python's. `Selective` is the type of the record `selective` and its fold give, field for field.
 
 **Regression.**
 - `test_regress.py`:

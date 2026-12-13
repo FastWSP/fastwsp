@@ -506,6 +506,26 @@ pub fn net_decide_or_abstain(
     Ok(answer.map_or(JsValue::NULL, n))
 }
 
+/// The decision at input `x` among the outputs `legal`, an array of output indices, or `null`.
+/// With none legal it abstains, with one it gives that one, and with more it gives the largest
+/// legal output when it leads every other legal one by more than `margin`, so a tie among them
+/// abstains. With every output legal it is `decideOrAbstain`. `mode` is `exact` (the default)
+/// or `float`.
+#[wasm_bindgen]
+pub fn net_decide_or_abstain_among(
+    net: &JsNetwork,
+    x: JsValue,
+    legal: JsValue,
+    margin: JsValue,
+    mode: Option<String>,
+) -> Out<JsValue> {
+    let mode = net::Mode::named(mode.as_deref().unwrap_or("exact"), None).map_err(refused)?;
+    let legal = indices(&legal, "the legal outputs")?;
+    let answer = net::decide_or_abstain_among(&net.0, &exacts(&x)?, &legal, &exact(&margin)?, mode)
+        .map_err(refused)?;
+    Ok(answer.map_or(JsValue::NULL, n))
+}
+
 // ground.num
 
 /// A bound on how far float mode's outputs can lie from the exact ones, over every point of
