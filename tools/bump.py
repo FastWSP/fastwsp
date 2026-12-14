@@ -55,7 +55,7 @@ def main(argv):
         return 1
     package.write_text(text, encoding="utf-8")
     print(f"{json.loads(text)['name']} ({NPM_PACKAGE}) is at {version}")
-    print(f"next: commit, then tag v{version} on main to release")
+    print(f"next: commit and push to main; when its check is green, run release.yml on main as the dry run, then tag v{version}")
     return 0
 
 
