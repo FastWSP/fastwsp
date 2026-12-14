@@ -8,6 +8,7 @@ names each one. Every Python name is a Rust item of the same name in the same mo
 a member of the same name of its Rust type, but for the few that Python has to spell otherwise, each named here.
 """
 import importlib
+import importlib.util
 import inspect
 import json
 import re
@@ -326,6 +327,30 @@ class Layout(unittest.TestCase):
         self.assertIn("attest: ${{ github.event_name == 'push' }}", check)
         self.assertEqual(check.count("actions/attest-build-provenance"), 2)  # the sdist and the npm tarball
         self.assertIn("if: inputs.attest", platforms)  # and each wheel
+
+    def test_a_release_candidate_is_a_prerelease_on_every_registry(self):
+        # A version X.Y.Z-rc.N is a release candidate. cargo and pip take one only when asked for it; npm takes it under
+        # the dist-tag next, so that latest stays the last release; its GitHub Release is a prerelease. Its wheels and
+        # sdist carry the PEP 440 form X.Y.ZrcN, as maturin writes it, and the previous release of a version is found
+        # with a candidate sorted before its release.
+        spec = importlib.util.spec_from_file_location("bump", ROOT / "tools" / "bump.py")
+        bump = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bump)
+        for version, valid in [("1.0.0", True), ("1.0.0-rc.1", True), ("1.0.0-rc.12", True), ("1.0.0rc1", False),
+                               ("1.0", False), ("1.0.0-beta.1", False), ("1.0.0-rc.1.2", False)]:
+            self.assertEqual(bump.VERSION.fullmatch(version) is not None, valid, version)
+        self.assertEqual(bump.forms("1.0.0-rc.1"), {"python": "1.0.0rc1", "npm_tag": "next", "prerelease": "true"})
+        self.assertEqual(bump.forms("0.5.0"), {"python": "0.5.0", "npm_tag": "latest", "prerelease": "false"})
+        flows = ROOT / ".github" / "workflows"
+        release = (flows / "release.yml").read_text(encoding="utf-8")
+        self.assertIn('python3 tools/bump.py --forms "$want" >> "$GITHUB_OUTPUT"', release)
+        self.assertIn('"fastwsp-$PYTHON_VERSION-"*.whl', release)
+        self.assertIn('"fastwsp-$PYTHON_VERSION.tar.gz"', release)
+        self.assertIn('npm publish "./dist/fastwsp-fastwsp-$VERSION.tgz" --tag "$NPM_TAG"', release)
+        self.assertIn('--prerelease="$PRERELEASE"', release)
+        self.assertIn("https://pypi.org/project/fastwsp/$PYTHON_VERSION/", release)
+        platforms = (flows / "platforms.yml").read_text(encoding="utf-8")
+        self.assertIn("git -c versionsort.suffix=- tag --merged", platforms)
 
     def test_the_core_calls_no_caller_and_starts_no_thread(self):
         # The core takes values and gives values: no public signature (a `pub fn`, a `pub type` or a public field)

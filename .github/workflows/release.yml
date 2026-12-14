@@ -16,6 +16,8 @@
 #
 # To release: python tools/bump.py <version>, commit to main, push, wait for check.yml to pass, then
 #   git tag -a v<version> -m <version> && git push origin v<version>
+# A version X.Y.Z-rc.N is a release candidate: npm takes it under the dist-tag next, so latest stays the last release,
+# and its GitHub Release is a prerelease. Its wheels and sdist carry the PEP 440 form X.Y.ZrcN (tools/bump.py --forms).
 # Run by hand (workflow_dispatch) on main, it finds and verifies the files of main's head the same way and publishes
 # nothing: the dry run of a release before its tag.
 # Re-running the workflow for the same tag skips publishing to a registry that already serves that version. The
@@ -43,6 +45,9 @@ jobs:
       actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      python_version: ${{ steps.version.outputs.python }}
+      npm_tag: ${{ steps.version.outputs.npm_tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
       run: ${{ steps.run.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,6 +88,7 @@ jobs:
             exit 1
           fi
           echo "version=$want" >> "$GITHUB_OUTPUT"
+          python3 tools/bump.py --forms "$want" >> "$GITHUB_OUTPUT"
 
       - name: The check run that built the commit, passed
         id: run
@@ -110,6 +116,7 @@ jobs:
       contents: read
     env:
       VERSION: ${{ needs.gate.outputs.version }}
+      PYTHON_VERSION: ${{ needs.gate.outputs.python_version }}
       PRIVATE: ${{ github.event.repository.private }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -134,8 +141,8 @@ jobs:
           if [ "$count" != 9 ]; then echo "::error::$count files, where seven wheels, the sdist and the tarball make 9"; exit 1; fi
           for f in dist/*; do
             case "${f#dist/}" in
-              "fastwsp-$VERSION-"*.whl) signer=platforms.yml ;;
-              "fastwsp-$VERSION.tar.gz" | "fastwsp-fastwsp-$VERSION.tgz") signer=check.yml ;;
+              "fastwsp-$PYTHON_VERSION-"*.whl) signer=platforms.yml ;;
+              "fastwsp-$PYTHON_VERSION.tar.gz" | "fastwsp-fastwsp-$VERSION.tgz") signer=check.yml ;;
               *) echo "::error::$f is not a file of fastwsp $VERSION"; exit 1 ;;
             esac
             if [ "$PRIVATE" != true ]; then
@@ -247,6 +254,7 @@ jobs:
       id-token: write
     env:
       VERSION: ${{ needs.gate.outputs.version }}
+      NPM_TAG: ${{ needs.gate.outputs.npm_tag }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -272,10 +280,10 @@ jobs:
           fi
 
       # npm adds its own provenance. The path starts with ./ because npm reads dist/<name> as a GitHub repository,
-      # dist, and refuses it.
+      # dist, and refuses it. A release candidate goes under next, every other release under latest.
       - name: npm publish
         if: steps.exists.outputs.skip == 'false'
-        run: npm publish "./dist/fastwsp-fastwsp-$VERSION.tgz"
+        run: npm publish "./dist/fastwsp-fastwsp-$VERSION.tgz" --tag "$NPM_TAG"
 
   # The tag's GitHub Release, made only once all three registries serve the version. Its notes are the commit subjects
   # since the previous tag, and it carries the wheels, the sdist and the npm tarball: the files the registries
@@ -289,6 +297,8 @@ jobs:
       contents: write
     env:
       VERSION: ${{ needs.gate.outputs.version }}
+      PYTHON_VERSION: ${{ needs.gate.outputs.python_version }}
+      PRERELEASE: ${{ needs.gate.outputs.prerelease }}
       PRIVATE: ${{ github.event.repository.private }}
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
@@ -318,7 +328,7 @@ jobs:
             echo "fastwsp $VERSION, released from $GITHUB_SHA on main."
             echo
             echo "- crates.io: https://crates.io/crates/fastwsp/$VERSION"
-            echo "- PyPI: https://pypi.org/project/fastwsp/$VERSION/"
+            echo "- PyPI: https://pypi.org/project/fastwsp/$PYTHON_VERSION/"
             echo "- npm: https://www.npmjs.com/package/@fastwsp/fastwsp/v/$VERSION"
             if [ "$PRIVATE" != true ]; then
               echo
@@ -331,4 +341,5 @@ jobs:
             git log --no-merges --format='- %s' "${prev:+$prev..}$GITHUB_SHA" | grep -vxF -- "- $VERSION" || true
           } > notes.md
           cat notes.md
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "fastwsp $VERSION" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "fastwsp $VERSION" --notes-file notes.md \
+            --prerelease="$PRERELEASE"

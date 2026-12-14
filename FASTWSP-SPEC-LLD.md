@@ -68,15 +68,16 @@ The repository has this shape (§3.3):
   - `lib/python/` is the crate `fastwsp-py`. It is never published to crates.io; maturin builds it into the PyPI wheel `fastwsp`, whose binary module is `fastwsp._fastwsp`. It depends on the core by path (`../rust`).
   - `lib/js/` is the crate `fastwsp-js`. It is never published to crates.io; wasm-pack builds it into the npm package `@fastwsp/fastwsp`: one WebAssembly module, with one entry file for browsers and one for Node. It depends on the core by path (`../rust`).
 - **`tests/` and `tools/` at the root**, outside the libraries: the tests that span the languages, and the tools that build, check and render them (§9).
+- **A check workflow:** every pull request and every push to `main`, unless the change is only under `host/`. It publishes nothing. A push to `main` is a version, and this is where it is built, once:
+  - the gate, inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature (clippy also on the seed sweep and the identity run, which `--all-targets` leaves out), the seed sweep and a publish dry run; for `lib/python`, fmt and clippy; for `lib/js`, fmt and clippy for `wasm32-unknown-unknown`;
+  - wheels for seven platforms and an sdist. Each wheel is installed on its own platform, and runs the cross-library tests and the regression suite against the last release;
+  - the npm package, built once. Its tarball must hold exactly its files, and `tests/test_js.mjs` runs against the package installed from it;
+  - on a push to `main`, each of the nine files attested with build provenance by the job that built it.
 - **A release workflow:**
-  - It runs only on a `v*` tag of a commit on `main`.
-  - Every crate version, and the npm package's, must equal the tag.
-  - The gate runs inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature (clippy also on the seed sweep and the identity run, which `--all-targets` leaves out), the seed sweep and a publish dry run; for `lib/python`, fmt and clippy; for `lib/js`, fmt and clippy for `wasm32-unknown-unknown`.
-  - It builds wheels for seven platforms and an sdist. Three of the wheels are installed and run the cross-library tests.
-  - It builds the npm package once, checks that its tarball holds exactly its files, and runs `tests/test_js.mjs` against the package installed from it.
-  - It publishes to crates.io, PyPI and npm by trusted publishing, with provenance attestations while the repository is public.
+  - It runs only on a `v*` tag of a commit on `main`, and builds nothing.
+  - Every crate version, and the npm package's, must equal the tag, and the commit's check run must have passed.
+  - It takes that run's nine files, verifies each against its attestation, and publishes exactly those bytes to crates.io, PyPI and npm by trusted publishing, with provenance attestations while the repository is public. A release candidate, such as `1.0.0-rc.1`, is a prerelease on each.
   - Once all three have published, it makes the tag's GitHub Release: the changes since the previous tag, the three registries' pages, and the wheels, sdist and npm tarball they received.
-- **A check workflow:** every pull request and every push to `main` runs the same gate, the cross-library tests against a Linux wheel and the npm package's test, and publishes nothing. A change only under `host/` does not run it.
 
 The structure is in place, and so is every capability of the index (§5).
 
@@ -2293,9 +2294,11 @@ On a push to `main`, each wheel that passed everything on its platform, the sdis
 
 Run by hand on `main`, the release runs its gate and takes and verifies the files of `main`'s head, and publishes nothing: the dry run of a release before its tag.
 
+**A release candidate.** A version `X.Y.Z-rc.N` is published as a prerelease everywhere. crates.io and PyPI hold it as one, which cargo and pip take only when asked for it by version; npm takes it under the dist-tag `next`, so that `latest` stays the last release; and its GitHub Release is marked a prerelease. Its wheels and sdist carry the PEP 440 form `X.Y.ZrcN`, as maturin writes it (`tools/bump.py --forms` gives each form). The last release before a commit sorts a candidate before its release, so 1.0.0 follows 1.0.0-rc.1.
+
 **The regression suite** (`tools/regress.py`) makes fixed calls through every name the Python package carries, the registry and the refusals' classes included, and writes what each gives, exactly: a Fraction as p/q, a fastwsp value by its text or its public attributes, a refusal by its class and message, a long text as its SHA-256. A case runs only where the installed fastwsp carries every name it calls, so the same suite runs on the last release, which leaves out what it lacks. The new build must give what the last release gave in every case both ran. A difference made on purpose is declared in `tests/regress-declared.txt`, with its reason, by the change that makes it; a declared case must differ, so the list is emptied after each release. A value is written with every public attribute it has, so an attribute a release adds to a returned value is a declared difference too.
 
-**The names.** The new build must carry every name the last release carried. A minor release may remove a name it declares in the same file as `-<name>` with its reason; a patch release removes nothing, declared or not, which holds the rule of §8 that a patch removes or renames nothing. A declared removal of a name still carried is refused.
+**The names.** The new build must carry every name the last release carried. Before 1.0.0 a minor release may remove a name it declares in the same file as `-<name>` with its reason, and from 1.0.0 on only a major release may; any other release removes nothing, declared or not. This holds the rules of §8: a patch removes or renames nothing, and from 1.0.0 on only a major release changes the API, so a release candidate and its release carry the same names. A declared removal of a name still carried is refused.
 
 The dependency check is a test, not a workflow step: `architecture.rs` refuses any dependency table in the manifest (L2), inside the existing `cargo test`.
 

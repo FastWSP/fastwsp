@@ -3,7 +3,7 @@
     python tools/regress.py                       print one line per case, from the installed fastwsp
     python tools/regress.py --compare OLD NEW     NEW must give what OLD gives, for every case both ran
     python tools/regress.py --names               print the installed version and every name it carries
-    python tools/regress.py --removed OLD NEW     NEW must carry every name OLD carried, unless a minor declares it
+    python tools/regress.py --removed OLD NEW     NEW carries every name OLD carried, but for a removal declared where allowed
 
 The names are those of the seven strata (`stratum.module.name`), the registry (`registry.name`) and the package itself
 (`Refused`, `capabilities` and the other refusals), so the index and the refusals' classes are compared too.
@@ -22,8 +22,9 @@ by the change that makes it: `<case> <why>`. A declared case must differ, so a d
 release. A value is written with every public attribute it has, so an attribute a release adds to a returned value is
 a difference too, and is declared.
 
-A name the last release carried and the new build does not is a fault. A minor release may remove a name it declares
-there as `-<name> <why>`; a patch release removes nothing, declared or not. A declared removal of a name still carried
+A name the last release carried and the new build does not is a fault. Before 1.0.0 a minor release may remove a name
+it declares there as `-<name> <why>`, and from 1.0.0 on only a major release may; any other release removes nothing,
+declared or not, so a release candidate and its release carry the same names. A declared removal of a name still carried
 is a fault. tests/test_regress.py holds the suite to every name the package carries.
 """
 import argparse
@@ -966,19 +967,29 @@ def read_names(path):
     return head[2], {n for n in lines[1:] if n.strip()}
 
 
-def minor(version):
-    """The major and minor parts of a version: a patch release keeps both."""
-    return tuple(version.split(".")[:2])
+def major_minor(version):
+    """The major and minor parts of a version, a release candidate's included (1.0.0-rc.1 is 1.0)."""
+    return tuple(int(part) for part in version.split("-")[0].split(".")[:2])
+
+
+def may_remove(old_version, new_version):
+    """Whether NEW may remove a name OLD carried, declared: before 1.0.0 a minor release may, and from 1.0.0 on only a
+    major one, so a release candidate and its release remove nothing between them."""
+    (old_major, old_minor), (new_major, new_minor) = major_minor(old_version), major_minor(new_version)
+    if new_major >= 1:
+        return new_major > old_major
+    return (new_major, new_minor) != (old_major, old_minor)
 
 
 def removed(old, new, old_version, new_version, declared):
-    """The faults of NEW's names against OLD's: each name OLD carried that NEW does not, unless a minor release
-    declares it, and each declared removal of a name NEW still carries."""
+    """The faults of NEW's names against OLD's: each name OLD carried that NEW does not, unless a release that may
+    remove one declares it, and each declared removal of a name NEW still carries."""
     faults = []
-    patch = minor(old_version) == minor(new_version)
+    kept = not may_remove(old_version, new_version)
     for name in sorted(old - new):
-        if patch:
-            faults.append(f"{name}: removed in a patch release, {old_version} to {new_version}")
+        if kept:
+            kind = "a patch release" if major_minor(new_version)[0] == 0 else "a release that is not a major one"
+            faults.append(f"{name}: removed in {kind}, {old_version} to {new_version}")
         elif f"-{name}" not in declared:
             faults.append(f"{name}: removed, and not declared")
     for label in sorted(declared):

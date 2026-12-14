@@ -65,6 +65,15 @@ class Removed(unittest.TestCase):
         self.assertEqual(regress.removed(self.OLD, self.OLD - {"law.sym.flip"}, "0.4.0", "0.4.1", declared),
                          ["law.sym.flip: removed in a patch release, 0.4.0 to 0.4.1"])
 
+    def test_from_1_0_0_only_a_major_release_removes_a_name(self):
+        declared = {"-law.sym.flip": "the flip is a rescale by -1"}
+        gone = self.OLD - {"law.sym.flip"}
+        self.assertEqual(regress.removed(self.OLD, gone, "0.5.0", "1.0.0-rc.1", declared), [])
+        self.assertEqual(regress.removed(self.OLD, gone, "1.4.2", "2.0.0", declared), [])
+        for old, new in [("1.0.0-rc.1", "1.0.0"), ("1.0.0-rc.1", "1.0.0-rc.2"), ("1.0.0", "1.1.0"), ("1.0.0", "1.0.1")]:
+            self.assertEqual(regress.removed(self.OLD, gone, old, new, declared),
+                             [f"law.sym.flip: removed in a release that is not a major one, {old} to {new}"])
+
     def test_a_declared_removal_that_removes_nothing_is_a_fault(self):
         self.assertEqual(regress.removed(self.OLD, self.OLD, "0.4.0", "0.5.0", {"-law.sym.flip": "gone"}),
                          ["law.sym.flip: declared removed, but still carried"])

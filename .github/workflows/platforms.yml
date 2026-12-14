@@ -37,11 +37,12 @@ jobs:
           persist-credentials: false
 
       # Before this commit, so that a tag's own run compares it with the release before it; and the newest that PyPI
-      # serves, so that a tag whose release is still publishing, or never published, is passed over.
+      # serves, so that a tag whose release is still publishing, or never published, is passed over. A release
+      # candidate sorts before its release (versionsort.suffix), so v1.0.0 is newer than v1.0.0-rc.1.
       - name: The last release before this commit
         id: previous
         run: |
-          for tag in $(git tag --merged "$GITHUB_SHA^" --sort=-v:refname --list 'v*'); do
+          for tag in $(git -c versionsort.suffix=- tag --merged "$GITHUB_SHA^" --sort=-v:refname --list 'v*'); do
             if curl -sfo /dev/null -A fastwsp-release-check "https://pypi.org/pypi/fastwsp/${tag#v}/json"; then
               echo "the last release before $GITHUB_SHA that PyPI serves is $tag"
               echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
