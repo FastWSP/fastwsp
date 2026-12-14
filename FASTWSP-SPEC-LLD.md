@@ -526,7 +526,7 @@ pub trait Scalar: Clone + PartialOrd {
 - Where one number is zero or both are whole, addition and multiplication take a short path without a gcd. It gives the reduced value and the overflow the general path gives, and a test holds the two paths to each other over zeros, whole numbers and fractions out to the ends of `i128`. A network whose weights and inputs are all whole numbers runs its whole exact forward pass on that path, since its sums, products and relus stay whole.
 - Its text is `-?\d+(/\d+|\.\d+)?`, read exactly: `-1/2`, `2.50` (= 5/2), `007` (= 7). `+3`, `.5`, `3.`, `1/-2`, `1e9`, `nan` and `inf` are `GrammarError`. A zero denominator is `OutsideDomain`, and a number past the range is `Overflow`.
 - `round(digits)` rounds to `digits` decimal places with a tie to the even neighbour, as Python's `round` does: `round(5/2) = 2`, `round(7/2) = 4`, `round(-5/2) = -2`, `round(1/4, 1) = 1/5`, `round(256/15625, 3) = 2/125`. Negative `digits` round to tens, hundreds and so on. In Python, `round(r)` gives an `int` and `round(r, n)` a `Rational`. The text's decimals (§6.2) round a half away from zero instead; the rounding law (COUNT-ROUNDING) holds under either rule.
-- Networks of the notebook's size stay far inside `i128`. An in-crate big integer is an open question (§10).
+- Networks of the notebook's size stay far inside `i128`, and the type stays `i128`: a big integer would lift a limit no network of the core class reaches, at a cost every exact operation would pay (§10).
 
 **`Float`.**
 - An `f64` newtype.
@@ -1148,7 +1148,7 @@ impl Reader {                                          // the reader setting, dr
 
 **The view** is `Task::bytes` (§6.17): exactly the **Given** and the **Find** of a problem statement (NB §5) and nothing of its **Scored by**. The programmer reads it as bytes; the outcome keeps its digest.
 
-**The library never calls the programmer.** The programmer is whoever answers: code, a person, or a model behind a server, which may answer asynchronously. The caller drives a socket as a value, a `Session` in its `Setting` or a `Reader`, and awaits anything it likes between the steps; fastwsp takes values and gives values (§1.2). Guard 5 in `tests/test_layout.py` holds the core to it: no public signature takes a closure or a trait object through which it would call the caller, `Network::map`'s pure function over its own values excepted, and nothing starts a thread.
+**The library never calls the programmer.** The programmer is whoever answers: code, a person, or a model behind a server, which may answer asynchronously. The caller drives a socket as a value, a `Session` in its `Setting` or a `Reader`, and awaits anything it likes between the steps; fastwsp takes values and gives values (§1.2). So a programmer may answer asynchronously with no callback and no thread: `tests/test_host.py` drives a plan's sessions at once with asyncio and `tests/test_ledger.py` a session's tickets, answers landing in any order, and `tests/test_js.mjs` does both with promises, and each gives the record and the ledger the same sessions give one by one. Guard 5 in `tests/test_layout.py` holds the core to it: no public signature takes a closure or a trait object through which it would call the caller, `Network::map`'s pure function over its own values excepted, and nothing starts a thread.
 
 **A session's steps.** `Session::start(setting, task, host)` refuses what the setting refuses, writes the view and holds the host, with its select and report parts; it is never read as a value. The caller shows `view` to its programmer, `offer`s the candidates it sends and `score`s them when it likes, in any order or at once (§6.9), and `submit`s the one answer, which is scored with `Task::score`. `submit` takes the session, so no call can be offered after the answer, and a run's calls are exactly the calls that informed its answer. A zero-budget call is `start`, then `submit`: an offer is answered `BudgetSpent` at once. `Answer::reply` gives the reply scored:
 - a network, an edit or a reading is its text;
@@ -2155,8 +2155,9 @@ Every capability in the index is implemented, every notebook check is green, and
 
 **Each release is a normal release of the pipeline:**
 1. `python tools/bump.py <version>` moves every crate, every lockfile and the npm package.
-2. Commit, and tag the commit on `main`.
-3. CI gates the release, builds and tests the wheels and the npm package, and publishes (§9.3).
+2. Commit, and push the commit to `main`. The check gates it, then builds, tests and attests the wheels, the sdist and the npm package (§9.3).
+3. When the check is green, run the release by hand on `main`: the dry run finds the check's files and verifies them, and publishes nothing.
+4. Tag the commit. The release publishes the files the check built, unchanged (§9.3).
 
 ---
 
@@ -2306,15 +2307,19 @@ The timing run times one fixed workload the same way in each library, so that ea
 
 ## 10. Open questions
 
-1. **Big integers.** An overflow of `i128` is refused. A big integer built in the crate (standard library only) would lift that limit. When would a realistic network reach it?
-2. **Edits against stable names.** A grown network prints its stable names, in an optional `layers` clause of the `arch` line (§6.2, "Layer names"). Whether a model writes edits as well against that clause as against renumbered names is not yet measured.
-3. **The in-crate exact linear program** behind BOUND-BRANCH-AND-BOUND. How large can a problem get before the certificate costs more than enumerating the table?
-4. **A wider core class.** Convolution, and NB §1.2's count. Adding it would re-score S for every capability, so it belongs in a major version.
-5. **An array backend** for networks beyond a few hundred weights (NB §14.5). It would be a feature with its own crate, never a dependency of the core.
-6. **The general reader's candidates.** They are first-layer steps only. A rule over features the network builds deeper would be missed, and that should be measured on grown and shrunk networks.
-7. **Typing stubs** (`.pyi`) generated from the Rust signatures, so the Python surface is typed without containing any Python logic.
-8. **A process boundary for the handle.** A handle kept past its answer refuses every call (§6.10). Whether a programmer should also run in a process of its own is open.
-9. **An output for exclusive rules.** A truth table's minterms are mutually exclusive, so at most one AND unit fires. Weight 2 on every rule and the default's bias of 1 would then decide with margin 1, with every weight in {0, 1, 2}, at any r. It would be a third output, valid only for lists whose rules cannot hold together, and `compile_rules` cannot check that for a general list. `Layered` already keeps the weights small. Is the third output worth its precondition?
+None of these touches a name or a type: 0.5.0 decided the ones that did, below them. Each is research, and an answer that changed the API would wait for a major version.
+
+1. **Edits against stable names.** A grown network prints its stable names, in an optional `layers` clause of the `arch` line (§6.2, "Layer names"). Whether a model writes edits as well against that clause as against renumbered names is not yet measured.
+2. **The in-crate exact linear program** behind BOUND-BRANCH-AND-BOUND. How large can a problem get before the certificate costs more than enumerating the table?
+3. **A wider core class.** Convolution, and NB §1.2's count. Adding it would re-score S for every capability, so it belongs in a major version.
+4. **An array backend** for networks beyond a few hundred weights (NB §14.5). It would be a feature with its own crate, never a dependency of the core.
+5. **The general reader's candidates.** They are first-layer steps only. A rule over features the network builds deeper would be missed, and that should be measured on grown and shrunk networks.
+
+**Decided in 0.5.0.**
+- **Big integers.** The exact type stays `i128`, and an overflow stays refused as `Overflow`, never wrapped or widened. A big integer would lift a limit no realistic network of the core class reaches, at a cost every exact operation would pay.
+- **Typing stubs.** The Python package carries a stub beside every module, written from the Rust signatures (§6.10, "Types").
+- **A process boundary for the handle.** A process of its own for a programmer is the host's to give, never the library's: the library starts no thread and no process, and a handle kept past its answer refuses every call (§6.10).
+- **An output for exclusive rules.** No third output. A truth table's minterms are mutually exclusive, so weights in {0, 1, 2} would decide with margin 1, but only for lists whose rules cannot hold together, which `compile_rules` cannot check for a general list; `Layered` already keeps the weights small.
 
 ---
 
