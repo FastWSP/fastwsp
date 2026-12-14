@@ -16,8 +16,8 @@ its text or, without one, by its public attributes, and a refusal by its class a
 characters is written as its SHA-256 and length. Anything other than a fastwsp refusal stops the suite: a case that
 does not run is a fault of the suite, not a result.
 
-The release workflow runs this suite against the new build and against the last release installed from PyPI, on every
-wheel platform, and compares the two (LLD §8). A difference made on purpose is declared in tests/regress-declared.txt
+The check workflow runs this suite against the new build and against the last release installed from PyPI, on every
+wheel platform, and compares the two (LLD §9.3). A difference made on purpose is declared in tests/regress-declared.txt
 by the change that makes it: `<case> <why>`. A declared case must differ, so a declaration does not outlive its
 release. A value is written with every public attribute it has, so an attribute a release adds to a returned value is
 a difference too, and is declared.
