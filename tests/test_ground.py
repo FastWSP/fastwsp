@@ -1,24 +1,31 @@
 """The ground stratum from Python: an interval of doubles that holds its exact value, the bound on float mode's error,
 a seed's stream, an edit as a difference and as a projection, the validity gates and the spot check, and a network
-scaled to whole weights, exact in floats under its bound.
+scaled to whole weights, exact in floats under its bound: at every point of D1 to D8 under seeds 0 to 99, and of the
+timing run's five networks (tools/timing.py).
 
 The vectors are D5's reference and its hot unit (unit 3). Each value is the one the npm package's tests pin, so the
 three languages are held to the same answers.
 """
+import sys
 import unittest
 from fractions import Fraction as F
+from pathlib import Path
 
 import fastwsp
 from fastwsp.ground.edit import Edit, apply, diff, project_out
 from fastwsp.ground.gate import check, spot_check
-from fastwsp.ground.net import Scaled, forward, scaled
+from fastwsp.ground.net import Network, Scaled, forward, scaled
 from fastwsp.ground.num import Interval, float_error
 from fastwsp.ground.seed import Seed
 from fastwsp.ground.text import parse, render
 from fastwsp.make.data import from_rule
 from fastwsp.make.fault import plant
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import timing  # noqa: E402
+
 SEED = 20261204
+TABLES = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"]
 
 
 class Ground(unittest.TestCase):
@@ -104,6 +111,34 @@ FRACTIONS = parse(
 
 
 class ScaledNetwork(unittest.TestCase):
+    def holds(self, what, net, domain, points):
+        """Holds net scaled over domain to the law at each point: whole weights, a bound under 2**53,
+        N'(D x) = C N(x), and floats giving N(x) exactly. Returns how many points it held."""
+        s = scaled(net, domain)
+        self.assertTrue(all(w.denominator == 1 for w in s.network.weights()), what)
+        self.assertTrue(s.exact, f"{what}: its bound {s.bound} reaches 2**53")
+        for x in points:
+            want = forward(net, x)
+            self.assertEqual(forward(s.network, [v * s.input_scale for v in x]), [v * s.scale for v in want],
+                             f"{what} at {x}")
+            self.assertEqual(s.forward(x), want, f"{what} at {x}")
+        return len(points)
+
+    def test_every_table_scales_to_c_times_its_outputs_under_every_seed(self):
+        held = 0
+        for seed in range(100):
+            for name in TABLES:
+                t = from_rule(name, seed)
+                held += self.holds(f"{name} under seed {seed}", t.reference, t.domain, [x for x, _ in t.points])
+        # 16 + 32 + 4 + 64 + 512 + 256 + 100 + 65 points a seed.
+        self.assertEqual(held, 1049 * 100)
+
+    def test_every_timing_network_scales_to_c_times_its_outputs(self):
+        points = timing.points()
+        for kind, nums, dens in timing.KINDS:
+            net = Network.random(timing.WIDTHS, timing.SEED, nums, dens)
+            self.assertEqual(self.holds(kind, net, [range(6)] * timing.WIDTHS[0], points), 1000)
+
     def test_a_scaled_network_has_whole_weights_and_gives_c_times_the_outputs(self):
         domain = [[0, F(1, 2), 1, F(3, 2)], [-2, 0, 3]]
         s = scaled(FRACTIONS, domain)

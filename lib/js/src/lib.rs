@@ -204,22 +204,27 @@ fn strings(v: &JsValue, what: &'static str) -> Out<Vec<String>> {
         .collect()
 }
 
-/// A whole number of at least `least`, for the quantity `what`: a safe integer or a `BigInt`.
-/// Anything else, or a smaller number, is refused as `OutsideDomain`, and one too large as
-/// `Overflow`.
+/// A whole number of at least `least`, for the quantity `what`: a safe integer or a `BigInt`, up
+/// to 2¹²⁸ − 1. Anything else, or a smaller number, is refused as `OutsideDomain`, and one too
+/// large as `Overflow`.
 fn whole(v: &JsValue, least: u8, what: &'static str) -> Out<u128> {
     let not_whole = || outside(what, format!("{} is not a whole number", show(v)));
-    let i: i128 = if let Some(b) = v.dyn_ref::<BigInt>() {
-        digits(b).parse().map_err(|_| overflow(what))?
+    let below = || outside(what, format!("{} is below {least}", show(v)));
+    let n: u128 = if let Some(b) = v.dyn_ref::<BigInt>() {
+        let d = digits(b);
+        if d.starts_with('-') {
+            return Err(below());
+        }
+        d.parse().map_err(|_| overflow(what))?
     } else if let Some(x) = v.as_f64() {
-        safe_integer(x).ok_or_else(not_whole)?
+        u128::try_from(safe_integer(x).ok_or_else(not_whole)?).map_err(|_| below())?
     } else {
         return Err(not_whole());
     };
-    if i < i128::from(least) {
-        return Err(outside(what, format!("{} is below {least}", show(v))));
+    if n < u128::from(least) {
+        return Err(below());
     }
-    u128::try_from(i).map_err(|_| overflow(what))
+    Ok(n)
 }
 
 /// A count or an index: a whole number of at least 0.

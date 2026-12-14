@@ -1,4 +1,2 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities NET-SCALED enters the index: exact fractions at integer speed
-registry_strata_bands_and_checks NET-SCALED enters the index and its check the notebook: 103 capabilities, 165 checks

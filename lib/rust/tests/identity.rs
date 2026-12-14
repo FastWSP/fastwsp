@@ -5,7 +5,9 @@
 //! into the repository: the release workflow runs this on Linux, macOS, Windows and WebAssembly and
 //! requires every digest printed to be equal (NB §15.2). Here the run is only required to be one
 //! run: written twice, it writes the same bytes; read back, it writes them again; and each replays
-//! the other. It has no test harness, and `cargo test` leaves it out:
+//! the other. The run's table is also scaled to whole weights (NET-SCALED), and its `f64` path is
+//! required to give the exact outputs at each of its 512 points, so a platform whose floats round
+//! otherwise fails here. It has no test harness, and `cargo test` leaves it out:
 //!
 //! ```text
 //! cargo test --all-features --locked --test identity
@@ -15,12 +17,13 @@
 //! The second runs under `tools/wasi.mjs`, Node's WASI, set as the target's runner.
 
 use fastwsp::ground::gate::Candidate;
+use fastwsp::ground::net::{forward, scaled};
 use fastwsp::ground::seed::Seed;
 use fastwsp::ground::text::{render, Digits, Layout};
 use fastwsp::host::protocol::{judge, plan, replay, Record, Replay};
 use fastwsp::host::socket::Answer;
 use fastwsp::host::task::Task;
-use fastwsp::make::data::from_rule;
+use fastwsp::make::data::{from_rule, Points};
 use fastwsp::measure::stat::SuccessRule;
 use std::process::ExitCode;
 
@@ -68,6 +71,26 @@ fn identity() -> Record {
     judge(&plan, &outcomes).expect("the run is judged")
 }
 
+/// The run's table scaled to whole weights: its `f64` path gives the exact outputs at every point,
+/// or the first point where it does not.
+fn scaled_holds() -> Result<usize, String> {
+    let table = from_rule("D5", Some(SEED)).map_err(|e| e.to_string())?;
+    let s = scaled(&table.reference, &table.domain).map_err(|e| e.to_string())?;
+    if !s.exact() {
+        return Err(format!("its bound {} reaches 2^53", s.bound()));
+    }
+    let Points::Classes(points) = &table.points else {
+        return Err("D5 has no classes".to_string());
+    };
+    for (x, _) in points {
+        let want = forward(&table.reference, x).map_err(|e| e.to_string())?;
+        if s.forward(x).map_err(|e| e.to_string())? != want {
+            return Err(format!("at {x:?} f64 gives another output"));
+        }
+    }
+    Ok(points.len())
+}
+
 fn main() -> ExitCode {
     let first = identity();
     let second = identity();
@@ -90,6 +113,17 @@ fn main() -> ExitCode {
     if first.calls.is_empty() || first.judgements.len() != 2 {
         eprintln!("identity: the run made no call, or judged other than two arms");
         return ExitCode::FAILURE;
+    }
+    match scaled_holds() {
+        Ok(512) => {}
+        Ok(n) => {
+            eprintln!("identity: the scaled network held at {n} points, not D5's 512");
+            return ExitCode::FAILURE;
+        }
+        Err(why) => {
+            eprintln!("identity: the scaled network does not hold: {why}");
+            return ExitCode::FAILURE;
+        }
     }
     println!("identity {}", first.digest());
     ExitCode::SUCCESS

@@ -9,6 +9,9 @@ Each group's checks are ported to Rust in lib/rust/tests/<group>.rs: one `#[test
 order, under a doc comment that states the check's claim word for word. A check that names SEED-STREAMS is ported as a
 public function of the seed, `<name>_under`, which its test runs; lib/rust/tests/seeds.rs runs each such function under
 seeds 0 … 99.
+
+Every document that says how many checks the notebook holds, the READMEs, the specification and the notebook itself,
+says the registry's number.
 """
 import ast
 import importlib.util
@@ -22,6 +25,9 @@ import fastwsp.registry
 ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOK = ROOT / "FASTWSP-NOTEBOOK.ipynb"
 RUST_TESTS = ROOT / "lib" / "rust" / "tests"
+COUNTED = ["README.md", "lib/rust/README.md", "lib/python/README.md", "lib/js/README.md", "FASTWSP-SPEC-LLD.md",
+           "FASTWSP-NOTEBOOK.ipynb"]
+STATED = re.compile(r"\b(\d+) checks\b|\bThat makes (\d+)\b")
 
 
 def load_tool():
@@ -95,6 +101,16 @@ def rust_ports(path):
                 body = []
             doc, test = [], False
     return ports
+
+
+class StatedCount(unittest.TestCase):
+    def test_every_document_states_the_registrys_number_of_checks(self):
+        total = sum(g.total for g in fastwsp.registry.conformance())
+        for name in COUNTED:
+            stated = [int(a or b) for a, b in STATED.findall((ROOT / name).read_text(encoding="utf-8"))]
+            with self.subTest(document=name):
+                self.assertTrue(stated, "it states no count of the checks")
+                self.assertEqual([n for n in stated if n != total], [], f"the registry holds {total} checks")
 
 
 @unittest.skipUnless(NOTEBOOK.is_file(), "the notebook is not in the repository yet")

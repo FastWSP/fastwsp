@@ -418,6 +418,24 @@ test("a u128 goes in as the decimal text it comes out as, wherever one goes in",
   assert.throws(() => editShare((2n ** 128n).toString(), 1), refusal("Overflow"));
 });
 
+test("a u128 goes in as a BigInt up to 2^128 - 1, as its decimal text does", () => {
+  const { editShare } = law.count;
+  const most = 2n ** 128n - 1n;
+  const parts = make.data.split(table, SEED, 16);
+  const { Budget, Host } = measure.oracle;
+  for (const v of [2n ** 127n, most]) {
+    assert.equal(new Host(table, parts, new Budget(0), { maxParams: v }).maxParams, String(v));
+    assert.deepEqual(ground.gate.check(ref, 3, 3, v), ground.gate.check(ref, 3, 3, String(v)));
+    // Read, the share itself is past a rational's 128 bits, as it is from the text.
+    for (const w of [v, String(v)]) {
+      assert.throws(() => editShare(w, w), refusal("Overflow", { operation: "the edit share" }));
+    }
+  }
+  assert.throws(() => editShare(2n ** 128n, 1), refusal("Overflow", { operation: "a count" }));
+  assert.throws(() => editShare(-1n, 1), refusal("OutsideDomain"));
+  assert.throws(() => editShare(-(2n ** 200n), 1), refusal("OutsideDomain"));
+});
+
 test("a table gives its rules as a rule list gives them, and null when it is not a rule list", () => {
   assert.deepEqual(table.rules, [[[[["1", "0", "0"], "<", "2"]], 1],
     [[[["0", "1", "0"], ">=", "1"], [["1", "0", "-1"], ">=", "1"]], 2], [[[["0", "1", "0"], ">=", "1"]], 1]]);
