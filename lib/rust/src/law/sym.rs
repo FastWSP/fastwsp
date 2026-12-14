@@ -236,26 +236,50 @@ fn compare(a: &[Rational], b: &[Rational]) -> Ordering {
 /// The canonical form of a network under the symmetries its activations admit (NB §2, §13.4).
 ///
 /// For each hidden layer, front to back:
-/// 1. **Normalize each unit** whose incoming row `(w_i, b_i)` is not zero, by the activation:
+/// 1. **Normalize each unit** by its incoming row `(w_i, b_i)` and the activation:
 ///    - relu: scale by `c > 0` so the row is whole numbers with no common factor;
 ///    - tanh: negate the unit when the first non-zero entry of its row is negative;
 ///    - linear: both, so the row is coprime whole numbers whose first non-zero entry is positive.
 ///
 ///    The inverse factor goes into the unit's outgoing column.
-/// 2. **Order the units** by their row, then by their outgoing column, both compared
-///    lexicographically as exact rationals, and move the next layer's columns with them.
+/// 2. **Order the units** by their row, compared lexicographically as exact rationals, and move
+///    the next layer's columns with them.
 ///
 /// `canonical(g·θ) = canonical(θ)` for every move `g` that [`permute`], [`rescale`] and [`flip`]
 /// allow, and `canonical(θ)` computes the same function as θ. Two networks with the same function
 /// need not have the same canonical form: a split or a dead unit is another writing of it.
+///
+/// Refused with [`Error::OutsideDomain`], as no unit of either kind has a place of its own: a
+/// hidden unit whose row is zero, which outputs 0 at every scale, and two units of one layer with
+/// one row once normalized, which only the next layer's order could tell apart. Merging the
+/// second (`merge_duplicates`) leaves the network's function and gives it a canonical form.
 pub fn canonical(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
+    normal_form(net, true)
+}
+
+/// The canonical form's steps, with `refuse` the refusals that make it canonical. Without them it
+/// is a normalization only, which the general reader takes as its first step.
+pub(crate) fn normal_form(
+    net: &Network<Rational>,
+    refuse: bool,
+) -> Result<Network<Rational>, Error> {
+    const OP: &str = "the canonical form";
     let mut net = net.clone();
     for i in 0..net.layers().len() - 1 {
         let name = net.layers()[i].name().to_string();
-        let mut p = Pair::take(&net, &name, "the canonical form")?;
+        let mut p = Pair::take(&net, &name, OP)?;
         for r in 0..p.rows {
             let row = p.row(r);
             let Some(first) = row.iter().find(|v| **v != Rational::ZERO) else {
+                if refuse {
+                    return Err(Error::OutsideDomain {
+                        operation: OP,
+                        reason: format!(
+                            "unit {r} of {name} is zero on its way in, weights and bias, so it \
+                             outputs 0 whatever its scale and no scale of it is canonical: remove it"
+                        ),
+                    });
+                }
                 continue;
             };
             let negative = *first < Rational::ZERO;
@@ -274,6 +298,21 @@ pub fn canonical(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
         order.sort_by(|&a, &b| {
             compare(&p.row(a), &p.row(b)).then_with(|| compare(&p.column(a), &p.column(b)))
         });
+        if refuse {
+            if let Some(w) = order
+                .windows(2)
+                .find(|w| compare(&p.row(w[0]), &p.row(w[1])) == Ordering::Equal)
+            {
+                let (a, b) = (w[0].min(w[1]), w[0].max(w[1]));
+                return Err(Error::OutsideDomain {
+                    operation: OP,
+                    reason: format!(
+                        "units {a} and {b} of {name} have one row once normalized, so only the \
+                         next layer's order would place them: merge them first (merge_duplicates)"
+                    ),
+                });
+            }
+        }
         p.reorder(&order);
         net = p.put(&net)?;
     }
@@ -457,6 +496,43 @@ mod tests {
         assert_eq!(render(&c, Layout::Dense, Digits::Exact), want);
         let g = flip(&permute(&t0, "L1", &[3, 2, 1, 0]).unwrap(), "L2", 1).unwrap();
         assert_eq!(canonical(&g).unwrap(), c);
+    }
+
+    #[test]
+    fn a_unit_with_no_canonical_place_is_refused() {
+        // L1's two units are one unit twice, so only their columns in L2 would tell them apart, and
+        // which column comes first depends on L2's order: two copies would get two forms.
+        let twice = parse(
+            "arch 1-2-2-1 relu relu linear\nL1.W[:, :] = [1, 1]\n\
+             L2.W[:, :] = [1, 2, 3, 1]\nL3.W[:, :] = [1, 1]",
+        )
+        .unwrap();
+        let swapped = permute(&twice, "L2", &[1, 0]).unwrap();
+        for net in [&twice, &swapped] {
+            let refused = canonical(net).unwrap_err();
+            assert_eq!(refused.name(), "OutsideDomain");
+            assert!(
+                refused.to_string().contains("units 0 and 1 of L1"),
+                "{refused}"
+            );
+        }
+        // A unit that is zero on its way in outputs 0 whatever its scale, so no scale is its own.
+        let zero =
+            parse("arch 1-2-1 relu linear\nL1.W[:, :] = [1, 0]\nL2.W[:, :] = [1, 5]").unwrap();
+        let scaled = rescale(&zero, "L1", 1, &q(2, 1)).unwrap();
+        for net in [&zero, &scaled] {
+            let refused = canonical(net).unwrap_err();
+            assert_eq!(refused.name(), "OutsideDomain");
+            assert!(refused.to_string().contains("unit 1 of L1"), "{refused}");
+        }
+        // The same for tanh and linear units.
+        for acts in ["tanh linear", "linear linear"] {
+            let net = parse(&format!(
+                "arch 1-2-1 {acts}\nL1.W[:, :] = [1, 0]\nL2.W[:, :] = [1, 5]"
+            ))
+            .unwrap();
+            assert_eq!(canonical(&net).unwrap_err().name(), "OutsideDomain");
+        }
     }
 
     #[test]

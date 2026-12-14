@@ -795,6 +795,8 @@ fn sym_flip(net: &PyNetwork, layer: &str, unit: Count<usize>) -> PyResult<PyNetw
 }
 
 /// The canonical form under the symmetries each layer's activation admits.
+/// A hidden unit whose incoming row is zero, or two units of a layer with one row once normalized,
+/// is refused: neither has a canonical place.
 #[pyfunction]
 fn sym_canonical(net: &PyNetwork) -> PyResult<PyNetwork> {
     sym::canonical(&net.0).map(PyNetwork).map_err(refused)

@@ -1235,6 +1235,8 @@ pub fn sym_flip(net: &JsNetwork, layer: &str, unit: JsValue) -> Out<JsNetwork> {
 }
 
 /// The canonical form under the symmetries each layer's activation admits.
+/// A hidden unit whose incoming row is zero, or two units of a layer with one row once normalized,
+/// is refused: neither has a canonical place.
 #[wasm_bindgen]
 pub fn sym_canonical(net: &JsNetwork) -> Out<JsNetwork> {
     sym::canonical(&net.0).map(JsNetwork).map_err(refused)

@@ -854,7 +854,7 @@ pub fn general(
             (lo, hi)
         })
         .collect();
-    let mut n = crate::law::sym::canonical(net)?;
+    let mut n = crate::law::sym::normal_form(net, false)?;
     n = drop_identity_layers(&n)?;
     n = drop_unheard(&n)?;
     n = merge_duplicates(&n)?;

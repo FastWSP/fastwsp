@@ -417,6 +417,23 @@ mod tests {
     }
 
     #[test]
+    fn a_split_network_has_a_canonical_form_once_merged() {
+        // The canonical form refuses a layer with one unit twice; merged, every copy has one form.
+        use crate::law::sym::{canonical, permute};
+        let split = split_unit(&n0(), "L1", 2).unwrap();
+        let copy = permute(&split, "L2", &[3, 1, 0, 2]).unwrap();
+        for net in [&split, &copy] {
+            assert_eq!(canonical(net).unwrap_err().name(), "OutsideDomain");
+        }
+        let merged = merge_duplicates(&split).unwrap();
+        assert_eq!(merged, n0());
+        assert_eq!(
+            canonical(&merge_duplicates(&copy).unwrap()).unwrap(),
+            canonical(&merged).unwrap()
+        );
+    }
+
+    #[test]
     fn proportional_duplicates_merge() {
         let n0 = n0();
         assert_eq!(
