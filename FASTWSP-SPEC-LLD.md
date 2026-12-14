@@ -2152,11 +2152,10 @@ The method's name is the one its source gives it, or, where the source names non
 
 ## 8. The road to 1.0
 
-Every capability in the index is implemented, every notebook check is green, and each is proven in Rust beside the crate (§0, §9.1). Every wheel platform gives the same results, and each release gives what the one before it gave (§9.3). What stands between that and 1.0.0 is the surface. Each release below has one objective and is done when its test is met. A release that ships takes its row out of this table. Until 0.5.0 each release only adds; 0.5.0 settles the surface.
+Every capability in the index is implemented, every notebook check is green, and each is proven in Rust beside the crate (§0, §9.1). Every wheel platform gives the same results, and each release gives what the one before it gave (§9.3). The surface is settled: Rust, Python and JavaScript carry the same names, a programmer may answer asynchronously, no open question touches a name or a type (§10), and each capability is scored on its code (§4.4). What stands between that and 1.0.0 is a second scoring and the freeze. Each release below has one objective and is done when its test is met. A release that ships takes its row out of this table. Until then a release only adds and fixes.
 
 | Release | Objective | Done when |
 |---|---|---|
-| **0.5.0** | **The surface settled.** Nothing is left to rename. | The names of Rust, Python and JavaScript are reviewed together. A programmer may answer asynchronously. The open questions that touch the API (§10) are decided. A registry entry is a list of paths that `architecture.rs` resolves against the crate's public items. Each capability's CDS is re-scored on its implementation. |
 | **1.0.0-rc.1** | **The freeze candidate.** | It is published to crates.io, PyPI and npm, and a second, independent scoring of the capabilities is published with its disagreements. |
 | **1.0.0** | **The API frozen.** | The release candidate, unchanged or with fixes only. |
 
