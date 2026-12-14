@@ -1225,6 +1225,21 @@ test("a network scaled to whole weights gives C times the outputs, and floats co
   assert.throws(() => scaled(deep, [[0]]), refusal("Overflow"));
 });
 
+test("Capability, Stratum, Band and CheckGroup are the types of the registry's records, field for field", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const types = readFileSync(join(here, "node_modules/@fastwsp/fastwsp/pkg/fastwsp.d.ts"), "utf8");
+  const index = readFileSync(join(here, "node_modules/@fastwsp/fastwsp/js/index.d.ts"), "utf8");
+  const given = { Capability: registry.capabilities(), Stratum: registry.strata(), Band: registry.bands(),
+    CheckGroup: registry.conformance() };
+  for (const [name, records] of Object.entries(given)) {
+    const declared = types.match(new RegExp(`export type ${name} = \\{([^}]*)\\}`));
+    assert.ok(declared, `pkg/fastwsp.d.ts declares the type ${name}`);
+    const fields = [...declared[1].replace(/\/\*[^]*?\*\//g, "").matchAll(/(\w+):/g)].map((f) => f[1]);
+    for (const r of records) assert.deepEqual(Object.keys(r), fields, name);
+    assert.match(index, new RegExp(`namespace registry \\{[^}]*type ${name} = m\\.${name};`));
+  }
+});
+
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
   assert.equal(caps.length, 103);

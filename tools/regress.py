@@ -923,6 +923,14 @@ def registry_strata_bands_and_checks():
     return show(registry.strata()), show(registry.bands()), show(registry.conformance())
 
 
+@case("registry.Capability", "registry.Stratum", "registry.Band", "registry.CheckGroup")
+def registry_records():
+    from fastwsp import registry
+    kinds = ((registry.Capability, registry.capabilities()), (registry.Stratum, registry.strata()),
+             (registry.Band, registry.bands()), (registry.CheckGroup, registry.conformance()))
+    return [(k.__name__, k.__module__, len(rs), all(isinstance(r, k) for r in rs)) for k, rs in kinds]
+
+
 @case("Refused", "GrammarError", "BudgetSpent", "ReportRead", "InexactRefused", "Overflow", "OutsideDomain")
 def refusal_classes():
     import fastwsp as f

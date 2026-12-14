@@ -212,7 +212,8 @@ fastwsp/                               the repository; no Cargo workspace
 │   │   ├── src/lib.rs                 #[pymodule] _fastwsp: the carrier, and nothing else (§6.10)
 │   │   └── fastwsp/
 │   │       ├── __init__.py            __version__, capabilities, Refused and one subclass per Error variant
-│   │       ├── registry.py            capabilities, strata, bands, conformance
+│   │       ├── registry.py            capabilities, strata, bands, conformance, and their records' classes
+│   │       ├── __init__.pyi  registry.pyi  …  a stub beside every module, and py.typed (tools/stubs.py)
 │   │       ├── ground/__init__.py  ground/num.py … ground/gate.py
 │   │       ├── …
 │   │       └── host/socket.py         re-export lines only (L1)
@@ -223,7 +224,7 @@ fastwsp/                               the repository; no Cargo workspace
 │           ├── api.js  index.d.ts     the names, placed in their strata and modules, and their types
 │           └── web.js  node.js        the entries: each loads the one WebAssembly module
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_ground.py  test_law.py  test_measure.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_timing.py  test_js.mjs
+│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_ground.py  test_law.py  test_measure.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_timing.py  test_stubs.py  test_js.mjs
 │   └── regress-declared.txt           the differences from the last release a change makes on purpose
 └── tools/
     ├── cds.py                         renders the index and its CDS from the crate; writes the CSV; checks the README,
@@ -233,6 +234,7 @@ fastwsp/                               the repository; no Cargo workspace
     ├── npm.sh                         builds, packs, checks, tests and times the npm package
     ├── platform.sh                    what each wheel platform must pass (§9.3)
     ├── regress.py                     the regression suite, and its comparison with the last release
+    ├── stubs.py                       writes the Python package's typing stubs from the binding; checks they are current
     ├── timing.py  timing.mjs          the timing run in Python and in JavaScript, and its table (§9.5)
     ├── wasi.mjs                       runs a wasm32-wasip1 build under Node's WASI
     └── bump.py                        one version for every crate, lockfile and the npm package
@@ -1254,14 +1256,16 @@ __all__ = ["canonical", "flip", "permute", "rescale", "symmetric_copy"]
 
 **What the binary module carries.**
 - `__version__`, and `__profile__`, `"release"` or `"debug"`, the profile it was built with;
-- the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`) and `error_names`;
+- the registry (`registry_capabilities`, `registry_strata`, `registry_bands`, `registry_conformance`), the classes of its records (`registry_Capability`, `registry_Stratum`, `registry_Band`, `registry_CheckGroup`), and `error_names`;
 - the value classes, one for each Rust type that crosses, among them `data_Table`, `data_Split`, `data_Draws`, `build_Recipe`, `read_RuleList`, `oracle_Host`, `oracle_Aim`, `oracle_Run`, `oracle_Ticket`, `socket_Session`, `socket_Reader`, `protocol_Plan`, `stat_Gains`, `stat_SuccessRule`, `stat_Evidence`, `task_Task`, `protocol_Record`, `socket_Outcome`, `socket_Readings`, `ledger_Ledger`, `ledger_Session` and `ledger_Chain`;
 - the functions of the capabilities, among them `count_params`, `count_rounding_shift`, `net_forward` (with `mode` and `radius`), `num_float_error`, `text_parse`, `edit_apply`, `sym_canonical`, `table_agreement`, `build_compile_rules`, `gate_check`, `data_from_rule`, `data_split`, `fault_plant`, `read_grade`, `read_by_structure`, `oracle_rescore_exact`, `stat_se`, `stat_selection_gain`, `stat_gains`, `arm_random_search`, `repair_from_reading`, `protocol_plan`, `protocol_judge` and `ledger_replay`, and the value class `seed_Seed`, whose `draw(name, k)` gives draw k of a stream;
 - `Refused`, with one subclass for each `Error` variant (L13).
 
 A table, a split, an observed table, a run and a reply give their bytes as `bytes`, and each class reads them back with a static method, `Table.read(data)` or `Reply.read_all(data)`. A chain's `append(kind, fields, streams)` takes a record as `Ledger.append` does and gives its bytes.
 
-`fastwsp.capabilities()` and the module `fastwsp.registry` re-export the registry. A module's `__all__` holds the entries of its capabilities.
+`fastwsp.capabilities()` and the module `fastwsp.registry` re-export the registry, and `fastwsp.registry` its records' classes, `Capability`, `Stratum`, `Band` and `CheckGroup`. A module's `__all__` holds the entries of its capabilities.
+
+**Types.** The package is typed: a stub beside each module, `<module>.pyi`, and the marker `py.typed`, both in the wheel. `tools/stubs.py` writes every stub from the binding. The names, parameters and defaults are the installed module's, and the types are those of the Rust signatures in `lib/python/src/lib.rs`: a `Vec<T>` going in is a `Sequence`, a count an `int`, an exact number `Rational | int | Fraction`, and a frozen `#[pyclass]` is a `@final` class. Where the binding builds a value by hand, as a `Fraction` or a tuple, Rust types it `PyAny`, so the tool's table `BUILT` states its Python type, and the tool refuses a `PyAny` the table leaves out or an entry Rust already types. Where an argument decides the type, as `forward`'s `mode` or `interval`'s `layers` does, the stub has an overload for each case. Where only the data decides it, as a label's type or a verdict's figures, the type is `Any`, as typeshed writes it, so a caller need not test what the data already says. `tests/test_stubs.py` holds every stub to what the tool writes; mypy's `stubtest` finds no difference between the stubs and the installed module.
 
 **Refusals in Python.** An exception carries its variant's fields as attributes: `GrammarError.errors` is the list of `(line, reason)`; `OutsideDomain` has `operation` and `reason`; `Overflow` and `InexactRefused` have `operation`; `BudgetSpent` has `budget`; `ReportRead` has none. A conversion that fails on the way in is refused the same way, never as a builtin error. A layer width must be an `int` of at least 1, and a count or an index an `int` of at least 0. A `bool`, a `float` or a smaller number is `OutsideDomain`, and a number too large for its Rust type is `Overflow`. An exact number is a `Rational`, an `int` or a `Fraction`; a `float` given for one is `InexactRefused`.
 
@@ -2182,9 +2186,10 @@ Every capability in the index is implemented, every notebook check is green, and
 
 **The carrier and the surface.**
 - `test_carrier.py` (L1): every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports. Every name resolves. No public name is a Python keyword, none but a method is a builtin, and no stratum star-exports a standard-library name.
+- `test_stubs.py`: every module of the package, in the source and as installed, has a stub beside it, and the package the `py.typed` marker. Each stub is what `tools/stubs.py` writes, whose table states the type of each value the binding builds by hand and of nothing else; it declares exactly what its module exports, and each class it imports from the package is one its module exports.
 - `test_refusals.py` (L13): every error variant reaches Python with its fields. A number given where a whole number is meant is read as one, or refused as `OutsideDomain` or `Overflow`; a float given for an exact number is `InexactRefused`. None of them is a builtin error.
 - `test_layout.py`: the shape of the packages, and the guards that keep every name tested.
-  - Shape: the binary module is a release build, as every wheel CI tests and publishes is, since a debug build gives the same results several times slower; each stratum holds the same modules in both languages; the package root holds only its strata and two files; each Python module names exactly its capabilities; every crate and the npm package carry one version; the registry reads the same from Python; every Rust error is a Python exception of the same name (L13).
+  - Shape: the binary module is a release build, as every wheel CI tests and publishes is, since a debug build gives the same results several times slower; each stratum holds the same modules in both languages; the package root holds only its strata, two modules, their stubs and the `py.typed` marker; each Python module names exactly its capabilities; every crate and the npm package carry one version; the registry reads the same from Python; every Rust error is a Python exception of the same name (L13).
   - JavaScript: each name the npm package places is a Python name of the same module in camelCase, and its types declare the same names. The package carries every Python name, a record a module gives as a type its declarations name, so a name new to Python lands in npm in the same change. Each class has every attribute of its Python class, and its settings object every keyword setting of its Python constructor, after the same number of arguments. Each placed name is named by a Node test in `test_js.mjs`, called or checked as a result's class.
   - Python: each Python name is named by a test in `tests/`, imported from its module or reached as `<module>.<name>`.
   - Rust: each public function of the crate is called by a Rust test, in `lib/rust/tests` or in its file's own test module, by name or by a path passed as a value.

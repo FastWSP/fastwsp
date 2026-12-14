@@ -7,6 +7,10 @@ export declare const version: string;
 export declare const errorNames: readonly string[];
 
 export declare namespace registry {
+  type Band = m.Band;
+  type Capability = m.Capability;
+  type CheckGroup = m.CheckGroup;
+  type Stratum = m.Stratum;
   const bands: typeof m.registry_bands;
   const capabilities: typeof m.registry_capabilities;
   const conformance: typeof m.registry_conformance;

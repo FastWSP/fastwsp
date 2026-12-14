@@ -5730,6 +5730,10 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyStratum>()?;
     m.add_class::<PyBand>()?;
     m.add_class::<PyCheckGroup>()?;
+    m.add("registry_Capability", py.get_type::<PyCapability>())?;
+    m.add("registry_Stratum", py.get_type::<PyStratum>())?;
+    m.add("registry_Band", py.get_type::<PyBand>())?;
+    m.add("registry_CheckGroup", py.get_type::<PyCheckGroup>())?;
     m.add_function(wrap_pyfunction!(registry_capabilities, m)?)?;
     m.add_function(wrap_pyfunction!(registry_strata, m)?)?;
     m.add_function(wrap_pyfunction!(registry_bands, m)?)?;

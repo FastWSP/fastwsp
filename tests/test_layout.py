@@ -40,7 +40,7 @@ def python_name(name):
 def type_names(text):
     """The (stratum, module, name, flat name) js/index.d.ts declares as a type only: a `type name = m.flat;` with no
     `const` of that name beside it, a record the module gives, as Rust's struct is."""
-    types = js_names(text, r"^    type (\w+) = m\.(\w+);")
+    types = js_names(text, r"^  (?:  )?type (\w+) = m\.(\w+);")
     consts = {(s, m, n) for s, m, n, _ in js_names(text, r"const (\w+): typeof m\.(\w+);")}
     return {(s, m, n, f) for s, m, n, f in types if (s, m, n) not in consts}
 
@@ -303,10 +303,10 @@ class Layout(unittest.TestCase):
                 for m in s.modules:
                     importlib.import_module(f"fastwsp.{s.name}.{m}")
 
-    def test_the_package_root_holds_only_its_strata_and_two_files(self):
+    def test_the_package_root_holds_only_its_strata_two_modules_their_stubs_and_the_marker(self):
         found = {p.name for p in PACKAGE.iterdir()
                  if p.name != "__pycache__" and not p.name.startswith("_fastwsp.")}
-        want = {"__init__.py", "registry.py"} | {s.name for s in registry.strata()}
+        want = {"__init__.py", "__init__.pyi", "registry.py", "registry.pyi", "py.typed"} | {s.name for s in registry.strata()}
         self.assertEqual(found, want)
 
     def test_the_core_calls_no_caller_and_starts_no_thread(self):
