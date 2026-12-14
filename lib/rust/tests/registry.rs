@@ -232,7 +232,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_class,
-        [78, 7, 9, 3, 6],
+        [78, 7, 8, 4, 6],
         "exact, certified, bounded, seeded, open"
     );
     assert_eq!(count(Capability::is_extension), 27);
@@ -241,14 +241,14 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
     assert_eq!(by_relation, [10, 24, 69], "as published, extended, own");
-    assert_eq!(mean_cds(CAPABILITIES.iter()), "88.5");
+    assert_eq!(mean_cds(CAPABILITIES.iter()), "88.8");
     let by_band: Vec<usize> = Band::ALL
         .iter()
         .map(|b| count(|c| c.band() == *b))
         .collect();
     assert_eq!(
         by_band,
-        [57, 30, 7, 7, 2],
+        [63, 22, 8, 8, 2],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -256,11 +256,11 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
         .collect();
     let want = [
-        (15, "96.7"),
-        (15, "92.5"),
-        (24, "94.3"),
+        (15, "96.1"),
+        (15, "92.9"),
+        (24, "94.7"),
         (15, "88.2"),
-        (16, "95.2"),
+        (16, "97.0"),
         (10, "73.2"),
         (8, "54.4"),
     ];

@@ -1243,7 +1243,7 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
   assert.equal(caps.length, 103);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9116);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9149);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",

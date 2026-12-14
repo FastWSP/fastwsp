@@ -1,7 +1,7 @@
 code,stratum,module,name,entry,class,G,K,C,S,CDS,band,anchor,status,credit,method,relation,departure
 NUM-RATIONAL,ground,num,exact rationals,num::Rational,E,40,25,15,15,95,Law,"11.3, 15.2",implemented,,,own,
 NUM-INTERVAL,ground,num,outward-rounded intervals,num::Interval,C,32,25,20,15,92,Proof,ext 9.4,implemented,Young 1931; Sunaga 1958; Moore 1966,interval arithmetic,as published,
-NUM-FLOAT,ground,num,float mode with an error bound,num::float_error,B,24,25,20,15,84,Proof,"9.4, 11.3",implemented,,,own,
+NUM-FLOAT,ground,num,float mode with an error bound,num::float_error,B,24,25,20,10,79,Bound,"9.4, 11.3",implemented,,,own,
 SEED-STREAMS,ground,seed,"one seed, named substreams",seed::Seed::stream,E,40,25,20,15,100,Law,15.2,implemented,"Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014","SplitMix, with the Mix13 finalizer and FNV-1a",extended,"a stream is keyed by the seed and its name hashed with FNV-1a, in place of a split"
 NET-VALUE,ground,net,"network value, architecture, addresses","net::Network, net::Address",E,40,25,20,15,100,Law,"1.1, 2.4",implemented,,,own,
 NET-FORWARD,ground,net,forward pass and decision,"net::forward, net::decide",E,40,25,20,10,95,Law,1.1,implemented,,,own,
@@ -13,7 +13,7 @@ EDIT-PROGRAM,ground,edit,edits as short programs,"edit::Edit, edit::apply",E,40,
 EDIT-DIFF,ground,edit,difference of two networks,edit::diff,E,40,25,20,15,100,Law,"10.4, 1.4",implemented,,,own,
 EDIT-PROJECT,ground,edit,projection edit,edit::project_out,E,40,25,15,15,95,Law,7.1,implemented,"Takehi, Teoh, Zhang & Khattab 2026",a direction removed from a matrix's columns,extended,"computed exactly as d d^T / (d^T d), so d need not have length 1"
 GATE-VALIDITY,ground,gate,"four validity gates, total",gate::check,E,40,25,20,15,100,Law,7.2,implemented,Gross 2026; Reini 2026,,own,
-GATE-SPOT-CHECK,ground,gate,stated-output spot check,gate::spot_check,E,40,25,20,15,100,Law,7.2,implemented,Gross 2026,,own,
+GATE-SPOT-CHECK,ground,gate,stated-output spot check,gate::spot_check,E,40,25,20,10,95,Law,7.2,implemented,Gross 2026,,own,
 COUNT-PARAMS,law,count,parameter-count law,count::params,E,40,25,20,15,100,Law,1.2,implemented,,,own,
 COUNT-EDIT,law,count,edit size and share,"count::edit_size, count::edit_share",E,40,25,20,15,100,Law,1.4,implemented,,,own,
 COUNT-COMPILED,law,count,compiled-size law,count::compiled_size,E,40,25,20,15,100,Law,3.5,implemented,,,own,
@@ -22,7 +22,7 @@ COUNT-ROUNDING,law,count,rounding law,count::rounding_shift,C,32,25,20,15,92,Pro
 SYM-PERMUTE,law,sym,unit permutation,sym::permute,E,40,25,20,15,100,Law,2.1,implemented,"Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993",the permutation of a hidden layer's units,as published,
 SYM-RESCALE,law,sym,positive rescaling (ReLU),sym::rescale,E,40,25,20,10,95,Law,2.2,implemented,"Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017",the positive rescaling of a ReLU unit,as published,
 SYM-SIGN-FLIP,law,sym,sign flip (tanh),sym::flip,E,40,25,20,10,95,Law,2.3,implemented,"Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993",the sign flip of a tanh unit,as published,
-SYM-CANONICAL,law,sym,canonical form under the symmetries,sym::canonical,E,40,25,15,10,90,Proof,"2, 13.4",implemented,"Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997",a representative of the copies in a fundamental domain,extended,"the representative is chosen by fastwsp's rule: each unit normalized for its activation, then the units ordered by their rows"
+SYM-CANONICAL,law,sym,canonical form under the symmetries,sym::canonical,E,40,25,15,15,95,Law,"2, 13.4",implemented,"Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997",a representative of the copies in a fundamental domain,extended,"the representative is chosen by fastwsp's rule: each unit normalized for its activation, then the units ordered by their rows"
 SYM-COPY,law,sym,symmetric copy,sym::symmetric_copy,E,40,25,20,15,100,Law,"2.4, 14.2",implemented,,,own,
 TABLE-EXHAUSTIVE,law,table,exhaustive table,table::tabulate,E,40,25,8,10,83,Proof,4.1,implemented,,,own,
 TABLE-SAME-FUNCTION,law,table,functional equality on a domain,table::same_function,E,40,25,8,10,83,Proof,"P3, 14.3",implemented,,,own,
@@ -41,8 +41,8 @@ BUILD-TRUTH-TABLE,make,build,truth-table compiler,build::compile_truth_table,E,4
 BUILD-RECIPE,make,build,recipes: networks written by code,"build::Recipe, build::realize",E,40,25,20,15,100,Law,9.2,implemented,"Takehi, Teoh, Zhang & Khattab 2026",,own,
 GROW-SILENT-UNIT,make,grow,wider: a unit nobody listens to,grow::add_silent_unit,E,40,25,20,15,100,Law,6.1,implemented,,,own,
 GROW-NET2WIDER,make,grow,wider: a unit split in two,grow::split_unit,E,40,25,20,15,100,Law,6.2,implemented,"Chen, Goodfellow & Shlens 2015",Net2WiderNet,as published,
-GROW-NET2DEEPER,make,grow,deeper with ReLU,grow::add_identity_layer,E,40,25,20,10,95,Law,6.3,implemented,"Chen, Goodfellow & Shlens 2015",Net2DeeperNet,extended,"a paired form, x = relu(x) - relu(-x), makes it exact after any layer"
-GROW-DEEPER-TANH,make,grow,deeper with tanh,grow::add_near_identity_layer,B,24,18,20,10,72,Bound,6.4,implemented,,,own,
+GROW-NET2DEEPER,make,grow,deeper with ReLU,grow::add_identity_layer,E,40,25,20,15,100,Law,6.3,implemented,"Chen, Goodfellow & Shlens 2015",Net2DeeperNet,extended,"a paired form, x = relu(x) - relu(-x), makes it exact after any layer"
+GROW-DEEPER-TANH,make,grow,deeper with tanh,grow::add_near_identity_layer,B,24,18,20,15,77,Bound,6.4,implemented,,,own,
 GROW-SILENT-INPUT,make,grow,an input nobody listens to,grow::add_silent_input,E,40,25,20,15,100,Law,ext 6.1,implemented,,,own,
 DATA-RULE-TABLE,make,data,rule tables with reference networks,"data::from_rule, data::from_rules",E,40,25,15,10,90,Proof,4.1,implemented,,,own,
 DATA-OBSERVED-TABLE,make,data,observed tables with their ceiling and conflicts,"data::from_points, data::Observed, data::split_given, data::SplitGiven",E,40,25,15,10,90,Proof,ext 4.1,implemented,,,own,
@@ -53,10 +53,10 @@ DATA-SPLIT,make,data,"aim, select, report split",data::split,E,40,25,20,15,100,L
 DATA-TABLE-BYTES,make,data,a table and its parts as ledger fields,"data::Table::bytes, data::Table::read, data::Split::bytes, data::Split::read, data::Observed::bytes, data::Observed::read, data::SplitGiven::bytes, data::SplitGiven::read",E,40,25,20,15,100,Law,ext 4.1,implemented,,,own,
 FAULT-VARAM,make,fault,the four planted faults,fault::plant,E,40,25,20,15,100,Law,P2,implemented,"Varam, Aminosharieh Najafi & Atienza 2026",four planted faults,extended,"on a feed-forward network: a first-layer unit in place of a spatial filter, and two input columns in place of the left and right electrodes"
 FAULT-INVISIBLE,make,fault,invisibility check,fault::is_invisible,E,40,25,15,15,95,Law,15.1,implemented,,,own,
-BOUND-INTERVAL,know,bound,interval propagation,bound::interval,C,32,25,20,15,92,Proof,ext 9.4,implemented,Moore 1966; Gowal et al. 2018,interval bound propagation,extended,"exact rational endpoints, never rounded"
+BOUND-INTERVAL,know,bound,interval propagation,bound::interval,C,32,25,20,10,87,Proof,ext 9.4,implemented,Moore 1966; Gowal et al. 2018,interval bound propagation,extended,"exact rational endpoints, never rounded"
 BOUND-LINEAR-RELAXATION,know,bound,"linear relaxation, back-substituted",bound::linear,C,32,25,15,10,82,Proof,ext 9.4,implemented,Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019,DeepPoly,extended,"exact rational bounds, each layer's intersected with the interval step, so never looser than intervals"
 BOUND-BRANCH-AND-BOUND,know,bound,complete bound by branch and bound,"bound::complete, bound::query, bound::verify",E,40,25,8,10,83,Proof,ext 4.1,implemented,Land & Doig 1960; Bunel et al. 2018,branch and bound,extended,"every ReLU unit decided in a fixed order, each leaf an exact rational linear program, and the maximum certified"
-BOUND-SAFE-DECISION,know,bound,decision safety under rounding,bound::decision_safe,C,32,25,20,15,92,Proof,9.4,implemented,Ahmed 2026,,own,
+BOUND-SAFE-DECISION,know,bound,decision safety under rounding,bound::decision_safe,C,32,25,20,10,87,Proof,9.4,implemented,Ahmed 2026,,own,
 BOUND-UNIT-STATUS,know,bound,"unit status: dead, active, unstable",bound::unit_status,C,32,25,20,10,87,Proof,ext 6.1,implemented,"Katz et al. 2017; Tjeng, Xiao & Tedrake 2019","stably active, stably inactive and unstable units",as published,
 READ-DECISION-LIST,know,read,the form of a reading,read::RuleList,E,40,25,20,15,100,Law,13.2,implemented,Rivest 1987,the decision list,extended,"its tests are conjunctions of comparisons of integer features, not of Boolean literals"
 READ-GRADE,know,read,grader: agreement and size,read::grade,E,40,25,8,10,83,Proof,13.3,implemented,,,own,
@@ -64,20 +64,20 @@ READ-STRUCTURE,know,read,structure reader,read::by_structure,E,40,25,15,5,85,Pro
 READ-POSITION,know,read,position reader (the control),read::by_position,E,40,25,20,0,85,Proof,13.4,implemented,,,own,
 READ-GENERAL,know,read,general reader,"read::general, read::smallest",B,24,25,8,10,67,Bound,ext P4,implemented,,,own,
 SHRINK-DEAD,know,shrink,remove dead units,shrink::drop_dead,C,32,25,15,10,82,Proof,ext 6.1,implemented,,,own,
-SHRINK-MERGE,know,shrink,merge proportional duplicates,shrink::merge_duplicates,E,40,25,15,10,90,Proof,"ext 6.2, 2.2",implemented,"Chen, Goodfellow & Shlens 2015, run backwards",Net2WiderNet,extended,run backwards: two units with proportional rows merge into one
+SHRINK-MERGE,know,shrink,merge proportional duplicates,shrink::merge_duplicates,E,40,25,15,15,95,Law,"ext 6.2, 2.2",implemented,"Chen, Goodfellow & Shlens 2015, run backwards",Net2WiderNet,extended,run backwards: two units with proportional rows merge into one
 SHRINK-SILENT,know,shrink,remove units nobody listens to,shrink::drop_unheard,E,40,25,20,15,100,Law,ext 6.1,implemented,,,own,
-SHRINK-IDENTITY,know,shrink,remove identity layers,shrink::drop_identity_layers,E,40,25,20,10,95,Law,ext 6.3,implemented,"Chen, Goodfellow & Shlens 2015, run backwards",Net2DeeperNet,extended,run backwards: an identity layer is removed
+SHRINK-IDENTITY,know,shrink,remove identity layers,shrink::drop_identity_layers,E,40,25,20,15,100,Law,ext 6.3,implemented,"Chen, Goodfellow & Shlens 2015, run backwards",Net2DeeperNet,extended,run backwards: an identity layer is removed
 SHRINK-UNHEARD-INPUT,know,shrink,remove an input nobody listens to,shrink::drop_unheard_input,E,40,25,20,15,100,Law,ext 6.1,implemented,,,own,
 ORACLE-BUDGET,measure,oracle,budget,oracle::Budget,E,40,25,20,15,100,Law,11.1,implemented,,,own,
 ORACLE-FREE-GATES,measure,oracle,free gates,oracle::Aim::evaluate,E,40,25,20,15,100,Law,"11.1, 7.3",implemented,Gross 2026,,own,
 ORACLE-HOST,measure,oracle,"evaluate, keeps, report","oracle::Aim::evaluate, oracle::Host::offer, oracle::Host::score, oracle::Host::keeps, oracle::Host::report, oracle::Host::record",E,40,25,20,15,100,Law,11.2,implemented,,,own,
 ORACLE-BATCH,measure,oracle,fresh batches with replacement,oracle::Batch,E,40,25,20,15,100,Law,"11.1, 11.2",implemented,"Varam, Aminosharieh Najafi & Atienza 2026",,own,
-ORACLE-RESCORE,measure,oracle,"two modes, exact re-score",oracle::rescore_exact,B,24,25,20,15,84,Proof,11.3,implemented,,,own,
+ORACLE-RESCORE,measure,oracle,"two modes, exact re-score",oracle::rescore_exact,E,40,25,20,10,95,Law,11.3,implemented,,,own,
 ORACLE-RUN-BYTES,measure,oracle,an arm's run as ledger fields,"oracle::Run::bytes, oracle::Run::read",E,40,25,20,15,100,Law,ext 12.2,implemented,,,own,
-STAT-STANDARD-ERROR,measure,stat,standard error and paired SE,"stat::se, stat::se_paired, stat::se_variance, stat::se_paired_variance",E,40,10,20,15,85,Proof,8.1,implemented,,,own,
-STAT-OPTIMIZERS-CURSE,measure,stat,false gain from choosing,stat::selection_gain,E,40,10,20,15,85,Proof,8.2,implemented,Smith & Winkler 2006,the optimizer's curse,extended,"measured, not corrected: simulated from the seed for k candidates of equal quality, with the bound sqrt(2 ln k) SE"
-STAT-OFFER,measure,stat,offer and choice,"stat::offer, stat::random_pick, stat::random_pick_cases",E,40,10,20,15,85,Proof,8.3,implemented,,,own,
-STAT-WIDTH-DEPTH,measure,stat,width against depth,"stat::width, stat::depth",E,40,10,20,15,85,Proof,8.4,implemented,,,own,
+STAT-STANDARD-ERROR,measure,stat,standard error and paired SE,"stat::se, stat::se_paired, stat::se_variance, stat::se_paired_variance",E,40,25,20,15,100,Law,8.1,implemented,,,own,
+STAT-OPTIMIZERS-CURSE,measure,stat,false gain from choosing,stat::selection_gain,S,12,10,20,15,57,Trial,8.2,implemented,Smith & Winkler 2006,the optimizer's curse,extended,"measured, not corrected: simulated from the seed for k candidates of equal quality, with the bound sqrt(2 ln k) SE"
+STAT-OFFER,measure,stat,offer and choice,"stat::offer, stat::random_pick, stat::random_pick_cases",E,40,25,20,15,100,Law,8.3,implemented,,,own,
+STAT-WIDTH-DEPTH,measure,stat,width against depth,"stat::width, stat::depth",E,40,25,20,15,100,Law,8.4,implemented,,,own,
 STAT-GAINS,measure,stat,four gains,"stat::gains, stat::Gains",E,40,25,20,15,100,Law,12.2,implemented,,,own,
 STAT-PREREGISTERED,measure,stat,success rules fixed before a run,"stat::SuccessRule, stat::judge",E,40,25,20,15,100,Law,14.3,implemented,"Varam, Aminosharieh Najafi & Atienza 2026",,own,
 STAT-SELECTIVE,measure,stat,coverage and risk of a classifier that may abstain,"stat::selective, stat::Selective, stat::SelectiveFold, stat::selective_paired, stat::SelectivePairedFold",E,40,25,20,15,100,Law,ext 8.1,implemented,Chow 1970; El-Yaniv & Wiener 2010,coverage and risk,extended,"two classifiers compared item by item, right beating asked and asked beating wrong, under the paired standard error"

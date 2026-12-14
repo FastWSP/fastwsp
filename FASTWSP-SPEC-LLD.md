@@ -30,12 +30,12 @@
 
   The 25 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
 - **103 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 78 are exact, 7 certified, 9 bounded, 3 seeded and 6 open.
+  - By guarantee: 78 are exact, 7 certified, 8 bounded, 4 seeded and 6 open.
   - By origin: 76 trace to a section of the notebook, and 27 are extensions derived from one (§7.2).
   - By method: 10 compute a published method as published, 24 extend one with the departure named, and 69 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **88.5**.
-  - The bands are **Law 57 · Proof 30 · Bound 7 · Trial 7 · Frontier 2**.
+  - The mean is **88.8**.
+  - The bands are **Law 63 · Proof 22 · Bound 8 · Trial 8 · Frontier 2**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 88 or more.
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
 - **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries every name of the Python package (§6.10). What remains before 1.0.0 is set out in §8.
@@ -129,11 +129,11 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 15 | 96.7 |
-| 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.5 |
-| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 94.3 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 15 | 96.1 |
+| 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.9 |
+| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 94.7 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 88.2 |
-| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 16 | 95.2 |
+| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 16 | 97.0 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 73.2 |
 | 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 54.4 |
 
@@ -148,7 +148,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
   - the oracle needs the datasets' three parts (measure after make);
   - an arm needs the oracle (search after measure);
   - a protocol needs arms (host last).
-- **It concentrates what is undetermined.** All 16 capabilities scoring below 80 are in make (2), know (1), search (7) and host (6). Everything a programmer would have to decide sits in the last stratum.
+- **It concentrates what is undetermined.** All 18 capabilities scoring below 80 are in ground (1), make (2), know (1), measure (1), search (7) and host (6). Everything a programmer would have to decide sits in the last stratum.
 
 **Why `table` is in law.** "The same function on a domain" and "the score on a table" are the definitions every later stratum is judged by (P1, P3; NB §14.3). They need nothing but a forward pass.
 
@@ -291,10 +291,10 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 57 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 30 |
-| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 7 |
-| **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 7 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 63 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 22 |
+| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 8 |
+| **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 8 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 2 |
 
 ### 4.3 Worked examples
@@ -308,6 +308,13 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 | SOCKET-PROGRAMMER, the programmer interface | 0 | 10 | 0 | 15 | **25** | Open. Statistical across repeats. Its cost is whatever the programmer spends. Fully general. |
 
 **CDS scores determinism, not usefulness.** READ-POSITION scores 85 and fails on every symmetric copy; SOCKET-PROGRAMMER scores 25 and is the reason fastwsp exists. CDS shows where proofs end and experiments begin, so that each capability is tested by the right kind of check: an equality for Law and Proof, a declared error for Bound, a spread across seeds for Trial, a protocol for Frontier.
+
+### 4.4 Scores the code decides
+
+A capability is scored on the code its entry names, not on the method it credits. Where the two could be read apart, the code decides:
+- **The scope follows the refusals.** A capability that refuses a tanh layer is scoped to a subclass (S 10), whatever its method covers: NUM-FLOAT, as `float_error` refuses one; GATE-SPOT-CHECK and ORACLE-RESCORE, which evaluate exactly; BOUND-INTERVAL and BOUND-SAFE-DECISION, as no tanh layer is bounded exactly. One that refuses no network covers the core class (S 15): SYM-CANONICAL and SHRINK-MERGE normalize and merge relu, tanh and linear units alike; the paired identity GROW-NET2DEEPER inserts, and the pair form SHRINK-IDENTITY removes, are exact after any layer; GROW-DEEPER-TANH inserts its layer after any layer.
+- **The guarantee is the entry's.** ORACLE-RESCORE's entry is the exact re-score, `agreement` in exact mode, so it is exact (E); the bound of float mode is NUM-FLOAT's. STAT-OPTIMIZERS-CURSE's gain is simulated from the seed, so it is seeded (S): its meaning is a distribution.
+- **A closed form is checked by recomputing it.** STAT-STANDARD-ERROR, STAT-OFFER and STAT-WIDTH-DEPTH give closed forms exactly, and a second party recomputes them (K 25). Where the crate compares with standard errors, it compares the exact variances and takes no square root.
 
 ---
 
@@ -323,13 +330,13 @@ The published method each capability computes, and how it relates to it, is §7.
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-### 5.1 ground: 15 capabilities, mean CDS 96.7
+### 5.1 ground: 15 capabilities, mean CDS 96.1
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
 | NUM-RATIONAL | exact rationals | `num::Rational` | E | 40·25·15·15 | **95** | §11.3, §15.2 |  |
 | NUM-INTERVAL | outward-rounded intervals | `num::Interval` | C | 32·25·20·15 | **92** | ext of §9.4 | Young 1931; Sunaga 1958; Moore 1966 |
-| NUM-FLOAT | float mode with an error bound | `num::float_error` | B | 24·25·20·15 | **84** | §9.4, §11.3 |  |
+| NUM-FLOAT | float mode with an error bound | `num::float_error` | B | 24·25·20·10 | **79** | §9.4, §11.3 |  |
 | SEED-STREAMS | one seed, named substreams | `seed::Seed::stream` | E | 40·25·20·15 | **100** | §15.2 | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
 | NET-VALUE | network value, architecture, addresses | `net::Network`, `net::Address` | E | 40·25·20·15 | **100** | §1.1, §2.4 |  |
 | NET-FORWARD | forward pass and decision | `net::forward`, `net::decide` | E | 40·25·20·10 | **95** | §1.1 |  |
@@ -341,9 +348,9 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | EDIT-DIFF | difference of two networks | `edit::diff` | E | 40·25·20·15 | **100** | §10.4, §1.4 |  |
 | EDIT-PROJECT | projection edit | `edit::project_out` | E | 40·25·15·15 | **95** | §7.1 | Takehi, Teoh, Zhang & Khattab 2026 |
 | GATE-VALIDITY | four validity gates, total | `gate::check` | E | 40·25·20·15 | **100** | §7.2 | Gross 2026; Reini 2026 |
-| GATE-SPOT-CHECK | stated-output spot check | `gate::spot_check` | E | 40·25·20·15 | **100** | §7.2 | Gross 2026 |
+| GATE-SPOT-CHECK | stated-output spot check | `gate::spot_check` | E | 40·25·20·10 | **95** | §7.2 | Gross 2026 |
 
-### 5.2 law: 15 capabilities, mean CDS 92.5
+### 5.2 law: 15 capabilities, mean CDS 92.9
 
 | Code | Capability | Rust entry (`fastwsp::law::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -355,7 +362,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | SYM-PERMUTE | unit permutation | `sym::permute` | E | 40·25·20·15 | **100** | §2.1 | Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993 |
 | SYM-RESCALE | positive rescaling (ReLU) | `sym::rescale` | E | 40·25·20·10 | **95** | §2.2 | Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017 |
 | SYM-SIGN-FLIP | sign flip (tanh) | `sym::flip` | E | 40·25·20·10 | **95** | §2.3 | Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993 |
-| SYM-CANONICAL | canonical form under the symmetries | `sym::canonical` | E | 40·25·15·10 | **90** | §2, §13.4 | Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997 |
+| SYM-CANONICAL | canonical form under the symmetries | `sym::canonical` | E | 40·25·15·15 | **95** | §2, §13.4 | Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997 |
 | SYM-COPY | symmetric copy | `sym::symmetric_copy` | E | 40·25·20·15 | **100** | §2.4, §14.2 |  |
 | TABLE-EXHAUSTIVE | exhaustive table | `table::tabulate` | E | 40·25·8·10 | **83** | §4.1 |  |
 | TABLE-SAME-FUNCTION | functional equality on a domain | `table::same_function` | E | 40·25·8·10 | **83** | P3, §14.3 |  |
@@ -365,7 +372,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 === §5.3 make
 
-### 5.3 make: 24 capabilities, mean CDS 94.3
+### 5.3 make: 24 capabilities, mean CDS 94.7
 
 | Code | Capability | Rust entry (`fastwsp::make::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -381,8 +388,8 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | BUILD-RECIPE | recipes: networks written by code | `build::Recipe`, `build::realize` | E | 40·25·20·15 | **100** | §9.2 | Takehi, Teoh, Zhang & Khattab 2026 |
 | GROW-SILENT-UNIT | wider: a unit nobody listens to | `grow::add_silent_unit` | E | 40·25·20·15 | **100** | §6.1 |  |
 | GROW-NET2WIDER | wider: a unit split in two | `grow::split_unit` | E | 40·25·20·15 | **100** | §6.2 | Chen, Goodfellow & Shlens 2015 |
-| GROW-NET2DEEPER | deeper with ReLU | `grow::add_identity_layer` | E | 40·25·20·10 | **95** | §6.3 | Chen, Goodfellow & Shlens 2015 |
-| GROW-DEEPER-TANH | deeper with tanh | `grow::add_near_identity_layer` | B | 24·18·20·10 | **72** | §6.4 |  |
+| GROW-NET2DEEPER | deeper with ReLU | `grow::add_identity_layer` | E | 40·25·20·15 | **100** | §6.3 | Chen, Goodfellow & Shlens 2015 |
+| GROW-DEEPER-TANH | deeper with tanh | `grow::add_near_identity_layer` | B | 24·18·20·15 | **77** | §6.4 |  |
 | GROW-SILENT-INPUT | an input nobody listens to | `grow::add_silent_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 | DATA-RULE-TABLE | rule tables with reference networks | `data::from_rule`, `data::from_rules` | E | 40·25·15·10 | **90** | §4.1 |  |
 | DATA-OBSERVED-TABLE | observed tables with their ceiling and conflicts | `data::from_points`, `data::Observed`, `data::split_given`, `data::SplitGiven` | E | 40·25·15·10 | **90** | ext of §4.1 |  |
@@ -400,10 +407,10 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 | Code | Capability | Rust entry (`fastwsp::know::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
-| BOUND-INTERVAL | interval propagation | `bound::interval` | C | 32·25·20·15 | **92** | ext of §9.4 | Moore 1966; Gowal et al. 2018 |
+| BOUND-INTERVAL | interval propagation | `bound::interval` | C | 32·25·20·10 | **87** | ext of §9.4 | Moore 1966; Gowal et al. 2018 |
 | BOUND-LINEAR-RELAXATION | linear relaxation, back-substituted | `bound::linear` | C | 32·25·15·10 | **82** | ext of §9.4 | Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019 |
 | BOUND-BRANCH-AND-BOUND | complete bound by branch and bound | `bound::complete`, `bound::query`, `bound::verify` | E | 40·25·8·10 | **83** | ext of §4.1 | Land & Doig 1960; Bunel et al. 2018 |
-| BOUND-SAFE-DECISION | decision safety under rounding | `bound::decision_safe` | C | 32·25·20·15 | **92** | §9.4 | Ahmed 2026 |
+| BOUND-SAFE-DECISION | decision safety under rounding | `bound::decision_safe` | C | 32·25·20·10 | **87** | §9.4 | Ahmed 2026 |
 | BOUND-UNIT-STATUS | unit status: dead, active, unstable | `bound::unit_status` | C | 32·25·20·10 | **87** | ext of §6.1 | Katz et al. 2017; Tjeng, Xiao & Tedrake 2019 |
 | READ-DECISION-LIST | the form of a reading | `read::RuleList` | E | 40·25·20·15 | **100** | §13.2 | Rivest 1987 |
 | READ-GRADE | grader: agreement and size | `read::grade` | E | 40·25·8·10 | **83** | §13.3 |  |
@@ -411,13 +418,13 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | READ-POSITION | position reader (the control) | `read::by_position` | E | 40·25·20·0 | **85** | §13.4 |  |
 | READ-GENERAL | general reader | `read::general`, `read::smallest` | B | 24·25·8·10 | **67** | ext of P4 |  |
 | SHRINK-DEAD | remove dead units | `shrink::drop_dead` | C | 32·25·15·10 | **82** | ext of §6.1 |  |
-| SHRINK-MERGE | merge proportional duplicates | `shrink::merge_duplicates` | E | 40·25·15·10 | **90** | ext of §6.2, §2.2 | Chen, Goodfellow & Shlens 2015, run backwards |
+| SHRINK-MERGE | merge proportional duplicates | `shrink::merge_duplicates` | E | 40·25·15·15 | **95** | ext of §6.2, §2.2 | Chen, Goodfellow & Shlens 2015, run backwards |
 | SHRINK-SILENT | remove units nobody listens to | `shrink::drop_unheard` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
-| SHRINK-IDENTITY | remove identity layers | `shrink::drop_identity_layers` | E | 40·25·20·10 | **95** | ext of §6.3 | Chen, Goodfellow & Shlens 2015, run backwards |
+| SHRINK-IDENTITY | remove identity layers | `shrink::drop_identity_layers` | E | 40·25·20·15 | **100** | ext of §6.3 | Chen, Goodfellow & Shlens 2015, run backwards |
 | SHRINK-UNHEARD-INPUT | remove an input nobody listens to | `shrink::drop_unheard_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 
 === §5.5 measure
-### 5.5 measure: 16 capabilities, mean CDS 95.2
+### 5.5 measure: 16 capabilities, mean CDS 97.0
 
 | Code | Capability | Rust entry (`fastwsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -425,12 +432,12 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | ORACLE-FREE-GATES | free gates | `oracle::Aim::evaluate` | E | 40·25·20·15 | **100** | §11.1, §7.3 | Gross 2026 |
 | ORACLE-HOST | evaluate, keeps, report | `oracle::Aim::evaluate`, `oracle::Host::offer`, `oracle::Host::score`, `oracle::Host::keeps`, `oracle::Host::report`, `oracle::Host::record` | E | 40·25·20·15 | **100** | §11.2 |  |
 | ORACLE-BATCH | fresh batches with replacement | `oracle::Batch` | E | 40·25·20·15 | **100** | §11.1, §11.2 | Varam, Aminosharieh Najafi & Atienza 2026 |
-| ORACLE-RESCORE | two modes, exact re-score | `oracle::rescore_exact` | B | 24·25·20·15 | **84** | §11.3 |  |
+| ORACLE-RESCORE | two modes, exact re-score | `oracle::rescore_exact` | E | 40·25·20·10 | **95** | §11.3 |  |
 | ORACLE-RUN-BYTES | an arm's run as ledger fields | `oracle::Run::bytes`, `oracle::Run::read` | E | 40·25·20·15 | **100** | ext of §12.2 |  |
-| STAT-STANDARD-ERROR | standard error and paired SE | `stat::se`, `stat::se_paired`, `stat::se_variance`, `stat::se_paired_variance` | E | 40·10·20·15 | **85** | §8.1 |  |
-| STAT-OPTIMIZERS-CURSE | false gain from choosing | `stat::selection_gain` | E | 40·10·20·15 | **85** | §8.2 | Smith & Winkler 2006 |
-| STAT-OFFER | offer and choice | `stat::offer`, `stat::random_pick`, `stat::random_pick_cases` | E | 40·10·20·15 | **85** | §8.3 |  |
-| STAT-WIDTH-DEPTH | width against depth | `stat::width`, `stat::depth` | E | 40·10·20·15 | **85** | §8.4 |  |
+| STAT-STANDARD-ERROR | standard error and paired SE | `stat::se`, `stat::se_paired`, `stat::se_variance`, `stat::se_paired_variance` | E | 40·25·20·15 | **100** | §8.1 |  |
+| STAT-OPTIMIZERS-CURSE | false gain from choosing | `stat::selection_gain` | S | 12·10·20·15 | **57** | §8.2 | Smith & Winkler 2006 |
+| STAT-OFFER | offer and choice | `stat::offer`, `stat::random_pick`, `stat::random_pick_cases` | E | 40·25·20·15 | **100** | §8.3 |  |
+| STAT-WIDTH-DEPTH | width against depth | `stat::width`, `stat::depth` | E | 40·25·20·15 | **100** | §8.4 |  |
 | STAT-GAINS | four gains | `stat::gains`, `stat::Gains` | E | 40·25·20·15 | **100** | §12.2 |  |
 | STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule`, `stat::judge` | E | 40·25·20·15 | **100** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | STAT-SELECTIVE | coverage and risk of a classifier that may abstain | `stat::selective`, `stat::Selective`, `stat::SelectiveFold`, `stat::selective_paired`, `stat::SelectivePairedFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1970; El-Yaniv & Wiener 2010 |
@@ -472,26 +479,28 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 These are the same 103 capabilities, ordered by CDS.
 
-- **Law (57)**
-  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, GATE-SPOT-CHECK, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-SILENT-INPUT, DATA-TWINS, DATA-SPLIT, DATA-TABLE-BYTES, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, ORACLE-RUN-BYTES, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-SELECTIVE-LEAN, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
-  - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, EDIT-PROJECT, SYM-RESCALE, SYM-SIGN-FLIP, BUILD-SYMMETRIC, GROW-NET2DEEPER, FAULT-INVISIBLE, SHRINK-IDENTITY
-- **Proof (30)**
-  - **92:** NUM-INTERVAL, COUNT-ROUNDING, BOUND-INTERVAL, BOUND-SAFE-DECISION
-  - **90:** SYM-CANONICAL, DATA-RULE-TABLE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, SHRINK-MERGE
-  - **87:** BOUND-UNIT-STATUS
-  - **85:** READ-STRUCTURE, READ-POSITION, STAT-STANDARD-ERROR, STAT-OPTIMIZERS-CURSE, STAT-OFFER, STAT-WIDTH-DEPTH, PROTOCOL-RUN
-  - **84:** NUM-FLOAT, TABLE-KEEP, ORACLE-RESCORE
+- **Law (63)**
+  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, DATA-TWINS, DATA-SPLIT, DATA-TABLE-BYTES, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-SELECTIVE-LEAN, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
+  - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, EDIT-PROJECT, GATE-SPOT-CHECK, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, BUILD-SYMMETRIC, FAULT-INVISIBLE, SHRINK-MERGE, ORACLE-RESCORE
+- **Proof (22)**
+  - **92:** NUM-INTERVAL, COUNT-ROUNDING
+  - **90:** DATA-RULE-TABLE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE
+  - **87:** BOUND-INTERVAL, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS
+  - **85:** READ-STRUCTURE, READ-POSITION, PROTOCOL-RUN
+  - **84:** TABLE-KEEP
   - **83:** TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT, TABLE-SUPPORT, DATA-EVERY-DRAW, BOUND-BRANCH-AND-BOUND, READ-GRADE
   - **82:** BOUND-LINEAR-RELAXATION, SHRINK-DEAD
   - **81:** BUILD-TRUTH-TABLE
-- **Bound (7)**
+- **Bound (8)**
+  - **79:** NUM-FLOAT
   - **78:** REPAIR-INVISIBLE
-  - **72:** BUILD-SOFT-STEP, GROW-DEEPER-TANH
+  - **77:** GROW-DEEPER-TANH
+  - **72:** BUILD-SOFT-STEP
   - **69:** CHOOSE-BEST-OF-K
   - **67:** READ-GENERAL
   - **62:** REPAIR-VISIBLE, REPAIR-BY-READING
-- **Trial (7)**
-  - **57:** ARM-PLACEBO, ARM-RANDOM-SEARCH
+- **Trial (8)**
+  - **57:** STAT-OPTIMIZERS-CURSE, ARM-PLACEBO, ARM-RANDOM-SEARCH
   - **53:** SOCKET-ZERO-FEEDBACK, SOCKET-RECIPE, SOCKET-HEALTHY
   - **47:** ARM-TRAINED
   - **41:** SOCKET-READER
@@ -2168,7 +2177,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | Where | What it holds |
 |---|---|
 | `lib/rust/src/error.rs` | `Error::NAMES` lists every variant once, in order; every error has a message. |
-| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; a method is named exactly when the capability is not fastwsp's own, an extended one names its departure, and every named method is credited; **the figures this document publishes** (102 capabilities; 77, 7, 9, 3 and 6 by guarantee; 26 extensions; 10 methods as published, 23 extended and 69 fastwsp's own; mean 88.4; bands 56, 30, 7, 7 and 2; each stratum's count and mean); exactly the capabilities the test lists claim to be implemented. |
+| `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; a method is named exactly when the capability is not fastwsp's own, an extended one names its departure, and every named method is credited; **the figures this document publishes**: the number of capabilities, their number by guarantee, the extensions, the methods as published, extended and fastwsp's own, the mean, the bands, and each stratum's count and mean; exactly the capabilities the test lists claim to be implemented. |
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). |
 | `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. |
 | `lib/rust/tests/nb01_count.rs` … `nb15_ledger.rs` | **The 165 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). |

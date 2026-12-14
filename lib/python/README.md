@@ -71,24 +71,24 @@ Each stratum answers one question and may use only the strata before it: `ground
 
 | Stratum | The question it answers | Modules | Capabilities | Mean CDS | Notebook |
 |---|---|---|--:|--:|---|
-| **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 15 | 96.7 | §1, §2, §7, §9, §10, §11, §15 |
-| **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.5 | §1, §2, §3, §4, §9, §13, §14, P1, P3 |
-| **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 94.3 | §3, §4, §6, §9, §13, §15, P2 |
+| **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 15 | 96.1 | §1, §2, §7, §9, §10, §11, §15 |
+| **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.9 | §1, §2, §3, §4, §9, §13, §14, P1, P3 |
+| **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 94.7 | §3, §4, §6, §9, §13, §15, P2 |
 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 88.2 | §2, §4, §6, §9, §13, P4 |
-| **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 16 | 95.2 | §7, §8, §11, §12, §14, §15 |
+| **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 16 | 97.0 | §7, §8, §11, §12, §14, §15 |
 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 73.2 | §8, §12, §14, §15, P2, P6 |
 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 54.4 | §1, §5, §9, §12, §13, §14, P4, P5 |
 
 ### The Core Determinism Score
 
-CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's result is fixed by mathematics inside the crate (its guarantee, how a second party can check it, its cost law and its scope), and how much is decided outside it. The mean is **88.5**. [The design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#4-the-core-determinism-score-cds) defines each component. The band says which kind of test a capability needs:
+CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's result is fixed by mathematics inside the crate (its guarantee, how a second party can check it, its cost law and its scope), and how much is decided outside it. The mean is **88.8**. [The design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#4-the-core-determinism-score-cds) defines each component. The band says which kind of test a capability needs:
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 57 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 30 |
-| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 7 |
-| **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 7 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 63 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 22 |
+| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 8 |
+| **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 8 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 2 |
 
 ### In JavaScript

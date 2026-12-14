@@ -2,4 +2,4 @@
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
 -host.task.view a task's view is its method, Task.view, as in Rust
 -host.task.score a task's score is its method, Task.score, as in Rust
-registry_capabilities a capability's entry is the tuple of its paths, each in full, where it was one text
+registry_capabilities a capability's entry is the tuple of its paths, each in full, where it was one text; and fourteen capabilities are scored on their code (LLD §4.4)
