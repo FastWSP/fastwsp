@@ -20,6 +20,7 @@ use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
 use fastwsp::make::{build, data, fault, grow};
 use fastwsp::measure::{ledger, oracle, stat};
+use fastwsp::registry;
 use fastwsp::search::{arm, choose, repair};
 use js_sys::{Array, BigInt, Object, Reflect, Uint8Array};
 use std::cell::RefCell;
@@ -297,6 +298,122 @@ pub fn error_names() -> Vec<String> {
         .iter()
         .map(|e| e.to_string())
         .collect()
+}
+
+// registry
+
+#[wasm_bindgen(typescript_custom_section)]
+const REGISTRY: &str = r#"
+/** One capability of fastwsp, as the crate's registry holds it: its code, name, stratum and module;
+ * its entry, the paths of the public items that implement it; its anchor in the notebook and its
+ * credit; the published method it computes, with `relation` `as published`, `extended` or `own`
+ * and the departure when extended; its guarantee's letter, the four parts of its Core Determinism
+ * Score and the score, its band, its status, and whether it extends the notebook. A record, as
+ * Rust's `Capability` is a struct. */
+export type Capability = {
+  code: string; name: string; stratum: string; module: string; entry: readonly string[]; anchor: string;
+  credit: string; method: string; relation: string; departure: string; guarantee: string;
+  g: number; k: number; c: number; s: number; cds: number; band: string; status: string; extension: boolean;
+};
+/** One stratum: its name, its rank in dependency order, the question it answers and its modules. */
+export type Stratum = { name: string; rank: number; question: string; modules: readonly string[] };
+/** One band of the Core Determinism Score and the lowest score in it. */
+export type Band = { name: string; low: number };
+/** One group of the notebook's checks: its chapter, name and Rust test file, its checks by section
+ * and their total. */
+export type CheckGroup = { chapter: number; name: string; file: string; checks: readonly number[]; total: number };
+"#;
+
+/// A frozen plain object of `fields`, a record as Rust's struct is.
+fn record(fields: &[(&str, JsValue)]) -> Out<JsValue> {
+    let o = Object::new();
+    for (key, value) in fields {
+        Reflect::set(&o, &s(key), value)?;
+    }
+    Ok(Object::freeze(&o).into())
+}
+
+/// A frozen array of `items`.
+fn frozen(items: impl IntoIterator<Item = JsValue>) -> JsValue {
+    Object::freeze(&items.into_iter().collect::<Array>()).into()
+}
+
+/// Every capability, in index order.
+#[wasm_bindgen(unchecked_return_type = "readonly Capability[]")]
+pub fn registry_capabilities() -> Out<JsValue> {
+    let caps: Vec<JsValue> = registry::CAPABILITIES
+        .iter()
+        .map(|c| {
+            let points = |p: u8| n(p.into());
+            record(&[
+                ("code", s(c.code)),
+                ("name", s(c.name)),
+                ("stratum", s(c.stratum.name())),
+                ("module", s(c.module())),
+                ("entry", frozen(c.entry.iter().map(|p| s(p)))),
+                ("anchor", s(c.anchor)),
+                ("credit", s(c.credit)),
+                ("method", s(c.method)),
+                ("relation", s(c.relation.word())),
+                ("departure", s(c.relation.departure())),
+                ("guarantee", s(c.guarantee.letter())),
+                ("g", points(c.guarantee.points())),
+                ("k", points(c.check.points())),
+                ("c", points(c.cost.points())),
+                ("s", points(c.scope.points())),
+                ("cds", points(c.cds())),
+                ("band", s(c.band().name())),
+                ("status", s(c.status.word())),
+                ("extension", JsValue::from_bool(c.is_extension())),
+            ])
+        })
+        .collect::<Out<_>>()?;
+    Ok(frozen(caps))
+}
+
+/// The seven strata, in dependency order.
+#[wasm_bindgen(unchecked_return_type = "readonly Stratum[]")]
+pub fn registry_strata() -> Out<JsValue> {
+    let strata: Vec<JsValue> = registry::Stratum::ALL
+        .into_iter()
+        .map(|st| {
+            record(&[
+                ("name", s(st.name())),
+                ("rank", n(st.rank().into())),
+                ("question", s(st.question())),
+                ("modules", frozen(st.modules().iter().map(|m| s(m)))),
+            ])
+        })
+        .collect::<Out<_>>()?;
+    Ok(frozen(strata))
+}
+
+/// The five bands of the Core Determinism Score, from most determined to most open.
+#[wasm_bindgen(unchecked_return_type = "readonly Band[]")]
+pub fn registry_bands() -> Out<JsValue> {
+    let bands: Vec<JsValue> = registry::Band::ALL
+        .into_iter()
+        .map(|b| record(&[("name", s(b.name())), ("low", n(b.low().into()))]))
+        .collect::<Out<_>>()?;
+    Ok(frozen(bands))
+}
+
+/// The notebook's checks, one group per chapter.
+#[wasm_bindgen(unchecked_return_type = "readonly CheckGroup[]")]
+pub fn registry_conformance() -> Out<JsValue> {
+    let groups: Vec<JsValue> = registry::CONFORMANCE
+        .iter()
+        .map(|g| {
+            record(&[
+                ("chapter", n(g.chapter.into())),
+                ("name", s(g.name)),
+                ("file", s(&g.file())),
+                ("checks", frozen(g.checks.iter().map(|&c| n(c.into())))),
+                ("total", n(g.total().into())),
+            ])
+        })
+        .collect::<Out<_>>()?;
+    Ok(frozen(groups))
 }
 
 // ground.net

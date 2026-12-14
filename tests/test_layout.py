@@ -78,19 +78,29 @@ def js_classes():
     return classes
 
 
+# The modules at the package's root, outside every stratum: `fastwsp.registry` in Python, `registry` in JavaScript.
+ROOT_MODULES = {"registry"}
+
+
+def python_module(stratum, module):
+    """The Python module of a stratum's module, or of a root module when the stratum is empty."""
+    return importlib.import_module(f"fastwsp.{stratum}.{module}" if stratum else f"fastwsp.{module}")
+
+
 def js_names(text, pattern):
     """The (stratum, module, name, flat name) a JavaScript file places: in js/api.js an entry `name: m.flat` inside
     `module: { ... }` inside `export const stratum`, and in js/index.d.ts a `const name: typeof m.flat;` inside
-    `namespace module` inside `export declare namespace stratum`."""
+    `namespace module` inside `export declare namespace stratum`. A root module is `export const module` itself, with
+    an empty stratum."""
     found, stratum, module = set(), None, None
     for line in text.splitlines():
         top = re.match(r"export (?:const|declare namespace) (\w+)", line)
         if top:
-            stratum, module = top.group(1), None
+            stratum, module = (("", top.group(1)) if top.group(1) in ROOT_MODULES else (top.group(1), None))
         inner = re.match(r"  (?:namespace )?(\w+)(?::| \{)", line)
         if stratum and inner:
             module = inner.group(1)
-        if stratum and module:
+        if stratum is not None and module:
             found |= {(stratum, module, name, flat) for name, flat in re.findall(pattern, line)}
     return found
 
@@ -160,7 +170,7 @@ class Layout(unittest.TestCase):
         for stratum, module, name, flat in sorted(placed | type_names((JS / "js" / "index.d.ts").read_text(encoding="utf-8"))):
             with self.subTest(name=f"{stratum}.{module}.{name}"):
                 snake = python_name(name)
-                self.assertIn(snake, importlib.import_module(f"fastwsp.{stratum}.{module}").__all__)
+                self.assertIn(snake, python_module(stratum, module).__all__)
                 # A class keeps its name, or takes its module's prefix where another module's class has the name.
                 classes = [name, f"{module}_{name}"] if name[0].isupper() else [f"{module}_{snake}"]
                 self.assertIn(flat, classes)
@@ -174,7 +184,7 @@ class Layout(unittest.TestCase):
             for s in registry.strata()
             for m in s.modules
             for name in importlib.import_module(f"fastwsp.{s.name}.{m}").__all__
-        }
+        } | {f".{m}.{name}" for m in ROOT_MODULES for name in python_module("", m).__all__}
         self.assertEqual(sorted(python - carried), [], "a name new to Python lands in npm in the same change")
         self.assertEqual(len(carried), len(python))
 

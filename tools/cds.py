@@ -404,8 +404,9 @@ def readme_section(ix):
         "",
         "### In JavaScript",
         "",
-        f"The npm package carries every one of the Python package's {py} names: the core compiles unchanged to "
-        "WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is."
+        f"The npm package carries every one of the Python package's {py} names, and its registry as `registry`: the "
+        "core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's "
+        "struct is."
         if js == py else
         f"The npm package carries {js} of the Python package's {py} names. None is left out for a technical "
         f"reason: the core compiles unchanged to WebAssembly, and [the road to 1.0]({SPEC_URL}#8-the-road-to-10) "

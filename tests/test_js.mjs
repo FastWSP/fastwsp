@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as fastwsp from "@fastwsp/fastwsp";
 
-const { errorNames, ground, host, know, law, make, measure, search, version } = fastwsp;
+const { errorNames, ground, host, know, law, make, measure, registry, search, version } = fastwsp;
 
 const { Task } = host.task;
 const SEED = 20261204;
@@ -46,13 +46,16 @@ test("the version is the package's, and the errors are the crate's", () => {
 
 test("every name the namespaces place is a function of the module", () => {
   assert.deepEqual(Object.keys(fastwsp).sort(),
-    ["errorNames", "ground", "host", "know", "law", "make", "measure", "search", "version"]);
+    ["errorNames", "ground", "host", "know", "law", "make", "measure", "registry", "search", "version"]);
   for (const stratum of ["ground", "law", "make", "know", "measure", "search", "host"]) {
     for (const [module, names] of Object.entries(fastwsp[stratum])) {
       for (const [name, value] of Object.entries(names)) {
         assert.equal(typeof value, "function", `${stratum}.${module}.${name}`);
       }
     }
+  }
+  for (const [name, value] of Object.entries(fastwsp.registry)) {
+    assert.equal(typeof value, "function", `registry.${name}`);
   }
 });
 
@@ -1220,4 +1223,37 @@ test("a network scaled to whole weights gives C times the outputs, and floats co
   const deep = parse(`arch 1-1-1 relu linear\nL1.W[:, :] = [1/${2n ** 100n}]\nL1.b[:] = [0]\n`
     + `L2.W[:, :] = [1/${3n ** 40n}]\nL2.b[:] = [0]`);
   assert.throws(() => scaled(deep, [[0]]), refusal("Overflow"));
+});
+
+test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
+  const caps = registry.capabilities();
+  assert.equal(caps.length, 103);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9116);
+  assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
+    code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
+    entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
+    credit: "Jacob et al. 2018; Neyshabur, Salakhutdinov & Srebro 2015",
+    method: "integer-arithmetic-only inference", relation: "extended",
+    departure: "exact: nothing is quantized; each layer is scaled by the lcm of its denominators, relu's positive "
+      + "rescaling carrying the scale through, so whole numbers carry the rational network itself, and they run in "
+      + "f64 only where a bound over the domain proves that no sum or product is rounded",
+    guarantee: "E", g: 40, k: 25, c: 20, s: 10, cds: 95, band: "Law", status: "implemented", extension: true,
+  });
+  for (const c of caps) {
+    assert.ok(Object.isFrozen(c) && Object.isFrozen(c.entry), c.code);
+    assert.equal(c.cds, c.g + c.k + c.c + c.s, c.code);
+    assert.ok(c.entry.every((p) => p.startsWith(`${c.module}::`)), c.code);
+  }
+  const strata = registry.strata();
+  assert.deepEqual(strata.map((s) => [s.name, s.rank]),
+    [["ground", 1], ["law", 2], ["make", 3], ["know", 4], ["measure", 5], ["search", 6], ["host", 7]]);
+  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate"],
+    question: "What is a number, a network, a text and an edit, and is a given value admissible?" });
+  for (const c of caps) assert.ok(strata.find((s) => s.name === c.stratum).modules.includes(c.module), c.code);
+  assert.deepEqual(registry.bands(), [{ name: "Law", low: 95 }, { name: "Proof", low: 80 }, { name: "Bound", low: 60 },
+    { name: "Trial", low: 40 }, { name: "Frontier", low: 0 }]);
+  const groups = registry.conformance();
+  assert.deepEqual(groups[0], { chapter: 1, name: "count", file: "nb01_count", checks: [13], total: 13 });
+  assert.deepEqual([groups.length, groups.reduce((t, g) => t + g.total, 0)], [15, 165]);
+  assert.ok(Object.isFrozen(registry) && Object.isFrozen(groups[0]));
 });

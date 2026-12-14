@@ -6,6 +6,13 @@ export declare const version: string;
 /** The name of every error fastwsp throws: each is an `Error` whose `name` is one of these. */
 export declare const errorNames: readonly string[];
 
+export declare namespace registry {
+  const bands: typeof m.registry_bands;
+  const capabilities: typeof m.registry_capabilities;
+  const conformance: typeof m.registry_conformance;
+  const strata: typeof m.registry_strata;
+}
+
 export declare namespace ground {
   namespace edit {
     const Edit: typeof m.Edit;

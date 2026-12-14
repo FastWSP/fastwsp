@@ -93,7 +93,7 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 
 ### In JavaScript
 
-The npm package carries every one of the Python package's 156 names: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.
+The npm package carries every one of the Python package's 156 names, and its registry as `registry`: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
