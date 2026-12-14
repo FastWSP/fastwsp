@@ -17,7 +17,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 fastwsp = { path = "../rust", features = ["trained"] }
-pyo3 = { version = "0.30", features = ["abi3-py39"] }
+pyo3 = { version = "0.30", features = ["abi3-py311"] }
 
 # Its own workspace root, so no Cargo.toml above this folder can ever adopt it.
 [workspace]

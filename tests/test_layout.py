@@ -157,6 +157,22 @@ class Layout(unittest.TestCase):
         self.assertEqual(crate_version(JS / "Cargo.toml"), fastwsp.__version__)
         self.assertEqual(json.loads((JS / "package.json").read_text(encoding="utf-8"))["version"], fastwsp.__version__)
 
+    def test_the_python_floor_is_one_version_everywhere(self):
+        """The stable ABI the binding targets, the version pip requires, and the version the documents name are one:
+        CPython 3.11, the first whose stable ABI holds the buffer protocol."""
+        floors = {
+            "lib/python/Cargo.toml": re.findall(r'"abi3-py3(\d+)"', (PYTHON / "Cargo.toml").read_text(encoding="utf-8")),
+            "lib/python/pyproject.toml": re.findall(r'requires-python = ">=3\.(\d+)"',
+                                                    (PYTHON / "pyproject.toml").read_text(encoding="utf-8")),
+            "FASTWSP-SPEC-LLD.md": re.findall(r"CPython 3\.(\d+)", (ROOT / "FASTWSP-SPEC-LLD.md").read_text(encoding="utf-8")),
+        }
+        for readme in ["README.md", "lib/rust/README.md", "lib/python/README.md", "lib/js/README.md"]:
+            floors[readme] = re.findall(r"CPython 3\.(\d+)", (ROOT / readme).read_text(encoding="utf-8"))
+        for where, found in floors.items():
+            with self.subTest(where=where):
+                self.assertTrue(found, "it names the floor")
+                self.assertEqual(set(found), {"11"})
+
     def test_the_binary_module_is_a_release_build(self):
         """The module these tests run against is built with the release profile, as every wheel CI tests and publishes
         is. A debug build gives the same results several times slower, so a wheel built without it never ships."""

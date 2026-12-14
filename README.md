@@ -185,7 +185,7 @@ assert_eq!(sum, Rational::new(3, 10).unwrap());
 ```
 
 Releases ship wheels for Linux (glibc and musl, x86_64 and aarch64), macOS (x86_64 and arm64) and Windows (x64), for
-CPython 3.9 and later. Each wheel carries the compiled Rust core, so installing it needs no Rust toolchain.
+CPython 3.11 and later. Each wheel carries the compiled Rust core, so installing it needs no Rust toolchain.
 
 From JavaScript, `npm install @fastwsp/fastwsp`. The package is one WebAssembly module that browsers, bundlers and
 Node 18 or later load the same way. Its names are the Python names in camelCase, so `fastwsp.make.data.from_rule`
@@ -222,7 +222,7 @@ its own. A Rust path `fastwsp::<stratum>::<module>::<name>` has the Python twin 
 and the version bump.
 
 ```sh
-pyenv virtualenv 3.13.15 fastwsp && pyenv local fastwsp   # any CPython 3.9 or later
+pyenv virtualenv 3.13.15 fastwsp && pyenv local fastwsp   # any CPython 3.11 or later
 python -m pip install 'maturin>=1.16,<2'
 rustup target add wasm32-unknown-unknown && cargo install wasm-pack --locked   # and Node 18 or later
 tools/gate.sh                                              # every crate, the builds, tests/, the README index

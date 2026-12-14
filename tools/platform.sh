@@ -16,7 +16,7 @@
 #       job's summary in GitHub Actions. A last release that cannot run the workload is left out of the table.
 #
 # The release and check workflows run both parts on each of the seven wheel platforms. The Python is $PYTHON, or
-# python3; it must be 3.9 or later and have venv and pip.
+# python3; it must be 3.11 or later and have venv and pip.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
