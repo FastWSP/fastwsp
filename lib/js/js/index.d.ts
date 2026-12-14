@@ -274,7 +274,5 @@ export declare namespace host {
   namespace task {
     const Task: typeof m.Task;
     type Task = m.Task;
-    const score: typeof m.task_score;
-    const view: typeof m.task_view;
   }
 }

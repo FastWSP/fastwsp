@@ -1221,7 +1221,7 @@ An answer is read in this order:
 - an `int` that is not a `bool` is a choice;
 - anything else is nothing.
 
-`Outcome` gives `answer`, `form`, `verdict` (the tuple of `task.score`), `calls` and `view`. A programmer that fails is the caller's to handle: it submits `None`, which is a result like any other.
+`Outcome` gives `answer`, `form`, `verdict` (the tuple of `Task.score`), `calls` and `view`. A programmer that fails is the caller's to handle: it submits `None`, which is a result like any other.
 
 **Inside the binding crate**, every function has the same shape:
 
@@ -1304,7 +1304,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 | **know** | 18 of 18 | `bound` `read` `shrink` |
 | **measure** | 41 of 41 | `oracle` `stat` `ledger` |
 | **search** | 11 of 11 | `arm` `repair` `choose` |
-| **host** | 13 of 13 | `task` `protocol` `socket` |
+| **host** | 11 of 11 | `task` `protocol` `socket` |
 
 `make.data.fromRule` takes a table's name, D1 to D8; a rule list of one's own is reached from Rust or Python. `ground.num.Rational` is the crate's exact number as a class: its arithmetic is checked, as in Rust, its numerator and denominator are decimal texts, `round()` gives the integer as its decimal text where Python gives an `int`, and wherever an exact number goes in, a `Rational` may be given. `ground.num.Interval` is a closed interval of floats, as Python's. `measure.stat.selective` gives its counts as a plain object, which its tests hold, so `Selective` comes as a type, the record it is, as Rust's `Selective` is a struct. The core compiles unchanged to WebAssembly, the trained arm included.
 
@@ -1707,7 +1707,7 @@ impl Task {
 }
 ```
 
-In Python: `Task.write(table, names, arch, limit, budget)`, and likewise for the other five; `view(task)`, `score(task, answer)`, `task.bytes()`, `task.digest()`, `task.kind` and `task.problem`.
+In Python: `Task.write(table, names, arch, limit, budget)`, and likewise for the other five; `task.view()`, `task.score(answer)`, `task.bytes()`, `task.digest()`, `task.kind` and `task.problem`.
 
 **The view.** It lists `(name, value)` pairs: `task` first, then what the kind gives, then `find`, `allowed` and `forbidden`. `find` is NB §5's **Find**, written as the form the answer takes: `network` for write and grow, `edit` for repair and healthy, `reading` for read and `choice` for choose. Each is written `<name> SP <byte length> LF <value> LF`, so `ledger::fields` reads a view back. No name holds a space.
 

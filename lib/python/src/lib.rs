@@ -3001,6 +3001,17 @@ impl PyTask {
         self.0.digest().map_err(refused)
     }
 
+    /// The programmer's whole view: `(name, value)` pairs in the kind's order.
+    fn view(&self) -> PyResult<Vec<(String, String)>> {
+        self.0.view().map_err(refused)
+    }
+
+    /// The score of an answer, exact: a tuple in the kind's order, or `("refused", [reasons])`.
+    /// A bad answer is never raised.
+    fn score<'py>(&self, py: Python<'py>, answer: Answer) -> PyResult<Bound<'py, PyAny>> {
+        verdict(py, &self.0.score(&answer.0).map_err(refused)?)
+    }
+
     fn __repr__(&self) -> String {
         format!("Task.{}({})", self.0.kind().name(), self.0.table().name)
     }
@@ -3065,19 +3076,6 @@ fn verdict<'py>(py: Python<'py>, v: &task::Verdict) -> PyResult<Bound<'py, PyAny
             .into_any(),
         V::Refused(reasons) => ("refused", reasons.clone()).into_pyobject(py)?.into_any(),
     })
-}
-
-/// The programmer's whole view: `(name, value)` pairs in the kind's order.
-#[pyfunction]
-fn task_view(task: &PyTask) -> PyResult<Vec<(String, String)>> {
-    task.0.view().map_err(refused)
-}
-
-/// The score of an answer, exact: a tuple in the kind's order, or `("refused", [reasons])`.
-/// A bad answer is never raised.
-#[pyfunction]
-fn task_score<'py>(py: Python<'py>, task: &PyTask, answer: Answer) -> PyResult<Bound<'py, PyAny>> {
-    verdict(py, &task.0.score(&answer.0).map_err(refused)?)
 }
 
 /// A protocol run: its seed, the calls declared before it, the order, every call as
@@ -5676,8 +5674,6 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(arm_trained, m)?)?;
     m.add_function(wrap_pyfunction!(choose_pick, m)?)?;
     m.add("task_Task", py.get_type::<PyTask>())?;
-    m.add_function(wrap_pyfunction!(task_view, m)?)?;
-    m.add_function(wrap_pyfunction!(task_score, m)?)?;
     m.add("build_Recipe", py.get_type::<PyRecipe>())?;
     m.add_function(wrap_pyfunction!(build_realize, m)?)?;
     m.add("protocol_Record", py.get_type::<PyProtocolRecord>())?;

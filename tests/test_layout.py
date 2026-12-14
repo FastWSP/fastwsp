@@ -4,7 +4,8 @@ Every module exists in both languages under the same stratum, every crate and th
 Rust error is a Python exception of the same name, the registry reads the same from Python as the crate holds it, and
 each name the JavaScript package places is a Python name of the same module, in camelCase. The npm package carries every
 Python name, each a constructor or function placed in js/api.js or a type declared in js/index.d.ts, and a Node test
-names each one.
+names each one. Every Python name is a Rust item of the same name in the same module, and every member of a Python class
+a member of the same name of its Rust type, but for the few that Python has to spell otherwise, each named here.
 """
 import importlib
 import inspect
@@ -92,6 +93,51 @@ def js_names(text, pattern):
         if stratum and module:
             found |= {(stratum, module, name, flat) for name, flat in re.findall(pattern, line)}
     return found
+
+
+# The members of a Python class that its Rust type spells otherwise, each with what it is in Rust. A Rust enum's variant
+# is reached through a constructor of its name in lower case, and a raw identifier (`r#final`) is the word itself; both
+# are matched by rule, so they are not listed.
+SPELLED = {
+    "ground.net.Address.row": "the row of its `place`, `Place::W` or `Place::B`",
+    "ground.net.Address.col": "the col of its `place`, `Place::W`, and None for a bias",
+    "ground.num.Rational.parse": "`FromStr`, as `text.parse::<Rational>()`",
+    "ground.seed.Seed.value": "the tuple field, `seed.0`",
+    "measure.oracle.Budget.calls": "the tuple field, `budget.0`",
+    "host.socket.Outcome.form": "`Answer::form` of its `answer`",
+    "host.task.Task.problem": "`Kind::problem` of its `kind()`",
+}
+
+
+def rust_items(text):
+    """The names of a Rust file's public items: functions, types, constants and traits."""
+    return set(re.findall(r"(?m)^pub (?:const )?(?:fn|struct|enum|const|trait|type) (\w+)", text))
+
+
+def rust_members(text, name):
+    """The members of the Rust type `name` in a file: the functions of its `impl` blocks, its public fields, and its
+    variants in lower case. A raw identifier is the word itself."""
+    members = set()
+    for block in re.finditer(rf"(?m)^impl(?:<[^>]*>)?\s+(?:[\w:<>, ]+\s+for\s+)?{name}\b[^{{;]*\{{", text):
+        depth, end = 0, block.end() - 1
+        for end in range(block.end() - 1, len(text)):
+            depth += {"{": 1, "}": -1}.get(text[end], 0)
+            if depth == 0:
+                break
+        members |= set(re.findall(r"(?m)^    (?:pub )?(?:const )?fn (\w+)", text[block.end():end]))
+    body = re.search(rf"(?ms)^pub (struct|enum) {name}\b[^{{;]*\{{(.*?)^\}}", text)
+    if body and body.group(1) == "struct":
+        members |= set(re.findall(r"(?m)^    pub (?:r#)?(\w+):", body.group(2)))
+    elif body:
+        members |= {v.lower() for v in re.findall(r"(?m)^    ([A-Z]\w*)", body.group(2))}
+    return members
+
+
+def python_modules():
+    """Each Python module of the package, as `(stratum, module, the module)`."""
+    for s in registry.strata():
+        for m in s.modules:
+            yield s.name, m, importlib.import_module(f"fastwsp.{s.name}.{m}")
 
 
 class Layout(unittest.TestCase):
@@ -193,6 +239,33 @@ class Layout(unittest.TestCase):
             if (s.name, m, name) not in imported and not any(re.search(rf"\b{m}\.{name}\b", t) for t in texts)
         )
         self.assertEqual(unnamed, [], "each Python name is named by a test in tests/")
+
+    def test_each_python_name_is_a_rust_item_of_the_same_name_in_its_module(self):
+        differ = []
+        for stratum, module, mod in python_modules():
+            items = rust_items((RUST / "src" / stratum / f"{module}.rs").read_text(encoding="utf-8"))
+            differ += [f"{stratum}.{module}.{n}" for n in mod.__all__ if n not in items]
+        self.assertEqual(differ, [], "a Python name the crate's module does not hold under that name")
+
+    def test_each_member_of_a_python_class_is_a_member_of_its_rust_type(self):
+        differ, spelled = [], set()
+        for stratum, module, mod in python_modules():
+            text = (RUST / "src" / stratum / f"{module}.rs").read_text(encoding="utf-8")
+            for n in mod.__all__:
+                cls = getattr(mod, n)
+                if not inspect.isclass(cls) or issubclass(cls, BaseException):
+                    continue
+                rust = rust_members(text, n)
+                for a in sorted(a for a in dir(cls) if not a.startswith("_")):
+                    label = f"{stratum}.{module}.{n}.{a}"
+                    if a in rust:
+                        self.assertNotIn(label, SPELLED, "spelled otherwise, but Rust has the name")
+                    elif label in SPELLED:
+                        spelled.add(label)
+                    else:
+                        differ.append(label)
+        self.assertEqual(differ, [], "a member of a Python class its Rust type has under no name")
+        self.assertEqual(spelled, set(SPELLED), "a member listed as spelled otherwise that no class has")
 
     def test_each_stratum_holds_the_same_modules_in_both_languages(self):
         for s in registry.strata():

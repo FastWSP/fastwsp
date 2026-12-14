@@ -14,7 +14,7 @@ import * as fastwsp from "@fastwsp/fastwsp";
 
 const { errorNames, ground, host, know, law, make, measure, search, version } = fastwsp;
 
-const { Task, score, view } = host.task;
+const { Task } = host.task;
 const SEED = 20261204;
 const NAMES = [["fuel", "load", "dist"], ["wait", "refuel", "deliver"]];
 const table = make.data.fromRule("D5", SEED);
@@ -83,27 +83,27 @@ test("each view has the digest Rust and Python pin", () => {
   assert.deepEqual([write.kind, write.problem], ["write", "P1"]);
   const head = "task 5\nwrite\ninputs 46\nx0 = fuel 0..7, x1 = load 0..7, x2 = dist 0..7\n";
   assert.equal(new TextDecoder().decode(write.bytes()).slice(0, head.length), head);
-  assert.deepEqual(view(tasks.healthy).map(([k]) => k),
+  assert.deepEqual(tasks.healthy.view().map(([k]) => k),
     ["task", "network", "unchanged-allowed", "budget", "find", "allowed", "forbidden"]);
 });
 
 test("a write view names each input and class its rule uses", () => {
   const d6 = make.data.fromRule("D6", 1);
   const t = Task.write(d6, [["x1", "x2"], ["no", "yes"]], "arch 2-6-1-2 relu relu linear", 29, 3);
-  const v = Object.fromEntries(view(t));
+  const v = Object.fromEntries(t.view());
   assert.equal(v.inputs, "x0 = x1 0..15, x1 = x2 0..15");
   assert.equal(v.outputs, "0 = no, 1 = yes");
 });
 
 test("scores are exact, and a bad answer is a refused score, never an error", () => {
-  assert.deepEqual(score(tasks.write, String(ref)), ["1", 26, true]);
-  assert.deepEqual(score(tasks.repair, String(ground.edit.diff(hot, ref))), ["1", "2/57", true]);
-  assert.deepEqual(score(tasks.choose, 1), [true, true, "1/3"]);
-  assert.deepEqual(score(tasks.choose, 0), [true, false, "1/3"]);
-  assert.deepEqual(score(tasks.choose, 1n), [true, true, "1/3"]);
-  assert.deepEqual(score(tasks.choose, 3), ["refused", ["no such candidate"]]);
+  assert.deepEqual(tasks.write.score(String(ref)), ["1", 26, true]);
+  assert.deepEqual(tasks.repair.score(String(ground.edit.diff(hot, ref))), ["1", "2/57", true]);
+  assert.deepEqual(tasks.choose.score(1), [true, true, "1/3"]);
+  assert.deepEqual(tasks.choose.score(0), [true, false, "1/3"]);
+  assert.deepEqual(tasks.choose.score(1n), [true, true, "1/3"]);
+  assert.deepEqual(tasks.choose.score(3), ["refused", ["no such candidate"]]);
   for (const a of [-1, true, 1.5, "1", null, undefined]) {
-    assert.deepEqual(score(tasks.choose, a), ["refused", ["does not read"]], String(a));
+    assert.deepEqual(tasks.choose.score(a), ["refused", ["does not read"]], String(a));
   }
 });
 

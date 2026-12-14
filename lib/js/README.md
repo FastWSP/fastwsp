@@ -93,7 +93,7 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 
 ### In JavaScript
 
-The npm package carries every one of the Python package's 158 names: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.
+The npm package carries every one of the Python package's 156 names: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
@@ -103,7 +103,7 @@ The npm package carries every one of the Python package's 158 names: the core co
 | **know** | 18 of 18 | `bound` `read` `shrink` |
 | **measure** | 41 of 41 | `oracle` `stat` `ledger` |
 | **search** | 11 of 11 | `arm` `repair` `choose` |
-| **host** | 13 of 13 | `task` `protocol` `socket` |
+| **host** | 11 of 11 | `task` `protocol` `socket` |
 
 ### The road to 1.0
 
@@ -206,7 +206,7 @@ try { ground.net.forward(net, [10.5]); } catch (e) { console.log(e.name); }
 const table = make.data.fromRule("D5", 20261204);
 const hot = make.fault.plant(table.reference, "hot_unit", { unit: 3 });
 const task = host.task.Task.repair(table, hot, 5, make.data.split(table, 20261204, 16));
-console.log(host.task.score(task, "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20").join(" "));
+console.log(task.score("L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20").join(" "));
 // 0 1 1 1
 // InexactRefused
 // 1 2/57 true

@@ -2830,19 +2830,26 @@ impl JsTask {
     pub fn digest(&self) -> Out<String> {
         self.0.digest().map_err(refused)
     }
-}
 
-/// The programmer's whole view: `[name, value]` pairs in the kind's order.
-#[wasm_bindgen]
-pub fn task_view(task: &JsTask) -> Out<JsValue> {
-    let pairs: Array = task
-        .0
-        .view()
-        .map_err(refused)?
-        .iter()
-        .map(|(k, v)| tuple(&[s(k), s(v)]))
-        .collect();
-    Ok(pairs.into())
+    /// The programmer's whole view: `[name, value]` pairs in the kind's order.
+    pub fn view(&self) -> Out<JsValue> {
+        let pairs: Array = self
+            .0
+            .view()
+            .map_err(refused)?
+            .iter()
+            .map(|(k, v)| tuple(&[s(k), s(v)]))
+            .collect();
+        Ok(pairs.into())
+    }
+
+    /// The score of an answer, exact: an array in the kind's order, or `["refused", reasons]`. A
+    /// bad answer is never thrown.
+    pub fn score(&self, answer: JsValue) -> Out<JsValue> {
+        Ok(verdict(
+            &self.0.score(&self::answer(&answer)).map_err(refused)?,
+        ))
+    }
 }
 
 /// An answer as a programmer hands it: a text is a text, a whole number of at least 0 is an
@@ -2893,15 +2900,6 @@ fn verdict(v: &task::Verdict) -> JsValue {
             tuple(&[s("refused"), reasons.into()])
         }
     }
-}
-
-/// The score of an answer, exact: an array in the kind's order, or `["refused", reasons]`. A bad
-/// answer is never thrown.
-#[wasm_bindgen]
-pub fn task_score(task: &JsTask, answer: JsValue) -> Out<JsValue> {
-    Ok(verdict(
-        &task.0.score(&self::answer(&answer)).map_err(refused)?,
-    ))
 }
 
 // host.socket

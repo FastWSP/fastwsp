@@ -795,9 +795,12 @@ def protocol(task, rule, arms, repeats, before):
     return judge(p, outcomes)
 
 
-@case("host.task.Task", "host.task.view", "host.task.score")
+@case("host.task.Task")
 def task_problems():
-    from fastwsp.host.task import Task, score, view
+    from fastwsp.host.task import Task
+    # From 0.5.0 a task's view and score are its methods; a 0.4 release has them as functions of the task.
+    view = Task.view if hasattr(Task, "view") else the("host.task.view")
+    score = Task.score if hasattr(Task, "score") else the("host.task.score")
     t = tasks()
     kinds = ["write", "repair", "grow", "read", "healthy", "choose"]
     ref = text(d5().reference)

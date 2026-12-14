@@ -19,7 +19,7 @@ from fastwsp.ground.edit import apply
 from fastwsp.ground.text import parse, render
 from fastwsp.host.protocol import Plan, Record, judge, order, plan, replay
 from fastwsp.host.socket import Outcome, Reader, Readings, Session
-from fastwsp.host.task import Task, score, view
+from fastwsp.host.task import Task
 from fastwsp.know.read import general
 from fastwsp.make.build import Recipe
 from fastwsp.make.data import from_rule, split
@@ -121,9 +121,9 @@ class Problems(unittest.TestCase):
         self.assertEqual(digests["choose"], "c356fef6692863ffcf477b23bf4ff19cbd3ed0d06e6065ce0f9d0f5eefa09f24")
         write = self.tasks["write"]
         self.assertTrue(write.bytes().startswith(b"task 5\nwrite\ninputs 46\nx0 = fuel 0..7, x1 = load 0..7, x2 = dist 0..7\noutputs 33\n0 = wait, 1 = refuel, 2 = deliver\n"))
-        self.assertEqual([n for n, _ in view(self.tasks["healthy"])],
+        self.assertEqual([n for n, _ in self.tasks["healthy"].view()],
                          ["task", "network", "unchanged-allowed", "budget", "find", "allowed", "forbidden"])
-        self.assertEqual({k: dict(view(t))["find"] for k, t in self.tasks.items()},
+        self.assertEqual({k: dict(t.view())["find"] for k, t in self.tasks.items()},
                          {"write": "network", "repair": "edit", "grow": "network", "read": "reading",
                           "healthy": "edit", "choose": "choice"})
         self.assertEqual((write.kind, write.problem), ("write", "P1"))
@@ -135,31 +135,31 @@ class Problems(unittest.TestCase):
                  ("D1", (["x"], ["no", "yes"]), "arch 1-2-1-2 relu relu linear",
                   "x0 = x 0..15", "if x0 >= 10: 1\nelse: 0")]
         for name, names, arch, inputs, rule in cases:
-            fields = dict(view(Task.write(from_rule(name, 1), names, arch, 29, 3)))
+            fields = dict(Task.write(from_rule(name, 1), names, arch, 29, 3).view())
             self.assertEqual((fields["inputs"], fields["outputs"], fields["rule"]), (inputs, "0 = no, 1 = yes", rule))
             for word in re.findall(r"x\d+", fields["rule"]):
                 self.assertIn(word + " = ", fields["inputs"])
 
     def test_each_kind_scores_its_answers(self):
         t, ref = self.tasks, render(self.table.reference)
-        self.assertEqual(score(t["write"], ref), (1, 26, True))
-        self.assertEqual(score(t["write"], ARCH), (F(3, 32), 0, True))
-        self.assertEqual(score(t["write"], "not a network"), ("refused", ["does not read"]))
-        self.assertEqual(score(t["repair"], "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"), (1, F(2, 57), True))
-        self.assertEqual(score(t["repair"], "L1.W[3, :] *= 1/20"), (F(40, 69), F(1, 57), False))
-        self.assertEqual(score(t["grow"], render(self.grown)), (True, 1))
-        self.assertEqual(score(t["grow"], render(apply(self.grown, "L2.W[0, 6] = 1"))), (False, F(189, 256)))
-        self.assertEqual(score(t["read"], "else: 0"), (F(3, 32), 0))
-        self.assertEqual(score(t["healthy"], ""), (True, 0))
-        self.assertEqual(score(t["healthy"], "L3.b[0] += 3"), (False, F(21, 32)))
-        self.assertEqual(score(t["choose"], 1), (True, True, F(1, 3)))
-        self.assertEqual(score(t["choose"], 0), (True, False, F(1, 3)))
+        self.assertEqual(t["write"].score(ref), (1, 26, True))
+        self.assertEqual(t["write"].score(ARCH), (F(3, 32), 0, True))
+        self.assertEqual(t["write"].score("not a network"), ("refused", ["does not read"]))
+        self.assertEqual(t["repair"].score("L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"), (1, F(2, 57), True))
+        self.assertEqual(t["repair"].score("L1.W[3, :] *= 1/20"), (F(40, 69), F(1, 57), False))
+        self.assertEqual(t["grow"].score(render(self.grown)), (True, 1))
+        self.assertEqual(t["grow"].score(render(apply(self.grown, "L2.W[0, 6] = 1"))), (False, F(189, 256)))
+        self.assertEqual(t["read"].score("else: 0"), (F(3, 32), 0))
+        self.assertEqual(t["healthy"].score(""), (True, 0))
+        self.assertEqual(t["healthy"].score("L3.b[0] += 3"), (False, F(21, 32)))
+        self.assertEqual(t["choose"].score(1), (True, True, F(1, 3)))
+        self.assertEqual(t["choose"].score(0), (True, False, F(1, 3)))
 
     def test_a_bad_answer_is_a_result_and_a_bad_task_is_raised(self):
-        self.assertEqual(score(self.tasks["choose"], 3), ("refused", ["no such candidate"]))
+        self.assertEqual(self.tasks["choose"].score(3), ("refused", ["no such candidate"]))
         for answer in [-1, True, 1.0, "1", "candidate-1", None]:
-            self.assertEqual(score(self.tasks["choose"], answer), ("refused", ["does not read"]))
-        self.assertEqual(score(self.tasks["read"], 0), ("refused", ["does not read"]))
+            self.assertEqual(self.tasks["choose"].score(answer), ("refused", ["does not read"]))
+        self.assertEqual(self.tasks["read"].score(0), ("refused", ["does not read"]))
         with self.assertRaises(fastwsp.OutsideDomain):
             Task.repair(self.table, self.table.reference, 10, self.parts)
         with self.assertRaises(fastwsp.OutsideDomain):
