@@ -145,7 +145,13 @@ fn main() -> ExitCode {
         .collect();
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
-    let threads = thread::available_parallelism().map_or(1, |n| n.get());
+    // One thread a core, but one in all under musl, whose allocator takes one lock for every thread: there
+    // the sweep ran 1100 s on four threads and 216 s on one.
+    let threads = if cfg!(target_env = "musl") {
+        1
+    } else {
+        thread::available_parallelism().map_or(1, |n| n.get())
+    };
     thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| {
