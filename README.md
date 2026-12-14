@@ -230,13 +230,15 @@ tools/gate.sh                                              # every crate, the bu
 
 ## Releases
 
-A release is a tag `v<version>` on a commit of `main`. The release workflow checks that every crate version and the
-npm package's equal the tag, runs the gate, builds the wheels, an sdist and the npm package, and publishes to
-crates.io, PyPI and npm by Trusted Publishing, with build provenance attestations while the repository is public.
-`tools/bump.py <version>` moves the crates, their lockfiles and the npm package together. Every pull request and push
-to `main` runs what a release runs, and publishes nothing: on each of the seven wheel platforms, the Rust tests, the
-cross-library tests against the wheel and a regression suite against the last release, which also refuses a name
-removed in a patch; and one fixed run whose digest must be the same on all seven and on WebAssembly.
+A release is a tag `v<version>` on a commit of `main` whose check has passed. Every pull request and push to `main` is
+checked, and publishes nothing: on each of the seven wheel platforms, the Rust tests, the cross-library tests against
+the wheel and a regression suite against the last release, which also refuses a name removed in a patch; and one fixed
+run whose digest must be the same on all seven and on WebAssembly. A push to `main` carries its own version, so its
+check builds that version, once: the wheels, an sdist and the npm package, each attested with build provenance by the
+job that built it while the repository is public. The release workflow builds nothing. It checks that every crate
+version and the npm package's equal the tag, takes the files of the commit's passing check, verifies each against its
+attestation, and publishes exactly those to crates.io, PyPI and npm by Trusted Publishing. `tools/bump.py <version>`
+moves the crates, their lockfiles and the npm package together.
 
 ## Acknowledgments
 

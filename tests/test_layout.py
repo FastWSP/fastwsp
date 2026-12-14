@@ -309,6 +309,24 @@ class Layout(unittest.TestCase):
         want = {"__init__.py", "__init__.pyi", "registry.py", "registry.pyi", "py.typed"} | {s.name for s in registry.strata()}
         self.assertEqual(found, want)
 
+    def test_a_release_builds_nothing_and_publishes_the_check_runs_verified_files(self):
+        # check.yml builds a version once, on its push to main, and attests each file from the job that built it;
+        # release.yml takes that run's files, verifies each against its attestation, and publishes those bytes.
+        flows = ROOT / ".github" / "workflows"
+        release = (flows / "release.yml").read_text(encoding="utf-8")
+        check = (flows / "check.yml").read_text(encoding="utf-8")
+        platforms = (flows / "platforms.yml").read_text(encoding="utf-8")
+        for build in ("uses: ./.github/workflows/", "maturin", "wasm-pack", "npm.sh", "npm pack", "cargo build",
+                      "cargo test"):
+            self.assertNotIn(build, release)
+        self.assertEqual(release.count("run-id: ${{ needs.gate.outputs.run }}"), 2)
+        self.assertIn("gh attestation verify", release)
+        self.assertIn("--source-digest \"$GITHUB_SHA\" --source-ref refs/heads/main", release)
+        self.assertNotIn("actions/attest-build-provenance", release.split("  crates-io:")[0])
+        self.assertIn("attest: ${{ github.event_name == 'push' }}", check)
+        self.assertEqual(check.count("actions/attest-build-provenance"), 2)  # the sdist and the npm tarball
+        self.assertIn("if: inputs.attest", platforms)  # and each wheel
+
     def test_the_core_calls_no_caller_and_starts_no_thread(self):
         # The core takes values and gives values: no public signature (a `pub fn`, a `pub type` or a public field)
         # takes a closure or a trait object through which it would call the caller, and nothing starts a thread.

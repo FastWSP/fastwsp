@@ -1,15 +1,23 @@
 # Release fastwsp to crates.io, PyPI and npm, then record it as the tag's GitHub Release.
 #
-# Runs only when a tag v<version> is pushed and the tagged commit is on main. Merges and branch pushes never publish.
+# Runs when a tag v<version> is pushed and the tagged commit is on main. Merges and branch pushes never publish.
 # lib/rust/, lib/python/ and lib/js/ are standalone crates, each with its own Cargo.toml, Cargo.lock and target/;
 # there is no Cargo workspace anywhere. Every crate carries its own version, lib/js/package.json carries the npm
 # package's, and every one of them must equal the tag.
 #
+# It builds nothing. The push of the commit to main ran check.yml, which built the seven wheels, the sdist and the npm
+# tarball, tested them on every platform and attested each from the job that built it. This workflow finds that run,
+# which must have passed, takes its nine files, verifies each against its attestation (signed by this repository's
+# check.yml or platforms.yml, built from the tagged commit on main), and publishes exactly those bytes. A tag on a
+# commit with no passing check run is refused.
+#
 # Publishing uses Trusted Publishing (OIDC) on all three registries, so no registry token is stored in this repository.
 # Each registry is configured with: GitHub, owner FastWSP, repository fastwsp, workflow release.yml, environment release.
 #
-# To release: python tools/bump.py <version>, commit to main, then
-#   git tag v<version> && git push origin v<version>
+# To release: python tools/bump.py <version>, commit to main, push, wait for check.yml to pass, then
+#   git tag -a v<version> -m <version> && git push origin v<version>
+# Run by hand (workflow_dispatch) on main, it finds and verifies the files of main's head the same way and publishes
+# nothing: the dry run of a release before its tag.
 # Re-running the workflow for the same tag skips publishing to a registry that already serves that version. The
 # crate is attested after it is published, from the bytes crates.io serves, so a re-run attests it again: an
 # attestation that failed after the upload is made good by re-running.
@@ -18,6 +26,7 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions: {}
 
@@ -31,8 +40,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      run: ${{ steps.run.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,7 +52,7 @@ jobs:
 
       # The checkout above fetched every branch (fetch-depth 0), so origin/main is here already. A second fetch
       # would need credentials in a private repository, and persist-credentials is off.
-      - name: The tagged commit is on main
+      - name: The commit is on main
         run: |
           git rev-parse --verify --quiet origin/main > /dev/null || { echo "::error::origin/main was not fetched"; exit 1; }
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
@@ -49,132 +60,109 @@ jobs:
             exit 1
           fi
 
+      # A tag names the version; a dry run takes the one lib/rust carries, and the others must equal it.
       - name: Package versions equal the tag
         id: version
         run: |
-          want="${GITHUB_REF_NAME#v}"
+          meta() {
+            cargo metadata --manifest-path "$1/Cargo.toml" --no-deps --format-version 1 \
+              | jq -r --arg p "$2" '.packages[] | select(.name == $p) | .version'
+          }
+          if [ "$GITHUB_EVENT_NAME" = push ]; then want="${GITHUB_REF_NAME#v}"; else want=$(meta lib/rust fastwsp); fi
           for pair in lib/rust:fastwsp lib/python:fastwsp-py lib/js:fastwsp-js; do
             dir="${pair%%:*}" p="${pair#*:}"
-            got=$(cargo metadata --manifest-path "$dir/Cargo.toml" --no-deps --format-version 1 \
-              | jq -r --arg p "$p" '.packages[] | select(.name == $p) | .version')
+            got=$(meta "$dir" "$p")
             if [ "$got" != "$want" ]; then
-              echo "::error::$p ($dir/Cargo.toml) is at ${got:-nothing} but the tag says $want"
+              echo "::error::$p ($dir/Cargo.toml) is at ${got:-nothing} but the release is $want"
               exit 1
             fi
           done
           got=$(jq -r .version lib/js/package.json)
           if [ "$got" != "$want" ]; then
-            echo "::error::@fastwsp/fastwsp (lib/js/package.json) is at ${got:-nothing} but the tag says $want"
+            echo "::error::@fastwsp/fastwsp (lib/js/package.json) is at ${got:-nothing} but the release is $want"
             exit 1
           fi
           echo "version=$want" >> "$GITHUB_OUTPUT"
 
-      # lib/rust/: the library published to crates.io
-      - name: rust fmt
-        working-directory: lib/rust
-        run: cargo fmt --check
-      - name: rust clippy
-        working-directory: lib/rust
+      - name: The check run that built the commit, passed
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cargo clippy --all-targets --all-features --locked -- -D warnings
-          cargo clippy --test seeds --test identity --test timing --all-features --locked -- -D warnings
-      - name: rust test
-        working-directory: lib/rust
-        run: cargo test --all-features --locked
-      - name: rust seed sweep
-        working-directory: lib/rust
-        run: cargo test --profile sweep --all-features --locked --test seeds
-      - name: rust publish dry run
-        working-directory: lib/rust
-        run: cargo publish --dry-run --locked
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow check.yml --commit "$GITHUB_SHA" --event push \
+            --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then
+            echo "::error::no passing check.yml run of $GITHUB_SHA on main: push it, let check.yml pass, then tag it"
+            exit 1
+          fi
+          echo "check.yml run $run built $GITHUB_SHA: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
 
-      # lib/python/: the bindings maturin builds into the PyPI wheel
-      - name: python fmt
-        working-directory: lib/python
-        run: cargo fmt --check
-      - name: python clippy
-        working-directory: lib/python
-        run: cargo clippy --all-targets --locked -- -D warnings
-
-      # lib/js/: the bindings wasm-pack builds into the npm package
-      - name: js fmt
-        working-directory: lib/js
-        run: cargo fmt --check
-      - name: js clippy
-        working-directory: lib/js
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo clippy --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
-
-  # Each of the seven wheels is built on its own platform, which then runs lib/rust's tests and the seed sweep, the
-  # identity run, the cross-library tests against the wheel, and the regression suite against the last release; and
-  # the identities of all seven and WebAssembly must agree (platforms.yml). check.yml runs the same on every push.
-  wheels:
-    name: platforms
-    needs: gate
-    permissions:
-      contents: read
-    uses: ./.github/workflows/platforms.yml
-    with:
-      version: ${{ needs.gate.outputs.version }}
-
-  sdist:
-    name: sdist
+  # The nine files of the check run: seven wheels, the sdist and the npm tarball, each of this version, each verified
+  # against the attestation its building job made. They are kept as this run's artifacts, which the jobs below publish.
+  files:
+    name: the check run's files, verified
     needs: gate
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      attestations: read
       contents: read
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      PRIVATE: ${{ github.event.repository.private }}
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
+          pattern: python-*
+          merge-multiple: true
+          path: dist
+          run-id: ${{ needs.gate.outputs.run }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: dist
+          run-id: ${{ needs.gate.outputs.run }}
+          github-token: ${{ github.token }}
 
-      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          working-directory: lib/python
-          command: sdist
-          args: --out dist
+      - name: Nine files of this version, each attested by the job that built it
+        run: |
+          ls -l dist
+          count=$(find dist -type f | wc -l)
+          if [ "$count" != 9 ]; then echo "::error::$count files, where seven wheels, the sdist and the tarball make 9"; exit 1; fi
+          for f in dist/*; do
+            case "${f#dist/}" in
+              "fastwsp-$VERSION-"*.whl) signer=platforms.yml ;;
+              "fastwsp-$VERSION.tar.gz" | "fastwsp-fastwsp-$VERSION.tgz") signer=check.yml ;;
+              *) echo "::error::$f is not a file of fastwsp $VERSION"; exit 1 ;;
+            esac
+            if [ "$PRIVATE" != true ]; then
+              gh attestation verify "$f" -R "$GITHUB_REPOSITORY" --deny-self-hosted-runners \
+                --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/$signer" \
+                --source-digest "$GITHUB_SHA" --source-ref refs/heads/main > /dev/null
+              echo "verified: ${f#dist/}, built by $signer from $GITHUB_SHA"
+            fi
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: python-sdist
-          path: lib/python/dist/*.tar.gz
+          name: python-dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
           if-no-files-found: error
-
-  # One WebAssembly build serves browsers, bundlers and Node. tools/npm.sh packs it, checks that the tarball holds
-  # exactly its files, and runs tests/test_js.mjs against the package installed from the tarball.
-  npm-package:
-    name: npm package
-    needs: gate
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-
-      - name: wasm32 target and wasm-pack
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo install wasm-pack --version 0.15.1 --locked
-
-      - name: Build, pack, check and test
-        run: tools/npm.sh
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-package
-          path: lib/js/dist/*.tgz
+          path: dist/*.tgz
           if-no-files-found: error
 
   crates-io:
     name: publish to crates.io
-    needs: [gate, wheels, sdist, npm-package]
+    needs: [gate, files]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -229,24 +217,18 @@ jobs:
 
   pypi:
     name: publish to PyPI
-    needs: [gate, wheels, sdist, npm-package]
+    needs: [gate, files]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: read
       id-token: write
-      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: python-*
-          merge-multiple: true
+          name: python-dist
           path: dist
-
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: ${{ !github.event.repository.private }}
-        with:
-          subject-path: dist/*
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
@@ -256,13 +238,13 @@ jobs:
 
   npm:
     name: publish to npm
-    needs: [gate, wheels, sdist, npm-package]
+    needs: [gate, files]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: read
       id-token: write
-      attestations: write
     env:
       VERSION: ${{ needs.gate.outputs.version }}
     steps:
@@ -289,12 +271,6 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # GitHub attests only for public repositories on its free plan; a private repository publishes without.
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        if: steps.exists.outputs.skip == 'false' && !github.event.repository.private
-        with:
-          subject-path: dist/fastwsp-fastwsp-${{ needs.gate.outputs.version }}.tgz
-
       # npm adds its own provenance. The path starts with ./ because npm reads dist/<name> as a GitHub repository,
       # dist, and refuses it.
       - name: npm publish
@@ -307,6 +283,7 @@ jobs:
   github-release:
     name: GitHub release
     needs: [gate, crates-io, pypi, npm]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -323,8 +300,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: python-*
-          merge-multiple: true
+          name: python-dist
           path: dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

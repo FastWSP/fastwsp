@@ -180,9 +180,9 @@ fastwsp/                               the repository; no Cargo workspace
 ├── FASTWSP-NOTEBOOK.ipynb        the mathematics, proven through fastwsp: its 165 checks are cells
 ├── ATTRIBUTIONS.md                    the sources
 ├── FASTWSP-DETERMINISM-SCORE-INDEX.csv  the index as data, generated (tools/cds.py --csv)
-├── .github/workflows/release.yml      a tag on main releases to crates.io, PyPI and npm
-├── .github/workflows/check.yml        every pull request and push to main runs the gate; it publishes nothing
-├── .github/workflows/platforms.yml    both run it: each wheel built and proven on its own platform, one identity
+├── .github/workflows/check.yml        every pull request and push to main: the gate, and a version built once
+├── .github/workflows/platforms.yml    check.yml runs it: each wheel built and proven on its own platform, one identity
+├── .github/workflows/release.yml      a tag on main publishes the check run's files to crates.io, PyPI and npm
 ├── lib/
 │   ├── rust/                          crate `fastwsp`, published to crates.io
 │   │   ├── Cargo.toml  Cargo.lock     standalone; no dependency table
@@ -2189,7 +2189,7 @@ Every capability in the index is implemented, every notebook check is green, and
 - `test_stubs.py`: every module of the package, in the source and as installed, has a stub beside it, and the package the `py.typed` marker. Each stub is what `tools/stubs.py` writes, whose table states the type of each value the binding builds by hand and of nothing else; it declares exactly what its module exports, and each class it imports from the package is one its module exports.
 - `test_refusals.py` (L13): every error variant reaches Python with its fields. A number given where a whole number is meant is read as one, or refused as `OutsideDomain` or `Overflow`; a float given for an exact number is `InexactRefused`. None of them is a builtin error.
 - `test_layout.py`: the shape of the packages, and the guards that keep every name tested.
-  - Shape: the binary module is a release build, as every wheel CI tests and publishes is, since a debug build gives the same results several times slower; each stratum holds the same modules in both languages; the package root holds only its strata, two modules, their stubs and the `py.typed` marker; each Python module names exactly its capabilities; every crate and the npm package carry one version; the registry reads the same from Python; every Rust error is a Python exception of the same name (L13).
+  - Shape: the binary module is a release build, as every wheel CI tests and publishes is, since a debug build gives the same results several times slower; each stratum holds the same modules in both languages; the package root holds only its strata, two modules, their stubs and the `py.typed` marker; each Python module names exactly its capabilities; every crate and the npm package carry one version; the registry reads the same from Python; every Rust error is a Python exception of the same name (L13); a release builds nothing, and publishes the files its commit's check built, each verified against the attestation of the job that built it (§9.3).
   - JavaScript: each name the npm package places is a Python name of the same module in camelCase, and its types declare the same names. The package carries every Python name, a record a module gives as a type its declarations name, so a name new to Python lands in npm in the same change. Each class has every attribute of its Python class, and its settings object every keyword setting of its Python constructor, after the same number of arguments. Each placed name is named by a Node test in `test_js.mjs`, called or checked as a result's class.
   - Python: each Python name is named by a test in `tests/`, imported from its module or reached as `<module>.<name>`.
   - Rust: each public function of the crate is called by a Rust test, in `lib/rust/tests` or in its file's own test module, by name or by a path passed as a value.
@@ -2260,25 +2260,29 @@ Every capability in the index is implemented, every notebook check is green, and
 
 ### 9.3 CI
 
-`.github/workflows/release.yml` runs on a `v*` tag of a commit on `main`, and at no other time:
+`.github/workflows/check.yml` runs on every pull request and every push to `main`, unless the change is only under `host/`, and publishes nothing. Each push to `main` carries its own version (§8), so this is where a version is built and proven, once:
 
-1. **Gate**, inside each crate. Every crate version and the npm package's equal the tag. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature (clippy also on `seeds.rs`, `identity.rs` and `timing.rs` by name, since `--all-targets` leaves out a target `cargo test` skips), then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
-2. **Wheels** for seven platforms, each built and proven on its own platform by `platforms.yml`, and an **sdist**. Each wheel targets the stable ABI of CPython 3.11 (`abi3-py311`, `requires-python >= 3.11`), so one wheel a platform serves every later CPython; 3.11 is the floor because its stable ABI holds the buffer protocol. On Linux x86_64 and arm64, musllinux x86_64 and arm64, Windows x64, and macOS x86_64 and arm64, `tools/platform.sh` runs:
+1. **Gate**, inside each crate. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature (clippy also on `seeds.rs`, `identity.rs` and `timing.rs` by name, since `--all-targets` leaves out a target `cargo test` skips), then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
+2. **Wheels** for seven platforms, each built and proven on its own platform by `platforms.yml`. Each wheel targets the stable ABI of CPython 3.11 (`abi3-py311`, `requires-python >= 3.11`), so one wheel a platform serves every later CPython; 3.11 is the floor because its stable ABI holds the buffer protocol. On Linux x86_64 and arm64, musllinux x86_64 and arm64, Windows x64, and macOS x86_64 and arm64, `tools/platform.sh` runs:
    - `lib/rust`'s tests with the 165 checks, the seed sweep, and the identity run (§9.1);
-   - the wheel, which must carry the tag's version, installed into a fresh virtualenv, with `import fastwsp` resolving to it, and **the cross-library tests against it** (§9.2);
+   - the wheel, installed into a fresh virtualenv, with `import fastwsp` resolving to it, and **the cross-library tests against it** (§9.2);
    - **the regression suite** against that wheel and against the last release installed from PyPI, each in its own virtualenv, compared, and the names each carries. The last release is the newest tag before the commit that PyPI serves, so a tag whose release is still publishing, or never published, is passed over;
    - **the timing run** (§9.5) in Rust, and in Python against that wheel and against the last release, set side by side in the job's summary.
 
    A musllinux wheel's Rust half runs as a static musl build on the runner, and its Python half in an Alpine container. The identity run also runs as `wasm32-wasip1` under Node's WASI, and **the eight identities must be equal**. No digest is typed into the repository: the platforms are checked against each other, and each release against the one before it.
-3. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, and times it (`tools/npm.sh`, §9.5).
-4. **Publish**, once every build has passed: to crates.io, PyPI and npm by trusted publishing. While the repository is public, all three are published with build provenance attestations; GitHub's free plan does not attest from a private repository, and the release then publishes without them. A re-run skips a registry that already serves the version, but attests the crate crates.io serves again, so an attestation that failed after its upload is made good by re-running.
-5. **The GitHub Release**, once all three registries serve the version. Its notes are the commit subjects since the previous tag and the registries' pages, and it carries the wheels, the sdist and the npm tarball. A re-run leaves an existing release as it is.
+3. **The sdist**, built by maturin.
+4. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, and times it (`tools/npm.sh`, §9.5).
 
-`.github/workflows/check.yml` runs on every pull request and every push to `main`, unless the change is only under `host/`, and publishes nothing. Its token can only read:
+On a push to `main`, each wheel that passed everything on its platform, the sdist and the npm tarball are attested with build provenance by the job that built them, and kept with the run. GitHub's free plan does not attest from a private repository; there the files are kept without.
 
-1. **Gate**, inside each crate, as the release's, without the version check and the publish dry run.
-2. **The seven wheel platforms and the identity**, as the release's (`platforms.yml`), without the version check.
-3. **The npm package**, built, packed, checked, tested and timed by `tools/npm.sh`, as the release's.
+`.github/workflows/release.yml` runs on a `v*` tag of a commit on `main`, and builds nothing:
+
+1. **Gate.** The commit is on `main`, every crate version and the npm package's equal the tag, and a `check.yml` run of that commit on `main` passed. A tag on a commit with no passing check run is refused, so a version is tagged once its check is green.
+2. **The files**: that run's seven wheels, sdist and npm tarball, nine files, each of the tag's version and each verified against its attestation, signed by this repository's `platforms.yml` (a wheel) or `check.yml`, from the tagged commit on `main`, on a runner GitHub hosts. The registries receive exactly these bytes.
+3. **Publish**, once the files are verified: to crates.io, PyPI and npm by trusted publishing. PyPI and npm add attestations of their own to the files they receive, and the crate is attested from the bytes crates.io serves. A re-run skips a registry that already serves the version, but attests the crate crates.io serves again, so an attestation that failed after its upload is made good by re-running.
+4. **The GitHub Release**, once all three registries serve the version. Its notes are the commit subjects since the previous tag and the registries' pages, and it carries the wheels, the sdist and the npm tarball. A re-run leaves an existing release as it is.
+
+Run by hand on `main`, the release runs its gate and takes and verifies the files of `main`'s head, and publishes nothing: the dry run of a release before its tag.
 
 **The regression suite** (`tools/regress.py`) makes fixed calls through every name the Python package carries, the registry and the refusals' classes included, and writes what each gives, exactly: a Fraction as p/q, a fastwsp value by its text or its public attributes, a refusal by its class and message, a long text as its SHA-256. A case runs only where the installed fastwsp carries every name it calls, so the same suite runs on the last release, which leaves out what it lacks. The new build must give what the last release gave in every case both ran. A difference made on purpose is declared in `tests/regress-declared.txt`, with its reason, by the change that makes it; a declared case must differ, so the list is emptied after each release. A value is written with every public attribute it has, so an attribute a release adds to a returned value is a declared difference too.
 

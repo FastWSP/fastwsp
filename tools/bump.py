@@ -3,7 +3,7 @@
     python tools/bump.py 0.1.0
 
 lib/rust, lib/python and lib/js are separate crates with separate lockfiles, and lib/js/package.json is the npm
-package. A release tag v<version> must equal every one of those versions, and release.yml builds with --locked, so all
+package. A release tag v<version> must equal every one of those versions, and check.yml builds with --locked, so all
 seven files have to move together. This does that, then reads the crate versions back through cargo. It does not
 commit and it does not tag.
 """

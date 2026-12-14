@@ -1,4 +1,7 @@
-# Check every pull request and every push to main with the gate a release runs, and publish nothing.
+# Check every pull request and every push to main, and publish nothing. A push to main is a version (each push carries
+# its own), so this is where that version is built, once: the seven wheels, the sdist and the npm tarball, each tested
+# and, on a push to main, attested by the job that built it. A tag of the commit then releases exactly these files
+# (release.yml), building nothing.
 #
 # The core's gate covers lib/, tests/, tools/ and the documents the tests check, so any change outside host/ runs
 # it. The host packages will live in host/ with a gate of their own; a change only there does not run this one.
@@ -44,6 +47,9 @@ jobs:
       - name: rust seed sweep
         working-directory: lib/rust
         run: cargo test --profile sweep --all-features --locked --test seeds
+      - name: rust publish dry run
+        working-directory: lib/rust
+        run: cargo publish --dry-run --locked
 
       # lib/python/: the bindings maturin builds into the PyPI wheel
       - name: python fmt
@@ -71,7 +77,41 @@ jobs:
     needs: gate
     permissions:
       contents: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/platforms.yml
+    with:
+      attest: ${{ github.event_name == 'push' }}
+
+  sdist:
+    name: sdist
+    needs: gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          working-directory: lib/python
+          command: sdist
+          args: --out dist
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: github.event_name == 'push' && !github.event.repository.private
+        with:
+          subject-path: lib/python/dist/*.tar.gz
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-sdist
+          path: lib/python/dist/*.tar.gz
+          if-no-files-found: error
 
   # tools/npm.sh builds the WebAssembly package, packs it, checks the tarball's files and runs tests/test_js.mjs.
   npm-package:
@@ -80,6 +120,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,3 +138,14 @@ jobs:
 
       - name: Build, pack, check and test
         run: tools/npm.sh
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: github.event_name == 'push' && !github.event.repository.private
+        with:
+          subject-path: lib/js/dist/*.tgz
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: lib/js/dist/*.tgz
+          if-no-files-found: error
