@@ -30,13 +30,14 @@
 
   The 25 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
 - **103 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 78 are exact, 7 certified, 8 bounded, 4 seeded and 6 open.
+  - By guarantee: 77 are exact, 11 certified, 4 bounded, 5 seeded and 6 open.
   - By origin: 76 trace to a section of the notebook, and 27 are extensions derived from one (§7.2).
   - By method: 10 compute a published method as published, 24 extend one with the departure named, and 69 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **88.8**.
-  - The bands are **Law 63 · Proof 22 · Bound 8 · Trial 8 · Frontier 2**.
-  - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 73.2 and the host stratum 54.4. Every other stratum averages 88 or more.
+  - The mean is **86.7**.
+  - The bands are **Law 61 · Proof 22 · Bound 9 · Trial 5 · Frontier 6**.
+  - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 71.5 and the host stratum 49.4. Every other stratum averages 87 or more.
+- **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
 - **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries every name of the Python package (§6.10). What remains before 1.0.0 is set out in §8.
 - **Build pipeline.** A tag `v<version>` on `main` releases all three packages. The gate runs inside each crate; seven wheel platforms are built, and three of them run the cross-library tests against the installed wheel; the npm package is built once and tested from Node. All three registries are published by trusted publishing, with attestations while the repository is public (§9.3).
@@ -130,13 +131,13 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 15 | 96.1 |
-| 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.9 |
-| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 94.7 |
-| 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 88.2 |
-| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 16 | 97.0 |
-| 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 73.2 |
-| 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 54.4 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 15 | 95.3 |
+| 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
+| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 92.1 |
+| 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
+| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 16 | 92.8 |
+| 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 71.5 |
+| 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 49.4 |
 
 **Why this order.**
 - **It follows the notebook's verbs.** NB §1.3 names three verbs, read, fix and write, and adds two of its own, grow and choose.
@@ -149,7 +150,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
   - the oracle needs the datasets' three parts (measure after make);
   - an arm needs the oracle (search after measure);
   - a protocol needs arms (host last).
-- **It concentrates what is undetermined.** All 18 capabilities scoring below 80 are in ground (1), make (2), know (1), measure (1), search (7) and host (6). Everything a programmer would have to decide sits in the last stratum.
+- **It concentrates what is undetermined.** All 20 capabilities scoring below 80 are in ground (1), law (1), make (2), know (2), measure (2), search (6) and host (6). Everything a programmer would have to decide sits in the last stratum.
 
 **Why `table` is in law.** "The same function on a domain" and "the score on a table" are the definitions every later stratum is judged by (P1, P3; NB §14.3). They need nothing but a forward pass.
 
@@ -292,11 +293,11 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 63 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 61 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 22 |
-| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 8 |
-| **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 8 |
-| **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 2 |
+| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 9 |
+| **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 5 |
+| **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
 
 ### 4.3 Worked examples
 
@@ -305,17 +306,137 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 | COUNT-PARAMS, the parameter-count law | 40 | 25 | 20 | 15 | **100** | Exact. Anyone can recount it. Linear. Holds for every network. |
 | BOUND-BRANCH-AND-BOUND, the complete bound | 40 | 25 | 8 | 10 | **83** | Exact, with an independently checkable certificate. Exponential in the number of unstable units. ReLU only. |
 | READ-POSITION, the position reader | 40 | 25 | 20 | 0 | **85** | Exact on what it reads, but it relies on the compiler's unit order: it reads none of the symmetric copies (NB §13, takeaway 4). **It exists as the control the structure reader must beat.** |
-| CHOOSE-BEST-OF-K, choose among k | 24 | 10 | 20 | 15 | **69** | Its value lies between a random pick and the offer (NB §8.3), and is known only statistically. |
-| SOCKET-PROGRAMMER, the programmer interface | 0 | 10 | 0 | 15 | **25** | Open. Statistical across repeats. Its cost is whatever the programmer spends. Fully general. |
+| READ-GENERAL, the general reader | 24 | 18 | 8 | 10 | **60** | Bounded: its rule list is the least within a declared cap, not globally. A second party confirms it only at every point of the table. Exponential in the cap. ReLU on a finite integer domain. |
+| ARM-RANDOM-SEARCH, random search under a budget | 12 | 10 | 15 | 10 | **47** | Seeded: what it gains is a distribution, known only across seeds. The budget times an edit and a scoring. A tanh layer is refused on a curve. |
+| SOCKET-PROGRAMMER, the programmer interface | 0 | 25 | 0 | 10 | **35** | Open. The host's verdict on the answer is recounted exactly. Its cost is whatever the programmer spends. Scored exactly, on class tables. |
 
-**CDS scores determinism, not usefulness.** READ-POSITION scores 85 and fails on every symmetric copy; SOCKET-PROGRAMMER scores 25 and is the reason fastwsp exists. CDS shows where proofs end and experiments begin, so that each capability is tested by the right kind of check: an equality for Law and Proof, a declared error for Bound, a spread across seeds for Trial, a protocol for Frontier.
+**CDS scores determinism, not usefulness.** READ-POSITION scores 85 and fails on every symmetric copy; SOCKET-PROGRAMMER scores 35 and is the reason fastwsp exists. CDS shows where proofs end and experiments begin, so that each capability is tested by the right kind of check: an equality for Law and Proof, a declared error for Bound, a spread across seeds for Trial, a protocol for Frontier.
 
 ### 4.4 Scores the code decides
 
-A capability is scored on the code its entry names, not on the method it credits. Where the two could be read apart, the code decides:
-- **The scope follows the refusals.** A capability that refuses a tanh layer is scoped to a subclass (S 10), whatever its method covers: NUM-FLOAT, as `float_error` refuses one; GATE-SPOT-CHECK and ORACLE-RESCORE, which evaluate exactly; BOUND-INTERVAL and BOUND-SAFE-DECISION, as no tanh layer is bounded exactly. One that refuses no network covers the core class (S 15): SYM-CANONICAL and SHRINK-MERGE normalize and merge relu, tanh and linear units alike; the paired identity GROW-NET2DEEPER inserts, and the pair form SHRINK-IDENTITY removes, are exact after any layer; GROW-DEEPER-TANH inserts its layer after any layer.
-- **The guarantee is the entry's.** ORACLE-RESCORE's entry is the exact re-score, `agreement` in exact mode, so it is exact (E); the bound of float mode is NUM-FLOAT's. STAT-OPTIMIZERS-CURSE's gain is simulated from the seed, so it is seeded (S): its meaning is a distribution.
-- **A closed form is checked by recomputing it.** STAT-STANDARD-ERROR, STAT-OFFER and STAT-WIDTH-DEPTH give closed forms exactly, and a second party recomputes them (K 25). Where the crate compares with standard errors, it compares the exact variances and takes no square root.
+A capability is scored on the code its entry names, not on the method it credits. Where the two could be read apart, the code decides: what the entry's functions accept, refuse, compute and return. The readings below settle how code is read where the tables of §4.1 leave it open. Each has a name, which the second scoring cites wherever it applies one (§4.5).
+
+- **G, the guarantee.**
+  - **entry.** The guarantee is that of the entry's own output: what its functions return, not what a caller makes of it.
+  - **seeded.** A procedure driven by a seed is seeded (S) when its output is a sample whose meaning is a distribution, and exact (E) when the seed only chooses among outputs that each keep the exact promise.
+  - **proved.** An output that is right whenever it answers, but may answer none or leave what it cannot prove, is certified (C).
+- **K, checkability.**
+  - **recompute.** K is 25 when a second party computes the output again without the producer: a count, a closed form, a construction written again, a certificate.
+  - **every.** K is 18 when the output is a claim about every point of a finite domain or every member of a finite class, which no construction gives.
+  - **sample.** K is 10 when the output is a sample.
+  - **verdict.** An open output's K is that of the host's verdict on it, which a second party recounts exactly (25).
+- **C, the cost law.**
+  - **pass.** Linear counts one pass over each input, and a pass of the network for each point or statement is one pass.
+  - **depth.** Depth is part of the shape: a copy or a lookup once for each layer adds nothing.
+  - **sort.** A sort counts as linear.
+  - **repeat.** A pass repeated for each unit, pair, candidate or removed unit, a product of declared counts, or a matrix product is polynomial (15).
+  - **grid.** Visiting every point of the product of the inputs' value lists is exponential in the number of inputs (8).
+  - **open-cost.** An open capability's cost is the programmer's: no law (0).
+- **S, the scope.**
+  - **refusal.** The scope follows the refusals: a capability that refuses a tanh layer in any case is scoped to a subclass (10), whatever its method covers.
+  - **mode.** A tanh layer taken only in float mode, where no exact guarantee holds, does not widen the scope.
+  - **finite.** Whole-number inputs, finite tables and a closed set the crate names are a declared subclass (10).
+  - **family.** The networks one construction writes, or named families the crate compiles, are one family (5).
+  - **no-refusal.** A capability that refuses no network of the core class covers it (15).
+
+Where the crate compares with standard errors, it compares the exact variances and takes no square root, so a closed form stays exact (K 25).
+
+### 4.5 The second scoring
+
+Every capability was scored a second time, independently of the first, before the release candidate of 1.0.0. The first scores are those 0.5.0 published. [FASTWSP-DETERMINISM-SECOND-SCORING.csv](FASTWSP-DETERMINISM-SECOND-SCORING.csv) holds both scorings and how each disagreement was settled; `tools/cds.py` checks it against the crate and renders the tables of this section from it.
+
+**The second scorer** was seven AI agents, Claude Sonnet 5.5, one for each stratum, run in parallel. Each was given three things and told to read nothing else:
+- the rubric: the question of §4, the tables of §4.1, the core class, and the rule of §4.4 that the code decides;
+- its stratum's capabilities, each with its code and its entry;
+- the Rust crate's source and tests as they stood at 0.5.0, without `src/registry.rs` and `tests/registry.rs`, the only files that hold the scores or their figures.
+
+It was not given this document, the notebook, the index, the READMEs or the bindings, and it was told to run nothing. It gave each component one value and a reason citing the code; the data file carries each reason.
+
+**What it could see besides.** Each agent's context held the five most recent commit subjects of the repository. One of them, the subject of the 0.5.0 change that re-scored fourteen capabilities, says in words how that change read them. Those fourteen are marked `exposed` in the data file, and the agreement below is given with and without them.
+
+| | G | K | C | S | All four |
+|---|--:|--:|--:|--:|--:|
+| The second agrees with the first | 91 | 80 | 76 | 73 | 47 |
+| The final score agrees with the first | 97 | 87 | 80 | 67 | 51 |
+| The final score agrees with the second | 97 | 94 | 92 | 91 | 69 |
+
+The mean CDS is 88.8 by the first scoring, 85.1 by the second and 86.7 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 89, for 39.
+
+**How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
+
+| Ruling | What it means | Components |
+|---|---|--:|
+| **first** | The first score stands against the second, for the reason given. | 23 |
+| **second** | The second score is taken: the code, read by the reading cited, decides it. | 67 |
+| **reading** | A reading gives a score that neither scorer gave. | 13 |
+| **code** | The code changed: the second scoring found a defect, and the changed code decides. | 2 |
+
+**The defect it found.** SYM-CANONICAL gave a network and a symmetric copy of it different forms when two units of a layer have one incoming row, or a unit's incoming row is zero: neither has one canonical place or scale. The canonical form now refuses both (§6.3), so it is exact on every network it takes, and its scope is a subclass.
+
+| Capability | First | Second | Final | How it was settled |
+|---|---|---|---|---|
+| NUM-RATIONAL | E/25/15/15 = 95 | E/25/20/10 = 95 | E/25/20/10 = 95 | **C** second: i128 bounds every gcd, so each operation is constant (pass) · **S** second: Rational refuses tanh (refusal) |
+| NUM-INTERVAL | C/25/20/15 = 92 | C/25/20/10 = 87 | C/25/20/10 = 87 | **S** second: Interval refuses tanh (refusal) |
+| NUM-FLOAT | B/25/20/10 = 79 | C/18/8/10 = 68 | C/18/8/10 = 68 | **G** second: float_error returns a sound bound, rounded up, which may be loose (entry) · **K** second: a bound over every point of the grid (every) · **C** second: it visits the product of the input lists (grid) |
+| SEED-STREAMS | E/25/20/15 = 100 | S/25/20/15 = 72 | E/25/20/15 = 100 | **G** first: each draw is a fixed function of seed, name and position, given by published constants (seeded) |
+| TEXT-GRAMMAR | E/25/20/15 = 100 | E/25/15/15 = 95 | E/25/20/15 = 100 | **C** first: one pass over each statement's places (pass, depth) |
+| EDIT-PROGRAM | E/25/20/15 = 100 | E/25/15/15 = 95 | E/25/20/15 = 100 | **C** first: one pass over each statement's places (pass, depth) |
+| EDIT-PROJECT | E/25/15/15 = 95 | E/25/20/15 = 100 | E/25/20/15 = 100 | **C** second: one dot product and one update for each column (pass) |
+| GATE-SPOT-CHECK | E/25/20/10 = 95 | E/25/15/10 = 90 | E/25/20/10 = 95 | **C** first: one forward pass for each case (pass) |
+| COUNT-COMPILED | E/25/20/15 = 100 | E/25/20/5 = 90 | E/25/20/5 = 90 | **S** second: a law of the networks the compiler writes (family) |
+| SYM-CANONICAL | E/25/15/15 = 95 | B/25/15/15 = 79 | E/25/20/10 = 95 | **G** code: two units of a layer with one incoming row, or a unit whose incoming row is zero, gave a symmetric copy another form; both are now refused, and the form is exact on what it takes · **C** reading: a pass, a sort and a copy for each layer (pass, sort, depth) · **S** code: it now refuses those networks (refusal) |
+| SYM-COPY | E/25/20/15 = 100 | S/25/15/15 = 67 | E/25/15/15 = 95 | **G** first: every draw computes the same function and has the same canonical form (seeded) · **C** second: each move copies the whole network (repeat) |
+| TABLE-SAME-FUNCTION | E/25/8/10 = 83 | E/18/8/10 = 76 | E/18/8/10 = 76 | **K** second: a true answer is a claim about every point (every) |
+| TABLE-AGREEMENT | E/25/8/10 = 83 | E/25/20/10 = 95 | E/25/20/10 = 95 | **C** second: its entries take points, one forward pass each (pass) |
+| BUILD-STEP | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: whole-number forms and relu (finite) |
+| BUILD-MCCULLOCH-PITTS | E/25/20/15 = 100 | E/18/20/10 = 88 | E/25/20/10 = 95 | **K** first: the gates' weights are a published construction, written again (recompute) · **S** second: 0/1 inputs and relu layers (finite) |
+| BUILD-PARITY | E/25/20/15 = 100 | E/18/20/10 = 88 | E/25/20/10 = 95 | **K** first: a published construction, written again (recompute) · **S** second: 0/1 inputs and relu layers (finite) |
+| BUILD-PRIORITY | E/25/20/15 = 100 | E/18/20/10 = 88 | E/25/20/10 = 95 | **K** first: a closed-form layer, written again (recompute) · **S** second: 0/1 inputs and relu layers (finite) |
+| BUILD-DECISION-LIST | E/25/20/15 = 100 | E/18/15/10 = 83 | E/25/15/10 = 90 | **K** first: the compiler's construction, written again (recompute) · **C** second: each step is found by a linear search of the steps (repeat) · **S** second: whole-number coefficients and relu (finite) |
+| BUILD-PIECEWISE | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: one input, one relu layer (refusal) |
+| BUILD-SOFT-STEP | B/18/20/10 = 72 | B/25/20/10 = 79 | B/25/20/10 = 79 | **K** second: the miss is a closed form, recomputed (recompute) |
+| BUILD-SYMMETRIC | E/25/20/10 = 95 | E/18/20/10 = 88 | E/25/20/10 = 95 | **K** first: a closed-form hinge in the sum, written again (recompute) |
+| BUILD-TRUTH-TABLE | E/18/8/15 = 81 | E/18/8/10 = 76 | E/25/8/10 = 83 | **K** reading: one rule for each entry, compiled again (recompute) · **S** second: 0/1 inputs and relu layers (finite) |
+| BUILD-RECIPE | E/25/20/15 = 100 | E/18/15/10 = 83 | E/25/15/10 = 90 | **K** first: the recipe realized again (recompute) · **C** second: a composition multiplies weight matrices (repeat) · **S** second: eleven leaves and three compositions, relu (finite) |
+| GROW-DEEPER-TANH | B/18/20/15 = 77 | B/25/20/15 = 84 | B/25/20/15 = 84 | **K** second: the inserted weights and the cube-law miss are closed forms (recompute) |
+| DATA-RULE-TABLE | E/25/15/10 = 90 | E/25/15/10 = 90 | E/25/8/10 = 83 | **C** reading: from_rules visits the product of the domain's lists (grid) |
+| DATA-EVERY-DRAW | E/25/8/10 = 83 | E/18/15/5 = 78 | E/18/8/5 = 71 | **K** second: a claim about every draw and every point (every) · **C** first: every table each range allows, each a product of lists (grid) · **S** second: three named families the crate compiles (family) |
+| DATA-TWINS | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: tables of a finite domain (finite) |
+| DATA-SPLIT | E/25/20/15 = 100 | S/25/20/10 = 67 | E/25/20/10 = 95 | **G** first: every split is a partition into parts of the stated sizes (seeded) · **S** second: tables of a finite domain (finite) |
+| DATA-TABLE-BYTES | E/25/20/15 = 100 | E/25/15/10 = 90 | E/25/15/10 = 90 | **C** second: reading an observed table compiles it again (repeat) · **S** second: tables of a finite domain (finite) |
+| FAULT-VARAM | E/25/20/15 = 100 | E/25/20/5 = 90 | E/25/20/15 = 100 | **S** first: plant puts each of the four faults into any network; the repairs are what holds only for them (no-refusal) |
+| FAULT-INVISIBLE | E/25/15/15 = 95 | E/25/20/15 = 100 | E/25/20/15 = 100 | **C** second: one sort of each layer's values (sort) |
+| READ-DECISION-LIST | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: whole-number features (finite) |
+| READ-GRADE | E/25/8/10 = 83 | E/25/20/10 = 95 | E/25/8/10 = 83 | **C** first: it visits the product of the domain's lists (grid) |
+| READ-STRUCTURE | E/25/15/5 = 85 | E/18/8/5 = 71 | E/25/8/5 = 78 | **K** first: the reading compiled again and compared up to the symmetries (recompute) · **C** second: a search of unit pairings up to a declared cap (grid) |
+| READ-POSITION | E/25/20/0 = 85 | E/18/20/0 = 78 | E/25/20/0 = 85 | **K** first: the reading compiled again and compared weight by weight (recompute) |
+| READ-GENERAL | B/25/8/10 = 67 | B/18/8/10 = 60 | B/18/8/10 = 60 | **K** second: agreement everywhere and the least size are claims about every point and every list (every) |
+| SHRINK-DEAD | C/25/15/10 = 82 | E/25/20/10 = 95 | C/25/20/10 = 87 | **G** first: it removes only units the intervals prove dead (proved) · **C** second: one interval pass and a copy for each layer (depth) |
+| SHRINK-IDENTITY | E/25/20/15 = 100 | E/25/15/10 = 90 | E/25/20/15 = 100 | **C** first: at most one rescan for each layer it removes (depth) · **S** first: it refuses no network and keeps every function (no-refusal) |
+| ORACLE-HOST | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: it takes a tanh layer only in float mode, and a curve only in exact mode (mode) |
+| ORACLE-BATCH | E/25/20/15 = 100 | S/10/20/15 = 57 | S/10/20/15 = 57 | **G** second: a batch score is a sample of the aim part's score (seeded) · **K** second: a sample (sample) |
+| STAT-OPTIMIZERS-CURSE | S/10/20/15 = 57 | S/10/15/15 = 52 | S/10/15/15 = 52 | **C** second: trials times k times m draws (repeat) |
+| STAT-PREREGISTERED | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: six problem rules, a closed set (finite) |
+| STAT-SELECTIVE-LEAN | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: its reply takes a tanh layer only in float mode (mode) |
+| LEDGER-REPLAY | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: sessions run only on the eight catalogue tables (finite) |
+| ARM-NO-EDIT | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: it takes a tanh layer only in float mode, and a curve only in exact mode (mode) |
+| ARM-REFERENCE | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: it takes a tanh layer only in float mode, and a curve only in exact mode (mode) |
+| ARM-PLACEBO | S/10/20/15 = 57 | S/10/15/15 = 52 | S/10/15/10 = 47 | **C** second: the distinct values filtered for each of k edits (repeat) · **S** reading: a tanh layer refused on a curve (refusal) |
+| ARM-RANDOM-SEARCH | S/10/20/15 = 57 | S/10/15/15 = 52 | S/10/15/10 = 47 | **C** second: the budget times an edit and a scoring (repeat) · **S** reading: a tanh layer refused on a curve (refusal) |
+| ARM-MAJORITY | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: it takes a tanh layer only in float mode, and refuses a curve (mode) |
+| ARM-TRAINED | S/10/15/10 = 47 | S/10/15/15 = 52 | S/10/15/10 = 47 | **S** first: a tanh layer refused on a curve (refusal) |
+| REPAIR-VISIBLE | B/18/15/5 = 62 | C/18/20/5 = 75 | C/18/8/5 = 63 | **G** second: a repair is returned only once it agrees at every point, and none means only that this method found none (proved) · **C** reading: it grades over the product of the domain's lists (grid) |
+| REPAIR-INVISIBLE | E/18/15/5 = 78 | C/18/15/10 = 75 | C/18/8/10 = 68 | **G** second: sound, and complete only for one transposition (proved) · **C** reading: it grades over the product of the domain's lists (grid) · **S** second: any relu or linear network, no layout assumed (refusal) |
+| REPAIR-BY-READING | B/18/15/5 = 62 | C/18/8/5 = 63 | C/18/8/5 = 63 | **G** second: sound; none when unreadable or no renaming works (proved) · **C** second: renamings up to a declared cap, over the product of the lists (grid) |
+| CHOOSE-BEST-OF-K | B/10/20/15 = 69 | E/25/20/15 = 100 | E/25/20/10 = 95 | **G** second: pick returns the exact arg max of exact scores; what choosing is worth is statistical, the output is not (entry) · **K** second: each candidate's score computed again (recompute) · **S** reading: it takes a tanh layer only in float mode (mode) |
+| TASK-PROBLEMS | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: exact scoring refuses tanh, and class tables only (refusal) |
+| PROTOCOL-RUN | E/10/20/15 = 85 | O/25/0/10 = 35 | E/25/20/10 = 95 | **G** first: plan and judge are exact functions of the record; the arms run outside the entry (entry) · **K** second: the judgement computed again from the record (recompute) · **C** first: plan and judge are one pass over the record (pass) · **S** second: every kind is scored exactly (refusal) |
+| SOCKET-PROGRAMMER | O/10/0/15 = 25 | O/25/0/10 = 35 | O/25/0/10 = 35 | **K** second: the verdict recounted exactly (verdict) · **S** second: exact scoring on class tables (refusal) |
+| SOCKET-ZERO-FEEDBACK | O/18/20/15 = 53 | O/25/0/10 = 35 | O/25/0/10 = 35 | **K** second: the verdict recounted exactly (verdict) · **C** second: the programmer's search, however long it runs (open-cost) · **S** second: exact scoring on class tables (refusal) |
+| SOCKET-BUDGETED | O/10/0/15 = 25 | O/25/0/10 = 35 | O/25/0/10 = 35 | **K** second: the verdict recounted exactly (verdict) · **S** second: exact scoring on class tables (refusal) |
+| SOCKET-RECIPE | O/18/20/15 = 53 | O/25/0/5 = 30 | O/25/0/5 = 30 | **K** second: the verdict recounted exactly (verdict) · **C** second: the programmer's search, however long it runs (open-cost) · **S** second: only networks the compiler's realize writes (family) |
+| SOCKET-READER | O/18/8/15 = 41 | O/25/0/10 = 35 | O/25/0/10 = 35 | **K** second: the verdict recounted exactly (verdict) · **C** second: the programmer's reading, however long it runs (open-cost) · **S** second: exact scoring on class tables (refusal) |
+| SOCKET-HEALTHY | O/18/20/15 = 53 | O/25/0/10 = 35 | O/25/0/10 = 35 | **K** second: the verdict recounted exactly (verdict) · **C** second: the programmer's search, however long it runs (open-cost) · **S** second: exact scoring on class tables (refusal) |
 
 ---
 
@@ -331,13 +452,13 @@ The published method each capability computes, and how it relates to it, is §7.
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-### 5.1 ground: 15 capabilities, mean CDS 96.1
+### 5.1 ground: 15 capabilities, mean CDS 95.3
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
-| NUM-RATIONAL | exact rationals | `num::Rational` | E | 40·25·15·15 | **95** | §11.3, §15.2 |  |
-| NUM-INTERVAL | outward-rounded intervals | `num::Interval` | C | 32·25·20·15 | **92** | ext of §9.4 | Young 1931; Sunaga 1958; Moore 1966 |
-| NUM-FLOAT | float mode with an error bound | `num::float_error` | B | 24·25·20·10 | **79** | §9.4, §11.3 |  |
+| NUM-RATIONAL | exact rationals | `num::Rational` | E | 40·25·20·10 | **95** | §11.3, §15.2 |  |
+| NUM-INTERVAL | outward-rounded intervals | `num::Interval` | C | 32·25·20·10 | **87** | ext of §9.4 | Young 1931; Sunaga 1958; Moore 1966 |
+| NUM-FLOAT | float mode with an error bound | `num::float_error` | C | 32·18·8·10 | **68** | §9.4, §11.3 |  |
 | SEED-STREAMS | one seed, named substreams | `seed::Seed::stream` | E | 40·25·20·15 | **100** | §15.2 | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
 | NET-VALUE | network value, architecture, addresses | `net::Network`, `net::Address` | E | 40·25·20·15 | **100** | §1.1, §2.4 |  |
 | NET-FORWARD | forward pass and decision | `net::forward`, `net::decide` | E | 40·25·20·10 | **95** | §1.1 |  |
@@ -347,64 +468,64 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | TEXT-LENGTH | text-length law | `text::length` | E | 40·25·20·15 | **100** | §9.1, §10 | Reini 2026; Farnschläder 2026 |
 | EDIT-PROGRAM | edits as short programs | `edit::Edit`, `edit::apply` | E | 40·25·20·15 | **100** | §7.1, §10.2 | Reini 2026 |
 | EDIT-DIFF | difference of two networks | `edit::diff` | E | 40·25·20·15 | **100** | §10.4, §1.4 |  |
-| EDIT-PROJECT | projection edit | `edit::project_out` | E | 40·25·15·15 | **95** | §7.1 | Takehi, Teoh, Zhang & Khattab 2026 |
+| EDIT-PROJECT | projection edit | `edit::project_out` | E | 40·25·20·15 | **100** | §7.1 | Takehi, Teoh, Zhang & Khattab 2026 |
 | GATE-VALIDITY | four validity gates, total | `gate::check` | E | 40·25·20·15 | **100** | §7.2 | Gross 2026; Reini 2026 |
 | GATE-SPOT-CHECK | stated-output spot check | `gate::spot_check` | E | 40·25·20·10 | **95** | §7.2 | Gross 2026 |
 
-### 5.2 law: 15 capabilities, mean CDS 92.9
+### 5.2 law: 15 capabilities, mean CDS 92.2
 
 | Code | Capability | Rust entry (`fastwsp::law::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
 | COUNT-PARAMS | parameter-count law | `count::params` | E | 40·25·20·15 | **100** | §1.2 |  |
 | COUNT-EDIT | edit size and share | `count::edit_size`, `count::edit_share` | E | 40·25·20·15 | **100** | §1.4 |  |
-| COUNT-COMPILED | compiled-size law | `count::compiled_size` | E | 40·25·20·15 | **100** | §3.5 |  |
+| COUNT-COMPILED | compiled-size law | `count::compiled_size` | E | 40·25·20·5 | **90** | §3.5 |  |
 | COUNT-SIGNATURE | written-network signature | `count::signature` | E | 40·25·20·15 | **100** | §9.3 | Lindholz et al. 2026 |
 | COUNT-ROUNDING | rounding law | `count::rounding_shift` | C | 32·25·20·15 | **92** | §9.4 |  |
 | SYM-PERMUTE | unit permutation | `sym::permute` | E | 40·25·20·15 | **100** | §2.1 | Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993 |
 | SYM-RESCALE | positive rescaling (ReLU) | `sym::rescale` | E | 40·25·20·10 | **95** | §2.2 | Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017 |
 | SYM-SIGN-FLIP | sign flip (tanh) | `sym::flip` | E | 40·25·20·10 | **95** | §2.3 | Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993 |
-| SYM-CANONICAL | canonical form under the symmetries | `sym::canonical` | E | 40·25·15·15 | **95** | §2, §13.4 | Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997 |
-| SYM-COPY | symmetric copy | `sym::symmetric_copy` | E | 40·25·20·15 | **100** | §2.4, §14.2 |  |
+| SYM-CANONICAL | canonical form under the symmetries | `sym::canonical` | E | 40·25·20·10 | **95** | §2, §13.4 | Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997 |
+| SYM-COPY | symmetric copy | `sym::symmetric_copy` | E | 40·25·15·15 | **95** | §2.4, §14.2 |  |
 | TABLE-EXHAUSTIVE | exhaustive table | `table::tabulate` | E | 40·25·8·10 | **83** | §4.1 |  |
-| TABLE-SAME-FUNCTION | functional equality on a domain | `table::same_function` | E | 40·25·8·10 | **83** | P3, §14.3 |  |
-| TABLE-AGREEMENT | agreement, score, majority floor | `table::agreement`, `table::AgreementFold`, `table::score`, `table::majority_floor` | E | 40·25·8·10 | **83** | P1, §14.1 |  |
+| TABLE-SAME-FUNCTION | functional equality on a domain | `table::same_function` | E | 40·18·8·10 | **76** | P3, §14.3 |  |
+| TABLE-AGREEMENT | agreement, score, majority floor | `table::agreement`, `table::AgreementFold`, `table::score`, `table::majority_floor` | E | 40·25·20·10 | **95** | P1, §14.1 |  |
 | TABLE-SUPPORT | support: where the points lie | `table::support`, `table::SupportFold` | E | 40·25·8·10 | **83** | ext of §4.1 |  |
 | TABLE-KEEP | what a fold keeps, declared | `table::Keep`, `table::Filter`, `table::Role`, `table::Form`, `table::Outcome` | B | 24·25·20·15 | **84** | ext of §4.3 | Misra & Gries 1982 |
 
 === §5.3 make
 
-### 5.3 make: 24 capabilities, mean CDS 94.7
+### 5.3 make: 24 capabilities, mean CDS 92.1
 
 | Code | Capability | Rust entry (`fastwsp::make::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
-| BUILD-STEP | step on an integer form | `build::step` | E | 40·25·20·15 | **100** | §3.1 | Gross 2026 |
-| BUILD-MCCULLOCH-PITTS | AND, OR, NOT, XOR | `build::conj`, `build::disj`, `build::neg`, `build::xor` | E | 40·25·20·15 | **100** | §3.2 | McCulloch & Pitts 1943; Minsky & Papert 1969 |
-| BUILD-PARITY | parity with n units | `build::parity` | E | 40·25·20·15 | **100** | §3.3 | Rumelhart, Hinton & Williams 1986 |
-| BUILD-PRIORITY | priority weights and priority layer | `build::priority`, `build::priority_layer` | E | 40·25·20·15 | **100** | §3.4 |  |
-| BUILD-DECISION-LIST | rule-list compiler | `build::compile_rules` | E | 40·25·20·15 | **100** | §3.5 | Rivest 1987 |
-| BUILD-PIECEWISE | piecewise-linear curves | `build::curve` | E | 40·25·20·15 | **100** | §3.6 | Wang & Sun 2005; Arora, Basu, Mianjy & Mukherjee 2018 |
-| BUILD-SOFT-STEP | saturating soft steps | `build::soft_step` | B | 24·18·20·10 | **72** | §3.7 |  |
+| BUILD-STEP | step on an integer form | `build::step` | E | 40·25·20·10 | **95** | §3.1 | Gross 2026 |
+| BUILD-MCCULLOCH-PITTS | AND, OR, NOT, XOR | `build::conj`, `build::disj`, `build::neg`, `build::xor` | E | 40·25·20·10 | **95** | §3.2 | McCulloch & Pitts 1943; Minsky & Papert 1969 |
+| BUILD-PARITY | parity with n units | `build::parity` | E | 40·25·20·10 | **95** | §3.3 | Rumelhart, Hinton & Williams 1986 |
+| BUILD-PRIORITY | priority weights and priority layer | `build::priority`, `build::priority_layer` | E | 40·25·20·10 | **95** | §3.4 |  |
+| BUILD-DECISION-LIST | rule-list compiler | `build::compile_rules` | E | 40·25·15·10 | **90** | §3.5 | Rivest 1987 |
+| BUILD-PIECEWISE | piecewise-linear curves | `build::curve` | E | 40·25·20·10 | **95** | §3.6 | Wang & Sun 2005; Arora, Basu, Mianjy & Mukherjee 2018 |
+| BUILD-SOFT-STEP | saturating soft steps | `build::soft_step` | B | 24·25·20·10 | **79** | §3.7 |  |
 | BUILD-SYMMETRIC | symmetric-function compiler | `build::compile_symmetric` | E | 40·25·20·10 | **95** | ext of §3.3, §3.6 |  |
-| BUILD-TRUTH-TABLE | truth-table compiler | `build::compile_truth_table` | E | 40·18·8·15 | **81** | ext of §3.2, §13.3 |  |
-| BUILD-RECIPE | recipes: networks written by code | `build::Recipe`, `build::realize` | E | 40·25·20·15 | **100** | §9.2 | Takehi, Teoh, Zhang & Khattab 2026 |
+| BUILD-TRUTH-TABLE | truth-table compiler | `build::compile_truth_table` | E | 40·25·8·10 | **83** | ext of §3.2, §13.3 |  |
+| BUILD-RECIPE | recipes: networks written by code | `build::Recipe`, `build::realize` | E | 40·25·15·10 | **90** | §9.2 | Takehi, Teoh, Zhang & Khattab 2026 |
 | GROW-SILENT-UNIT | wider: a unit nobody listens to | `grow::add_silent_unit` | E | 40·25·20·15 | **100** | §6.1 |  |
 | GROW-NET2WIDER | wider: a unit split in two | `grow::split_unit` | E | 40·25·20·15 | **100** | §6.2 | Chen, Goodfellow & Shlens 2015 |
 | GROW-NET2DEEPER | deeper with ReLU | `grow::add_identity_layer` | E | 40·25·20·15 | **100** | §6.3 | Chen, Goodfellow & Shlens 2015 |
-| GROW-DEEPER-TANH | deeper with tanh | `grow::add_near_identity_layer` | B | 24·18·20·15 | **77** | §6.4 |  |
+| GROW-DEEPER-TANH | deeper with tanh | `grow::add_near_identity_layer` | B | 24·25·20·15 | **84** | §6.4 |  |
 | GROW-SILENT-INPUT | an input nobody listens to | `grow::add_silent_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
-| DATA-RULE-TABLE | rule tables with reference networks | `data::from_rule`, `data::from_rules` | E | 40·25·15·10 | **90** | §4.1 |  |
+| DATA-RULE-TABLE | rule tables with reference networks | `data::from_rule`, `data::from_rules` | E | 40·25·8·10 | **83** | §4.1 |  |
 | DATA-OBSERVED-TABLE | observed tables with their ceiling and conflicts | `data::from_points`, `data::Observed`, `data::split_given`, `data::SplitGiven` | E | 40·25·15·10 | **90** | ext of §4.1 |  |
 | DATA-COUNT-THEN-COMPILE | teaching by counting, then compiling | `data::ObservedFold`, `data::Lookup` | E | 40·25·15·10 | **90** | ext of §4.1 |  |
-| DATA-EVERY-DRAW | every allowed parameter checked | `data::check_every_draw` | E | 40·25·8·10 | **83** | §4.1 |  |
-| DATA-TWINS | relabelled and feature twins | `data::relabel_twin`, `data::feature_twin` | E | 40·25·20·15 | **100** | §4.2 | Ahmed 2026 |
-| DATA-SPLIT | aim, select, report split | `data::split` | E | 40·25·20·15 | **100** | §4.3 |  |
-| DATA-TABLE-BYTES | a table and its parts as ledger fields | `data::Table::bytes`, `data::Table::read`, `data::Split::bytes`, `data::Split::read`, `data::Observed::bytes`, `data::Observed::read`, `data::SplitGiven::bytes`, `data::SplitGiven::read` | E | 40·25·20·15 | **100** | ext of §4.1 |  |
+| DATA-EVERY-DRAW | every allowed parameter checked | `data::check_every_draw` | E | 40·18·8·5 | **71** | §4.1 |  |
+| DATA-TWINS | relabelled and feature twins | `data::relabel_twin`, `data::feature_twin` | E | 40·25·20·10 | **95** | §4.2 | Ahmed 2026 |
+| DATA-SPLIT | aim, select, report split | `data::split` | E | 40·25·20·10 | **95** | §4.3 |  |
+| DATA-TABLE-BYTES | a table and its parts as ledger fields | `data::Table::bytes`, `data::Table::read`, `data::Split::bytes`, `data::Split::read`, `data::Observed::bytes`, `data::Observed::read`, `data::SplitGiven::bytes`, `data::SplitGiven::read` | E | 40·25·15·10 | **90** | ext of §4.1 |  |
 | FAULT-VARAM | the four planted faults | `fault::plant` | E | 40·25·20·15 | **100** | P2 | Varam, Aminosharieh Najafi & Atienza 2026 |
-| FAULT-INVISIBLE | invisibility check | `fault::is_invisible` | E | 40·25·15·15 | **95** | §15.1 |  |
+| FAULT-INVISIBLE | invisibility check | `fault::is_invisible` | E | 40·25·20·15 | **100** | §15.1 |  |
 
 === §5.4 know
 
-### 5.4 know: 15 capabilities, mean CDS 88.2
+### 5.4 know: 15 capabilities, mean CDS 87.3
 
 | Code | Capability | Rust entry (`fastwsp::know::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -413,100 +534,99 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | BOUND-BRANCH-AND-BOUND | complete bound by branch and bound | `bound::complete`, `bound::query`, `bound::verify` | E | 40·25·8·10 | **83** | ext of §4.1 | Land & Doig 1960; Bunel et al. 2018 |
 | BOUND-SAFE-DECISION | decision safety under rounding | `bound::decision_safe` | C | 32·25·20·10 | **87** | §9.4 | Ahmed 2026 |
 | BOUND-UNIT-STATUS | unit status: dead, active, unstable | `bound::unit_status` | C | 32·25·20·10 | **87** | ext of §6.1 | Katz et al. 2017; Tjeng, Xiao & Tedrake 2019 |
-| READ-DECISION-LIST | the form of a reading | `read::RuleList` | E | 40·25·20·15 | **100** | §13.2 | Rivest 1987 |
+| READ-DECISION-LIST | the form of a reading | `read::RuleList` | E | 40·25·20·10 | **95** | §13.2 | Rivest 1987 |
 | READ-GRADE | grader: agreement and size | `read::grade` | E | 40·25·8·10 | **83** | §13.3 |  |
-| READ-STRUCTURE | structure reader | `read::by_structure` | E | 40·25·15·5 | **85** | §13.4 |  |
+| READ-STRUCTURE | structure reader | `read::by_structure` | E | 40·25·8·5 | **78** | §13.4 |  |
 | READ-POSITION | position reader (the control) | `read::by_position` | E | 40·25·20·0 | **85** | §13.4 |  |
-| READ-GENERAL | general reader | `read::general`, `read::smallest` | B | 24·25·8·10 | **67** | ext of P4 |  |
-| SHRINK-DEAD | remove dead units | `shrink::drop_dead` | C | 32·25·15·10 | **82** | ext of §6.1 |  |
+| READ-GENERAL | general reader | `read::general`, `read::smallest` | B | 24·18·8·10 | **60** | ext of P4 |  |
+| SHRINK-DEAD | remove dead units | `shrink::drop_dead` | C | 32·25·20·10 | **87** | ext of §6.1 |  |
 | SHRINK-MERGE | merge proportional duplicates | `shrink::merge_duplicates` | E | 40·25·15·15 | **95** | ext of §6.2, §2.2 | Chen, Goodfellow & Shlens 2015, run backwards |
 | SHRINK-SILENT | remove units nobody listens to | `shrink::drop_unheard` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 | SHRINK-IDENTITY | remove identity layers | `shrink::drop_identity_layers` | E | 40·25·20·15 | **100** | ext of §6.3 | Chen, Goodfellow & Shlens 2015, run backwards |
 | SHRINK-UNHEARD-INPUT | remove an input nobody listens to | `shrink::drop_unheard_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 
 === §5.5 measure
-### 5.5 measure: 16 capabilities, mean CDS 97.0
+### 5.5 measure: 16 capabilities, mean CDS 92.8
 
 | Code | Capability | Rust entry (`fastwsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
 | ORACLE-BUDGET | budget | `oracle::Budget` | E | 40·25·20·15 | **100** | §11.1 |  |
 | ORACLE-FREE-GATES | free gates | `oracle::Aim::evaluate` | E | 40·25·20·15 | **100** | §11.1, §7.3 | Gross 2026 |
-| ORACLE-HOST | evaluate, keeps, report | `oracle::Aim::evaluate`, `oracle::Host::offer`, `oracle::Host::score`, `oracle::Host::keeps`, `oracle::Host::report`, `oracle::Host::record` | E | 40·25·20·15 | **100** | §11.2 |  |
-| ORACLE-BATCH | fresh batches with replacement | `oracle::Batch` | E | 40·25·20·15 | **100** | §11.1, §11.2 | Varam, Aminosharieh Najafi & Atienza 2026 |
+| ORACLE-HOST | evaluate, keeps, report | `oracle::Aim::evaluate`, `oracle::Host::offer`, `oracle::Host::score`, `oracle::Host::keeps`, `oracle::Host::report`, `oracle::Host::record` | E | 40·25·20·10 | **95** | §11.2 |  |
+| ORACLE-BATCH | fresh batches with replacement | `oracle::Batch` | S | 12·10·20·15 | **57** | §11.1, §11.2 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | ORACLE-RESCORE | two modes, exact re-score | `oracle::rescore_exact` | E | 40·25·20·10 | **95** | §11.3 |  |
 | ORACLE-RUN-BYTES | an arm's run as ledger fields | `oracle::Run::bytes`, `oracle::Run::read` | E | 40·25·20·15 | **100** | ext of §12.2 |  |
 | STAT-STANDARD-ERROR | standard error and paired SE | `stat::se`, `stat::se_paired`, `stat::se_variance`, `stat::se_paired_variance` | E | 40·25·20·15 | **100** | §8.1 |  |
-| STAT-OPTIMIZERS-CURSE | false gain from choosing | `stat::selection_gain` | S | 12·10·20·15 | **57** | §8.2 | Smith & Winkler 2006 |
+| STAT-OPTIMIZERS-CURSE | false gain from choosing | `stat::selection_gain` | S | 12·10·15·15 | **52** | §8.2 | Smith & Winkler 2006 |
 | STAT-OFFER | offer and choice | `stat::offer`, `stat::random_pick`, `stat::random_pick_cases` | E | 40·25·20·15 | **100** | §8.3 |  |
 | STAT-WIDTH-DEPTH | width against depth | `stat::width`, `stat::depth` | E | 40·25·20·15 | **100** | §8.4 |  |
 | STAT-GAINS | four gains | `stat::gains`, `stat::Gains` | E | 40·25·20·15 | **100** | §12.2 |  |
-| STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule`, `stat::judge` | E | 40·25·20·15 | **100** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
+| STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule`, `stat::judge` | E | 40·25·20·10 | **95** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | STAT-SELECTIVE | coverage and risk of a classifier that may abstain | `stat::selective`, `stat::Selective`, `stat::SelectiveFold`, `stat::selective_paired`, `stat::SelectivePairedFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1970; El-Yaniv & Wiener 2010 |
-| STAT-SELECTIVE-LEAN | the lean of a classifier that may abstain, and answers that never came | `stat::selective_lean`, `stat::SelectiveLean`, `stat::SelectiveLeanFold`, `stat::selective_lean_paired`, `stat::SelectiveLeanPaired`, `stat::Reply`, `stat::reply` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
+| STAT-SELECTIVE-LEAN | the lean of a classifier that may abstain, and answers that never came | `stat::selective_lean`, `stat::SelectiveLean`, `stat::SelectiveLeanFold`, `stat::selective_lean_paired`, `stat::SelectiveLeanPaired`, `stat::Reply`, `stat::reply` | E | 40·25·20·10 | **95** | ext of §8.1 | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
 | LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append`, `ledger::Chain`, `ledger::Record`, `ledger::sha256`, `ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
-| LEDGER-REPLAY | replay to identical bytes | `ledger::replay`, `ledger::Session` | E | 40·25·20·15 | **100** | §15.2 |  |
+| LEDGER-REPLAY | replay to identical bytes | `ledger::replay`, `ledger::Session` | E | 40·25·20·10 | **95** | §15.2 |  |
 
 === §5.6 search
-### 5.6 search: 10 capabilities, mean CDS 73.2
+### 5.6 search: 10 capabilities, mean CDS 71.5
 
 | Code | Capability | Rust entry (`fastwsp::search::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
-| ARM-NO-EDIT | no edit | `arm::no_edit` | E | 40·25·20·15 | **100** | §12.1 |  |
-| ARM-REFERENCE | reference repair | `arm::reference` | E | 40·25·20·15 | **100** | §12.1 |  |
-| ARM-PLACEBO | placebo | `arm::placebo` | S | 12·10·20·15 | **57** | §12.1, §8.5 | Varam, Aminosharieh Najafi & Atienza 2026 |
-| ARM-RANDOM-SEARCH | random search under a budget | `arm::random_search` | S | 12·10·20·15 | **57** | §12.1, §8.5 | Anderson 1953; Brooks 1958 |
-| ARM-MAJORITY | majority floor | `arm::majority` | E | 40·25·20·15 | **100** | §14.1 |  |
+| ARM-NO-EDIT | no edit | `arm::no_edit` | E | 40·25·20·10 | **95** | §12.1 |  |
+| ARM-REFERENCE | reference repair | `arm::reference` | E | 40·25·20·10 | **95** | §12.1 |  |
+| ARM-PLACEBO | placebo | `arm::placebo` | S | 12·10·15·10 | **47** | §12.1, §8.5 | Varam, Aminosharieh Najafi & Atienza 2026 |
+| ARM-RANDOM-SEARCH | random search under a budget | `arm::random_search` | S | 12·10·15·10 | **47** | §12.1, §8.5 | Anderson 1953; Brooks 1958 |
+| ARM-MAJORITY | majority floor | `arm::majority` | E | 40·25·20·10 | **95** | §14.1 |  |
 | ARM-TRAINED | trained arm (optional) | `arm::trained` | S | 12·10·15·10 | **47** | §14.1, §14.5 |  |
-| REPAIR-VISIBLE | visible faults by structure | `repair::visible` | B | 24·18·15·5 | **62** | ext of P2 |  |
-| REPAIR-INVISIBLE | invisible faults by class enumeration | `repair::invisible`, `repair::invisible_candidates` | E | 40·18·15·5 | **78** | ext of P2, §12 |  |
-| REPAIR-BY-READING | repair guided by a reading | `repair::from_reading` | B | 24·18·15·5 | **62** | ext of §15.1 |  |
-| CHOOSE-BEST-OF-K | choose among k candidates | `choose::pick` | B | 24·10·20·15 | **69** | P6, §8.3 |  |
+| REPAIR-VISIBLE | visible faults by structure | `repair::visible` | C | 32·18·8·5 | **63** | ext of P2 |  |
+| REPAIR-INVISIBLE | invisible faults by class enumeration | `repair::invisible`, `repair::invisible_candidates` | C | 32·18·8·10 | **68** | ext of P2, §12 |  |
+| REPAIR-BY-READING | repair guided by a reading | `repair::from_reading` | C | 32·18·8·5 | **63** | ext of §15.1 |  |
+| CHOOSE-BEST-OF-K | choose among k candidates | `choose::pick` | E | 40·25·20·10 | **95** | P6, §8.3 |  |
 
 === §5.7 host
-### 5.7 host: 8 capabilities, mean CDS 54.4
+### 5.7 host: 8 capabilities, mean CDS 49.4
 
 | Code | Capability | Rust entry (`fastwsp::host::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
-| TASK-PROBLEMS | problems P1-P6 as typed values | `task::Task` | E | 40·25·20·15 | **100** | §5 |  |
-| PROTOCOL-RUN | arms x controls x repeats | `protocol::plan`, `protocol::judge` | E | 40·10·20·15 | **85** | §14.1, §14.2 | Gross 2026 |
-| SOCKET-PROGRAMMER | the programmer interface | `socket::Session`, `socket::Setting` | O | 0·10·0·15 | **25** | §1.3 | Takehi, Teoh, Zhang & Khattab 2026 |
-| SOCKET-ZERO-FEEDBACK | zero-feedback programmer (B = 0) | `socket::Setting::Once` | O | 0·18·20·15 | **53** | §1.5, §14.1 | Takehi, Teoh, Zhang & Khattab 2026 |
-| SOCKET-BUDGETED | budgeted programmer (B > 0) | `socket::Setting::Budgeted` | O | 0·10·0·15 | **25** | §14.1 |  |
-| SOCKET-RECIPE | recipe programmer | `socket::Setting::Recipe` | O | 0·18·20·15 | **53** | §9.2, §14.5 | Takehi, Teoh, Zhang & Khattab 2026 |
-| SOCKET-READER | reader programmer with controls | `socket::Reader` | O | 0·18·8·15 | **41** | P4, §13 | Ahmed 2026 |
-| SOCKET-HEALTHY | healthy-network control | `socket::Setting::Healthy` | O | 0·18·20·15 | **53** | P5, §12.3 | Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026 |
+| TASK-PROBLEMS | problems P1-P6 as typed values | `task::Task` | E | 40·25·20·10 | **95** | §5 |  |
+| PROTOCOL-RUN | arms x controls x repeats | `protocol::plan`, `protocol::judge` | E | 40·25·20·10 | **95** | §14.1, §14.2 | Gross 2026 |
+| SOCKET-PROGRAMMER | the programmer interface | `socket::Session`, `socket::Setting` | O | 0·25·0·10 | **35** | §1.3 | Takehi, Teoh, Zhang & Khattab 2026 |
+| SOCKET-ZERO-FEEDBACK | zero-feedback programmer (B = 0) | `socket::Setting::Once` | O | 0·25·0·10 | **35** | §1.5, §14.1 | Takehi, Teoh, Zhang & Khattab 2026 |
+| SOCKET-BUDGETED | budgeted programmer (B > 0) | `socket::Setting::Budgeted` | O | 0·25·0·10 | **35** | §14.1 |  |
+| SOCKET-RECIPE | recipe programmer | `socket::Setting::Recipe` | O | 0·25·0·5 | **30** | §9.2, §14.5 | Takehi, Teoh, Zhang & Khattab 2026 |
+| SOCKET-READER | reader programmer with controls | `socket::Reader` | O | 0·25·0·10 | **35** | P4, §13 | Ahmed 2026 |
+| SOCKET-HEALTHY | healthy-network control | `socket::Setting::Healthy` | O | 0·25·0·10 | **35** | P5, §12.3 | Varam, Aminosharieh Najafi & Atienza 2026; Takehi, Teoh, Zhang & Khattab 2026 |
 
 ### 5.8 From deterministic to open
 
 These are the same 103 capabilities, ordered by CDS.
 
-- **Law (63)**
-  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, GATE-VALIDITY, COUNT-PARAMS, COUNT-EDIT, COUNT-COMPILED, COUNT-SIGNATURE, SYM-PERMUTE, SYM-COPY, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-DECISION-LIST, BUILD-PIECEWISE, BUILD-RECIPE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, DATA-TWINS, DATA-SPLIT, DATA-TABLE-BYTES, FAULT-VARAM, READ-DECISION-LIST, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-BATCH, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-SELECTIVE-LEAN, LEDGER-HASH-CHAIN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, TASK-PROBLEMS
-  - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, EDIT-PROJECT, GATE-SPOT-CHECK, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, BUILD-SYMMETRIC, FAULT-INVISIBLE, SHRINK-MERGE, ORACLE-RESCORE
+- **Law (61)**
+  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
+  - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
 - **Proof (22)**
-  - **92:** NUM-INTERVAL, COUNT-ROUNDING
-  - **90:** DATA-RULE-TABLE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE
-  - **87:** BOUND-INTERVAL, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS
-  - **85:** READ-STRUCTURE, READ-POSITION, PROTOCOL-RUN
-  - **84:** TABLE-KEEP
-  - **83:** TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT, TABLE-SUPPORT, DATA-EVERY-DRAW, BOUND-BRANCH-AND-BOUND, READ-GRADE
-  - **82:** BOUND-LINEAR-RELAXATION, SHRINK-DEAD
-  - **81:** BUILD-TRUTH-TABLE
-- **Bound (8)**
-  - **79:** NUM-FLOAT
-  - **78:** REPAIR-INVISIBLE
-  - **77:** GROW-DEEPER-TANH
-  - **72:** BUILD-SOFT-STEP
-  - **69:** CHOOSE-BEST-OF-K
-  - **67:** READ-GENERAL
-  - **62:** REPAIR-VISIBLE, REPAIR-BY-READING
-- **Trial (8)**
-  - **57:** STAT-OPTIMIZERS-CURSE, ARM-PLACEBO, ARM-RANDOM-SEARCH
-  - **53:** SOCKET-ZERO-FEEDBACK, SOCKET-RECIPE, SOCKET-HEALTHY
-  - **47:** ARM-TRAINED
-  - **41:** SOCKET-READER
-- **Frontier (2)**
-  - **25:** SOCKET-PROGRAMMER, SOCKET-BUDGETED
+  - **92:** COUNT-ROUNDING
+  - **90:** COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES
+  - **87:** NUM-INTERVAL, BOUND-INTERVAL, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, SHRINK-DEAD
+  - **85:** READ-POSITION
+  - **84:** TABLE-KEEP, GROW-DEEPER-TANH
+  - **83:** TABLE-EXHAUSTIVE, TABLE-SUPPORT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, BOUND-BRANCH-AND-BOUND, READ-GRADE
+  - **82:** BOUND-LINEAR-RELAXATION
+- **Bound (9)**
+  - **79:** BUILD-SOFT-STEP
+  - **78:** READ-STRUCTURE
+  - **76:** TABLE-SAME-FUNCTION
+  - **71:** DATA-EVERY-DRAW
+  - **68:** NUM-FLOAT, REPAIR-INVISIBLE
+  - **63:** REPAIR-VISIBLE, REPAIR-BY-READING
+  - **60:** READ-GENERAL
+- **Trial (5)**
+  - **57:** ORACLE-BATCH
+  - **52:** STAT-OPTIMIZERS-CURSE
+  - **47:** ARM-PLACEBO, ARM-RANDOM-SEARCH, ARM-TRAINED
+- **Frontier (6)**
+  - **35:** SOCKET-PROGRAMMER, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-READER, SOCKET-HEALTHY
+  - **30:** SOCKET-RECIPE
 
 The tanh capabilities (BUILD-SOFT-STEP, GROW-DEEPER-TANH) are the only ones in make that fall below Proof. That is the notebook's own finding: a tanh rule holds "up to such a margin, not exactly" (NB §3.7), and a tanh network "can be deepened only approximately" (NB §6.4).
 
@@ -1610,6 +1730,7 @@ NB P6 gives k candidates for one problem and asks for one of them. NB §8.3 scor
 - **The rule.** It keeps the candidate scoring highest on the host's select part, a tie going to the lowest index.
 - **Bad candidates.** A candidate that does not read, or fails a free gate, is never kept. When no candidate is left the answer is `None`, and a list with no candidates is refused.
 - **The cost.** It costs no call. The scores stay with the host, and the report part stays unread.
+- **Its score.** What `pick` returns is exact, the arg max of exact scores, and a second party recomputes each candidate's score. Only what choosing is worth is statistical (§4.5).
 
 **Vectors.** These use D5, split with seed 20261204, on a host of budget 0, in exact mode.
 - Among the hot unit 3, D5 and the output bias on row 0, D5 is kept (index 1).
@@ -2349,6 +2470,7 @@ None of these touches a name or a type: 0.5.0 decided the ones that did, below t
 | [README.md](README.md) | The public page, on GitHub, crates.io, PyPI and npm. Its index section is generated. | `tests/test_readme.py` |
 | [FASTWSP-NOTEBOOK.ipynb](FASTWSP-NOTEBOOK.ipynb) | The mathematics, proven through fastwsp: each check is a cell that runs through the installed package, and each group of checks is ported to Rust (§9.1). | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor, status, credit and published method. Generated. | `tests/test_index.py` |
+| [FASTWSP-DETERMINISM-SECOND-SCORING.csv](FASTWSP-DETERMINISM-SECOND-SCORING.csv) | The second, independent scoring as data: for each capability the first and the second scores, the second scorer's reasons, and how each disagreement was settled (§4.5). Written once, not generated. | `tests/test_index.py`, which checks it against the registry; `tests/test_spec.py` for the tables §4.5 renders from it |
 | [ATTRIBUTIONS.md](ATTRIBUTIONS.md) | Every source the notebook names, and every work a capability's credit names, credited. | `tests/test_docs.py` for the names and years in the credits; review for the rest |
 
 Four rules hold for all of them:

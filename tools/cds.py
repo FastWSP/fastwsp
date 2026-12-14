@@ -2,7 +2,9 @@
 
 Every number comes from the installed fastwsp package, whose fastwsp.registry is the Rust crate's
 fastwsp::registry, and from lib/js/js/api.js, which places the npm package's names. This file holds only
-words: what each CDS level and band means, the worked examples, and how the tables are laid out.
+words: what each CDS level and band means, the worked examples, the readings that settle how code is scored, and how
+the tables are laid out. The second scoring (FASTWSP-DETERMINISM-SECOND-SCORING.csv) is data: this file checks it
+against the crate before it renders LLD §4.5 from it.
 
     python tools/cds.py                          print every block a coverage document quotes
     python tools/cds.py --check DOC.md           confirm DOC.md quotes each block verbatim and names every code
@@ -70,11 +72,57 @@ EXAMPLES = [  # code, short name, reading
     ("READ-POSITION", "the position reader",
      "Exact on what it reads, but it relies on the compiler's unit order: it reads none of the symmetric "
      "copies (NB §13, takeaway 4). **It exists as the control the structure reader must beat.**"),
-    ("CHOOSE-BEST-OF-K", "choose among k",
-     "Its value lies between a random pick and the offer (NB §8.3), and is known only statistically."),
+    ("READ-GENERAL", "the general reader",
+     "Bounded: its rule list is the least within a declared cap, not globally. A second party confirms it only "
+     "at every point of the table. Exponential in the cap. ReLU on a finite integer domain."),
+    ("ARM-RANDOM-SEARCH", "random search under a budget",
+     "Seeded: what it gains is a distribution, known only across seeds. The budget times an edit and a scoring. "
+     "A tanh layer is refused on a curve."),
     ("SOCKET-PROGRAMMER", "the programmer interface",
-     "Open. Statistical across repeats. Its cost is whatever the programmer spends. Fully general."),
+     "Open. The host's verdict on the answer is recounted exactly. Its cost is whatever the programmer spends. "
+     "Scored exactly, on class tables."),
 ]
+READINGS = {  # name: (component, words); LLD §4.4 states them, and a ruling of the second scoring cites them
+    "entry": ("G", "The guarantee is that of the entry's own output: what its functions return, not what a caller "
+                   "makes of it."),
+    "seeded": ("G", "A procedure driven by a seed is seeded (S) when its output is a sample whose meaning is a "
+                    "distribution, and exact (E) when the seed only chooses among outputs that each keep the exact "
+                    "promise."),
+    "proved": ("G", "An output that is right whenever it answers, but may answer none or leave what it cannot prove, "
+                    "is certified (C)."),
+    "recompute": ("K", "K is 25 when a second party computes the output again without the producer: a count, a "
+                       "closed form, a construction written again, a certificate."),
+    "every": ("K", "K is 18 when the output is a claim about every point of a finite domain or every member of a "
+                   "finite class, which no construction gives."),
+    "sample": ("K", "K is 10 when the output is a sample."),
+    "verdict": ("K", "An open output's K is that of the host's verdict on it, which a second party recounts "
+                     "exactly (25)."),
+    "pass": ("C", "Linear counts one pass over each input, and a pass of the network for each point or statement "
+                  "is one pass."),
+    "depth": ("C", "Depth is part of the shape: a copy or a lookup once for each layer adds nothing."),
+    "sort": ("C", "A sort counts as linear."),
+    "repeat": ("C", "A pass repeated for each unit, pair, candidate or removed unit, a product of declared counts, "
+                    "or a matrix product is polynomial (15)."),
+    "grid": ("C", "Visiting every point of the product of the inputs' value lists is exponential in the number of "
+                  "inputs (8)."),
+    "open-cost": ("C", "An open capability's cost is the programmer's: no law (0)."),
+    "refusal": ("S", "The scope follows the refusals: a capability that refuses a tanh layer in any case is scoped "
+                     "to a subclass (10), whatever its method covers."),
+    "mode": ("S", "A tanh layer taken only in float mode, where no exact guarantee holds, does not widen the "
+                  "scope."),
+    "finite": ("S", "Whole-number inputs, finite tables and a closed set the crate names are a declared "
+                    "subclass (10)."),
+    "family": ("S", "The networks one construction writes, or named families the crate compiles, are one "
+                    "family (5)."),
+    "no-refusal": ("S", "A capability that refuses no network of the core class covers it (15)."),
+}
+COMPONENT = {"G": "the guarantee", "K": "checkability", "C": "the cost law", "S": "the scope"}
+RULING = {  # how a disagreement of the second scoring was settled: meaning
+    "first": "The first score stands against the second, for the reason given.",
+    "second": "The second score is taken: the code, read by the reading cited, decides it.",
+    "reading": "A reading gives a score that neither scorer gave.",
+    "code": "The code changed: the second scoring found a defect, and the changed code decides.",
+}
 README_BEGIN = "<!-- fastwsp:index:begin (generated by tools/cds.py --readme; do not edit by hand) -->"
 README_END = "<!-- fastwsp:index:end -->"
 # The README is also the crates.io, PyPI and npm page, so it links into the repository by absolute URL.
@@ -84,7 +132,15 @@ NOTEBOOK_URL = REPO_URL + NOTEBOOK_NAME
 NOTEBOOK_CHECK = re.compile(r'@check\(\s*"\w+"((?:\s*,\s*"[A-Z0-9-]+")*)')
 SPEC_URL = REPO_URL + "FASTWSP-SPEC-LLD.md"
 CSV_NAME = "FASTWSP-DETERMINISM-SCORE-INDEX.csv"
-JS_API = Path(__file__).resolve().parents[1] / "lib" / "js" / "js" / "api.js"
+SECOND_NAME = "FASTWSP-DETERMINISM-SECOND-SCORING.csv"
+SECOND_COLUMNS = ["code", "exposed",
+                  "first_class", "first_K", "first_C", "first_S", "first_CDS",
+                  "second_class", "second_K", "second_C", "second_S", "second_CDS",
+                  "second_reason_G", "second_reason_K", "second_reason_C", "second_reason_S",
+                  "settled_G", "settled_K", "settled_C", "settled_S"]
+SETTLED = re.compile(r"^(first|second|reading|code): (.+?)(?: \(([a-z-]+(?:, [a-z-]+)*)\))?$")
+ROOT = Path(__file__).resolve().parents[1]
+JS_API = ROOT / "lib" / "js" / "js" / "api.js"
 JS_TYPES = JS_API.with_name("index.d.ts")
 CSV_COLUMNS = ["code", "stratum", "module", "name", "entry", "class", "G", "K", "C", "S", "CDS", "band", "anchor",
                "status", "credit", "method", "relation", "departure"]
@@ -175,6 +231,129 @@ def examples_table(ix):
     for code, short, reading in EXAMPLES:
         c = next(x for x in ix.caps if x.code == code)
         t.append(f"| {code}, {short} | {c.g} | {c.k} | {c.c} | {c.s} | **{c.cds}** | {reading} |")
+    return "\n".join(t)
+
+
+def readings_list():
+    out = []
+    for letter, title in COMPONENT.items():
+        out.append(f"- **{letter}, {title}.**")
+        out += [f"  - **{name}.** {words}" for name, (comp, words) in READINGS.items() if comp == letter]
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The second scoring: data, checked against the crate
+# ---------------------------------------------------------------------------------------------------------------
+def second_scoring(ix, text=None):
+    """The rows of the second scoring, each with its first, second and final scores as dicts of G, K, C and S.
+
+    Refused with a ValueError naming every fault: a capability missing, repeated or out of the registry's order; a
+    score outside the tables or a sum that is not its components; a ruling missing where the first, the second and
+    the final score do not all agree, or present where they do; a ruling of a kind that does not fit the three; and a
+    reading cited that LLD §4.4 does not name for that component.
+    """
+    if text is None:
+        text = (ROOT / SECOND_NAME).read_text(encoding="utf-8")
+    rows = list(csv.DictReader(io.StringIO(text)))
+    faults = []
+    if not rows or list(rows[0]) != SECOND_COLUMNS:
+        raise ValueError(f"{SECOND_NAME}: the columns are not {', '.join(SECOND_COLUMNS)}")
+    if [r["code"] for r in rows] != [c.code for c in ix.caps]:
+        faults.append("the rows are not the registry's capabilities, once each and in its order")
+    final = {c.code: {"G": c.guarantee, "K": c.k, "C": c.c, "S": c.s} for c in ix.caps}
+    for r in rows:
+        code = r["code"]
+        if code not in final:
+            continue
+        r["final"] = final[code]
+        if r["exposed"] not in ("", "yes"):
+            faults.append(f"{code}: exposed is yes or empty")
+        for who in ("first", "second"):
+            try:
+                s = {"G": r[who + "_class"], "K": int(r[who + "_K"]), "C": int(r[who + "_C"]),
+                     "S": int(r[who + "_S"])}
+                total = int(r[who + "_CDS"])
+            except ValueError:
+                faults.append(f"{code}: a {who} score that is not a number")
+                continue
+            if s["G"] not in GUARANTEE or s["K"] not in CHECK or s["C"] not in COST or s["S"] not in SCOPE:
+                faults.append(f"{code}: a {who} score outside the tables of §4.1")
+            elif ix.points[s["G"]] + s["K"] + s["C"] + s["S"] != total:
+                faults.append(f"{code}: the {who} CDS {total} is not the sum of its components")
+            r[who] = s
+        if "first" not in r or "second" not in r:
+            continue
+        for comp in "GKCS":
+            a, b, f = r["first"][comp], r["second"][comp], r["final"][comp]
+            cell = r["settled_" + comp]
+            if a == b == f:
+                if cell:
+                    faults.append(f"{code} {comp}: a ruling where the first, the second and the final score agree")
+                continue
+            m = SETTLED.match(cell)
+            if not m:
+                faults.append(f"{code} {comp}: first {a}, second {b}, final {f}, and no ruling of the form "
+                              f"`<ruling>: <fact> (<readings>)`")
+                continue
+            kind, names = m.group(1), m.group(3).split(", ") if m.group(3) else []
+            if not {"first": f == a != b, "second": f == b != a, "reading": f not in (a, b), "code": True}[kind]:
+                faults.append(f"{code} {comp}: a ruling of {kind} does not fit first {a}, second {b}, final {f}")
+            if kind != "code" and not names:
+                faults.append(f"{code} {comp}: a ruling of {kind} cites no reading")
+            wrong = [n for n in names if READINGS.get(n, ("",))[0] != comp]
+            if wrong:
+                faults.append(f"{code} {comp}: cites {', '.join(wrong)}, not a reading of {comp} (§4.4)")
+    if faults:
+        raise ValueError(f"{SECOND_NAME}:\n" + "\n".join(faults))
+    return rows
+
+
+def score_text(ix, s):
+    return f"{s['G']}/{s['K']}/{s['C']}/{s['S']} = {ix.points[s['G']] + s['K'] + s['C'] + s['S']}"
+
+
+def agreement_table(ix, rows):
+    def same(x, y, comps):
+        return sum(all(r[x][c] == r[y][c] for c in comps) for r in rows)
+    t = ["| | G | K | C | S | All four |", "|---|--:|--:|--:|--:|--:|"]
+    for label, x, y in (("The second agrees with the first", "second", "first"),
+                        ("The final score agrees with the first", "final", "first"),
+                        ("The final score agrees with the second", "final", "second")):
+        t.append(f"| {label} | " + " | ".join(str(same(x, y, c)) for c in ("G", "K", "C", "S", "GKCS")) + " |")
+    return "\n".join(t)
+
+
+def agreement_figures(ix, rows):
+    def mean(who):
+        return sum(ix.points[r[who]["G"]] + r[who]["K"] + r[who]["C"] + r[who]["S"] for r in rows) / len(rows)
+    exposed = [r for r in rows if r["exposed"]]
+    others = [r for r in rows if not r["exposed"]]
+
+    def whole(rs):
+        return sum(r["first"] == r["second"] for r in rs)
+    return [
+        f"The mean CDS is {mean('first'):.1f} by the first scoring, {mean('second'):.1f} by the second and "
+        f"{mean('final'):.1f} as settled.",
+        f"Of the {len(exposed)} capabilities marked exposed, the second scoring agrees with the first on all four "
+        f"components for {whole(exposed)}; of the other {len(others)}, for {whole(others)}.",
+    ]
+
+
+def rulings_table(rows):
+    n = {k: sum(r["settled_" + c].startswith(k + ":") for r in rows for c in "GKCS") for k in RULING}
+    t = ["| Ruling | What it means | Components |", "|---|---|--:|"]
+    t += [f"| **{k}** | {meaning} | {n[k]} |" for k, meaning in RULING.items()]
+    return "\n".join(t)
+
+
+def disagreements_table(ix, rows):
+    t = ["| Capability | First | Second | Final | How it was settled |", "|---|---|---|---|---|"]
+    for r in rows:
+        settled = [f"**{c}** {r['settled_' + c]}" for c in "GKCS" if r["settled_" + c]]
+        if settled:
+            t.append(f"| {r['code']} | {score_text(ix, r['first'])} | {score_text(ix, r['second'])} | "
+                     f"{score_text(ix, r['final'])} | {' · '.join(settled)} |")
     return "\n".join(t)
 
 
@@ -296,6 +475,12 @@ def blocks(ix):
     out += component_tables(ix)
     out.append(("§4.2 bands", bands_table(ix)))
     out.append(("§4.3 examples", examples_table(ix)))
+    out.append(("§4.4 readings", readings_list()))
+    second = second_scoring(ix)
+    out.append(("§4.5 agreement", agreement_table(ix, second)))
+    out += [("§4.5 figure", f) for f in agreement_figures(ix, second)]
+    out.append(("§4.5 rulings", rulings_table(second)))
+    out.append(("§4.5 disagreements", disagreements_table(ix, second)))
     for i, st in enumerate(ix.order, 1):
         rows = ix.by_stratum(st)
         out.append((f"§5.{i} {st}", index_table(
@@ -397,8 +582,9 @@ def readme_section(ix):
         "CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's result is fixed by "
         "mathematics inside the crate (its guarantee, how a second party can check it, its cost law and its "
         f"scope), and how much is decided outside it. The mean is **{sum(scores) / len(scores):.1f}**. "
-        f"[The design]({SPEC_URL}#4-the-core-determinism-score-cds) defines each component. The band says which "
-        "kind of test a capability needs:",
+        f"[The design]({SPEC_URL}#4-the-core-determinism-score-cds) defines each component. Every capability was "
+        f"scored a second time, independently, and [§4.5 of the design]({SPEC_URL}#45-the-second-scoring) gives "
+        f"each disagreement and how it was settled. The band says which kind of test a capability needs:",
         "",
         bands_table(ix),
         "",
