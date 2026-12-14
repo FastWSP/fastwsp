@@ -133,3 +133,101 @@ fn each_module_names_exactly_its_capabilities() {
         }
     }
 }
+
+/// The identifier a text starts with.
+fn ident(text: &str) -> String {
+    text.chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect()
+}
+
+/// The type an `impl` line implements for: `impl<T> Network<T> {` and `impl Display for Rational {`
+/// give `Network` and `Rational`.
+fn impl_target(line: &str) -> Option<String> {
+    let mut rest = line.strip_prefix("impl")?;
+    if rest.starts_with('<') {
+        let mut depth = 0;
+        let end = rest.char_indices().find_map(|(i, c)| {
+            depth += match c {
+                '<' => 1,
+                '>' => -1,
+                _ => 0,
+            };
+            (depth == 0).then_some(i + 1)
+        })?;
+        rest = &rest[end..];
+    }
+    let rest = rest.trim_start();
+    let named = rest.rsplit_once(" for ").map_or(rest, |(_, t)| t);
+    Some(ident(named)).filter(|t| !t.is_empty())
+}
+
+/// The public items of a module, as an entry names them: `name` for each `pub` function, type,
+/// constant and trait at the top level, `Type::method` for each `pub fn` of an `impl` block of
+/// `Type`, and `Enum::Variant` for each variant of a `pub enum`. The file's test module, which
+/// comes last, is left out.
+fn public_paths(source: &str) -> BTreeSet<String> {
+    let body = source.split("#[cfg(test)]").next().unwrap_or(source);
+    let mut paths = BTreeSet::new();
+    let mut target: Option<String> = None;
+    let kinds = [
+        "const fn ",
+        "fn ",
+        "struct ",
+        "enum ",
+        "const ",
+        "type ",
+        "trait ",
+    ];
+    let mut variants: Option<String> = None;
+    for line in body.lines() {
+        if line.starts_with("impl") {
+            target = impl_target(line);
+        } else if line.starts_with('}') {
+            (target, variants) = (None, None);
+        } else if let Some(rest) = line.strip_prefix("pub ") {
+            if let Some(name) = kinds.iter().find_map(|k| rest.strip_prefix(k)) {
+                paths.insert(ident(name));
+            }
+            variants = rest.strip_prefix("enum ").map(ident);
+        } else if let (Some(e), Some(rest)) = (&variants, line.strip_prefix("    ")) {
+            if rest.starts_with(|c: char| c.is_ascii_uppercase()) {
+                paths.insert(format!("{e}::{}", ident(rest)));
+            }
+        } else if let (Some(t), Some(rest)) = (&target, line.strip_prefix("    pub ")) {
+            if let Some(name) = ["const fn ", "fn "]
+                .iter()
+                .find_map(|k| rest.strip_prefix(k))
+            {
+                paths.insert(format!("{t}::{}", ident(name)));
+            }
+        }
+    }
+    paths
+}
+
+#[test]
+fn every_path_of_an_entry_is_a_public_item_of_its_module() {
+    let mut resolved = 0;
+    let mut unresolved = Vec::new();
+    for c in CAPABILITIES {
+        for path in c.entry {
+            let (module, item) = path.split_once("::").expect("a path names its module");
+            let file = root()
+                .join("src")
+                .join(c.stratum.name())
+                .join(format!("{module}.rs"));
+            if public_paths(&read(&file)).contains(item) {
+                resolved += 1;
+            } else {
+                unresolved.push(format!("{}: {path}", c.code));
+            }
+        }
+    }
+    assert_eq!(
+        unresolved,
+        Vec::<String>::new(),
+        "not a public item of its module"
+    );
+    assert!(resolved >= CAPABILITIES.len());
+}

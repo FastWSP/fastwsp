@@ -122,6 +122,32 @@ fn a_relation_reads_as_one_word_and_its_departure() {
 }
 
 #[test]
+fn an_entry_is_a_list_of_paths_in_its_own_module() {
+    let ident = |w: &str| {
+        w.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    for c in CAPABILITIES {
+        assert!(!c.entry.is_empty(), "{}: an entry names a path", c.code);
+        for (i, path) in c.entry.iter().enumerate() {
+            let words: Vec<&str> = path.split("::").collect();
+            assert!(
+                (2..=3).contains(&words.len()) && words.iter().all(|w| ident(w)),
+                "{}: {path} is `module::name` or `module::Type::method`",
+                c.code
+            );
+            assert_eq!(
+                words[0],
+                c.module(),
+                "{}: {path} lies in its module",
+                c.code
+            );
+            assert!(!c.entry[..i].contains(path), "{}: {path} twice", c.code);
+        }
+    }
+}
+
+#[test]
 fn a_code_names_its_module_and_the_module_its_stratum() {
     for c in CAPABILITIES {
         let prefix = c.code.split('-').next().unwrap_or_default();

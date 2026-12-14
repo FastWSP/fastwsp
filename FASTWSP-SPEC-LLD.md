@@ -314,7 +314,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 The columns are:
 - **G·K·C·S**: the four CDS components (§4).
 - **NB**: the anchor in the notebook. "ext of" marks an extension derived from that anchor (§7.2).
-- **Rust entry**: the path relative to the stratum. Each Python path mirrors it.
+- **Rust entry**: the paths, relative to the stratum, of the public items that implement the capability, each `module::name`, `module::Type::method` or `module::Enum::Variant`, all in the capability's own module. `lib/rust/tests/architecture.rs` resolves every path against the module's public items, so an entry cannot name what does not exist. Each Python path mirrors it, and Python's `Capability.entry` is the tuple of these paths.
 - **Credit**: the work the capability rests on, as authors and year; empty where the method has no attributable origin. Every name and year in it is credited in full in [ATTRIBUTIONS.md](ATTRIBUTIONS.md), and the notebook cites it where the method is used.
 
 The published method each capability computes, and how it relates to it, is §7.4.
@@ -329,13 +329,13 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | NUM-INTERVAL | outward-rounded intervals | `num::Interval` | C | 32·25·20·15 | **92** | ext of §9.4 | Young 1931; Sunaga 1958; Moore 1966 |
 | NUM-FLOAT | float mode with an error bound | `num::float_error` | B | 24·25·20·15 | **84** | §9.4, §11.3 |  |
 | SEED-STREAMS | one seed, named substreams | `seed::Seed::stream` | E | 40·25·20·15 | **100** | §15.2 | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
-| NET-VALUE | network value, architecture, addresses | `net::Network, net::Address` | E | 40·25·20·15 | **100** | §1.1, §2.4 |  |
-| NET-FORWARD | forward pass and decision | `net::forward, net::decide` | E | 40·25·20·10 | **95** | §1.1 |  |
-| NET-REJECT-OPTION | decide, or abstain within a margin | `net::decide_or_abstain, net::decide_or_abstain_among` | E | 40·25·20·10 | **95** | ext of §1.1 | Chow 1957; LeCun et al. 1990 |
-| NET-SCALED | exact fractions at integer speed | `net::scaled, net::Scaled` | E | 40·25·20·10 | **95** | ext of §2.2 | Jacob et al. 2018; Neyshabur, Salakhutdinov & Srebro 2015 |
-| TEXT-GRAMMAR | one strict grammar: parse and render | `text::parse, text::render` | E | 40·25·20·15 | **100** | §10.2, §10.3 | Reini 2026 |
+| NET-VALUE | network value, architecture, addresses | `net::Network`, `net::Address` | E | 40·25·20·15 | **100** | §1.1, §2.4 |  |
+| NET-FORWARD | forward pass and decision | `net::forward`, `net::decide` | E | 40·25·20·10 | **95** | §1.1 |  |
+| NET-REJECT-OPTION | decide, or abstain within a margin | `net::decide_or_abstain`, `net::decide_or_abstain_among` | E | 40·25·20·10 | **95** | ext of §1.1 | Chow 1957; LeCun et al. 1990 |
+| NET-SCALED | exact fractions at integer speed | `net::scaled`, `net::Scaled` | E | 40·25·20·10 | **95** | ext of §2.2 | Jacob et al. 2018; Neyshabur, Salakhutdinov & Srebro 2015 |
+| TEXT-GRAMMAR | one strict grammar: parse and render | `text::parse`, `text::render` | E | 40·25·20·15 | **100** | §10.2, §10.3 | Reini 2026 |
 | TEXT-LENGTH | text-length law | `text::length` | E | 40·25·20·15 | **100** | §9.1, §10 | Reini 2026; Farnschläder 2026 |
-| EDIT-PROGRAM | edits as short programs | `edit::Edit, edit::apply` | E | 40·25·20·15 | **100** | §7.1, §10.2 | Reini 2026 |
+| EDIT-PROGRAM | edits as short programs | `edit::Edit`, `edit::apply` | E | 40·25·20·15 | **100** | §7.1, §10.2 | Reini 2026 |
 | EDIT-DIFF | difference of two networks | `edit::diff` | E | 40·25·20·15 | **100** | §10.4, §1.4 |  |
 | EDIT-PROJECT | projection edit | `edit::project_out` | E | 40·25·15·15 | **95** | §7.1 | Takehi, Teoh, Zhang & Khattab 2026 |
 | GATE-VALIDITY | four validity gates, total | `gate::check` | E | 40·25·20·15 | **100** | §7.2 | Gross 2026; Reini 2026 |
@@ -346,7 +346,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | Code | Capability | Rust entry (`fastwsp::law::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
 | COUNT-PARAMS | parameter-count law | `count::params` | E | 40·25·20·15 | **100** | §1.2 |  |
-| COUNT-EDIT | edit size and share | `count::edit_size, count::edit_share` | E | 40·25·20·15 | **100** | §1.4 |  |
+| COUNT-EDIT | edit size and share | `count::edit_size`, `count::edit_share` | E | 40·25·20·15 | **100** | §1.4 |  |
 | COUNT-COMPILED | compiled-size law | `count::compiled_size` | E | 40·25·20·15 | **100** | §3.5 |  |
 | COUNT-SIGNATURE | written-network signature | `count::signature` | E | 40·25·20·15 | **100** | §9.3 | Lindholz et al. 2026 |
 | COUNT-ROUNDING | rounding law | `count::rounding_shift` | C | 32·25·20·15 | **92** | §9.4 |  |
@@ -357,9 +357,9 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | SYM-COPY | symmetric copy | `sym::symmetric_copy` | E | 40·25·20·15 | **100** | §2.4, §14.2 |  |
 | TABLE-EXHAUSTIVE | exhaustive table | `table::tabulate` | E | 40·25·8·10 | **83** | §4.1 |  |
 | TABLE-SAME-FUNCTION | functional equality on a domain | `table::same_function` | E | 40·25·8·10 | **83** | P3, §14.3 |  |
-| TABLE-AGREEMENT | agreement, score, majority floor | `table::agreement, table::AgreementFold, table::score, table::majority_floor` | E | 40·25·8·10 | **83** | P1, §14.1 |  |
-| TABLE-SUPPORT | support: where the points lie | `table::support, table::SupportFold` | E | 40·25·8·10 | **83** | ext of §4.1 |  |
-| TABLE-KEEP | what a fold keeps, declared | `table::Keep, table::Filter, table::Role, table::Form, table::Outcome` | B | 24·25·20·15 | **84** | ext of §4.3 | Misra & Gries 1982 |
+| TABLE-AGREEMENT | agreement, score, majority floor | `table::agreement`, `table::AgreementFold`, `table::score`, `table::majority_floor` | E | 40·25·8·10 | **83** | P1, §14.1 |  |
+| TABLE-SUPPORT | support: where the points lie | `table::support`, `table::SupportFold` | E | 40·25·8·10 | **83** | ext of §4.1 |  |
+| TABLE-KEEP | what a fold keeps, declared | `table::Keep`, `table::Filter`, `table::Role`, `table::Form`, `table::Outcome` | B | 24·25·20·15 | **84** | ext of §4.3 | Misra & Gries 1982 |
 
 === §5.3 make
 
@@ -368,27 +368,27 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | Code | Capability | Rust entry (`fastwsp::make::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
 | BUILD-STEP | step on an integer form | `build::step` | E | 40·25·20·15 | **100** | §3.1 | Gross 2026 |
-| BUILD-MCCULLOCH-PITTS | AND, OR, NOT, XOR | `build::conj, disj, neg, xor` | E | 40·25·20·15 | **100** | §3.2 | McCulloch & Pitts 1943; Minsky & Papert 1969 |
+| BUILD-MCCULLOCH-PITTS | AND, OR, NOT, XOR | `build::conj`, `build::disj`, `build::neg`, `build::xor` | E | 40·25·20·15 | **100** | §3.2 | McCulloch & Pitts 1943; Minsky & Papert 1969 |
 | BUILD-PARITY | parity with n units | `build::parity` | E | 40·25·20·15 | **100** | §3.3 | Rumelhart, Hinton & Williams 1986 |
-| BUILD-PRIORITY | priority weights and priority layer | `build::priority, build::priority_layer` | E | 40·25·20·15 | **100** | §3.4 |  |
+| BUILD-PRIORITY | priority weights and priority layer | `build::priority`, `build::priority_layer` | E | 40·25·20·15 | **100** | §3.4 |  |
 | BUILD-DECISION-LIST | rule-list compiler | `build::compile_rules` | E | 40·25·20·15 | **100** | §3.5 | Rivest 1987 |
 | BUILD-PIECEWISE | piecewise-linear curves | `build::curve` | E | 40·25·20·15 | **100** | §3.6 | Wang & Sun 2005; Arora, Basu, Mianjy & Mukherjee 2018 |
 | BUILD-SOFT-STEP | saturating soft steps | `build::soft_step` | B | 24·18·20·10 | **72** | §3.7 |  |
 | BUILD-SYMMETRIC | symmetric-function compiler | `build::compile_symmetric` | E | 40·25·20·10 | **95** | ext of §3.3, §3.6 |  |
 | BUILD-TRUTH-TABLE | truth-table compiler | `build::compile_truth_table` | E | 40·18·8·15 | **81** | ext of §3.2, §13.3 |  |
-| BUILD-RECIPE | recipes: networks written by code | `build::Recipe, build::realize` | E | 40·25·20·15 | **100** | §9.2 | Takehi, Teoh, Zhang & Khattab 2026 |
+| BUILD-RECIPE | recipes: networks written by code | `build::Recipe`, `build::realize` | E | 40·25·20·15 | **100** | §9.2 | Takehi, Teoh, Zhang & Khattab 2026 |
 | GROW-SILENT-UNIT | wider: a unit nobody listens to | `grow::add_silent_unit` | E | 40·25·20·15 | **100** | §6.1 |  |
 | GROW-NET2WIDER | wider: a unit split in two | `grow::split_unit` | E | 40·25·20·15 | **100** | §6.2 | Chen, Goodfellow & Shlens 2015 |
 | GROW-NET2DEEPER | deeper with ReLU | `grow::add_identity_layer` | E | 40·25·20·10 | **95** | §6.3 | Chen, Goodfellow & Shlens 2015 |
 | GROW-DEEPER-TANH | deeper with tanh | `grow::add_near_identity_layer` | B | 24·18·20·10 | **72** | §6.4 |  |
 | GROW-SILENT-INPUT | an input nobody listens to | `grow::add_silent_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
-| DATA-RULE-TABLE | rule tables with reference networks | `data::from_rule, data::from_rules` | E | 40·25·15·10 | **90** | §4.1 |  |
-| DATA-OBSERVED-TABLE | observed tables with their ceiling and conflicts | `data::from_points, data::Observed, data::split_given, data::SplitGiven` | E | 40·25·15·10 | **90** | ext of §4.1 |  |
-| DATA-COUNT-THEN-COMPILE | teaching by counting, then compiling | `data::ObservedFold, data::Lookup` | E | 40·25·15·10 | **90** | ext of §4.1 |  |
+| DATA-RULE-TABLE | rule tables with reference networks | `data::from_rule`, `data::from_rules` | E | 40·25·15·10 | **90** | §4.1 |  |
+| DATA-OBSERVED-TABLE | observed tables with their ceiling and conflicts | `data::from_points`, `data::Observed`, `data::split_given`, `data::SplitGiven` | E | 40·25·15·10 | **90** | ext of §4.1 |  |
+| DATA-COUNT-THEN-COMPILE | teaching by counting, then compiling | `data::ObservedFold`, `data::Lookup` | E | 40·25·15·10 | **90** | ext of §4.1 |  |
 | DATA-EVERY-DRAW | every allowed parameter checked | `data::check_every_draw` | E | 40·25·8·10 | **83** | §4.1 |  |
-| DATA-TWINS | relabelled and feature twins | `data::relabel_twin, data::feature_twin` | E | 40·25·20·15 | **100** | §4.2 | Ahmed 2026 |
+| DATA-TWINS | relabelled and feature twins | `data::relabel_twin`, `data::feature_twin` | E | 40·25·20·15 | **100** | §4.2 | Ahmed 2026 |
 | DATA-SPLIT | aim, select, report split | `data::split` | E | 40·25·20·15 | **100** | §4.3 |  |
-| DATA-TABLE-BYTES | a table and its parts as ledger fields | `data::Table::bytes, data::Table::read, data::Split::bytes, data::Split::read, data::Observed::bytes, data::Observed::read, data::SplitGiven::bytes, data::SplitGiven::read` | E | 40·25·20·15 | **100** | ext of §4.1 |  |
+| DATA-TABLE-BYTES | a table and its parts as ledger fields | `data::Table::bytes`, `data::Table::read`, `data::Split::bytes`, `data::Split::read`, `data::Observed::bytes`, `data::Observed::read`, `data::SplitGiven::bytes`, `data::SplitGiven::read` | E | 40·25·20·15 | **100** | ext of §4.1 |  |
 | FAULT-VARAM | the four planted faults | `fault::plant` | E | 40·25·20·15 | **100** | P2 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | FAULT-INVISIBLE | invisibility check | `fault::is_invisible` | E | 40·25·15·15 | **95** | §15.1 |  |
 
@@ -400,14 +400,14 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 |---|---|---|:-:|:-:|--:|---|---|
 | BOUND-INTERVAL | interval propagation | `bound::interval` | C | 32·25·20·15 | **92** | ext of §9.4 | Moore 1966; Gowal et al. 2018 |
 | BOUND-LINEAR-RELAXATION | linear relaxation, back-substituted | `bound::linear` | C | 32·25·15·10 | **82** | ext of §9.4 | Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019 |
-| BOUND-BRANCH-AND-BOUND | complete bound by branch and bound | `bound::complete, bound::query, bound::verify` | E | 40·25·8·10 | **83** | ext of §4.1 | Land & Doig 1960; Bunel et al. 2018 |
+| BOUND-BRANCH-AND-BOUND | complete bound by branch and bound | `bound::complete`, `bound::query`, `bound::verify` | E | 40·25·8·10 | **83** | ext of §4.1 | Land & Doig 1960; Bunel et al. 2018 |
 | BOUND-SAFE-DECISION | decision safety under rounding | `bound::decision_safe` | C | 32·25·20·15 | **92** | §9.4 | Ahmed 2026 |
 | BOUND-UNIT-STATUS | unit status: dead, active, unstable | `bound::unit_status` | C | 32·25·20·10 | **87** | ext of §6.1 | Katz et al. 2017; Tjeng, Xiao & Tedrake 2019 |
 | READ-DECISION-LIST | the form of a reading | `read::RuleList` | E | 40·25·20·15 | **100** | §13.2 | Rivest 1987 |
 | READ-GRADE | grader: agreement and size | `read::grade` | E | 40·25·8·10 | **83** | §13.3 |  |
 | READ-STRUCTURE | structure reader | `read::by_structure` | E | 40·25·15·5 | **85** | §13.4 |  |
 | READ-POSITION | position reader (the control) | `read::by_position` | E | 40·25·20·0 | **85** | §13.4 |  |
-| READ-GENERAL | general reader | `read::general, read::smallest` | B | 24·25·8·10 | **67** | ext of P4 |  |
+| READ-GENERAL | general reader | `read::general`, `read::smallest` | B | 24·25·8·10 | **67** | ext of P4 |  |
 | SHRINK-DEAD | remove dead units | `shrink::drop_dead` | C | 32·25·15·10 | **82** | ext of §6.1 |  |
 | SHRINK-MERGE | merge proportional duplicates | `shrink::merge_duplicates` | E | 40·25·15·10 | **90** | ext of §6.2, §2.2 | Chen, Goodfellow & Shlens 2015, run backwards |
 | SHRINK-SILENT | remove units nobody listens to | `shrink::drop_unheard` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
@@ -420,21 +420,21 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | Code | Capability | Rust entry (`fastwsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
 | ORACLE-BUDGET | budget | `oracle::Budget` | E | 40·25·20·15 | **100** | §11.1 |  |
-| ORACLE-FREE-GATES | free gates | `oracle::Aim::evaluate (refusals)` | E | 40·25·20·15 | **100** | §11.1, §7.3 | Gross 2026 |
-| ORACLE-HOST | evaluate, keeps, report | `oracle::Aim::evaluate, Host::offer, Host::score, Host::keeps, Host::report, Host::record` | E | 40·25·20·15 | **100** | §11.2 |  |
+| ORACLE-FREE-GATES | free gates | `oracle::Aim::evaluate` | E | 40·25·20·15 | **100** | §11.1, §7.3 | Gross 2026 |
+| ORACLE-HOST | evaluate, keeps, report | `oracle::Aim::evaluate`, `oracle::Host::offer`, `oracle::Host::score`, `oracle::Host::keeps`, `oracle::Host::report`, `oracle::Host::record` | E | 40·25·20·15 | **100** | §11.2 |  |
 | ORACLE-BATCH | fresh batches with replacement | `oracle::Batch` | E | 40·25·20·15 | **100** | §11.1, §11.2 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | ORACLE-RESCORE | two modes, exact re-score | `oracle::rescore_exact` | B | 24·25·20·15 | **84** | §11.3 |  |
-| ORACLE-RUN-BYTES | an arm's run as ledger fields | `oracle::Run::bytes, oracle::Run::read` | E | 40·25·20·15 | **100** | ext of §12.2 |  |
-| STAT-STANDARD-ERROR | standard error and paired SE | `stat::se, stat::se_paired, stat::se_variance, stat::se_paired_variance` | E | 40·10·20·15 | **85** | §8.1 |  |
+| ORACLE-RUN-BYTES | an arm's run as ledger fields | `oracle::Run::bytes`, `oracle::Run::read` | E | 40·25·20·15 | **100** | ext of §12.2 |  |
+| STAT-STANDARD-ERROR | standard error and paired SE | `stat::se`, `stat::se_paired`, `stat::se_variance`, `stat::se_paired_variance` | E | 40·10·20·15 | **85** | §8.1 |  |
 | STAT-OPTIMIZERS-CURSE | false gain from choosing | `stat::selection_gain` | E | 40·10·20·15 | **85** | §8.2 | Smith & Winkler 2006 |
-| STAT-OFFER | offer and choice | `stat::offer, stat::random_pick, stat::random_pick_cases` | E | 40·10·20·15 | **85** | §8.3 |  |
-| STAT-WIDTH-DEPTH | width against depth | `stat::width, stat::depth` | E | 40·10·20·15 | **85** | §8.4 |  |
-| STAT-GAINS | four gains | `stat::gains, stat::Gains` | E | 40·25·20·15 | **100** | §12.2 |  |
-| STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule, stat::judge` | E | 40·25·20·15 | **100** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
-| STAT-SELECTIVE | coverage and risk of a classifier that may abstain | `stat::selective, stat::Selective, stat::SelectiveFold, stat::selective_paired, stat::SelectivePairedFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1970; El-Yaniv & Wiener 2010 |
-| STAT-SELECTIVE-LEAN | the lean of a classifier that may abstain, and answers that never came | `stat::selective_lean, stat::SelectiveLean, stat::SelectiveLeanFold, stat::selective_lean_paired, stat::SelectiveLeanPaired, stat::Reply, stat::reply` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
-| LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append, ledger::Chain, ledger::Record, ledger::sha256, ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
-| LEDGER-REPLAY | replay to identical bytes | `ledger::replay, ledger::Session` | E | 40·25·20·15 | **100** | §15.2 |  |
+| STAT-OFFER | offer and choice | `stat::offer`, `stat::random_pick`, `stat::random_pick_cases` | E | 40·10·20·15 | **85** | §8.3 |  |
+| STAT-WIDTH-DEPTH | width against depth | `stat::width`, `stat::depth` | E | 40·10·20·15 | **85** | §8.4 |  |
+| STAT-GAINS | four gains | `stat::gains`, `stat::Gains` | E | 40·25·20·15 | **100** | §12.2 |  |
+| STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule`, `stat::judge` | E | 40·25·20·15 | **100** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
+| STAT-SELECTIVE | coverage and risk of a classifier that may abstain | `stat::selective`, `stat::Selective`, `stat::SelectiveFold`, `stat::selective_paired`, `stat::SelectivePairedFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1970; El-Yaniv & Wiener 2010 |
+| STAT-SELECTIVE-LEAN | the lean of a classifier that may abstain, and answers that never came | `stat::selective_lean`, `stat::SelectiveLean`, `stat::SelectiveLeanFold`, `stat::selective_lean_paired`, `stat::SelectiveLeanPaired`, `stat::Reply`, `stat::reply` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
+| LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append`, `ledger::Chain`, `ledger::Record`, `ledger::sha256`, `ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
+| LEDGER-REPLAY | replay to identical bytes | `ledger::replay`, `ledger::Session` | E | 40·25·20·15 | **100** | §15.2 |  |
 
 === §5.6 search
 ### 5.6 search: 10 capabilities, mean CDS 73.2
@@ -446,9 +446,9 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | ARM-PLACEBO | placebo | `arm::placebo` | S | 12·10·20·15 | **57** | §12.1, §8.5 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | ARM-RANDOM-SEARCH | random search under a budget | `arm::random_search` | S | 12·10·20·15 | **57** | §12.1, §8.5 | Anderson 1953; Brooks 1958 |
 | ARM-MAJORITY | majority floor | `arm::majority` | E | 40·25·20·15 | **100** | §14.1 |  |
-| ARM-TRAINED | trained arm (optional) | `arm::trained (feature)` | S | 12·10·15·10 | **47** | §14.1, §14.5 |  |
+| ARM-TRAINED | trained arm (optional) | `arm::trained` | S | 12·10·15·10 | **47** | §14.1, §14.5 |  |
 | REPAIR-VISIBLE | visible faults by structure | `repair::visible` | B | 24·18·15·5 | **62** | ext of P2 |  |
-| REPAIR-INVISIBLE | invisible faults by class enumeration | `repair::invisible, repair::invisible_candidates` | E | 40·18·15·5 | **78** | ext of P2, §12 |  |
+| REPAIR-INVISIBLE | invisible faults by class enumeration | `repair::invisible`, `repair::invisible_candidates` | E | 40·18·15·5 | **78** | ext of P2, §12 |  |
 | REPAIR-BY-READING | repair guided by a reading | `repair::from_reading` | B | 24·18·15·5 | **62** | ext of §15.1 |  |
 | CHOOSE-BEST-OF-K | choose among k candidates | `choose::pick` | B | 24·10·20·15 | **69** | P6, §8.3 |  |
 
@@ -458,8 +458,8 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | Code | Capability | Rust entry (`fastwsp::host::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
 | TASK-PROBLEMS | problems P1-P6 as typed values | `task::Task` | E | 40·25·20·15 | **100** | §5 |  |
-| PROTOCOL-RUN | arms x controls x repeats | `protocol::plan, protocol::judge` | E | 40·10·20·15 | **85** | §14.1, §14.2 | Gross 2026 |
-| SOCKET-PROGRAMMER | the programmer interface | `socket::Session, socket::Setting` | O | 0·10·0·15 | **25** | §1.3 | Takehi, Teoh, Zhang & Khattab 2026 |
+| PROTOCOL-RUN | arms x controls x repeats | `protocol::plan`, `protocol::judge` | E | 40·10·20·15 | **85** | §14.1, §14.2 | Gross 2026 |
+| SOCKET-PROGRAMMER | the programmer interface | `socket::Session`, `socket::Setting` | O | 0·10·0·15 | **25** | §1.3 | Takehi, Teoh, Zhang & Khattab 2026 |
 | SOCKET-ZERO-FEEDBACK | zero-feedback programmer (B = 0) | `socket::Setting::Once` | O | 0·18·20·15 | **53** | §1.5, §14.1 | Takehi, Teoh, Zhang & Khattab 2026 |
 | SOCKET-BUDGETED | budgeted programmer (B > 0) | `socket::Setting::Budgeted` | O | 0·10·0·15 | **25** | §14.1 |  |
 | SOCKET-RECIPE | recipe programmer | `socket::Setting::Recipe` | O | 0·18·20·15 | **53** | §9.2, §14.5 | Takehi, Teoh, Zhang & Khattab 2026 |

@@ -1940,6 +1940,19 @@ fn edit_diff(a: &PyNetwork, b: &PyNetwork) -> PyResult<PyEdit> {
     edit::diff(&a.0, &b.0).map(PyEdit).map_err(refused)
 }
 
+/// A capability's entry: the paths of the items that implement it, as a tuple of texts.
+struct Paths(&'static [&'static str]);
+
+impl<'py> IntoPyObject<'py> for &Paths {
+    type Target = PyTuple;
+    type Output = Bound<'py, PyTuple>;
+    type Error = PyErr;
+
+    fn into_pyobject(self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.0)
+    }
+}
+
 /// One capability of fastwsp, as the crate's registry holds it.
 #[pyclass(frozen, get_all, module = "fastwsp.registry", name = "Capability")]
 struct PyCapability {
@@ -1947,7 +1960,9 @@ struct PyCapability {
     name: &'static str,
     stratum: &'static str,
     module: &'static str,
-    entry: &'static str,
+    /// The paths, relative to its stratum, of the items that implement it: `module::name` or
+    /// `module::Type::method`.
+    entry: Paths,
     anchor: &'static str,
     credit: &'static str,
     /// The published method it implements; empty when it is fastwsp's own.
@@ -1984,7 +1999,7 @@ impl From<&'static registry::Capability> for PyCapability {
             name: c.name,
             stratum: c.stratum.name(),
             module: c.module(),
-            entry: c.entry,
+            entry: Paths(c.entry),
             anchor: c.anchor,
             credit: c.credit,
             method: c.method,

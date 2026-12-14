@@ -185,7 +185,8 @@ def index_table(ix, st, heading, anchor_header="NB", mark=False):
          "|---|---|---|:-:|:-:|--:|---|---|"]
     for c in rows:
         code = f"{c.code} ✓" if mark and c.status == "implemented" else c.code
-        t.append(f"| {code} | {c.name} | `{c.entry}` | {c.guarantee} | {c.g}·{c.k}·{c.c}·{c.s} | "
+        entry = ", ".join(f"`{p}`" for p in c.entry)
+        t.append(f"| {code} | {c.name} | {entry} | {c.guarantee} | {c.g}·{c.k}·{c.c}·{c.s} | "
                  f"**{c.cds}** | {anchor(c.anchor)} | {c.credit} |")
     return "\n".join(t)
 
@@ -460,7 +461,7 @@ def index_csv(ix):
     w = csv.writer(out, lineterminator="\n")
     w.writerow(CSV_COLUMNS)
     for c in ix.caps:
-        w.writerow([c.code, c.stratum, c.module, c.name, c.entry, c.guarantee, c.g, c.k, c.c, c.s, c.cds, c.band,
+        w.writerow([c.code, c.stratum, c.module, c.name, ", ".join(c.entry), c.guarantee, c.g, c.k, c.c, c.s, c.cds, c.band,
                     c.anchor, c.status, c.credit, c.method, c.relation, c.departure])
     return out.getvalue()
 

@@ -67,7 +67,7 @@ class Carrier(unittest.TestCase):
         for s in registry.strata():
             names |= {s.name} | set(s.modules)
         for c in registry.capabilities():
-            entry = re.sub(r"\(.*?\)", "", c.entry)
+            entry = ", ".join(c.entry)
             methods |= {m for _, m in METHOD.findall(entry)}
             names |= set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", METHOD.sub(r"\1", entry)))
         for path in python_files():

@@ -38,18 +38,12 @@ def load_tool():
 
 
 def entry_names(capability):
-    """The names a check may import for a capability: the first segment of each entry within its module.
+    """The names a check may import for a capability: the segment after the module of each path of its entry.
 
-    "text::parse, text::render" gives parse and render; "build::conj, disj" gives conj and disj; "seed::Seed::stream"
-    and "oracle::Aim::evaluate (refusals)" give the types Seed and Aim, whose methods the check then calls.
+    "text::parse" and "text::render" give parse and render; "seed::Seed::stream" and "oracle::Aim::evaluate" give the
+    types Seed and Aim, whose methods the check then calls.
     """
-    names = set()
-    for entry in capability.entry.split(","):
-        path = entry.split()[0]
-        if path.startswith(capability.module + "::"):
-            path = path[len(capability.module) + 2:]
-        names.add(path.split("::")[0])
-    return names
+    return {path.split("::")[1] for path in capability.entry}
 
 
 def declared_checks(nb, tool):
