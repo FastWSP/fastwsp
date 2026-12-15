@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "fastwsp"
-version = "1.0.0-rc.1"
+version = "0.5.2"
 
 [[package]]
 name = "fastwsp-py"
-version = "1.0.0-rc.1"
+version = "0.5.2"
 dependencies = [
  "fastwsp",
  "pyo3",
