@@ -1,19 +1,21 @@
 """The repository's documents refer only to the repository, and only to capabilities that exist.
 
-The README, the design specification, the notebook and the attributions are read on GitHub, and the README also on
-crates.io, PyPI and npm. Each link into the repository, relative or by its GitHub URL, must name a file that is here, and a
+The README, the design specification, the notebook, the attributions and the changelog are read on GitHub, and the
+README also on crates.io, PyPI and npm. Each link into the repository, relative or by its GitHub URL, must name a file that is here, and a
 heading there when it names one; each capability code must be one the registry holds; and no document may point at a
-file outside the repository.
+file outside the repository. The changelog holds each version once, newest first, under an Unreleased section being
+written for the next.
 """
 import json
 import re
 import unittest
 from pathlib import Path
 
+import fastwsp
 import fastwsp.registry
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCS = ["README.md", "FASTWSP-SPEC-LLD.md", "FASTWSP-NOTEBOOK.ipynb", "ATTRIBUTIONS.md"]
+DOCS = ["README.md", "FASTWSP-SPEC-LLD.md", "FASTWSP-NOTEBOOK.ipynb", "ATTRIBUTIONS.md", "CHANGELOG.md"]
 REPO_URL = "https://github.com/FastWSP/fastwsp/blob/main/"
 
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
@@ -21,6 +23,8 @@ _PREFIXES = "|".join(sorted({c.module.upper() for c in fastwsp.registry.capabili
 CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 HEADING = re.compile(r"^#{1,6} (.+)$", re.M)
+SECTION = re.compile(r"^## (.+)$", re.M)
+VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?")
 # Signs of a reference to something outside the repository: private notes or a local path.
 OUTSIDE = re.compile(r"_WIP|/Users/|/home/|/private/|file://")
 
@@ -109,6 +113,24 @@ class Docs(unittest.TestCase):
             years = re.findall(r"\b(?:19|20)\d\d\b", c.credit)
             with self.subTest(code=c.code, credit=c.credit):
                 self.assertEqual([n for n in names + years if n not in attributions], [])
+
+    def test_the_changelog_holds_each_version_once_newest_first(self):
+        # An Unreleased section, being written for the next version, comes first if there is one; then one section a
+        # version, newest first, a candidate before its release. The version the packages carry has its section, unless
+        # an Unreleased one is being written above it: tools/bump.py names that one after the version it sets.
+        sections = SECTION.findall(FENCE.sub("", read("CHANGELOG.md")))
+        self.assertNotIn("Unreleased", sections[1:], "an Unreleased section comes first, and only once")
+        versions = [s for s in sections if s != "Unreleased"]
+        for v in versions:
+            self.assertRegex(v, VERSION.pattern + "$")
+
+        def order(v):
+            x, y, z, rc = VERSION.fullmatch(v).groups()
+            return int(x), int(y), int(z), rc is None, int(rc or 0)
+
+        self.assertEqual(versions, sorted(set(versions), key=order, reverse=True), "each version once, newest first")
+        if sections[:1] != ["Unreleased"]:
+            self.assertIn(fastwsp.__version__, versions, "the version the packages carry has its entry")
 
     def test_nothing_points_outside_the_repository(self):
         for name in present():

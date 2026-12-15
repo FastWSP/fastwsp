@@ -3,7 +3,7 @@
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - ARM-NO-EDIT no edit: [`no_edit`], implemented
-//! - ARM-REFERENCE reference repair: [`reference`], implemented
+//! - ARM-REFERENCE reference repair: [`reference()`], implemented
 //! - ARM-PLACEBO placebo: [`placebo`], implemented
 //! - ARM-RANDOM-SEARCH random search under a budget: [`random_search`], implemented
 //! - ARM-MAJORITY majority floor: [`majority`], implemented

@@ -1,0 +1,41 @@
+# Changelog
+
+What each release of fastwsp changes for code that uses it, newest first. A release is the tag `v<version>` of the
+commit that carries its version, and crates.io, PyPI and npm each serve it under that version. Until 1.0.0, a release
+that changes the API is a new minor version, and a patch release adds and fixes; [§8 of the
+design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
+
+Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
+
+## Unreleased
+
+### Changed
+
+- `canonical` (`law::sym`, SYM-CANONICAL) refuses a network with a hidden unit that has no place of its own, with
+  `OutsideDomain` naming the unit, for relu, tanh and linear layers: a unit whose incoming row is zero, and two units
+  of one layer whose rows are equal once normalized. 0.5.0 gave such a network and a symmetric copy of it different
+  forms. A network that `split_unit` (`make::grow`) gives has two such units; `merge_duplicates` (`know::shrink`)
+  merges them, and the merged network has the canonical form of the network it was split from. The general reader
+  (`know::read`) takes the same steps without the refusals, then shrinks, as before.
+- The registry: fifty-two capabilities take the score that a second, independent scoring settled ([§4.5 of the
+  design](FASTWSP-SPEC-LLD.md#45-the-second-scoring)). The mean is 86.7, from 88.8, and the bands are Law 61, Proof 22,
+  Bound 9, Trial 5 and Frontier 6. SYM-CANONICAL's cost is linear and its scope a subclass.
+
+### Added
+
+- [FASTWSP-DETERMINISM-SECOND-SCORING.csv](FASTWSP-DETERMINISM-SECOND-SCORING.csv): the second scoring as data. For
+  each capability it holds the first and the second scores, the second scorer's reason for each component, and how each
+  disagreement was settled.
+
+### Fixed
+
+- The Rust documentation of `search::arm` links to `reference`; the link was ambiguous and rendered as plain text.
+
+### Tooling
+
+- `cargo doc` runs with warnings denied, in the gate and in the check workflow.
+- A version may be a release candidate, `X.Y.Z-rc.N`. crates.io and PyPI take it as a prerelease, npm takes it under
+  the dist-tag `next`, and its GitHub Release is a prerelease.
+- From 1.0.0 on, the regression suite lets only a major release remove a name.
+- This changelog. `tools/bump.py` turns its Unreleased section into the version it sets, and the release workflow
+  refuses a version that has no entry here.

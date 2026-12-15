@@ -328,6 +328,23 @@ class Layout(unittest.TestCase):
         self.assertEqual(check.count("actions/attest-build-provenance"), 2)  # the sdist and the npm tarball
         self.assertIn("if: inputs.attest", platforms)  # and each wheel
 
+    def test_a_release_has_its_changelog_entry(self):
+        # tools/bump.py names CHANGELOG.md's Unreleased section after the version it sets, and refuses when there is no
+        # such section at the top or the version has an entry already; the release refuses a version without its entry.
+        spec = importlib.util.spec_from_file_location("bump", ROOT / "tools" / "bump.py")
+        bump = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bump)
+        text = "# Changelog\n\nWhat each release changes.\n\n## Unreleased\n\n### Fixed\n\n- a fix\n\n## 0.5.2\n\n- an addition\n"
+        self.assertEqual(bump.changelog(text, "0.5.3"), text.replace("## Unreleased", "## 0.5.3"))
+        for version, without in [("0.5.3", "## Unreleased\n\n### Fixed\n\n- a fix\n\n"), ("0.5.2", "")]:
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                bump.changelog(text.replace(without, ""), version)
+        with self.assertRaises(ValueError):
+            bump.changelog(text.replace("## Unreleased", "## 0.6.0", 1).replace("## 0.5.2", "## Unreleased"), "0.6.1")
+        release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn('grep -qxF "## $VERSION" CHANGELOG.md', release)
+        self.assertIn('grep -qxF "## Unreleased" CHANGELOG.md', release)
+
     def test_a_release_candidate_is_a_prerelease_on_every_registry(self):
         # A version X.Y.Z-rc.N is a release candidate. cargo and pip take one only when asked for it; npm takes it under
         # the dist-tag next, so that latest stays the last release; its GitHub Release is a prerelease. Its wheels and

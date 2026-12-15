@@ -1,4 +1,4 @@
-"""tools/bump.py: set every crate, every lockfile and the npm package to one version.
+"""tools/bump.py: set every crate, every lockfile, the npm package and the changelog to one version.
 
     python tools/bump.py 0.1.0
     python tools/bump.py --forms 1.0.0-rc.1
@@ -7,8 +7,10 @@ A version is X.Y.Z, or X.Y.Z-rc.N for a release candidate, which cargo and pip t
 
 lib/rust, lib/python and lib/js are separate crates with separate lockfiles, and lib/js/package.json is the npm
 package. A release tag v<version> must equal every one of those versions, and check.yml builds with --locked, so all
-seven files have to move together. This does that, then reads the crate versions back through cargo. It does not
-commit and it does not tag.
+seven files have to move together. This does that, then reads the crate versions back through cargo. It also names
+CHANGELOG.md's Unreleased section after the version, and refuses, changing nothing, when there is no such section at
+the changelog's top or the version has an entry already: each version says what it changes. It does not commit and it
+does not tag.
 
 With --forms it changes nothing and prints, as name=value lines for the release workflow, the forms the version takes
 where it is published: its PEP 440 form, which the wheels and the sdist carry (1.0.0rc1, as maturin writes it); its
@@ -23,6 +25,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = [("lib/rust", "fastwsp"), ("lib/python", "fastwsp-py"), ("lib/js", "fastwsp-js")]  # the core first
 NPM_PACKAGE = "lib/js/package.json"
+CHANGELOG = "CHANGELOG.md"
+SECTION = re.compile(r"(?m)^## (.+)$")
 NPM_VERSION = re.compile(r'(?m)^(  "version": )"[^"]*"')
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-rc\.\d+)?")
 PACKAGE_VERSION = re.compile(r'(?m)^(\[package\]$(?:\n(?!\[).*)*?\nversion = )"[^"]*"')
@@ -33,6 +37,16 @@ def forms(version):
     python = re.sub(r"-rc\.(\d+)$", r"rc\1", version)
     candidate = python != version
     return {"python": python, "npm_tag": "next" if candidate else "latest", "prerelease": str(candidate).lower()}
+
+
+def changelog(text, version):
+    """The changelog `text` with its Unreleased section named `version`; a ValueError says why it cannot be."""
+    sections = SECTION.findall(text)
+    if version in sections:
+        raise ValueError(f"{CHANGELOG} has an entry for {version} already")
+    if sections[:1] != ["Unreleased"]:
+        raise ValueError(f"{CHANGELOG} has no Unreleased section at its top: write there what {version} changes")
+    return SECTION.sub(f"## {version}", text, count=1)
 
 
 def cargo_version(crate_dir, name):
@@ -50,6 +64,11 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     version = argv[0]
+    try:
+        notes = changelog((ROOT / CHANGELOG).read_text(encoding="utf-8"), version)
+    except ValueError as refusal:
+        print(f"bump: {refusal}", file=sys.stderr)
+        return 1
     for directory, name in CRATES:
         crate = ROOT / directory
         manifest = crate / "Cargo.toml"
@@ -74,6 +93,8 @@ def main(argv):
         return 1
     package.write_text(text, encoding="utf-8")
     print(f"{json.loads(text)['name']} ({NPM_PACKAGE}) is at {version}")
+    (ROOT / CHANGELOG).write_text(notes, encoding="utf-8")
+    print(f"{CHANGELOG}: its Unreleased section is now {version}")
     print(f"next: commit and push to main; when its check is green, run release.yml on main as the dry run, then tag v{version}")
     return 0
 

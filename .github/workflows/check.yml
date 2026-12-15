@@ -44,6 +44,11 @@ jobs:
       - name: rust test
         working-directory: lib/rust
         run: cargo test --all-features --locked
+      - name: rust docs
+        working-directory: lib/rust
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --all-features --locked
       - name: rust seed sweep
         working-directory: lib/rust
         run: cargo test --profile sweep --all-features --locked --test seeds

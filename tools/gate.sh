@@ -2,7 +2,7 @@
 # tools/gate.sh: the whole local gate, from outside the libraries.
 #
 #   1. lib/rust, on its own: fmt, clippy (warnings denied), tests,       the same steps check.yml runs
-#      then the seed sweep (tests/seeds.rs under the sweep profile)
+#      docs (warnings denied), then the seed sweep (tests/seeds.rs under the sweep profile)
 #   1b. the identity run (tests/identity.rs), here and as WebAssembly    the two must print the same digest
 #   2. lib/python, on its own: fmt, clippy (warnings denied), tests      linked against the Python below
 #   3. lib/js, on its own: fmt, clippy for wasm32 (warnings denied)
@@ -35,6 +35,7 @@ step "lib/rust"
 (cd lib/rust && cargo fmt --check && cargo clippy --all-targets --all-features --locked -q -- -D warnings \
   && cargo clippy --test seeds --test identity --test timing --all-features --locked -q -- -D warnings \
   && cargo test --all-features --locked -q \
+  && RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --all-features --locked -q \
   && cargo test --profile sweep --all-features --locked -q --test seeds)
 
 step "the identity run, here and as WebAssembly"

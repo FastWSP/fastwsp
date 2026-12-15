@@ -90,6 +90,20 @@ jobs:
           echo "version=$want" >> "$GITHUB_OUTPUT"
           python3 tools/bump.py --forms "$want" >> "$GITHUB_OUTPUT"
 
+      # CHANGELOG.md says what each release changes: tools/bump.py names its Unreleased section after the version.
+      - name: The changelog has the version's entry
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ! grep -qxF "## $VERSION" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no entry for $VERSION: tools/bump.py names its Unreleased section after it"
+            exit 1
+          fi
+          if grep -qxF "## Unreleased" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md still has an Unreleased section: a version's commit names it after the version"
+            exit 1
+          fi
+
       - name: The check run that built the commit, passed
         id: run
         env:

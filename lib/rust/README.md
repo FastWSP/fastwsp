@@ -121,6 +121,7 @@ The full index lists every capability with its code, scores, notebook anchor, cr
 | [FASTWSP-SPEC-LLD.md](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md) | The design: [naming](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#3-naming), [the score](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#4-the-core-determinism-score-cds), [the full index](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#5-capability-index), [the hard parts](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#6-low-level-design-of-the-hard-parts), [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) and [the tests](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#9-conformance-and-ci) |
 | [FASTWSP-DETERMINISM-SCORE-INDEX.csv](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor, credit and published method |
 | [ATTRIBUTIONS.md](https://github.com/FastWSP/fastwsp/blob/main/ATTRIBUTIONS.md) | Everyone whose work fastwsp and the notebook rest on |
+| [CHANGELOG.md](https://github.com/FastWSP/fastwsp/blob/main/CHANGELOG.md) | What each release changes for code that uses fastwsp, newest first |
 
 ## Trying it
 
