@@ -5,7 +5,7 @@ from fractions import Fraction
 from typing import ClassVar, Self, final, overload
 from fastwsp.ground.net import Network
 
-__all__ = ["Interval", "Rational", "float_error"]
+__all__ = ["Interval", "Rational", "cos_fixed", "float_error", "log2_fixed"]
 
 
 @final
@@ -63,4 +63,6 @@ class Rational:
     def __repr__(self) -> str: ...
 
 
+def cos_fixed(dot: int, norm2_a: int, norm2_b: int, frac_bits: int) -> int: ...
 def float_error(net: Network, domain: Sequence[Sequence[Rational | int | Fraction]]) -> float: ...
+def log2_fixed(x: Rational | int | Fraction, frac_bits: int) -> int: ...

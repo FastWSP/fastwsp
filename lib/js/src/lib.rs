@@ -727,6 +727,39 @@ pub fn num_float_error(net: &JsNetwork, domain: JsValue) -> Out<f64> {
     num::float_error(&net.0, &self::domain(&domain)?).map_err(refused)
 }
 
+/// The binary logarithm of a positive exact number in fixed point, by integers alone
+/// (NUM-LOG2-FIXED): the whole number `r`, as its decimal text, with
+/// `r ≤ ⌊log₂(x)·2^fracBits⌋ ≤ r + 1`, exact at a power of two. `x ≤ 0`, or `fracBits` above 48,
+/// is refused with `OutsideDomain`.
+#[wasm_bindgen]
+pub fn num_log2_fixed(x: JsValue, frac_bits: JsValue) -> Out<String> {
+    num::log2_fixed(&exact(&x)?, count(&frac_bits)?)
+        .map(|r| r.to_string())
+        .map_err(refused)
+}
+
+/// The cosine of two vectors in fixed point, from their dot product and squared norms (whole
+/// numbers: safe integers or `BigInt`s), by integers alone (NUM-COS-FIXED): exactly
+/// `sign(dot)·⌊|dot|·2^fracBits / √(norm2A·norm2B)⌋`, as its decimal text. A squared norm that is
+/// not positive, `dot² > norm2A·norm2B` or `fracBits` above 62 is refused with `OutsideDomain`,
+/// and a product past 128 bits with `Overflow`.
+#[wasm_bindgen]
+pub fn num_cos_fixed(
+    dot: JsValue,
+    norm2_a: JsValue,
+    norm2_b: JsValue,
+    frac_bits: JsValue,
+) -> Out<String> {
+    num::cos_fixed(
+        signed(&dot)?,
+        signed(&norm2_a)?,
+        signed(&norm2_b)?,
+        count(&frac_bits)?,
+    )
+    .map(|c| c.to_string())
+    .map_err(refused)
+}
+
 /// An exact rational, `new Rational(numerator, denominator)` from whole numbers, the denominator
 /// 1 when not given: a numerator and a positive denominator, always reduced. JavaScript has no
 /// operators to give it, so its arithmetic is by method, exact; overflow and division by zero

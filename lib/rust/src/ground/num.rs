@@ -5,6 +5,8 @@
 //! - NUM-RATIONAL exact rationals: [`Rational`], implemented
 //! - NUM-INTERVAL outward-rounded intervals: [`Interval`], implemented
 //! - NUM-FLOAT float mode with an error bound: [`float_error`], implemented
+//! - NUM-LOG2-FIXED binary logarithm in fixed point, by squaring: [`log2_fixed`], implemented
+//! - NUM-COS-FIXED cosine in fixed point, exact: [`cos_fixed`], implemented
 //!
 //! [`Float`] is the number type of float mode: an `f64` whose tanh is computed in the crate, so
 //! that every platform gets the same bits. [`float_error`] bounds how far it lies from the exact
@@ -14,6 +16,10 @@
 //! operation is checked: one that would overflow is refused with [`Error::Overflow`], never
 //! wrapped, and one outside its domain, such as a division by zero, with
 //! [`Error::OutsideDomain`].
+//!
+//! [`log2_fixed`] and [`cos_fixed`] give a logarithm and a cosine in fixed point by integers
+//! alone, so their bits are the same on every platform, where a float's last bits may differ
+//! and flip a near tie.
 
 use crate::ground::net::{grid, to_float, Act, Network};
 use crate::Error;
@@ -793,9 +799,267 @@ pub fn float_error(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<
     Ok(worst)
 }
 
+/// The most binary places [`log2_fixed`] gives. Its truncations lower the result by less than
+/// `2^(f − 59)` of a unit, which stays below one unit to 58 places; at 48 it is below `2^-11`, so a
+/// result one below the floor needs the true value within `2^-11` of a unit above it.
+pub const LOG2_FRAC_BITS: u32 = 48;
+
+/// The most binary places [`cos_fixed`] gives.
+pub const COS_FRAC_BITS: u32 = 62;
+
+/// `floor(a · 2^s / b)` for `a ≥ 0`, `b > 0`, by long division a bit at a time, so that nothing
+/// is formed larger than `b` but the quotient; `None` when the quotient leaves `u128`.
+fn shifted_quotient(a: u128, b: u128, s: u32) -> Option<u128> {
+    let mut q = a / b;
+    let mut rem = a % b;
+    for _ in 0..s {
+        // 2·rem ≥ b, asked without forming 2·rem, which may not fit.
+        let bit = rem >= b - rem;
+        q = q.checked_mul(2)?.checked_add(u128::from(bit))?;
+        rem = if bit { rem - (b - rem) } else { rem * 2 };
+    }
+    Some(q)
+}
+
+/// The integer square root: the largest `r` with `r² ≤ n`.
+fn isqrt(n: u128) -> u128 {
+    let mut r: u128 = 0;
+    let mut bit: u128 = 1 << 126;
+    let mut n = n;
+    while bit > n {
+        bit >>= 2;
+    }
+    while bit != 0 {
+        if n >= r + bit {
+            n -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    r
+}
+
+/// The binary logarithm of a positive rational, in fixed point with `frac_bits` binary places,
+/// by integers alone (NUM-LOG2-FIXED): `r` with `r ≤ ⌊log₂(x)·2^f⌋ ≤ r + 1`, the same on every
+/// platform.
+///
+/// The whole part `n` comes from bit lengths. Then `y = x / 2^n`, in `[1, 2)`, is held as a
+/// 62-bit fixed-point integer, and each of `f` squarings gives one binary place: the place is 1
+/// when `y² ≥ 2`, and `y²` is then halved. Each squaring is truncated, which only lowers `y`, so
+/// the result is never above the floor; the truncations together lower `log₂(x)·2^f` by less
+/// than `2^(f − 59)`, so it is the floor itself unless the floor is that close, and then one
+/// below. At a power of two nothing is truncated and the result is exact.
+///
+/// Refused with [`Error::OutsideDomain`] when `x ≤ 0`, or `frac_bits` passes
+/// [`LOG2_FRAC_BITS`].
+pub fn log2_fixed(x: &Rational, frac_bits: u32) -> Result<i128, Error> {
+    let out = |reason: String| Error::OutsideDomain {
+        operation: "the fixed-point binary logarithm",
+        reason,
+    };
+    if x.num <= 0 {
+        return Err(out(format!("{x} is not positive")));
+    }
+    if frac_bits > LOG2_FRAC_BITS {
+        return Err(out(format!(
+            "{frac_bits} binary places; at most {LOG2_FRAC_BITS}"
+        )));
+    }
+    let (num, den) = (x.num.unsigned_abs(), x.den.unsigned_abs());
+    // n = ⌊log₂(num/den)⌋: the difference of bit lengths, or one less.
+    let bits = |v: u128| i32::try_from(128 - v.leading_zeros()).unwrap_or(128);
+    let mut n = bits(num) - bits(den);
+    let at_least = if n >= 0 {
+        num >= den << n.unsigned_abs()
+    } else {
+        num << n.unsigned_abs() >= den
+    };
+    if !at_least {
+        n -= 1;
+    }
+    const P: i32 = 62;
+    // y = ⌊x · 2^(P − n)⌋, in [2^P, 2^(P+1)).
+    let mut y: u128 = if n <= P {
+        shifted_quotient(num, den, (P - n).unsigned_abs())
+            .ok_or_else(|| out("the scaled value does not fit".into()))?
+    } else {
+        (num / den) >> (n - P).unsigned_abs()
+    };
+    let two: u128 = 2 << P;
+    let mut r = i128::from(n) << frac_bits;
+    for i in (0..frac_bits).rev() {
+        y = (y * y) >> P;
+        if y >= two {
+            y >>= 1;
+            r += 1 << i;
+        }
+    }
+    Ok(r)
+}
+
+/// The cosine of two vectors in fixed point with `frac_bits` binary places, from their dot
+/// product and squared norms, by integers alone (NUM-COS-FIXED): exactly
+/// `sign(dot) · ⌊|dot| · 2^f / √(norm2_a · norm2_b)⌋`.
+///
+/// It is the integer square root of `⌊dot² · 2^(2f) / (norm2_a · norm2_b)⌋`, which has the
+/// same floor, so a second party checks it with two products: `c² · na · nb ≤ dot² · 2^(2f) <
+/// (|c| + 1)² · na · nb`. The result lies in `[−2^f, 2^f]`.
+///
+/// Refused with [`Error::OutsideDomain`] when a squared norm is not positive (a zero vector has
+/// no direction), when `dot² > norm2_a · norm2_b`, which no two vectors give, or when
+/// `frac_bits` passes [`COS_FRAC_BITS`]; with [`Error::Overflow`] when `dot²` or
+/// `norm2_a · norm2_b` leaves `u128`.
+pub fn cos_fixed(dot: i128, norm2_a: i128, norm2_b: i128, frac_bits: u32) -> Result<i128, Error> {
+    let out = |reason: String| Error::OutsideDomain {
+        operation: "the fixed-point cosine",
+        reason,
+    };
+    if norm2_a <= 0 || norm2_b <= 0 {
+        return Err(out(format!(
+            "the squared norms are {norm2_a} and {norm2_b}; each is positive"
+        )));
+    }
+    if frac_bits > COS_FRAC_BITS {
+        return Err(out(format!(
+            "{frac_bits} binary places; at most {COS_FRAC_BITS}"
+        )));
+    }
+    let too_big = || overflow("the fixed-point cosine");
+    let d = dot.unsigned_abs();
+    let dd = d.checked_mul(d).ok_or_else(too_big)?;
+    let nn = norm2_a
+        .unsigned_abs()
+        .checked_mul(norm2_b.unsigned_abs())
+        .ok_or_else(too_big)?;
+    if dd > nn {
+        return Err(out(format!(
+            "dot² = {dd} passes norm2_a · norm2_b = {nn}, which no two vectors give"
+        )));
+    }
+    // dd ≤ nn, so the quotient is at most 2^(2f) ≤ 2^124.
+    let q = shifted_quotient(dd, nn, 2 * frac_bits).ok_or_else(too_big)?;
+    let c = i128::try_from(isqrt(q)).map_err(|_| too_big())?;
+    Ok(if dot < 0 { -c } else { c })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fixed_point_logarithm_is_the_floor_or_one_below_and_exact_at_powers_of_two() {
+        for e in -126..=126i32 {
+            let x = if e >= 0 {
+                Rational::new(1i128 << e, 1).unwrap()
+            } else {
+                Rational::new(1, 1i128 << (-e)).unwrap()
+            };
+            for f in [0u32, 1, 16, 48] {
+                assert_eq!(
+                    log2_fixed(&x, f).unwrap(),
+                    i128::from(e) << f,
+                    "2^{e} at {f}"
+                );
+            }
+        }
+        assert_eq!(
+            log2_fixed(&Rational::new(3, 2).unwrap(), 16).unwrap(),
+            38336
+        );
+        assert_eq!(
+            log2_fixed(&Rational::new(i128::MAX, 1).unwrap(), 0).unwrap(),
+            126
+        );
+        assert_eq!(
+            log2_fixed(&Rational::new(1, i128::MAX).unwrap(), 0).unwrap(),
+            -127
+        );
+        // Against the float logarithm, which errs by far less than a unit at 16 places: never
+        // above the true value, and at most one unit below.
+        let mut s = crate::ground::seed::Seed(20261217).stream("check.log2");
+        for _ in 0..20_000 {
+            let num = i128::from(s.below(1 << 40).unwrap()) + 1;
+            let den = i128::from(s.below(1 << 40).unwrap()) + 1;
+            let x = Rational::new(num, den).unwrap();
+            let r = log2_fixed(&x, 16).unwrap() as f64;
+            let t = ((num as f64).log2() - (den as f64).log2()) * 65536.0;
+            assert!(r <= t + 1e-6 && r > t - 1.0 - 1e-6, "{x}: {r} against {t}");
+        }
+        for (x, f) in [
+            (Rational::ZERO, 16),
+            (Rational::new(-2, 1).unwrap(), 16),
+            (Rational::ONE, 49),
+        ] {
+            assert!(
+                matches!(log2_fixed(&x, f), Err(Error::OutsideDomain { .. })),
+                "{x} {f}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_fixed_point_cosine_is_the_exact_floor_with_the_dot_products_sign() {
+        assert_eq!(cos_fixed(0, 2, 3, 16).unwrap(), 0);
+        assert_eq!(cos_fixed(4, 4, 4, 16).unwrap(), 65536);
+        assert_eq!(cos_fixed(-4, 4, 4, 16).unwrap(), -65536);
+        assert_eq!(cos_fixed(7, 7, 7, 62).unwrap(), 1 << 62);
+        assert_eq!(cos_fixed(1, 2, 1, 0).unwrap(), 0);
+        // The floor, checked with two products: c²·na·nb ≤ d²·2^(2f) < (|c| + 1)²·na·nb.
+        let mut s = crate::ground::seed::Seed(20261217).stream("check.cos");
+        for _ in 0..5_000 {
+            let draw = |s: &mut crate::ground::seed::Stream| i128::from(s.below(9).unwrap()) - 4;
+            let a: Vec<i128> = (0..12).map(|_| draw(&mut s)).collect();
+            let b: Vec<i128> = (0..12).map(|_| draw(&mut s)).collect();
+            let dot: i128 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+            let (na, nb): (i128, i128) =
+                (a.iter().map(|x| x * x).sum(), b.iter().map(|y| y * y).sum());
+            if na == 0 || nb == 0 {
+                continue;
+            }
+            let c = cos_fixed(dot, na, nb, 16).unwrap();
+            assert!(c.signum() * dot.signum() >= 0);
+            let (c, d) = (c.unsigned_abs(), dot.unsigned_abs());
+            let target = (d * d) << 32;
+            let nn = (na * nb).unsigned_abs();
+            assert!(
+                c * c * nn <= target && target < (c + 1) * (c + 1) * nn,
+                "{dot} {na} {nb}"
+            );
+        }
+        for (d, na, nb, f) in [(1, 0, 1, 16), (1, 1, -1, 16), (3, 2, 4, 16), (1, 1, 1, 63)] {
+            assert!(
+                matches!(cos_fixed(d, na, nb, f), Err(Error::OutsideDomain { .. })),
+                "{d} {na} {nb} {f}"
+            );
+        }
+        assert!(matches!(
+            cos_fixed(i128::MAX, i128::MAX, i128::MAX, 16),
+            Err(Error::Overflow { .. })
+        ));
+        for n in [
+            0u128,
+            1,
+            2,
+            3,
+            4,
+            15,
+            16,
+            17,
+            u128::from(u64::MAX),
+            u128::MAX,
+        ] {
+            let r = isqrt(n);
+            assert!(
+                r * r <= n
+                    && r.checked_add(1)
+                        .and_then(|r1| r1.checked_mul(r1))
+                        .is_none_or(|q| q > n),
+                "{n}"
+            );
+        }
+    }
 
     #[test]
     fn the_crate_tanh_is_odd_bounded_and_zero_at_zero() {

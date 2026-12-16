@@ -225,22 +225,22 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 107);
+    assert_eq!(CAPABILITIES.len(), 109);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [81, 11, 4, 5, 6],
+        [82, 11, 5, 5, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 31);
+    assert_eq!(count(Capability::is_extension), 33);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 26, 71], "as published, extended, own");
+    assert_eq!(by_relation, [10, 27, 72], "as published, extended, own");
     assert_eq!(mean_cds(CAPABILITIES.iter()), "87.0");
     let by_band: Vec<usize> = Band::ALL
         .iter()
@@ -248,7 +248,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_band,
-        [64, 23, 9, 5, 6],
+        [65, 23, 10, 5, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -256,7 +256,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
         .collect();
     let want = [
-        (19, "95.5"),
+        (21, "94.7"),
         (15, "92.2"),
         (24, "92.1"),
         (15, "87.3"),
@@ -283,6 +283,8 @@ fn exactly_these_capabilities_are_implemented() {
             "NUM-RATIONAL",
             "NUM-INTERVAL",
             "NUM-FLOAT",
+            "NUM-LOG2-FIXED",
+            "NUM-COS-FIXED",
             "SEED-STREAMS",
             "NET-VALUE",
             "NET-FORWARD",

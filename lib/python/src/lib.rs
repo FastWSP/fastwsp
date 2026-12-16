@@ -2212,6 +2212,29 @@ fn num_float_error(net: &PyNetwork, domain: Vec<Vec<Exact>>) -> PyResult<f64> {
     num::float_error(&net.0, &self::domain(domain)).map_err(refused)
 }
 
+/// The binary logarithm of a positive exact number in fixed point, by integers alone
+/// (NUM-LOG2-FIXED): the int `r` with `r <= floor(log2(x) * 2**frac_bits) <= r + 1`, exact at a
+/// power of two. `x <= 0`, or `frac_bits` above 48, is refused with `OutsideDomain`.
+#[pyfunction]
+fn num_log2_fixed(x: Exact, frac_bits: Count<u32>) -> PyResult<i128> {
+    num::log2_fixed(&x.0, frac_bits.0).map_err(refused)
+}
+
+/// The cosine of two vectors in fixed point, from their dot product and squared norms, by
+/// integers alone (NUM-COS-FIXED): exactly `sign(dot) * floor(|dot| * 2**frac_bits /
+/// sqrt(norm2_a * norm2_b))`. A squared norm that is not positive, `dot**2 > norm2_a * norm2_b`
+/// or `frac_bits` above 62 is refused with `OutsideDomain`, and a product past 128 bits with
+/// `Overflow`.
+#[pyfunction]
+fn num_cos_fixed(
+    dot: Signed,
+    norm2_a: Signed,
+    norm2_b: Signed,
+    frac_bits: Count<u32>,
+) -> PyResult<i128> {
+    num::cos_fixed(dot.0, norm2_a.0, norm2_b.0, frac_bits.0).map_err(refused)
+}
+
 /// The decision at input `x`: the index of the largest exact output, a tie going to the lowest.
 #[pyfunction]
 fn net_decide(net: &PyNetwork, x: Vec<Exact>) -> PyResult<usize> {
@@ -6053,6 +6076,8 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("num_Rational", py.get_type::<PyRational>())?;
     m.add("num_Interval", py.get_type::<PyInterval>())?;
     m.add_function(wrap_pyfunction!(num_float_error, m)?)?;
+    m.add_function(wrap_pyfunction!(num_log2_fixed, m)?)?;
+    m.add_function(wrap_pyfunction!(num_cos_fixed, m)?)?;
     m.add_function(wrap_pyfunction!(count_params, m)?)?;
     m.add_function(wrap_pyfunction!(count_edit_size, m)?)?;
     m.add_function(wrap_pyfunction!(count_edit_share, m)?)?;

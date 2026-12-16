@@ -7,6 +7,20 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::num::log2_fixed` (NUM-LOG2-FIXED): the binary logarithm of a positive exact number in fixed point, by
+  integers alone, the same bits on every platform: never above the floor of `log2(x)·2^f` and at most one unit below
+  it, and exact at a power of two; up to 48 binary places
+  ([§6.23 of the design](FASTWSP-SPEC-LLD.md#623-a-logarithm-and-a-cosine-by-integers-alone-num-log2-fixed-num-cos-fixed)).
+- `ground::num::cos_fixed` (NUM-COS-FIXED): the cosine of two vectors in fixed point from their dot product and squared
+  norms, exactly the floor of `|cos|·2^f` with the dot product's sign, by the integer square root; up to 62 binary
+  places. A zero vector, and three numbers no two vectors give, are refused, and a product past 128 bits is `Overflow`.
+- Python `fastwsp.ground.num.log2_fixed` and `cos_fixed` give an `int`; JavaScript `ground.num.log2Fixed` and
+  `cosFixed` give its decimal text.
+
 ## 0.6.4
 
 ### Added

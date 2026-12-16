@@ -29,13 +29,13 @@
   **ground → law → make → know → measure → search → host**
 
   The 27 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **107 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 81 are exact, 11 certified, 4 bounded, 5 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 31 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 26 extend one with the departure named, and 71 are fastwsp's own (§7.4).
+- **109 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 82 are exact, 11 certified, 5 bounded, 5 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 33 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 27 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
   - The mean is **87.0**.
-  - The bands are **Law 64 · Proof 23 · Bound 9 · Trial 5 · Frontier 6**.
+  - The bands are **Law 65 · Proof 23 · Bound 10 · Trial 5 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 71.5 and the host stratum 49.4. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -131,7 +131,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` | 19 | 95.5 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` | 21 | 94.7 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 92.1 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
@@ -150,7 +150,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
   - the oracle needs the datasets' three parts (measure after make);
   - an arm needs the oracle (search after measure);
   - a protocol needs arms (host last).
-- **It concentrates what is undetermined.** All 20 capabilities scoring below 80 are in ground (1), law (1), make (2), know (2), measure (2), search (6) and host (6). Everything a programmer would have to decide sits in the last stratum.
+- **It concentrates what is undetermined.** All 21 capabilities scoring below 80 are in ground (2), law (1), make (2), know (2), measure (2), search (6) and host (6). Everything a programmer would have to decide sits in the last stratum.
 
 **Why `table` is in law.** "The same function on a domain" and "the score on a table" are the definitions every later stratum is judged by (P1, P3; NB §14.3). They need nothing but a forward pass.
 
@@ -298,9 +298,9 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 64 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 65 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 23 |
-| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 9 |
+| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 10 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 5 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
 
@@ -363,11 +363,11 @@ It was not given this document, the notebook, the index, the READMEs or the bind
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 95 | 84 | 78 | 75 | 48 |
-| The final score agrees with the first | 101 | 91 | 83 | 70 | 53 |
-| The final score agrees with the second | 101 | 98 | 95 | 94 | 72 |
+| The second agrees with the first | 97 | 86 | 80 | 77 | 50 |
+| The final score agrees with the first | 103 | 93 | 85 | 72 | 55 |
+| The final score agrees with the second | 103 | 100 | 97 | 96 | 74 |
 
-The mean CDS is 89.1 by the first scoring, 85.4 by the second and 87.0 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 93, for 40.
+The mean CDS is 89.1 by the first scoring, 85.5 by the second and 87.0 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 95, for 42.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
@@ -462,13 +462,15 @@ The published method each capability computes, and how it relates to it, is §7.
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-### 5.1 ground: 19 capabilities, mean CDS 95.5
+### 5.1 ground: 21 capabilities, mean CDS 94.7
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
 | NUM-RATIONAL | exact rationals | `num::Rational` | E | 40·25·20·10 | **95** | §11.3, §15.2 |  |
 | NUM-INTERVAL | outward-rounded intervals | `num::Interval` | C | 32·25·20·10 | **87** | ext of §9.4 | Young 1931; Sunaga 1958; Moore 1966 |
 | NUM-FLOAT | float mode with an error bound | `num::float_error` | C | 32·18·8·10 | **68** | §9.4, §11.3 |  |
+| NUM-LOG2-FIXED | binary logarithm in fixed point, by squaring | `num::log2_fixed` | B | 24·25·20·10 | **79** | ext of §11.3 | Majithia & Levan 1973 |
+| NUM-COS-FIXED | cosine in fixed point, exact | `num::cos_fixed` | E | 40·25·20·10 | **95** | ext of §11.3 |  |
 | SEED-STREAMS | one seed, named substreams | `seed::Seed::stream` | E | 40·25·20·15 | **100** | §15.2 | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
 | NET-VALUE | network value, architecture, addresses | `net::Network`, `net::Address` | E | 40·25·20·15 | **100** | §1.1, §2.4 |  |
 | NET-FORWARD | forward pass and decision | `net::forward`, `net::decide` | E | 40·25·20·10 | **95** | §1.1 |  |
@@ -613,11 +615,11 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 107 capabilities, ordered by CDS.
+These are the same 109 capabilities, ordered by CDS.
 
-- **Law (64)**
+- **Law (65)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
-  - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
+  - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
 - **Proof (23)**
   - **92:** COUNT-ROUNDING
   - **90:** LEX-PORTER, COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES
@@ -626,8 +628,8 @@ These are the same 107 capabilities, ordered by CDS.
   - **84:** TABLE-KEEP, GROW-DEEPER-TANH
   - **83:** TABLE-EXHAUSTIVE, TABLE-SUPPORT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, BOUND-BRANCH-AND-BOUND, READ-GRADE
   - **82:** BOUND-LINEAR-RELAXATION
-- **Bound (9)**
-  - **79:** BUILD-SOFT-STEP
+- **Bound (10)**
+  - **79:** NUM-LOG2-FIXED, BUILD-SOFT-STEP
   - **78:** READ-STRUCTURE
   - **76:** TABLE-SAME-FUNCTION
   - **71:** DATA-EVERY-DRAW
@@ -1462,7 +1464,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
-| **ground** | 29 of 29 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` |
+| **ground** | 31 of 31 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` |
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 36 of 36 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
@@ -2247,6 +2249,24 @@ The tests carry Porter's English table of 1980, with his reference program's rul
 
 **Across the bindings.** Python's `fastwsp.ground.lex` and JavaScript's `ground.lex` carry the same names. A splitter, a rule table, pieces and counts are the same bytes and digests in Rust, Python and JavaScript: the Python and JavaScript tests read the splitter and the rules the Rust tests hold, from `tests/lex-splitter.txt` and `tests/lex-porter-1980.txt`, and pin the same digests. In JavaScript, `fnv1a64` gives a `BigInt`, and a slot of `hashedCounts` is a `BigInt` when `slots` passes 2⁵³ − 1.
 
+### 6.23 A logarithm and a cosine by integers alone (NUM-LOG2-FIXED, NUM-COS-FIXED)
+
+A logarithm or a square root in floats may differ in its last bits from one platform to another, which is enough to flip a near tie between two scores. `num::log2_fixed` and `num::cos_fixed` compute them in fixed point, with integers alone, so their bits are the same in Rust, Python and JavaScript, on every platform.
+
+**The binary logarithm (NUM-LOG2-FIXED).** `log2_fixed(x, frac_bits)` gives, for a positive rational `x`, the whole number `r` with `r ≤ ⌊log₂(x)·2^f⌋ ≤ r + 1`:
+- The whole part `n` comes from the bit lengths of the numerator and the denominator, and one comparison.
+- `y = x / 2^n`, in `[1, 2)`, is held as a 62-bit fixed-point integer, made by long division a bit at a time, so nothing larger than the denominator is formed.
+- Each of `f` squarings gives one binary place: it is 1 when `y² ≥ 2`, and `y²` is then halved. `y` stays below 2^63, so `y²` fits in 128 bits.
+- Each squaring is truncated, which only lowers `y`, so the result is never above the floor. Together the truncations lower `log₂(x)·2^f` by less than `2^(f − 59)`, so the result is the floor itself unless the floor lies that close, and then one below. At a power of two nothing is truncated, and the result is exact.
+- `frac_bits` is at most 48, which keeps that margin below 2^−11. `x ≤ 0`, and more places, are refused with `OutsideDomain`.
+
+**The cosine (NUM-COS-FIXED).** `cos_fixed(dot, norm2_a, norm2_b, frac_bits)` gives, from a dot product and two squared norms, exactly `sign(dot)·⌊|dot|·2^f / √(norm2_a·norm2_b)⌋`:
+- It is the integer square root of `⌊dot²·2^(2f) / (norm2_a·norm2_b)⌋`, since the floor of the square root of a floor is the floor of the square root. The quotient comes from long division a bit at a time, in 128 bits.
+- A second party checks it with two products: `c²·na·nb ≤ dot²·2^(2f) < (|c| + 1)²·na·nb`. The result lies in `[−2^f, 2^f]`.
+- A squared norm that is not positive (a zero vector has no direction), `dot² > norm2_a·norm2_b`, which no two vectors give, and `frac_bits` above 62 are refused with `OutsideDomain`; `dot²` or `norm2_a·norm2_b` past 128 bits with `Overflow`.
+
+**Across the bindings.** Python's `log2_fixed` and `cos_fixed` take an exact number and whole numbers and give an `int`; JavaScript's `log2Fixed` and `cosFixed` give the whole number as its decimal text, as every 128-bit integer crosses. Neither has a default number of places: the caller names it.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2282,13 +2302,15 @@ The tests carry Porter's English table of 1980, with his reference program's rul
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Twenty-nine extensions
+### 7.2 Thirty-one extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
 | Code | Extension | Derived from |
 |---|---|---|
 | NUM-INTERVAL | Outward-rounded intervals | NB §9.4 bounds the effect of rounding at one point; an interval carries the bound through a whole network |
+| NUM-LOG2-FIXED | A binary logarithm by integers alone | NB §11.3's two modes of arithmetic: where a float's last bits would differ between platforms, a logarithm computed in integers gives the same bits everywhere, within one unit of the floor |
+| NUM-COS-FIXED | A cosine by integers alone | NB §11.3, as NUM-LOG2-FIXED: the floor of the cosine in fixed point, exactly, by the integer square root |
 | NET-REJECT-OPTION | A decision that may abstain | NB §1.1's decision, which abstains when the largest output does not lead by more than a margin, over every output or over those legal at the point |
 | BUILD-SYMMETRIC | The symmetric-function compiler | NB §3.3 (parity is one symmetric function) and §3.6 (hinges make all of them) |
 | BUILD-TRUTH-TABLE | The truth-table compiler | NB §3.2 (gates) and §13.3 (a lookup table is the size to beat) |
@@ -2336,6 +2358,7 @@ The method's name is the one its source gives it, or, where the source names non
 | Code | Published method | Relation | Departure | Credit |
 |---|---|---|---|---|
 | NUM-INTERVAL | interval arithmetic | as published |  | Young 1931; Sunaga 1958; Moore 1966 |
+| NUM-LOG2-FIXED | the binary logarithm by repeated squaring | extended | a fixed number of squarings of a 62-bit fixed-point value, each truncated, so the result is never above the floor and at most one unit below it | Majithia & Levan 1973 |
 | SEED-STREAMS | SplitMix, with the Mix13 finalizer and FNV-1a | extended | a stream is keyed by the seed and its name hashed with FNV-1a, in place of a split | Fowler, Noll & Vo 1991; Stafford 2011; Steele, Lea & Flood 2014 |
 | NET-REJECT-OPTION | the decision to reject | extended | the margin is the gap between the two largest outputs, one of LeCun et al.'s three conditions, in place of Chow's fraction of the largest; a tie always abstains; the decision may be among the outputs legal at the point, and then the others count for nothing | Chow 1957; LeCun et al. 1990 |
 | NET-SCALED | integer-arithmetic-only inference | extended | exact: nothing is quantized; each layer is scaled by the lcm of its denominators, relu's positive rescaling carrying the scale through, so whole numbers carry the rational network itself, and they run in f64 only where a bound over the domain proves that no sum or product is rounded | Jacob et al. 2018; Neyshabur, Salakhutdinov & Srebro 2015 |

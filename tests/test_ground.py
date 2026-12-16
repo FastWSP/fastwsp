@@ -1,6 +1,7 @@
 """The ground stratum from Python: an interval of doubles that holds its exact value, the bound on float mode's error,
 a seed's stream, an edit as a difference and as a projection, the validity gates and the spot check, a block of exact
-numbers in its canonical form, read in place, and a network scaled to whole weights, exact in floats under its bound: at every point of D1 to D8 under seeds 0 to 99, and of the
+numbers in its canonical form, read in place, a binary logarithm and a cosine in fixed point checked exactly against
+their definitions with Fractions, and a network scaled to whole weights, exact in floats under its bound: at every point of D1 to D8 under seeds 0 to 99, and of the
 timing run's five networks (tools/timing.py).
 
 The vectors are D5's reference and its hot unit (unit 3). Each value is the one the npm package's tests pin, so the
@@ -21,7 +22,7 @@ from fastwsp.ground.block import Block
 from fastwsp.ground.edit import Edit, apply, diff, project_out
 from fastwsp.ground.gate import check, spot_check
 from fastwsp.ground.net import Network, Scaled, forward, scaled
-from fastwsp.ground.num import Interval, float_error
+from fastwsp.ground.num import Interval, cos_fixed, float_error, log2_fixed
 from fastwsp.ground.seed import Seed
 from fastwsp.ground.text import parse, render
 from fastwsp.make.data import from_rule
@@ -169,6 +170,60 @@ class Blocks(unittest.TestCase):
                          lambda: Block.from_rationals([1], [F(1, 1 << 63)])):
             with self.assertRaises(Overflow):
                 overflow()
+
+class FixedPoint(unittest.TestCase):
+    """NUM-LOG2-FIXED and NUM-COS-FIXED, checked exactly: r <= floor(log2(x) 2^f) <= r + 1 is
+    2^r <= x^(2^f) < 2^(r + 2), and c = floor(|cos| 2^f) is c^2 na nb <= d^2 4^f < (c + 1)^2 na nb."""
+
+    def test_the_logarithm_is_the_floor_or_one_below(self):
+        seed = Seed(20261217)
+        for k in range(400):
+            num = seed.draw("check.log2.num", k) % (1 << (1 + k % 60)) + 1
+            den = seed.draw("check.log2.den", k) % (1 << (1 + (k * 7) % 60)) + 1
+            x = F(num, den)
+            for f in range(0, 9):
+                r = log2_fixed(x, f)
+                power = x ** (1 << f)
+                self.assertTrue(F(2) ** r <= power < F(2) ** (r + 2), (x, f, r))
+        self.assertEqual(log2_fixed(F(3, 2), 16), 38336)
+
+    def test_the_logarithm_is_exact_at_every_power_of_two(self):
+        for e in range(-126, 127):
+            for f in (0, 16, 48):
+                self.assertEqual(log2_fixed(F(2) ** e, f), e << f)
+
+    def test_the_logarithm_refuses_what_has_none(self):
+        for x, f in ((0, 16), (-1, 16), (F(-1, 3), 0), (1, 49)):
+            with self.assertRaises(OutsideDomain):
+                log2_fixed(x, f)
+        with self.assertRaises(fastwsp.InexactRefused):
+            log2_fixed(0.1, 16)
+
+    def test_the_cosine_is_the_exact_floor_with_the_dot_products_sign(self):
+        seed = Seed(20261217)
+        for k in range(2000):
+            a = [seed.draw("check.cos.a", 12 * k + i) % 9 - 4 for i in range(12)]
+            b = [seed.draw("check.cos.b", 12 * k + i) % 9 - 4 for i in range(12)]
+            d, na, nb = sum(x * y for x, y in zip(a, b)), sum(x * x for x in a), sum(y * y for y in b)
+            if na == 0 or nb == 0:
+                continue
+            for f in (0, 16, 62):
+                c = cos_fixed(d, na, nb, f)
+                self.assertTrue(c * d >= 0)
+                self.assertTrue(c * c * na * nb <= d * d * 4 ** f < (abs(c) + 1) ** 2 * na * nb, (d, na, nb, f))
+        self.assertEqual([cos_fixed(0, 2, 3, 16), cos_fixed(4, 4, 4, 16), cos_fixed(-4, 4, 4, 16)], [0, 65536, -65536])
+
+    def test_the_cosine_refuses_what_no_two_vectors_give(self):
+        for args in ((1, 0, 1, 16), (1, 1, -1, 16), (3, 2, 4, 16), (1, 1, 1, 63)):
+            with self.assertRaises(OutsideDomain):
+                cos_fixed(*args)
+        with self.assertRaises(Overflow):
+            cos_fixed(2 ** 127 - 1, 2 ** 127 - 1, 2 ** 127 - 1, 16)
+        with self.assertRaises(Overflow):
+            cos_fixed(2 ** 127, 1, 1, 16)
+        with self.assertRaises(OutsideDomain):
+            cos_fixed(True, 1, 1, 16)
+
 
 class ScaledNetwork(unittest.TestCase):
     def holds(self, what, net, domain, points):

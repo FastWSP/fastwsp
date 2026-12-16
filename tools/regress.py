@@ -364,6 +364,18 @@ def num_float_error():
     return float_error(n0(), [range(-2, 3)] * 3)
 
 
+@case("ground.num.log2_fixed", "ground.num.cos_fixed")
+def num_fixed_point():
+    from fastwsp.ground.num import cos_fixed, log2_fixed
+    xs = [F(3, 2), F(1, 3), 10, F(2) ** 100, F(1, 2) ** 126, F(2 ** 127 - 1), F(1, 2 ** 127 - 1), F(355, 113)]
+    logs = [[log2_fixed(x, f) for f in (0, 1, 16, 48)] for x in xs]
+    cosines = [cos_fixed(d, na, nb, f) for d, na, nb in ((0, 2, 3), (4, 4, 4), (-4, 4, 4), (5, 9, 7), (-1, 3, 3))
+               for f in (0, 16, 62)]
+    refused = [run(lambda: log2_fixed(0, 16)), run(lambda: log2_fixed(1, 49)), run(lambda: cos_fixed(1, 0, 1, 16)),
+               run(lambda: cos_fixed(3, 2, 4, 16)), run(lambda: cos_fixed(2 ** 127 - 1, 2 ** 127 - 1, 1, 16))]
+    return logs, cosines, refused
+
+
 @case("ground.seed.Seed")
 def seed_draws():
     from fastwsp.ground.seed import Seed

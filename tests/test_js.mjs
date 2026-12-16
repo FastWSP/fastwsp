@@ -806,6 +806,23 @@ test("a splitter, suffix rules, a term map and a vocabulary are values with the 
   assert.throws(() => hashedCounts(tokens, 0), refusal("OutsideDomain"));
 });
 
+test("a logarithm and a cosine in fixed point are Python's, as decimal text", () => {
+  const { Rational, cosFixed, log2Fixed } = ground.num;
+  assert.equal(log2Fixed("3/2", 16), "38336");
+  assert.equal(log2Fixed(new Rational(1, 2n ** 100n), 48), String(-100n << 48n));
+  assert.equal(log2Fixed(1024, 10), "10240");
+  assert.deepEqual([cosFixed(0, 2, 3, 16), cosFixed(4, 4, 4, 16), cosFixed(-4, 4, 4, 16), cosFixed(-3, 9, 1, 8)],
+    ["0", "65536", "-65536", "-256"]);
+  assert.equal(cosFixed(7n, 7n, 7n, 62), String(1n << 62n));
+  for (const [x, f] of [[0, 16], [-1, 16], [1, 49]]) assert.throws(() => log2Fixed(x, f), refusal("OutsideDomain"));
+  assert.throws(() => log2Fixed(0.1, 16), refusal("InexactRefused"));
+  for (const args of [[1, 0, 1, 16], [3, 2, 4, 16], [1, 1, 1, 63]]) {
+    assert.throws(() => cosFixed(...args), refusal("OutsideDomain"));
+  }
+  const big = 2n ** 127n - 1n;
+  assert.throws(() => cosFixed(big, big, big, 16), refusal("Overflow"));
+});
+
 test("each count kept as a list has a fold beside it, with the bytes Python writes", () => {
   const { AgreementFold, SupportFold } = law.table;
   const { Lookup, ObservedFold } = make.data;
@@ -1336,8 +1353,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 107);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9311);
+  assert.equal(caps.length, 109);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9485);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",

@@ -109,6 +109,11 @@ In order of publication. The notebook cites each one in the section that uses it
   IEEE Transactions on Information Theory, IT-16(1), 41–46. The error, reject and acceptance rates, with correct
   recognition equal to one less error and reject (eqs. 7–8), and the trade-off between error and reject. Credited in
   `STAT-SELECTIVE` and `STAT-SELECTIVE-LEAN`.
+- Majithia, J. C., & Levan, D. (1973). [A note on base-2 logarithm
+  computations](https://doi.org/10.1109/PROC.1973.9318). Proceedings of the IEEE, 61(10), 1519–1520. Compares
+  techniques then proposed for the binary logarithm with an iterative method of a fixed number of iterations.
+  Credited in `NUM-LOG2-FIXED`, extended: each iteration squares a 62-bit fixed-point value and is truncated, so the
+  result is never above the floor and at most one unit below it.
 - Porter, M. F. (1980). [An algorithm for suffix stripping](https://doi.org/10.1108/eb046814). Program, 14(3),
   130–137. Suffix rules in steps, each written `(condition) S1 -> S2` over the measure m of the stem, the longest
   matching suffix tried in each step. Credited in `LEX-PORTER`, extended: the rules, their alphabet and the shortest

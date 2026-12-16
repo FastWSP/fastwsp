@@ -65,7 +65,9 @@ export declare namespace ground {
     type Interval = m.Interval;
     const Rational: typeof m.Rational;
     type Rational = m.Rational;
+    const cosFixed: typeof m.num_cos_fixed;
     const floatError: typeof m.num_float_error;
+    const log2Fixed: typeof m.num_log2_fixed;
   }
   namespace seed {
     const Seed: typeof m.Seed;
