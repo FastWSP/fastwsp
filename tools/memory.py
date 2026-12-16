@@ -7,8 +7,10 @@
 
 The cases are the ones lib/rust/tests/memory.rs and tools/memory.mjs run: `load`, the package imported; `forward`,
 the timing run's workload through every exact, float and scaled pass; `stream`, an observed fold over table D5's 512
-points added 1,000 times; `result`, that fold's result read, which compiles its lookup into a network; `table-250` and
-`table-1000`, an observed table of that many distinct inputs over a 64 x 64 domain. A line is
+points added 1,000 times; `stream-block`, the same with the points given as two blocks, the inputs and the classes;
+`result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
+observed table of that many distinct inputs over a 64 x 64 domain. A package that does not have what a case uses, as
+a release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
 
@@ -30,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
-CASES = ["load", "forward", "stream", "result", "table-250", "table-1000"]
+CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000"]
 JUDGED = ("rust", "js")
 MORE = 1.5
 
@@ -94,6 +96,19 @@ def case(name):
         if name == "result":
             before = peak_rss()
             lookup = fold.result()  # noqa: F841, held while the peak is read
+    elif name == "stream-block":
+        try:
+            from fastwsp.ground.block import Block
+        except ImportError:
+            return None  # a release from before blocks: no line
+        table = data.from_rule("D5", 20261204)
+        points = table.points
+        xs = Block.from_rationals([len(points), len(table.domain)], [v for x, _ in points for v in x])
+        ys = Block.from_i32([len(points)], [y for _, y in points])
+        before = peak_rss()
+        fold = data.ObservedFold(table.domain, table.classes)
+        for _ in range(1000):
+            fold.add_block(xs, ys, "aim")
     elif name.startswith("table-"):
         n = int(name.removeprefix("table-"))
         domain = [list(range(64))] * 2

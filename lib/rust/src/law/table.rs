@@ -13,6 +13,7 @@
 //! point is evaluated exactly, so a table has no sampling error (NB §4.1).
 
 use crate::error::amount;
+use crate::ground::block::Block;
 use crate::ground::net::{decide, forward, grid, to_float, Mode, Network};
 use crate::ground::num::Float;
 use crate::ground::num::Rational;
@@ -769,6 +770,23 @@ impl AgreementFold {
         Ok(())
     }
 
+    /// Adds the points of two blocks: `x` of shape `[n, inputs]`, a point a row, and `y` of shape
+    /// `[n]`, their classes, whole numbers from 0. The same as [`AgreementFold::add_all`] of those
+    /// points, all or nothing; no list of points is made. Refused as `add_all` refuses, and with
+    /// `OutsideDomain` for blocks of other shapes or a class that is not a whole number from 0.
+    pub fn add_block(&mut self, x: &Block, y: &Block) -> Result<(), Error> {
+        let (rows, ys) = x.points(y, None, "class")?;
+        let decided = rows
+            .zip(&ys)
+            .map(|(x, &y)| Ok((self.decide(&x)? == y, y)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        sum(self.seen, decided.len() as u64, AGREEMENT_FOLD)?;
+        for (right, y) in decided {
+            self.count(right, y)?;
+        }
+        Ok(())
+    }
+
     /// Adds every point of `other`, a fold of the same network, mode and policy. Refused with
     /// `OutsideDomain` for a fold declared otherwise.
     pub fn merge(&mut self, other: &Self) -> Result<(), Error> {
@@ -1498,6 +1516,23 @@ mod tests {
             block.add_all(&points).unwrap();
             assert_eq!(resumed.bytes(), block.bytes());
             assert_eq!(resumed.digest(), block.digest());
+            // The same points as two blocks: the same fold, and a refused block changes nothing.
+            let xs: Vec<Rational> = points.iter().flat_map(|(x, _)| x.clone()).collect();
+            let x = Block::from_rationals(&[40, 2], &xs).unwrap();
+            let ys: Vec<i64> = points.iter().map(|&(_, y)| y as i64).collect();
+            let y = Block::from_i64(&[40], ys.clone(), 1).unwrap();
+            let mut blocks = AgreementFold::new(net.clone(), mode, Keep::All).unwrap();
+            blocks.add_block(&x, &y).unwrap();
+            assert_eq!(blocks.bytes(), one.bytes());
+            let mut negative = ys;
+            negative[39] = -1;
+            let negative = Block::from_i64(&[40], negative, 1).unwrap();
+            assert!(blocks.add_block(&x, &negative).is_err());
+            let short = Block::from_i64(&[2], vec![0, 1], 1).unwrap();
+            assert!(blocks.add_block(&x, &short).is_err());
+            let wide = Block::from_rationals(&[20, 4], &xs).unwrap();
+            assert!(blocks.add_block(&wide, &short).is_err());
+            assert_eq!(blocks.bytes(), one.bytes());
         }
     }
 

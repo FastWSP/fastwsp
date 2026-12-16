@@ -18,6 +18,10 @@ export declare namespace registry {
 }
 
 export declare namespace ground {
+  namespace block {
+    const Block: typeof m.Block;
+    type Block = m.Block;
+  }
   namespace edit {
     const Edit: typeof m.Edit;
     type Edit = m.Edit;

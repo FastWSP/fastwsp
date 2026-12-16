@@ -28,14 +28,14 @@
 
   **ground → law → make → know → measure → search → host**
 
-  The 25 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **103 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 77 are exact, 11 certified, 4 bounded, 5 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 27 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 24 extend one with the departure named, and 69 are fastwsp's own (§7.4).
+  The 26 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
+- **104 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 78 are exact, 11 certified, 4 bounded, 5 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 28 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 24 extend one with the departure named, and 70 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
   - The mean is **86.7**.
-  - The bands are **Law 61 · Proof 22 · Bound 9 · Trial 5 · Frontier 6**.
+  - The bands are **Law 62 · Proof 22 · Bound 9 · Trial 5 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 71.5 and the host stratum 49.4. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -131,7 +131,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` | 15 | 95.3 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` | 16 | 95.3 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 92.1 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
@@ -192,7 +192,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   │   │   ├── lib.rs                 #![forbid(unsafe_code)]; pub mod error, registry and the seven strata
 │   │   │   ├── error.rs               one enum, one variant per kind of refusal
 │   │   │   ├── registry.rs            CAPABILITIES, CONFORMANCE; Stratum, Guarantee, Check, Cost, Scope, Band, Status
-│   │   │   ├── ground/   mod.rs  num.rs  seed.rs  net.rs  text.rs  edit.rs  gate.rs
+│   │   │   ├── ground/   mod.rs  num.rs  seed.rs  net.rs  text.rs  edit.rs  gate.rs  block.rs
 │   │   │   ├── law/      mod.rs  count.rs  sym.rs  table.rs
 │   │   │   ├── make/     mod.rs  build.rs  grow.rs  data.rs  fault.rs
 │   │   │   ├── know/     mod.rs  bound.rs  read.rs  shrink.rs
@@ -217,7 +217,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   │       ├── __init__.py            __version__, capabilities, Refused and one subclass per Error variant
 │   │       ├── registry.py            capabilities, strata, bands, conformance, and their records' classes
 │   │       ├── __init__.pyi  registry.pyi  …  a stub beside every module, and py.typed (tools/stubs.py)
-│   │       ├── ground/__init__.py  ground/num.py … ground/gate.py
+│   │       ├── ground/__init__.py  ground/num.py … ground/block.py
 │   │       ├── …
 │   │       └── host/socket.py         re-export lines only (L1)
 │   └── js/                            crate `fastwsp-js` (publish = false), built into the npm package `@fastwsp/fastwsp`
@@ -298,7 +298,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 61 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 62 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 22 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 9 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 5 |
@@ -348,7 +348,7 @@ Where the crate compares with standard errors, it compares the exact variances a
 
 ### 4.5 The second scoring
 
-Every capability was scored a second time, independently of the first, before 1.0.0. The first scores are those 0.5.0 published. [FASTWSP-DETERMINISM-SECOND-SCORING.csv](FASTWSP-DETERMINISM-SECOND-SCORING.csv) holds both scorings and how each disagreement was settled; `tools/cds.py` checks it against the crate and renders the tables of this section from it.
+Every capability was scored a second time, independently of the first, before 1.0.0. The first scores are those 0.5.0 published, or, for a capability added since, those it was added with. [FASTWSP-DETERMINISM-SECOND-SCORING.csv](FASTWSP-DETERMINISM-SECOND-SCORING.csv) holds both scorings and how each disagreement was settled; `tools/cds.py` checks it against the crate and renders the tables of this section from it.
 
 **The second scorer** was seven AI agents, Claude Sonnet 5.5, one for each stratum, run in parallel. Each was given three things and told to read nothing else:
 - the rubric: the question of §4, the tables of §4.1, the core class, and the rule of §4.4 that the code decides;
@@ -357,15 +357,17 @@ Every capability was scored a second time, independently of the first, before 1.
 
 It was not given this document, the notebook, the index, the READMEs or the bindings, and it was told to run nothing. It gave each component one value and a reason citing the code; the data file carries each reason.
 
+**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so.
+
 **What it could see besides.** Each agent's context held the five most recent commit subjects of the repository. One of them, the subject of the 0.5.0 change that re-scored fourteen capabilities, says in words how that change read them. Those fourteen are marked `exposed` in the data file, and the agreement below is given with and without them.
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 91 | 80 | 76 | 73 | 47 |
-| The final score agrees with the first | 97 | 87 | 80 | 67 | 51 |
-| The final score agrees with the second | 97 | 94 | 92 | 91 | 69 |
+| The second agrees with the first | 92 | 81 | 77 | 74 | 48 |
+| The final score agrees with the first | 98 | 88 | 81 | 68 | 52 |
+| The final score agrees with the second | 98 | 95 | 93 | 92 | 70 |
 
-The mean CDS is 88.8 by the first scoring, 85.1 by the second and 86.7 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 89, for 39.
+The mean CDS is 88.9 by the first scoring, 85.2 by the second and 86.7 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 90, for 40.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
@@ -457,7 +459,7 @@ The published method each capability computes, and how it relates to it, is §7.
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-### 5.1 ground: 15 capabilities, mean CDS 95.3
+### 5.1 ground: 16 capabilities, mean CDS 95.3
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -476,6 +478,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | EDIT-PROJECT | projection edit | `edit::project_out` | E | 40·25·20·15 | **100** | §7.1 | Takehi, Teoh, Zhang & Khattab 2026 |
 | GATE-VALIDITY | four validity gates, total | `gate::check` | E | 40·25·20·15 | **100** | §7.2 | Gross 2026; Reini 2026 |
 | GATE-SPOT-CHECK | stated-output spot check | `gate::spot_check` | E | 40·25·20·10 | **95** | §7.2 | Gross 2026 |
+| BLOCK-VALUE | stacked exact numbers in one canonical array | `block::Block`, `block::Kind` | E | 40·25·20·10 | **95** | ext of §4.1 |  |
 
 ### 5.2 law: 15 capabilities, mean CDS 92.2
 
@@ -604,11 +607,11 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 103 capabilities, ordered by CDS.
+These are the same 104 capabilities, ordered by CDS.
 
-- **Law (61)**
+- **Law (62)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
-  - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
+  - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
 - **Proof (22)**
   - **92:** COUNT-ROUNDING
   - **90:** COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES
@@ -1453,7 +1456,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
-| **ground** | 21 of 21 | `num` `seed` `net` `text` `edit` `gate` |
+| **ground** | 22 of 22 | `num` `seed` `net` `text` `edit` `gate` `block` |
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 36 of 36 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
@@ -2116,7 +2119,7 @@ Every count fastwsp gives over a list also comes as a **fold**: a value that the
 | `stat::selective_lean` | `stat::SelectiveLeanFold` | all, or only what matches | form, outcome, class |
 
 **One interface.** Every fold has the same methods:
-- `add` adds one item and `add_all` adds a list. A list is added whole or not at all: a refused item adds nothing.
+- `add` adds one item and `add_all` adds a list. A list is added whole or not at all: a refused item adds nothing. The agreement and teaching folds also take their points as two blocks, with `add_block` (§6.21).
 - `merge(other)` adds another fold's items. The other fold must be declared the same way: the same network, domain, classes, mode and policy. Otherwise the merge is refused, with `the folds are declared differently`.
 - `result()` gives the list form's result over the items kept, at any point.
 - `seen` counts every item given and `kept` the items kept, so `seen − kept` is what was discarded. `keep` gives the policy's text.
@@ -2170,6 +2173,36 @@ outcome := "right" | "wrong"
 **Memory.** A fold's memory does not grow with the stream. The tests measure this:
 - **In Rust,** the test counts the fields in a fold's bytes, which hold its whole state, after each block of a long stream. The count stays fixed: a few numbers for a count fold, the places reached for a support kept whole, w items for the last w, and at most k counts for the k commonest.
 - **In JavaScript,** the WebAssembly module's memory stays at the same number of pages over a hundred blocks, for every policy. This is the same module a browser loads.
+
+### 6.21 Blocks: many exact numbers at once (BLOCK-VALUE)
+
+A **block** (`ground::block::Block`) holds many exact numbers in one array, so that they cross into and out of fastwsp together rather than a value at a time: a list of points into a fold, a batch of numbers out.
+
+**What it holds.**
+- **A shape** of at least one dimension, row-major: the first dimension varies slowest. A dimension may be 0, which makes the block empty.
+- **The numbers in common-denominator form**: a whole numerator for each place, side by side, over one positive denominator for the whole block. The numerators are of one **kind**, `i32` or `i64` (`block::Kind`). More kinds may come, so a match on `Kind` needs an arm for the rest.
+
+**Canonical, so equal values give equal bytes.**
+- The denominator is the least one: no whole number above 1 divides it and every numerator. A block of zeros has denominator 1.
+- The kind is the narrowest that holds every numerator.
+- Every constructor gives that form. Two blocks of the same shape and numbers are equal, hash alike, and have the same bytes and digest, however they were given.
+
+**Made and read.**
+- `from_i32(shape, numerators, denominator)` and `from_i64(…)`; the second holds the block as `i32` when every reduced numerator fits. `from_rationals(shape, values)` puts the values over their least common denominator.
+- Each refuses with `OutsideDomain` a shape with no dimension or whose places are not the numerators, and a denominator that is not positive. `from_rationals` refuses with `Overflow` a denominator or numerator that leaves `i64`.
+- `shape`, `kind`, `denominator`, `len`, `value(i)` and `values()` read it. `rows()` gives the first dimension's entries, each the numbers of the other dimensions. `as_i32()` and `as_i64()` give the numerators as a slice.
+
+**Its bytes.**
+- One text line, `block <kind> <shape> <denominator>`, the shape its dimensions joined by `x`, padded with spaces so that the line and its line feed fill a multiple of 8 bytes. Then the numerators, little-endian, which so begin on an 8-byte boundary. A block of shape 2 × 3 over 7 begins `block i32 2x3 7` and a line feed, 16 bytes, and 24 bytes of numerators follow.
+- `digest()` is the SHA-256 of the bytes.
+- `read(bytes)` refuses a header not exactly as `bytes()` writes it, numerators that do not fill the shape's places, and a block out of its canonical form.
+
+**The folds take blocks.** `AgreementFold::add_block(x, y)` and `ObservedFold::add_block(x, y, role)` take the points as two blocks: `x` of shape `[n, inputs]`, and `y` of shape `[n]`, whole classes. Each is the same as `add_all` of those points, and adds the block whole or not at all.
+
+**Across the bindings.** Each crossing is a counted copy, or none:
+- **Python.** `Block.from_i32(shape, numerators, denominator=1)` and `from_i64` take the numerators as any buffer of that integer type, such as a numpy array, an `array.array` or a `memoryview`, copied once; or as a list of ints. numpy reads a block's numerators in place, read-only, through `__array_interface__`, so `numpy.asarray(block)` copies nothing. A block never changes, and the array holds the block, so the view cannot outlive what it views.
+- **JavaScript.** `Block.fromI32(shape, numerators, denominator)` and `fromI64` take an `Int32Array` or a `BigInt64Array`, or an array of whole numbers, copied once into the module's memory. `asI32()` and `asI64()` copy the numerators out, into a typed array the caller owns.
+- **No view over the module's memory.** Such a view would save the copy, but JavaScript can make it neither read-only nor revocable. A view kept after the block it shows is freed, or after the block was made from it, writes into a value fastwsp holds as fixed, or into freed memory. js-sys marks such views `unsafe` for that reason, and the bindings hold no `unsafe` code.
 
 ## 7. Coverage
 
@@ -2461,7 +2494,7 @@ The timing run times one fixed workload the same way in each library, so that ea
 ### 9.6 The memory run
 
 The memory run measures what a fixed set of cases takes in memory, the same way in each library, so that each release shows whether fastwsp got bigger, and what costs memory is on record. It is `lib/rust/tests/memory.rs` in Rust, `tools/memory.py` in Python and `tools/memory.mjs` in JavaScript.
-- **The cases.** `load`, the package loaded, in Python and JavaScript; `forward`, the timing run's five networks through every exact, float and scaled pass over its 1,000 points; `stream`, an observed fold of table D5 under seed 20261204, its 512 points added 1,000 times; `result`, that fold's result read, which compiles its majority lookup into a network; `table-250` and `table-1000`, an observed table of one point for each of that many distinct inputs of a 64 × 64 domain. Each case's inputs are made before it begins.
+- **The cases.** `load`, the package loaded, in Python and JavaScript; `forward`, the timing run's five networks through every exact, float and scaled pass over its 1,000 points; `stream`, an observed fold of table D5 under seed 20261204, its 512 points added 1,000 times; `stream-block`, the same with the points given as two blocks (§6.21); `result`, the first fold's result read, which compiles its majority lookup into a network; `table-250` and `table-1000`, an observed table of one point for each of that many distinct inputs of a 64 × 64 domain. Each case's inputs are made before it begins. A package without what a case uses, such as a release from before blocks, gives no line for it.
 - **A line a case**: `memory <library> <version> <case> peak <bytes>`, and in Rust `held <bytes>` after it. Each library gives what it can measure exactly:
   - **Rust** counts the bytes the core allocates, with the test's own global allocator, which passes every call on to the system's. `peak` is the most allocated at once during the case, above what was allocated before it, and `held` what its result still holds. Both are the same on every 64-bit platform.
   - **JavaScript** gives the growth of the WebAssembly module's memory over the case, each case in a fresh Worker. That memory grows by 64 KiB pages and never shrinks, so its growth is what a browser tab keeps until the Worker ends. It is the same on every machine.
@@ -2469,7 +2502,7 @@ The memory run measures what a fixed set of cases takes in memory, the same way 
 - **The limits.** `tests/memory-budget.txt` gives each case of Rust and of JavaScript its most bytes: the figure it was set from plus a tenth, rounded up to a KiB for Rust and to a page for JavaScript. A change that lowers a figure lowers its limit with it.
 - **The table.** `tools/memory.py --table` sets runs side by side, a row a case and a column a run, in MB, each Rust and JavaScript figure with its share of its limit. It fails where the last run of Rust or of JavaScript is over a limit or has a case without one; an earlier run of either, such as the last release, is set beside it without being judged. Python is never judged: a later Python run of a case that takes more than half as much again as the first marks a GitHub Actions run with a warning, without failing it.
 - **Where it runs.** The gate runs it in all three libraries and sets them side by side (`tools/gate.sh`). In CI each wheel platform runs it in Rust, held to the limits, and in Python against the new wheel and against the last release, on the same machine; the npm job runs it in JavaScript, held to the limits, beside the last release on npm. Each table goes to its job's summary, and the lines and tables are kept with the run.
-- **What it shows.** An observed table's network grows with the square of its distinct inputs: compiled in the `Layered` layout, a decision list of r rules has a priority layer of r × r weights, held as a byte each (§6.4, "How it is held"). A fold's result is such a table, so `result` costs what an observed table of D5's 512 inputs costs, while `stream` stays small however long the stream.
+- **What it shows.** An observed table's network grows with the square of its distinct inputs: compiled in the `Layered` layout, a decision list of r rules has a priority layer of r × r weights, held as a byte each (§6.4, "How it is held"). A fold's result is such a table, so `result` costs what an observed table of D5's 512 inputs costs, while `stream` stays small however long the stream. `stream-block` takes less than `stream` in Python and JavaScript, because its points cross once, as two blocks, rather than on each of the 1,000 calls. In Rust, where nothing crosses, the two differ only by the 4 KiB list of classes the block is read into.
 
 ---
 

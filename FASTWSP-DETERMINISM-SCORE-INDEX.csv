@@ -14,6 +14,7 @@ EDIT-DIFF,ground,edit,difference of two networks,edit::diff,E,40,25,20,15,100,La
 EDIT-PROJECT,ground,edit,projection edit,edit::project_out,E,40,25,20,15,100,Law,7.1,implemented,"Takehi, Teoh, Zhang & Khattab 2026",a direction removed from a matrix's columns,extended,"computed exactly as d d^T / (d^T d), so d need not have length 1"
 GATE-VALIDITY,ground,gate,"four validity gates, total",gate::check,E,40,25,20,15,100,Law,7.2,implemented,Gross 2026; Reini 2026,,own,
 GATE-SPOT-CHECK,ground,gate,stated-output spot check,gate::spot_check,E,40,25,20,10,95,Law,7.2,implemented,Gross 2026,,own,
+BLOCK-VALUE,ground,block,stacked exact numbers in one canonical array,"block::Block, block::Kind",E,40,25,20,10,95,Law,ext 4.1,implemented,,,own,
 COUNT-PARAMS,law,count,parameter-count law,count::params,E,40,25,20,15,100,Law,1.2,implemented,,,own,
 COUNT-EDIT,law,count,edit size and share,"count::edit_size, count::edit_share",E,40,25,20,15,100,Law,1.4,implemented,,,own,
 COUNT-COMPILED,law,count,compiled-size law,count::compiled_size,E,40,25,20,5,90,Proof,3.5,implemented,,,own,

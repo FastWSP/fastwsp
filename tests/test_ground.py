@@ -1,17 +1,23 @@
 """The ground stratum from Python: an interval of doubles that holds its exact value, the bound on float mode's error,
-a seed's stream, an edit as a difference and as a projection, the validity gates and the spot check, and a network
-scaled to whole weights, exact in floats under its bound: at every point of D1 to D8 under seeds 0 to 99, and of the
+a seed's stream, an edit as a difference and as a projection, the validity gates and the spot check, a block of exact
+numbers in its canonical form, read in place, and a network scaled to whole weights, exact in floats under its bound: at every point of D1 to D8 under seeds 0 to 99, and of the
 timing run's five networks (tools/timing.py).
 
 The vectors are D5's reference and its hot unit (unit 3). Each value is the one the npm package's tests pin, so the
 three languages are held to the same answers.
 """
+import ctypes
+import hashlib
+import struct
 import sys
 import unittest
+from array import array
 from fractions import Fraction as F
 from pathlib import Path
 
 import fastwsp
+from fastwsp import OutsideDomain, Overflow
+from fastwsp.ground.block import Block
 from fastwsp.ground.edit import Edit, apply, diff, project_out
 from fastwsp.ground.gate import check, spot_check
 from fastwsp.ground.net import Network, Scaled, forward, scaled
@@ -109,6 +115,60 @@ FRACTIONS = parse(
     "L2.W[:, :] = [3/4, -5/6]\nL2.b[:] = [1/9]"
 )
 
+
+
+class Blocks(unittest.TestCase):
+    def test_a_block_is_held_in_its_canonical_form(self):
+        b = Block.from_i32([2, 3], array("i", [2, -4, 6, 8, 10, 12]), 14)
+        self.assertEqual((b.shape, b.kind, b.denominator, len(b)), ([2, 3], "i32", 7, 6))
+        self.assertEqual(b.values(), [F(n, 7) for n in (1, -2, 3, 4, 5, 6)])
+        self.assertEqual((b.rows()[1], b.value(1)), ([F(4, 7), F(5, 7), F(6, 7)], F(-2, 7)))
+        self.assertEqual(repr(b), 'Block(kind="i32", shape=[2, 3], denominator=7)')
+        # The same numbers given any other way are the same block: equal, and the same hash, bytes and digest.
+        for same in (Block.from_i32([2, 3], [1, -2, 3, 4, 5, 6], 7), Block.from_i64([2, 3], array("q", [1, -2, 3, 4, 5, 6]), 7),
+                     Block.from_rationals([2, 3], b.values())):
+            self.assertEqual((same, hash(same), same.bytes(), same.digest()), (b, hash(b), b.bytes(), b.digest()))
+        wide = Block.from_i64([2], [1 << 40, 2], 4)
+        self.assertEqual((wide.kind, wide.denominator, wide.values()), ("i64", 2, [F(1 << 38), F(1, 2)]))
+        self.assertEqual((Block.from_i32([2], [0, 0], 9).denominator, Block.from_i32([0, 3], []).rows()), (1, []))
+
+    def test_the_bytes_are_a_padded_header_then_the_numerators(self):
+        b = Block.from_i32([2, 3], [1, -2, 3, 4, 5, 6], 7)
+        data = b.bytes()
+        self.assertEqual((data[:16], data[16:]), (b"block i32 2x3 7\n", struct.pack("<6i", 1, -2, 3, 4, 5, 6)))
+        self.assertEqual((Block.read(data), b.digest()), (b, hashlib.sha256(data).hexdigest()))
+        self.assertEqual(Block.from_i64([1], [1 << 40]).bytes(), b"block i64 1 1  \n" + struct.pack("<q", 1 << 40))
+        with self.assertRaisesRegex(OutsideDomain, "not in its canonical form"):
+            Block.read(b"block i32 2 4  \n" + struct.pack("<2i", 2, 4))
+        with self.assertRaisesRegex(OutsideDomain, "padded to a multiple of 8 bytes"):
+            Block.read(b"block i32 2 3\n" + struct.pack("<2i", 1, 2))
+
+    def test_numpy_reads_the_numerators_in_place(self):
+        # numpy.asarray(block) reads this: the numerators where the block holds them, read-only, so nothing is copied.
+        order = "<" if sys.byteorder == "little" else ">"
+        b = Block.from_i32([2, 3], [1, -2, 3, 4, 5, 6], 7)
+        face = b.__array_interface__
+        address, read_only = face["data"]
+        self.assertEqual((face["version"], face["shape"], face["typestr"], read_only), (3, (2, 3), order + "i4", True))
+        self.assertEqual(ctypes.string_at(address, 24), struct.pack(order + "6i", 1, -2, 3, 4, 5, 6))
+        self.assertEqual(b.__array_interface__["data"][0], address)
+        self.assertEqual(Block.from_i64([1], [1 << 40]).__array_interface__["typestr"], order + "i8")
+
+    def test_what_a_block_refuses(self):
+        with self.assertRaisesRegex(OutsideDomain, "the shape 2x2 has 4 places and there are 3 numerators"):
+            Block.from_i32([2, 2], [1, 2, 3])
+        with self.assertRaisesRegex(OutsideDomain, "a block has at least one dimension"):
+            Block.from_i32([], [])
+        with self.assertRaisesRegex(OutsideDomain, "the denominator is 0; it is positive"):
+            Block.from_i64([1], [1], 0)
+        with self.assertRaisesRegex(OutsideDomain, "1.5 is not a whole number"):
+            Block.from_i32([1], [1.5])
+        with self.assertRaisesRegex(OutsideDomain, "place 2 of a block of 2"):
+            Block.from_i32([2], [1, 2]).value(2)
+        for overflow in (lambda: Block.from_i32([1], [1 << 31]), lambda: Block.from_i32([1], [1], 1 << 63),
+                         lambda: Block.from_rationals([1], [F(1, 1 << 63)])):
+            with self.assertRaises(Overflow):
+                overflow()
 
 class ScaledNetwork(unittest.TestCase):
     def holds(self, what, net, domain, points):

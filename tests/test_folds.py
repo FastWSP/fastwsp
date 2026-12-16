@@ -1,5 +1,5 @@
-"""Each count that exists in list form has a fold beside it: the caller adds items one at a time or as lists, merges
-folds, reads the result at any point, and writes the fold's state as ledger fields to resume it. With every item
+"""Each count that exists in list form has a fold beside it: the caller adds items one at a time, as lists or as blocks,
+merges folds, reads the result at any point, and writes the fold's state as ledger fields to resume it. With every item
 kept the result is the list form's, exactly; what a fold discards is counted; and the report part never teaches."""
 
 import hashlib
@@ -7,6 +7,7 @@ import unittest
 from fractions import Fraction
 
 from fastwsp import OutsideDomain
+from fastwsp.ground.block import Block
 from fastwsp.law.table import AgreementFold, SupportFold, agreement, support
 from fastwsp.make.data import Lookup, ObservedFold, from_points, from_rule, split
 from fastwsp.make.fault import plant
@@ -23,6 +24,12 @@ def sha(data):
 def d5():
     t = from_rule("D5")
     return t, plant(t.reference, "output_bias", row=0)
+
+
+def blocks(points):
+    """Labelled points as two blocks: the inputs, of shape [n, inputs], and the classes, of shape [n]."""
+    xs = Block.from_rationals([len(points), len(points[0][0])], [v for x, _ in points for v in x])
+    return xs, Block.from_i32([len(points)], [y for _, y in points])
 
 
 def labelled(n):
@@ -42,6 +49,9 @@ class Agreement(unittest.TestCase):
             block = AgreementFold(broken, mode)
             block.add_all(t.points)
             self.assertEqual(block.bytes(), one.bytes())
+            stacked = AgreementFold(broken, mode)
+            stacked.add_block(*blocks(t.points))
+            self.assertEqual(stacked.bytes(), one.bytes())
             left, right = AgreementFold(broken, mode), AgreementFold(broken, mode)
             left.add_all(t.points[:200])
             right.add_all(t.points[200:])
@@ -73,6 +83,12 @@ class Agreement(unittest.TestCase):
         f = AgreementFold(t.reference)
         with self.assertRaisesRegex(OutsideDomain, "there are no points"):
             f.result()
+        xs, ys = blocks(t.points[:3])
+        with self.assertRaisesRegex(OutsideDomain, "the points are a block of shape 3x3 and the class list one of shape 2"):
+            f.add_block(xs, Block.from_i32([2], [0, 1]))
+        with self.assertRaisesRegex(OutsideDomain, "class 1 is -1; it is a whole number from 0"):
+            f.add_block(xs, Block.from_i32([3], [0, -1, 2]))
+        self.assertEqual(f.seen, 0)
 
 
 class Support(unittest.TestCase):
@@ -106,6 +122,15 @@ class Teaching(unittest.TestCase):
         f.add_all(points[:60], "aim")
         for x, y in points[60:]:
             f.add(x, y, "select")
+        stacked = ObservedFold(domain, classes)
+        stacked.add_block(*blocks(points[:60]), "aim")
+        stacked.add_block(*blocks(points[60:]), "select")
+        self.assertEqual(stacked.bytes(), f.bytes())
+        with self.assertRaisesRegex(OutsideDomain, "class 0 is 3; it is a whole number from 0 to 2"):
+            stacked.add_block(blocks(points[:1])[0], Block.from_i32([1], [3]), "aim")
+        with self.assertRaisesRegex(OutsideDomain, "the report part never teaches"):
+            stacked.add_block(*blocks(points[:1]), "report")
+        self.assertEqual(stacked.seen, 100)
         got = f.result()
         self.assertIsInstance(got, Lookup)
         self.assertEqual((got.rules, got.default, got.reference, got.ceiling, got.conflicts),

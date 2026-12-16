@@ -6,7 +6,7 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
-use fastwsp::ground::{edit, gate, net, num, seed, text};
+use fastwsp::ground::{block, edit, gate, net, num, seed, text};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -597,6 +597,13 @@ impl PyAgreementFold {
     /// Adds every `(point, class)` of the list, in order; a point refused adds none.
     fn add_all(&self, points: Vec<(Vec<Exact>, Count<usize>)>) -> PyResult<()> {
         let added = locked(&self.0).add_all(&labelled(points));
+        added.map_err(refused)
+    }
+
+    /// Adds the rows of `x`, a `Block` of shape `[n, inputs]`, each with its class from `y`, a
+    /// `Block` of shape `[n]`, in order; a point refused adds none.
+    fn add_block(&self, x: &PyBlock, y: &PyBlock) -> PyResult<()> {
+        let added = locked(&self.0).add_block(&x.0, &y.0);
         added.map_err(refused)
     }
 
@@ -1639,6 +1646,198 @@ impl PySeed {
     }
 }
 
+/// Numerators of the integer type `T`: any buffer of `T`, as `array.array` or numpy gives one,
+/// copied once in row-major order; or a list of ints, each in `T`'s range.
+fn numerators<T>(ob: &Bound<'_, PyAny>) -> PyResult<Vec<T>>
+where
+    T: pyo3::buffer::Element + TryFrom<i128>,
+{
+    if let Ok(buffer) = pyo3::buffer::PyBuffer::<T>::get(ob) {
+        return buffer.to_vec(ob.py());
+    }
+    let items: Vec<Signed> = ob.extract()?;
+    items
+        .into_iter()
+        .map(|n| {
+            T::try_from(n.0).map_err(|_| {
+                refused(fastwsp::Error::Overflow {
+                    operation: "a block",
+                })
+            })
+        })
+        .collect()
+}
+
+/// A block's denominator, refused with `Overflow` past `i64`.
+fn block_denominator(d: Signed) -> PyResult<i64> {
+    i64::try_from(d.0).map_err(|_| {
+        refused(fastwsp::Error::Overflow {
+            operation: "a block",
+        })
+    })
+}
+
+/// Exact numbers stacked in one array (BLOCK-VALUE): a shape, row-major, and a whole numerator
+/// for each place over one positive denominator, always in its canonical form, the least
+/// denominator and the narrowest `kind`, `i32` or `i64`, so equal values give equal bytes.
+/// `Block.from_i32(shape, numerators, denominator=1)` and `Block.from_i64` take the numerators as
+/// a buffer of that integer type, as `array.array` or numpy gives one, copied once, or as a list
+/// of ints; `Block.from_rationals(shape, values)` takes exact numbers. numpy reads the numerators
+/// in place, read-only, through `__array_interface__`: `numpy.asarray(block)` copies nothing.
+/// `bytes()`, `digest()` and `Block.read(data)` write it, name it and read it back.
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.block", name = "Block")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyBlock(block::Block);
+
+#[pymethods]
+impl PyBlock {
+    /// `i32` numerators over `denominator`, row-major in `shape`, reduced to the canonical form.
+    /// Refused with `OutsideDomain`: a shape with no dimension or whose places are not the
+    /// numerators, and a denominator that is not positive.
+    #[staticmethod]
+    #[pyo3(signature = (shape, numerators, denominator = Signed(1)))]
+    fn from_i32(
+        shape: Vec<Count<usize>>,
+        numerators: &Bound<'_, PyAny>,
+        denominator: Signed,
+    ) -> PyResult<Self> {
+        let shape: Vec<usize> = shape.into_iter().map(|d| d.0).collect();
+        block::Block::from_i32(
+            &shape,
+            self::numerators(numerators)?,
+            block_denominator(denominator)?,
+        )
+        .map(Self)
+        .map_err(refused)
+    }
+
+    /// `i64` numerators over `denominator`, row-major in `shape`; held as `i32` when every reduced
+    /// numerator fits. Refused as `from_i32` refuses.
+    #[staticmethod]
+    #[pyo3(signature = (shape, numerators, denominator = Signed(1)))]
+    fn from_i64(
+        shape: Vec<Count<usize>>,
+        numerators: &Bound<'_, PyAny>,
+        denominator: Signed,
+    ) -> PyResult<Self> {
+        let shape: Vec<usize> = shape.into_iter().map(|d| d.0).collect();
+        block::Block::from_i64(
+            &shape,
+            self::numerators(numerators)?,
+            block_denominator(denominator)?,
+        )
+        .map(Self)
+        .map_err(refused)
+    }
+
+    /// The exact numbers `values`, row-major in `shape`, over their least common denominator.
+    /// Refused with `Overflow` when that denominator or a numerator over it leaves `i64`.
+    #[staticmethod]
+    fn from_rationals(shape: Vec<Count<usize>>, values: Vec<Exact>) -> PyResult<Self> {
+        let shape: Vec<usize> = shape.into_iter().map(|d| d.0).collect();
+        block::Block::from_rationals(&shape, &self::values(values))
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The shape, row-major: the first dimension varies slowest.
+    #[getter]
+    fn shape(&self) -> Vec<usize> {
+        self.0.shape().to_vec()
+    }
+
+    /// The numerators' kind: `i32` or `i64`.
+    #[getter]
+    fn kind(&self) -> &'static str {
+        self.0.kind().name()
+    }
+
+    /// The one denominator, at least 1.
+    #[getter]
+    fn denominator(&self) -> i64 {
+        self.0.denominator()
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The number at place `i`, counted row-major, a `Fraction`.
+    fn value<'py>(&self, py: Python<'py>, i: Count<usize>) -> PyResult<Bound<'py, PyAny>> {
+        if i.0 >= self.0.len() {
+            return Err(refused(fastwsp::Error::OutsideDomain {
+                operation: "a block",
+                reason: format!("place {} of a block of {}", i.0, self.0.len()),
+            }));
+        }
+        fraction(py, &self.0.value(i.0))
+    }
+
+    /// Every number, row-major, as `Fraction`s.
+    fn values<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        fractions(py, &self.0.values())
+    }
+
+    /// The rows: the first dimension's entries, each the `Fraction`s of the other dimensions.
+    fn rows<'py>(&self, py: Python<'py>) -> PyResult<Vec<Vec<Bound<'py, PyAny>>>> {
+        self.0.rows().map(|r| fractions(py, &r)).collect()
+    }
+
+    /// numpy's array interface: the numerators in place, read-only, native byte order. The block
+    /// is immutable and numpy holds it while the array lives.
+    #[getter]
+    fn __array_interface__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let order = if cfg!(target_endian = "little") {
+            '<'
+        } else {
+            '>'
+        };
+        let (typestr, address) = match (self.0.as_i32(), self.0.as_i64()) {
+            (Some(v), _) => (format!("{order}i4"), v.as_ptr().addr()),
+            (_, Some(v)) => (format!("{order}i8"), v.as_ptr().addr()),
+            _ => {
+                return Err(refused(fastwsp::Error::OutsideDomain {
+                    operation: "a block",
+                    reason: format!("numpy has no kind {}", self.0.kind().name()),
+                }))
+            }
+        };
+        let d = PyDict::new(py);
+        d.set_item("version", 3)?;
+        d.set_item("shape", PyTuple::new(py, self.0.shape())?)?;
+        d.set_item("typestr", typestr)?;
+        d.set_item("data", (address, true))?;
+        Ok(d)
+    }
+
+    /// The bytes: a line `block <kind> <shape> <denominator>`, padded with spaces to a multiple of
+    /// 8 bytes, then the numerators, little-endian.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// The block whose bytes these are. Refused with `OutsideDomain`: bytes `bytes()` would not
+    /// write, a block out of its canonical form among them.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        block::Block::read(data).map(Self).map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Block(kind={:?}, shape={:?}, denominator={})",
+            self.0.kind().name(),
+            self.0.shape(),
+            self.0.denominator()
+        )
+    }
+}
+
 /// An interval `[lo, hi]` of doubles holding a true value. Interval mode rounds every `+` and `×`
 /// outward by one unit in the last place, so the exact output stays inside.
 #[pyclass(frozen, eq, module = "fastwsp.ground.num", name = "Interval")]
@@ -2617,6 +2816,14 @@ impl PyObservedFold {
     fn add_all(&self, points: Vec<(Vec<Exact>, Count<usize>)>, role: &str) -> PyResult<()> {
         let role: table::Role = role.parse().map_err(refused)?;
         let added = locked(&self.0).add_all(&labelled(points), role);
+        added.map_err(refused)
+    }
+
+    /// Adds the rows of `x`, a `Block` of shape `[n, inputs]`, each with its class from `y`, a
+    /// `Block` of shape `[n]`, all of one role, in order; a point refused adds none.
+    fn add_block(&self, x: &PyBlock, y: &PyBlock, role: &str) -> PyResult<()> {
+        let role: table::Role = role.parse().map_err(refused)?;
+        let added = locked(&self.0).add_block(&x.0, &y.0, role);
         added.map_err(refused)
     }
 
@@ -5713,6 +5920,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ledger_Session", py.get_type::<PySession>())?;
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
+    m.add("block_Block", py.get_type::<PyBlock>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide, m)?)?;

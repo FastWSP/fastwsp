@@ -1,2 +1,5 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
+registry_capabilities BLOCK-VALUE is added after GATE-SPOT-CHECK: stacked exact numbers in one canonical array (LLD §6.21)
+registry_strata_bands_and_checks the ground stratum lists the module block after gate
+registry_records the registry holds 104 capabilities, with BLOCK-VALUE

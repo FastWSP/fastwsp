@@ -2,17 +2,19 @@
 # libraries whose figures are the same on every machine: Rust's counted bytes (lib/rust/tests/memory.rs) and the growth
 # of JavaScript's WebAssembly memory (tools/memory.mjs). tools/memory.py --table fails a line over its limit, and a
 # line with no limit here. Each limit is the figure it was set from plus a tenth, rounded up to a KiB for Rust and to a
-# 64 KiB page for JavaScript. A change that lowers a figure lowers its limit with it.
+# 64 KiB page for JavaScript, and at least one page. A change that lowers a figure lowers its limit with it.
 #
 # library case limit
 rust forward 1400832
 rust stream 216064
+rust stream-block 220160
 rust result 815104
 rust table-250 363520
 rust table-1000 2211840
 js load 1376256
 js forward 524288
 js stream 327680
+js stream-block 65536
 js result 851968
 js table-250 393216
 js table-1000 2424832

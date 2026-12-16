@@ -6,14 +6,15 @@
 // `memory js <version> <case> peak <bytes>`, the growth of the WebAssembly module's memory over the case. Each case
 // runs in a fresh Worker, so each starts from the module's memory at load, and that memory, which never shrinks, is
 // given back when the Worker ends. `load` is the module's memory at load itself. Inputs are made before the case
-// begins, in JavaScript's own heap; what the case takes includes them as they cross into the module. tools/npm.sh
+// begins, in JavaScript's own heap; what the case takes includes them as they cross into the module. A package that
+// does not have what a case uses, as a release from before blocks, gives no line for it. tools/npm.sh
 // runs it beside the package it has installed, so that it imports the package by its name.
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
-const CASES = ["load", "forward", "stream", "result", "table-250", "table-1000"];
+const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000"];
 
 if (isMainThread) {
   for (const name of CASES) {
@@ -22,7 +23,7 @@ if (isMainThread) {
       worker.once("message", resolve);
       worker.once("error", reject);
     });
-    console.log(line);
+    if (line) console.log(line);
   }
 } else {
   const fastwsp = await import("@fastwsp/fastwsp");
@@ -34,6 +35,7 @@ if (isMainThread) {
   const name = workerData;
   let before = memory();
   let held;
+  let line = true;
   if (name === "load") {
     before = 0;
   } else if (name === "forward") {
@@ -62,6 +64,18 @@ if (isMainThread) {
       before = memory();
       held = fold.result();
     }
+  } else if (name === "stream-block") {
+    if (ground.block) {
+      const table = make.data.fromRule("D5", 20261204);
+      const points = table.points;
+      const xs = ground.block.Block.fromRationals([points.length, table.domain.length], points.flatMap(([x]) => x));
+      const ys = ground.block.Block.fromI32([points.length], points.map(([, y]) => y));
+      before = memory();
+      const fold = new make.data.ObservedFold(table.domain, table.classes);
+      for (let i = 0; i < 1000; i++) fold.addBlock(xs, ys, "aim");
+    } else {
+      line = false; // a release from before blocks
+    }
   } else if (name.startsWith("table-")) {
     const n = Number(name.slice("table-".length));
     const values = Array.from({ length: 64 }, (_, i) => i);
@@ -69,6 +83,6 @@ if (isMainThread) {
     before = memory();
     held = make.data.fromPoints([values, values], ["a", "b", "c"], points);
   }
-  parentPort.postMessage(`memory js ${version} ${name} peak ${memory() - before}`);
+  parentPort.postMessage(line ? `memory js ${version} ${name} peak ${memory() - before}` : "");
   held?.free();
 }

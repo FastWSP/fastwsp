@@ -24,9 +24,12 @@
     </select>
   </label>
   <label data-for="forward">Passes <input id="passes" type="number" min="1" max="20" value="3"></label>
-  <label data-for="stream">Blocks of 512 points <input id="blocks" type="number" min="1" max="100000" value="2000"></label>
+  <label data-for="stream">Batches of 512 points <input id="batches" type="number" min="1" max="100000" value="2000"></label>
   <label data-for="stream">Keep
     <select id="keep"><option>all</option><option>commonest 8</option><option>last 64</option></select>
+  </label>
+  <label data-for="stream">Points as
+    <select id="as"><option value="blocks">blocks, read from OPFS</option><option value="lists">lists</option></select>
   </label>
   <label data-for="table">Up to distinct inputs <input id="max" type="number" min="250" max="4096" step="250" value="1500"></label>
   <button id="go" class="primary">Run</button>

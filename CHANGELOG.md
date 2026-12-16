@@ -7,6 +7,23 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::block::Block` (BLOCK-VALUE): many exact numbers in one array, a shape and a whole numerator for each place
+  over one denominator, `i32` or `i64`, always in its canonical form, so equal values give equal bytes and digests.
+  It is made `from_i32`, `from_i64` or `from_rationals`, and written and read back as bytes
+  ([§6.21 of the design](FASTWSP-SPEC-LLD.md#621-blocks-many-exact-numbers-at-once-block-value)).
+- `add_block` on `AgreementFold` and `ObservedFold` (`addBlock` in JavaScript): the points as two blocks, the inputs
+  and the classes, the same as `add_all` of them.
+- In Python, `Block.from_i32` and `from_i64` take any buffer of that integer type, such as a numpy array, copied once,
+  and numpy reads a block in place through `__array_interface__`. In JavaScript, `Block.fromI32` and `fromI64` take an
+  `Int32Array` or a `BigInt64Array`, copied once, and `asI32()` and `asI64()` copy the numerators out.
+- The memory run's case `stream-block`: D5's stream added as blocks. In Python the process's peak grows by 0.58 to
+  0.83 MB over seven runs, where the same points as lists grow it by 1.12 to 1.52 MB, and in JavaScript the module's
+  memory does not grow, where lists grow it by 0.25 MB.
+
 ## 0.6.2
 
 ### Changed

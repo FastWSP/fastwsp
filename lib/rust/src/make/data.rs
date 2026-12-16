@@ -38,6 +38,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::error::amount;
+use crate::ground::block::Block;
 use crate::ground::net::{grid, Act, Layer, Mode, Network};
 use crate::ground::num::Rational;
 use crate::ground::seed::Seed;
@@ -1158,6 +1159,25 @@ impl ObservedFold {
         sum(self.seen, points.len() as u64, OBSERVED_FOLD)?;
         for (x, y) in points {
             self.count(x, *y, role)?;
+        }
+        Ok(())
+    }
+
+    /// Adds the points of two blocks, all of one role: `x` of shape `[n, inputs]`, a point a row,
+    /// and `y` of shape `[n]`, their classes. The same as [`ObservedFold::add_all`] of those
+    /// points, all or nothing; no list of points is made. Refused as `add_all` refuses, and with
+    /// `OutsideDomain` for blocks of other shapes or a class that is not one of the classes.
+    pub fn add_block(&mut self, x: &Block, y: &Block, role: Role) -> Result<(), Error> {
+        if role == Role::Report {
+            return Err(refuse(OBSERVED_FOLD, NO_TEACHING));
+        }
+        let (rows, ys) = x.points(y, Some(self.classes.len()), "class")?;
+        for (j, (x, &y)) in rows.zip(&ys).enumerate() {
+            self.check(&x, y, &format!("point {j}"))?;
+        }
+        sum(self.seen, ys.len() as u64, OBSERVED_FOLD)?;
+        for (x, &y) in x.rows().zip(&ys) {
+            self.count(&x, y, role)?;
         }
         Ok(())
     }
@@ -2849,6 +2869,36 @@ mod tests {
         block.add_all(&points[..60], Role::Aim).unwrap();
         block.add_all(&points[60..], Role::Select).unwrap();
         assert_eq!(block.bytes(), f.bytes());
+        // The same points as blocks: the same fold; a refused block changes nothing.
+        let inputs = domain.len();
+        let rows = |p: &[Point]| {
+            let xs: Vec<Rational> = p.iter().flat_map(|(x, _)| x.clone()).collect();
+            let ys: Vec<i64> = p.iter().map(|&(_, y)| y as i64).collect();
+            (
+                Block::from_rationals(&[p.len(), inputs], &xs).unwrap(),
+                Block::from_i64(&[p.len()], ys, 1).unwrap(),
+            )
+        };
+        let mut blocks = ObservedFold::new(&domain, &classes, Keep::All).unwrap();
+        let (x, y) = rows(&points[..60]);
+        blocks.add_block(&x, &y, Role::Aim).unwrap();
+        let (x, y) = rows(&points[60..]);
+        blocks.add_block(&x, &y, Role::Select).unwrap();
+        assert_eq!(blocks.bytes(), f.bytes());
+        let op = "a block";
+        let past =
+            Block::from_i64(&[40], vec![i64::try_from(classes.len()).unwrap(); 40], 1).unwrap();
+        assert!(reason(blocks.add_block(&x, &past, Role::Aim), op).starts_with("class 0 is"));
+        assert_eq!(
+            reason(blocks.add_block(&x, &y, Role::Report), "an observed fold"),
+            "the report part never teaches"
+        );
+        let off = Block::from_i64(&[40, inputs], vec![99; 40 * inputs], 1).unwrap();
+        assert!(
+            reason(blocks.add_block(&off, &y, Role::Aim), "an observed fold")
+                .starts_with("point 0")
+        );
+        assert_eq!(blocks.bytes(), f.bytes());
         for cut in [0, 37, 100] {
             let mut left = fold_of(&domain, &classes, Keep::All, &items[..cut]);
             let right = fold_of(&domain, &classes, Keep::All, &items[cut..]);

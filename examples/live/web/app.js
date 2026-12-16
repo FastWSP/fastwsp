@@ -19,13 +19,13 @@ const runs = [];
 
 function options(name) {
   if (name === "forward") return { passes: Number($("passes").value) };
-  if (name === "stream") return { blocks: Number($("blocks").value), keep: $("keep").value };
+  if (name === "stream") return { batches: Number($("batches").value), keep: $("keep").value, as: $("as").value };
   return { max: Number($("max").value) };
 }
 
 function describe(name, o) {
   if (name === "forward") return `${o.passes} passes`;
-  if (name === "stream") return `${num(o.blocks)} blocks, keep ${o.keep}`;
+  if (name === "stream") return `${num(o.batches)} batches, keep ${o.keep}, points as ${o.as}`;
   return `up to ${num(o.max)} inputs`;
 }
 
@@ -172,8 +172,8 @@ function rowsOf(r) {
       r.rows.map((w) => [w.kind, w.exact.toFixed(2), w.float.toFixed(2), w.scaled.toFixed(2), yes(w.agrees)])];
   }
   if (r.name === "stream") {
-    return [["Points seen", "Kept", "Keep", "Writes to OPFS", "Fold's bytes", "Rules", "Read back from OPFS = same fold", "Digest"],
-      r.rows.map((w) => [num(w.seen), num(w.kept), w.keep, num(w.writes), `${num(w.size)} B`, num(w.rules), yes(w.readBack), `${w.digest.slice(0, 16)}…`])];
+    return [["Points as", "Points seen", "Kept", "Keep", "Writes to OPFS", "Fold's bytes", "Rules", "Read back from OPFS = same fold", "Digest"],
+      r.rows.map((w) => [w.as, num(w.seen), num(w.kept), w.keep, num(w.writes), `${num(w.size)} B`, num(w.rules), yes(w.readBack), `${w.digest.slice(0, 16)}…`])];
   }
   return [["Distinct inputs", "Built in", "Memory grew", "Module memory after", "1 B × inputs²"],
     r.rows.map((w) => [num(w.n), `${w.ms.toFixed(0)} ms`, MB(w.grew), MB(w.memory), MB(w.n * w.n)])];
@@ -200,7 +200,7 @@ function draw() {
   $("t-items").textContent = num(items);
   $("t-items-note").textContent = `${RUNS[r.name].unit}${t > 0 ? `, ${num(items / (t / 1000))} a second` : ""}`;
   $("t-opfs").textContent = last ? (last.opfs ? MB(last.opfs) : "0") : "–";
-  $("t-opfs-note").textContent = r.name === "stream" ? "the fold's state, rewritten every 100 blocks" : "this run writes nothing";
+  $("t-opfs-note").textContent = r.name === "stream" ? "the fold's state, rewritten every 100 batches" : "this run writes nothing";
   const h = heap();
   $("t-heap").textContent = h === undefined ? "–" : MB(h);
   $("t-heap-note").textContent = h === undefined ? "Chrome only" : "main thread";

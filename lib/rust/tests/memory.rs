@@ -11,7 +11,9 @@
 //!
 //! The cases: `forward`, the timing run's workload (`workload/mod.rs`) through every exact, float
 //! and scaled pass; `stream`, an observed fold over table D5's 512 points added 1,000 times;
-//! `result`, that fold's result read, which compiles its lookup into a network; `table-250` and
+//! `stream-block`, the same with the points given as two blocks (`ground::block`), the inputs and
+//! the classes; `result`, the first fold's result read, which compiles its lookup into a network;
+//! `table-250` and
 //! `table-1000`, an observed table of that many distinct inputs over a 64 × 64 domain. Inputs are
 //! made before a case's count begins, as Python and JavaScript make theirs in their own heaps.
 //!
@@ -26,6 +28,7 @@
 
 mod workload;
 
+use fastwsp::ground::block::Block;
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
@@ -141,6 +144,25 @@ fn main() {
     let (peak, held, lookup) = measure(|| fold.result().expect("the fold's result"));
     print("result", (peak, held));
     drop((lookup, fold));
+
+    let inputs: Vec<Rational> = d5.iter().flat_map(|(x, _)| x.iter().copied()).collect();
+    let xs = Block::from_rationals(&[d5.len(), table.domain.len()], &inputs).expect("D5's inputs");
+    let classes: Vec<i64> = d5
+        .iter()
+        .map(|(_, y)| i64::try_from(*y).expect("a class"))
+        .collect();
+    let ys = Block::from_i64(&[d5.len()], classes, 1).expect("D5's classes");
+    let (peak, held, fold) = measure(|| {
+        let mut fold =
+            ObservedFold::new(&table.domain, &table.classes, Keep::All).expect("the fold");
+        for _ in 0..1000 {
+            fold.add_block(&xs, &ys, Role::Aim)
+                .expect("D5's points as blocks");
+        }
+        fold
+    });
+    print("stream-block", (peak, held));
+    drop(fold);
 
     let values: Vec<Rational> = (0..64).map(Rational::integer).collect();
     let square = vec![values.clone(), values];

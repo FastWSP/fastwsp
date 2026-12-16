@@ -82,7 +82,7 @@ impl Stratum {
     /// Its modules. A module name is unique across all strata.
     pub const fn modules(self) -> &'static [&'static str] {
         match self {
-            Self::Ground => &["num", "seed", "net", "text", "edit", "gate"],
+            Self::Ground => &["num", "seed", "net", "text", "edit", "gate", "block"],
             Self::Law => &["count", "sym", "table"],
             Self::Make => &["build", "grow", "data", "fault"],
             Self::Know => &["bound", "read", "shrink"],
@@ -550,6 +550,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("EDIT-PROJECT", Ground, "projection edit", G::Exact, K::Independent, C::Linear, S::Core, "7.1", &["edit::project_out"], "Takehi, Teoh, Zhang & Khattab 2026").extended("a direction removed from a matrix's columns", "computed exactly as d d^T / (d^T d), so d need not have length 1"),
         implemented("GATE-VALIDITY", Ground, "four validity gates, total", G::Exact, K::Independent, C::Linear, S::Core, "7.2", &["gate::check"], "Gross 2026; Reini 2026"),
         implemented("GATE-SPOT-CHECK", Ground, "stated-output spot check", G::Exact, K::Independent, C::Linear, S::Subclass, "7.2", &["gate::spot_check"], "Gross 2026"),
+        implemented("BLOCK-VALUE", Ground, "stacked exact numbers in one canonical array", G::Exact, K::Independent, C::Linear, S::Subclass, "ext 4.1", &["block::Block", "block::Kind"], ""),
         // law
         implemented("COUNT-PARAMS", Law, "parameter-count law", G::Exact, K::Independent, C::Linear, S::Core, "1.2", &["count::params"], ""),
         implemented("COUNT-EDIT", Law, "edit size and share", G::Exact, K::Independent, C::Linear, S::Core, "1.4", &["count::edit_size", "count::edit_share"], ""),

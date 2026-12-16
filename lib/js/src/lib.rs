@@ -14,7 +14,7 @@
 //! as a `BigInt`, a `u128` or an `i128` as its decimal text, which a `u128` going in may also be;
 //! counts and indices as numbers.
 
-use fastwsp::ground::{edit, gate, net, num, seed, text};
+use fastwsp::ground::{block, edit, gate, net, num, seed, text};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -946,6 +946,169 @@ impl JsSeed {
     }
 }
 
+// ground.block
+
+/// A block's shape: an array of counts.
+fn shape_of(v: &JsValue) -> Out<Vec<usize>> {
+    list(v, "a block's shape")?.iter().map(count).collect()
+}
+
+/// A block's denominator: a safe integer or a `BigInt`, 1 when none is given.
+fn denominator_of(v: &JsValue) -> Out<i64> {
+    match given(v) {
+        None => Ok(1),
+        Some(d) => i64::try_from(signed(d)?).map_err(|_| overflow("a block")),
+    }
+}
+
+/// Numerators given as a typed array of their kind, copied once into the module's memory, or as
+/// an array of safe integers or `BigInt`s, each in the kind's range.
+fn numerators_of<T: TryFrom<i128>>(v: &JsValue, typed: Option<Vec<T>>) -> Out<Vec<T>> {
+    if let Some(copied) = typed {
+        return Ok(copied);
+    }
+    list(v, "a block's numerators")?
+        .iter()
+        .map(|x| T::try_from(signed(x)?).map_err(|_| overflow("a block")))
+        .collect()
+}
+
+/// Exact numbers stacked in one array (BLOCK-VALUE): a shape, row-major, and a whole numerator
+/// for each place over one positive denominator, always in its canonical form, the least
+/// denominator and the narrowest `kind`, `"i32"` or `"i64"`, so equal values give equal bytes.
+/// `Block.fromI32(shape, numerators, denominator)` takes an `Int32Array` or an array of whole
+/// numbers, and `Block.fromI64` a `BigInt64Array` or one, copied once into the module's memory;
+/// the denominator is 1 when none is given. `Block.fromRationals(shape, values)` takes exact
+/// numbers. `asI32()` and `asI64()` copy the numerators out, one copy, as a typed array the
+/// caller owns. `bytes()`, `digest()` and `Block.read(data)` write it, name it and read it back.
+#[wasm_bindgen(js_name = Block)]
+pub struct JsBlock(block::Block);
+
+#[wasm_bindgen(js_class = Block)]
+impl JsBlock {
+    /// `i32` numerators over `denominator`, row-major in `shape`, reduced to the canonical form.
+    /// Refused with `OutsideDomain`: a shape with no dimension or whose places are not the
+    /// numerators, and a denominator that is not positive.
+    #[wasm_bindgen(js_name = fromI32)]
+    pub fn from_i32(shape: JsValue, numerators: JsValue, denominator: JsValue) -> Out<JsBlock> {
+        let typed = numerators
+            .dyn_ref::<js_sys::Int32Array>()
+            .map(js_sys::Int32Array::to_vec);
+        block::Block::from_i32(
+            &shape_of(&shape)?,
+            numerators_of(&numerators, typed)?,
+            denominator_of(&denominator)?,
+        )
+        .map(JsBlock)
+        .map_err(refused)
+    }
+
+    /// `i64` numerators over `denominator`, row-major in `shape`; held as `i32` when every reduced
+    /// numerator fits. Refused as `fromI32` refuses.
+    #[wasm_bindgen(js_name = fromI64)]
+    pub fn from_i64(shape: JsValue, numerators: JsValue, denominator: JsValue) -> Out<JsBlock> {
+        let typed = numerators
+            .dyn_ref::<js_sys::BigInt64Array>()
+            .map(js_sys::BigInt64Array::to_vec);
+        block::Block::from_i64(
+            &shape_of(&shape)?,
+            numerators_of(&numerators, typed)?,
+            denominator_of(&denominator)?,
+        )
+        .map(JsBlock)
+        .map_err(refused)
+    }
+
+    /// The exact numbers `values`, row-major in `shape`, over their least common denominator.
+    /// Refused with `Overflow` when that denominator or a numerator over it leaves `i64`.
+    #[wasm_bindgen(js_name = fromRationals)]
+    pub fn from_rationals(shape: JsValue, values: JsValue) -> Out<JsBlock> {
+        block::Block::from_rationals(&shape_of(&shape)?, &exacts(&values)?)
+            .map(JsBlock)
+            .map_err(refused)
+    }
+
+    /// The shape, row-major: the first dimension varies slowest.
+    #[wasm_bindgen(getter)]
+    pub fn shape(&self) -> JsValue {
+        indices_out(self.0.shape())
+    }
+
+    /// The numerators' kind: `"i32"` or `"i64"`.
+    #[wasm_bindgen(getter)]
+    pub fn kind(&self) -> String {
+        self.0.kind().name().into()
+    }
+
+    /// The one denominator, at least 1, a `BigInt`.
+    #[wasm_bindgen(getter)]
+    pub fn denominator(&self) -> i64 {
+        self.0.denominator()
+    }
+
+    /// The number of places.
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The number at place `i`, counted row-major, as exact text.
+    pub fn value(&self, i: JsValue) -> Out<JsValue> {
+        let i: usize = count(&i)?;
+        if i >= self.0.len() {
+            return Err(outside(
+                "a block",
+                format!("place {i} of a block of {}", self.0.len()),
+            ));
+        }
+        Ok(exact_out(&self.0.value(i)))
+    }
+
+    /// Every number, row-major, as exact text.
+    pub fn values(&self) -> JsValue {
+        exacts_out(&self.0.values())
+    }
+
+    /// The rows: the first dimension's entries, each the numbers of the other dimensions, as
+    /// exact text.
+    pub fn rows(&self) -> JsValue {
+        self.0
+            .rows()
+            .map(|r| exacts_out(&r))
+            .collect::<Array>()
+            .into()
+    }
+
+    /// The numerators copied out, an `Int32Array`, when they are `i32`; otherwise `undefined`.
+    #[wasm_bindgen(js_name = asI32)]
+    pub fn as_i32(&self) -> Option<js_sys::Int32Array> {
+        self.0.as_i32().map(js_sys::Int32Array::from)
+    }
+
+    /// The numerators copied out, a `BigInt64Array`, when they are `i64`; otherwise `undefined`.
+    #[wasm_bindgen(js_name = asI64)]
+    pub fn as_i64(&self) -> Option<js_sys::BigInt64Array> {
+        self.0.as_i64().map(js_sys::BigInt64Array::from)
+    }
+
+    /// The bytes: a line `block <kind> <shape> <denominator>`, padded with spaces to a multiple of
+    /// 8 bytes, then the numerators, little-endian.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// The block whose bytes these are. Refused with `OutsideDomain`: bytes `bytes()` would not
+    /// write, a block out of its canonical form among them.
+    pub fn read(data: &[u8]) -> Out<JsBlock> {
+        block::Block::read(data).map(JsBlock).map_err(refused)
+    }
+}
+
 // ground.gate
 
 /// One value as the gates read it. A text in the one grammar or a safe integer is exact, so
@@ -1418,6 +1581,13 @@ impl JsAgreementFold {
     pub fn add_all(&mut self, points: JsValue) -> Out<()> {
         let points = labelled(&points, "an agreement fold")?;
         self.0.add_all(&points).map_err(refused)
+    }
+
+    /// Adds the rows of `x`, a `Block` of shape `[n, inputs]`, each with its class from `y`, a
+    /// `Block` of shape `[n]`, in order; a point refused adds none.
+    #[wasm_bindgen(js_name = addBlock)]
+    pub fn add_block(&mut self, x: &JsBlock, y: &JsBlock) -> Out<()> {
+        self.0.add_block(&x.0, &y.0).map_err(refused)
     }
 
     /// Adds every point of `other`, a fold of the same network, mode and policy.
@@ -2231,6 +2401,14 @@ impl JsObservedFold {
         let role = role_of(role)?;
         let points = labelled(&points, "an observed fold")?;
         self.0.add_all(&points, role).map_err(refused)
+    }
+
+    /// Adds the rows of `x`, a `Block` of shape `[n, inputs]`, each with its class from `y`, a
+    /// `Block` of shape `[n]`, all of one role, in order; a point refused adds none.
+    #[wasm_bindgen(js_name = addBlock)]
+    pub fn add_block(&mut self, x: &JsBlock, y: &JsBlock, role: &str) -> Out<()> {
+        let role = role_of(role)?;
+        self.0.add_block(&x.0, &y.0, role).map_err(refused)
     }
 
     /// Adds every point of `other`, a fold of the same domain, classes and policy.

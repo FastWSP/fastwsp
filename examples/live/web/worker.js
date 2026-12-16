@@ -113,19 +113,51 @@ const RUNS = {
     }
   },
 
-  // A fold over a stream: the 512 points of table D5, added again and again as blocks. Its state goes to OPFS every
-  // `every` blocks as the fold's own bytes, and at the end it is read back from OPFS and must be the same fold.
-  async stream({ blocks = 2000, every = 100, keep = "all" }) {
+  // A fold over a stream: the 512 points of table D5, added again and again in batches. As `blocks`, the points are
+  // written to OPFS once as two blocks, the inputs and the classes, and each batch reads them back from OPFS and adds
+  // them with addBlock; as `lists`, each batch adds the points as arrays with addAll. The fold's state goes to OPFS
+  // every `every` batches as its own bytes, and at the end it is read back from OPFS and must be the same fold.
+  async stream({ batches = 2000, every = 100, keep = "all", as = "blocks" }) {
     const { ObservedFold } = fw.make.data;
+    const { Block } = fw.ground.block;
     const table = core(() => fw.make.data.fromRule("D5", 20261204));
     const points = table.points;
     const fold = new ObservedFold(table.domain, table.classes, keep);
     const handle = await open("fold.bytes");
     let writes = 0;
-    for (let b = 1; b <= blocks; b++) {
-      core(() => fold.addAll(points, "aim"));
+    // The two blocks' files, written once, and a buffer each to read them back into, reused for every batch.
+    const files = [];
+    if (as === "blocks") {
+      const made = core(() => [Block.fromRationals([points.length, table.domain.length], points.flatMap(([x]) => x)),
+        Block.fromI32([points.length], points.map(([, y]) => y))]);
+      for (const [k, block] of made.entries()) {
+        const bytes = core(() => block.bytes());
+        const file = await open(`points-${k}.block`);
+        await disk(() => {
+          file.truncate(0);
+          file.write(bytes, { at: 0 });
+          file.flush();
+        });
+        opfs += bytes.length;
+        files.push({ file, buffer: new Uint8Array(bytes.length) });
+        block.free();
+      }
+    }
+    const batch = async () => {
+      if (as !== "blocks") {
+        core(() => fold.addAll(points, "aim"));
+        return;
+      }
+      for (const { file, buffer } of files) await disk(() => file.read(buffer, { at: 0 }));
+      const [xs, ys] = files.map(({ buffer }) => core(() => Block.read(buffer)));
+      core(() => fold.addBlock(xs, ys, "aim"));
+      xs.free();
+      ys.free();
+    };
+    for (let b = 1; b <= batches; b++) {
+      await batch();
       items += points.length;
-      if (b % every === 0 || b === blocks) {
+      if (b % every === 0 || b === batches) {
         const bytes = core(() => fold.bytes());
         await disk(() => {
           handle.truncate(0);
@@ -143,12 +175,13 @@ const RUNS = {
       handle.close();
       return buf;
     });
+    for (const { file } of files) file.close();
     const read = core(() => ObservedFold.read(back));
     const lookup = core(() => fold.result());
     postMessage({
       type: "row",
       row: {
-        seen: fold.seen, kept: fold.kept, keep: fold.keep, writes, size: back.length,
+        as, seen: fold.seen, kept: fold.kept, keep: fold.keep, writes, size: back.length,
         rules: lookup.rules.length, digest: fold.digest(), readBack: read.digest() === fold.digest(),
       },
     });

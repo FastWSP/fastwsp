@@ -56,6 +56,12 @@ BUILT = {
                  " | tuple[Literal[\"program\"], str] | None]"),
     "Judged": JUDGED,
     # fastwsp.ground
+    "fastwsp.ground.block.Block.from_i32(numerators)": "Buffer | Sequence[int]",
+    "fastwsp.ground.block.Block.from_i64(numerators)": "Buffer | Sequence[int]",
+    "fastwsp.ground.block.Block.value ->": FRACTION,
+    "fastwsp.ground.block.Block.values ->": "list[Fraction]",
+    "fastwsp.ground.block.Block.rows ->": "list[list[Fraction]]",
+    "fastwsp.ground.block.Block.__array_interface__ ->": "dict[str, Any]",
     "fastwsp.ground.net.Network.weights ->": "list[Fraction]",
     "fastwsp.ground.net.Network.get ->": FRACTION,
     "fastwsp.ground.net.Scaled.scale ->": FRACTION,
@@ -627,9 +633,11 @@ class Stub:
                 self.function(name, obj)
         text = "\n".join(self.lines)
         head = ["# The typing stub of this module, written by tools/stubs.py from the binding. Do not edit it."]
+        # Buffer, any object with the buffer protocol, is in collections.abc from Python 3.12 only, so a stub for 3.11
+        # takes it from typing_extensions, which type checkers carry; a stub is never imported when Python runs.
         stdlib = [("collections.abc", "Iterable"), ("collections.abc", "Sequence"), ("fractions", "Fraction"),
                   ("typing", "Any"), ("typing", "ClassVar"), ("typing", "Literal"), ("typing", "Self"),
-                  ("typing", "final"), ("typing", "overload")]
+                  ("typing", "final"), ("typing", "overload"), ("typing_extensions", "Buffer")]
         imports = sorted({(m, n) for m, n in stdlib if re.search(rf"\b{n}\b", text)})
         imports += sorted((m, n) for m, n in self.types.imports if m != self.module and re.search(rf"\b{n}\b", text))
         if "builtins." in text:

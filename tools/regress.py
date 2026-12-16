@@ -191,6 +191,41 @@ def text(net):
 
 # ground
 
+@case("ground.block.Block")
+def block_values():
+    from fastwsp.ground.block import Block
+    b = Block.from_i32([2, 3], [2, -4, 6, 8, 10, 12], 14)
+    wide = Block.from_i64([2], [1 << 40, 2], 4)
+    out = [(b.shape, b.kind, b.denominator, len(b), b.values(), b.rows(), b.value(1), b.digest(), b.bytes()),
+           (wide.kind, wide.denominator, wide.values(), wide.digest()),
+           Block.from_rationals([2, 2], [F(1, 2), F(1, 3), F(-1, 6), 2]).digest(), Block.read(b.bytes()) == b]
+    out.append(run(lambda: Block.from_i32([2, 2], [1, 2, 3])))
+    out.append(run(lambda: Block.from_i32([1], [1], 0)))
+    out.append(run(lambda: Block.from_i32([0, 1 << 62, 4], [])))
+    out.append(run(lambda: Block.from_rationals([1], [F(1, 1 << 63)])))
+    out.append(run(lambda: Block.read(b"block i32 2 4  \n" + bytes([2, 0, 0, 0, 4, 0, 0, 0]))))
+    return out
+
+
+@case("ground.block.Block", "law.table.AgreementFold", "make.data.ObservedFold",
+      needs=("law.table.AgreementFold.add_block", "make.data.ObservedFold.add_block"))
+def folds_take_blocks():
+    from fastwsp.ground.block import Block
+    from fastwsp.law.table import AgreementFold
+    from fastwsp.make.data import ObservedFold
+    t = d5()
+    xs = Block.from_rationals([len(t.points), len(t.domain)], [v for x, _ in t.points for v in x])
+    ys = Block.from_i32([len(t.points)], [y for _, y in t.points])
+    agreement = AgreementFold(hot())
+    agreement.add_block(xs, ys)
+    observed = ObservedFold(t.domain, t.classes)
+    observed.add_block(xs, ys, "aim")
+    refused = [run(lambda: agreement.add_block(xs, Block.from_i32([2], [0, 1]))),
+               run(lambda: observed.add_block(xs, ys, "report")),
+               run(lambda: observed.add_block(xs, Block.from_rationals([len(t.points)], [F(1, 2)] * len(t.points)), "aim"))]
+    return agreement.result(), agreement.digest(), observed.digest(), observed.seen, refused
+
+
 @case("ground.edit.Edit")
 def edit_text():
     from fastwsp.ground.edit import Edit

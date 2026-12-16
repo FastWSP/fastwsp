@@ -727,13 +727,45 @@ test("a classifier that may abstain keeps its lean, and nothing is counted apart
       reason: '"best" is no pair order; the orders are right-asked-wrong and right-or-not' }));
 });
 
+test("a block holds exact numbers in its canonical form, with the bytes Python writes", () => {
+  const { Block } = ground.block;
+  const b = Block.fromI32([2, 3], new Int32Array([2, -4, 6, 8, 10, 12]), 14);
+  assert.deepEqual([b.shape, b.kind, b.denominator, b.length], [[2, 3], "i32", 7n, 6]);
+  assert.deepEqual([b.values(), b.rows()[1], b.value(1)], [["1/7", "-2/7", "3/7", "4/7", "5/7", "6/7"], ["4/7", "5/7", "6/7"], "-2/7"]);
+  assert.deepEqual(b.asI32(), new Int32Array([1, -2, 3, 4, 5, 6]));
+  assert.equal(b.asI64(), undefined);
+  // The same numbers given any other way are the same block, with the digest Python pins.
+  for (const same of [Block.fromI32([2, 3], [1, -2, 3, 4, 5, 6], 7), Block.fromI64([2, 3], new BigInt64Array([1n, -2n, 3n, 4n, 5n, 6n]), 7n),
+    Block.fromRationals([2, 3], b.values()), Block.read(b.bytes())]) {
+    assert.deepEqual(same.bytes(), b.bytes());
+  }
+  assert.equal(b.digest(), "800141be93bfe285b16dfc2df364157a446cbefcd39f6bdb6b7882996f0276b1");
+  assert.equal(measure.ledger.sha256(b.bytes()), b.digest());
+  assert.deepEqual(new TextDecoder().decode(b.bytes().slice(0, 16)), "block i32 2x3 7\n");
+  const wide = Block.fromI64([2], [2n ** 40n, 2n], 4);
+  assert.deepEqual([wide.kind, wide.denominator, wide.values(), wide.asI64()], ["i64", 2n, ["274877906944", "1/2"], new BigInt64Array([2n ** 39n, 1n])]);
+  assert.equal(wide.digest(), "2b5d0da57b988b9d818fec48563e219861b5c03f47f22136a2d89d78fee91f5d");
+  assert.deepEqual(Block.fromI32([0, 3], []).rows(), []);
+  assert.throws(() => Block.fromI32([2, 2], [1, 2, 3]),
+    refusal("OutsideDomain", { reason: "the shape 2x2 has 4 places and there are 3 numerators" }));
+  assert.throws(() => Block.fromI32([1], [1], 0), refusal("OutsideDomain", { reason: "the denominator is 0; it is positive" }));
+  assert.throws(() => Block.fromI32([1], [2 ** 31]), refusal("Overflow"));
+  assert.throws(() => Block.fromI32([1], [1.5]), refusal("OutsideDomain", { reason: "1.5 is not a whole number" }));
+  assert.throws(() => b.value(6), refusal("OutsideDomain", { reason: "place 6 of a block of 6" }));
+  const loose = new Uint8Array([...new TextEncoder().encode("block i32 2 4  \n"), 2, 0, 0, 0, 4, 0, 0, 0]);
+  assert.throws(() => Block.read(loose), refusal("OutsideDomain"));
+});
+
 test("each count kept as a list has a fold beside it, with the bytes Python writes", () => {
   const { AgreementFold, SupportFold } = law.table;
   const { Lookup, ObservedFold } = make.data;
   const { Reply, SelectiveFold, SelectiveLeanFold, SelectivePairedFold } = measure.stat;
   const sha = (bytes) => measure.ledger.sha256(bytes);
   const points = table.points;
-  // Agreement: one point at a time, a block, two folds merged and a fold read back are one fold.
+  const { Block } = ground.block;
+  const blocks = (ps) => [Block.fromRationals([ps.length, ps[0][0].length], ps.flatMap(([x]) => x)),
+    Block.fromI32([ps.length], ps.map(([, y]) => y))];
+  // Agreement: one point at a time, a list, a block, two folds merged and a fold read back are one fold.
   const one = new AgreementFold(bias, "float");
   for (const [x, y] of points) one.add(x, y);
   const halves = [new AgreementFold(bias, "float"), new AgreementFold(bias, "float")];
@@ -742,6 +774,12 @@ test("each count kept as a list has a fold beside it, with the bytes Python writ
   halves[0].merge(halves[1]);
   assert.deepEqual([one.result(), one.seen, one.kept, one.keep], ["11/32", 512, 512, "all"]);
   assert.equal(halves[0].digest(), one.digest());
+  const stacked = new AgreementFold(bias, "float");
+  stacked.addBlock(...blocks(points));
+  assert.equal(stacked.digest(), one.digest());
+  assert.throws(() => stacked.addBlock(blocks(points.slice(0, 3))[0], Block.fromI32([3], [0, -1, 2])),
+    refusal("OutsideDomain", { reason: "class 1 is -1; it is a whole number from 0" }));
+  assert.equal(stacked.seen, 512);
   assert.equal(one.digest(), "3e954a62bc3324f5233b1795719c505e63c28f39931025515ef12153a0880738");
   assert.equal(sha(one.bytes()), one.digest());
   assert.deepEqual(AgreementFold.read(one.bytes()).bytes(), one.bytes());
@@ -780,6 +818,12 @@ test("each count kept as a list has a fold beside it, with the bytes Python writ
   assert.ok(lookup.reference.equals(want.table.reference));
   assert.deepEqual(lookup.conflicts, want.conflicts);
   assert.equal(taught.digest(), "ca3d787a25bb93155cdd81545c64f15f3f2a23e998b4e1a8bc401bd006052e35");
+  const stackedTaught = new ObservedFold(domain, ["a", "b", "c"]);
+  stackedTaught.addBlock(...blocks(labelled(60)), "aim");
+  stackedTaught.addBlock(...blocks(labelled(100).slice(60)), "select");
+  assert.equal(stackedTaught.digest(), taught.digest());
+  assert.throws(() => stackedTaught.addBlock(...blocks(labelled(1)), "report"),
+    refusal("OutsideDomain", { reason: "the report part never teaches" }));
   assert.throws(() => taught.add([0, 0], 1, "report"),
     refusal("OutsideDomain", { reason: "the report part never teaches" }));
   assert.throws(() => new ObservedFold(domain, ["a", "b", "c"], "only role report"),
@@ -1242,8 +1286,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 103);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 8926);
+  assert.equal(caps.length, 104);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9021);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -1262,7 +1306,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
   const strata = registry.strata();
   assert.deepEqual(strata.map((s) => [s.name, s.rank]),
     [["ground", 1], ["law", 2], ["make", 3], ["know", 4], ["measure", 5], ["search", 6], ["host", 7]]);
-  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate"],
+  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block"],
     question: "What is a number, a network, a text and an edit, and is a given value admissible?" });
   for (const c of caps) assert.ok(strata.find((s) => s.name === c.stratum).modules.includes(c.module), c.code);
   assert.deepEqual(registry.bands(), [{ name: "Law", low: 95 }, { name: "Proof", low: 80 }, { name: "Bound", low: 60 },
