@@ -467,15 +467,19 @@ impl Block {
         let block = match kind {
             Kind::I32 => Self::from_i32(
                 &shape,
-                data.chunks_exact(4)
-                    .map(|c| i32::from_le_bytes(c.try_into().expect("4 bytes")))
+                data.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&c| i32::from_le_bytes(c))
                     .collect(),
                 den,
             ),
             Kind::I64 => Self::from_i64(
                 &shape,
-                data.chunks_exact(8)
-                    .map(|c| i64::from_le_bytes(c.try_into().expect("8 bytes")))
+                data.as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|&c| i64::from_le_bytes(c))
                     .collect(),
                 den,
             ),
