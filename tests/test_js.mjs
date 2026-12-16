@@ -756,6 +756,56 @@ test("a block holds exact numbers in its canonical form, with the bytes Python w
   assert.throws(() => Block.read(loose), refusal("OutsideDomain"));
 });
 
+test("a splitter, suffix rules, a term map and a vocabulary are values with the digests Python pins", () => {
+  const { Pieces, Splitter, SuffixRules, TermMap, Vocabulary, fnv1a64, hashedCounts } = ground.lex;
+  // tools/npm.sh puts the crate's test values, tests/lex-*.txt, beside this file.
+  const here = dirname(fileURLToPath(import.meta.url));
+  const SPLITTER = readFileSync(join(here, "lex-splitter.txt"), "utf8");
+  const PORTER = readFileSync(join(here, "lex-porter-1980.txt"), "utf8");
+  const splitter = Splitter.read(SPLITTER);
+  assert.equal(splitter.text(), SPLITTER);
+  assert.equal(splitter.digest(), "85b597c3c1b7c8fc6e36a305886a17caf00af872058511496f09fc4cbc6e536b");
+  assert.equal(measure.ledger.sha256(splitter.bytes()), splitter.digest());
+  const pieces = splitter.split("We use e.g. tea here. Dr. J. Smith agreed.\n\nWhich one?\na) the first\n1. The second");
+  assert.ok(pieces instanceof Pieces);
+  assert.deepEqual(pieces.paragraphs(), [["We use e.g. tea here.", "Dr. J. Smith agreed."], ["Which one?", "a) the first", "1. The second"]]);
+  assert.equal(pieces.digest(), "7549d3930c1c0c034c5d2dab31c40ea330c1995d7f933679456a10354470af79");
+  assert.deepEqual(Pieces.read(pieces.text()).bytes(), pieces.bytes());
+  assert.deepEqual(new Pieces(pieces.paragraphs()).sentences(), pieces.sentences());
+  assert.throws(() => new Pieces([[]]), refusal("OutsideDomain"));
+  assert.deepEqual(splitter.words("The cat’s 2.5 kg, 1,000 mice; o'clock! 'Tis"),
+    ["the", "cat's", "2.5", "kg", "1,000", "mice", "o'clock", "tis"]);
+  assert.throws(() => Splitter.read(SPLITTER.replace("initials yes", "initials maybe")),
+    (e) => e.name === "GrammarError" && e.errors[0][0] === 6);
+  const rules = SuffixRules.read(PORTER);
+  assert.equal(rules.digest(), "d607523d3b454ea53a0fcf26a3035ab6da33d5c82296947276f2291cb18d2244");
+  assert.equal(rules.text(), SuffixRules.read(rules.text()).text());
+  assert.deepEqual(rules.bytes(), new TextEncoder().encode(rules.text()));
+  assert.deepEqual(["caresses", "ponies", "relational", "generalizations", "oscillators", "IS"].map((w) => rules.stem(w)),
+    ["caress", "poni", "relat", "gener", "oscil", "is"]);
+  assert.deepEqual(["tree", "trouble", "oaten"].map((w) => rules.measure(w)), [0, 1, 2]);
+  assert.throws(() => SuffixRules.read(PORTER.replace("(m>0) EED -> EE", "(m>) EED -> EE")),
+    (e) => e.name === "GrammarError" && e.errors[0][0] === 13);
+  const map = TermMap.read("term-map\nmice\tmouse\nran\trun\n");
+  assert.deepEqual([map.length, map.get("mice"), map.get("cat"), map.pairs()], [2, "mouse", undefined, [["mice", "mouse"], ["ran", "run"]]]);
+  assert.deepEqual(map.map(["the", "mice", "ran"]), { terms: ["the", "mouse", "run"], outside: 1 });
+  assert.equal(TermMap.read(map.text()).digest(), map.digest());
+  assert.deepEqual(map.bytes(), new TextEncoder().encode(map.text()));
+  const tokens = ["the", "cat", "the", "mat", "sat"];
+  const vocabulary = new Vocabulary(["cat", "mat", "the"]);
+  assert.deepEqual([vocabulary.length, vocabulary.terms(), vocabulary.index("mat"), vocabulary.index("dog")], [3, ["cat", "mat", "the"], 1, undefined]);
+  assert.deepEqual(vocabulary.counts(tokens), { counts: [1, 1, 2], outside: 1 });
+  assert.equal(Vocabulary.read(vocabulary.text()).digest(), vocabulary.digest());
+  assert.deepEqual(vocabulary.bytes(), new TextEncoder().encode("vocabulary\ncat\nmat\nthe\n"));
+  assert.throws(() => new Vocabulary(["cat", "cat"]), refusal("OutsideDomain"));
+  assert.equal(fnv1a64(new TextEncoder().encode("the")), 6266135566914540924n);
+  assert.equal(fnv1a64(new Uint8Array()), 0xcbf29ce484222325n);
+  assert.deepEqual(hashedCounts(tokens, 16), [[7, -2], [12, 2], [13, 1]]);
+  assert.deepEqual(hashedCounts(tokens, 16, false), [[7, 2], [12, 2], [13, 1]]);
+  assert.deepEqual(hashedCounts(["a"], 2n ** 64n - 1n), [[0xaf63dc4c8601ec8cn, -1]]);
+  assert.throws(() => hashedCounts(tokens, 0), refusal("OutsideDomain"));
+});
+
 test("each count kept as a list has a fold beside it, with the bytes Python writes", () => {
   const { AgreementFold, SupportFold } = law.table;
   const { Lookup, ObservedFold } = make.data;
@@ -1286,8 +1336,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 104);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9021);
+  assert.equal(caps.length, 107);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9311);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -1306,7 +1356,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
   const strata = registry.strata();
   assert.deepEqual(strata.map((s) => [s.name, s.rank]),
     [["ground", 1], ["law", 2], ["make", 3], ["know", 4], ["measure", 5], ["search", 6], ["host", 7]]);
-  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block"],
+  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex"],
     question: "What is a number, a network, a text and an edit, and is a given value admissible?" });
   for (const c of caps) assert.ok(strata.find((s) => s.name === c.stratum).modules.includes(c.module), c.code);
   assert.deepEqual(registry.bands(), [{ name: "Law", low: 95 }, { name: "Proof", low: 80 }, { name: "Bound", low: 60 },

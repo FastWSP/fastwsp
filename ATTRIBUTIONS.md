@@ -99,12 +99,20 @@ In order of publication. The notebook cites each one in the section that uses it
   shares the credit for branch and bound among Markowitz and Manne, Eastman, and Land and Doig.
 - Moore, R. E. (1966). Interval Analysis. Prentice-Hall. Interval arithmetic, with outward rounding, for computing on
   a machine. Credited in `NUM-INTERVAL` and `BOUND-INTERVAL`.
+- Lovins, J. B. (1968). [Development of a stemming
+  algorithm](https://aclanthology.org/www.mt-archive.info/MT-1968-Lovins.pdf). Mechanical Translation and
+  Computational Linguistics, 11(1–2), 22–31. The first stemmer for English published as an algorithm: a list of
+  endings, each removed under a condition, the longest that applies first. Credited in `LEX-PORTER`.
 - Minsky, M., & Papert, S. (1969). Perceptrons: An Introduction to Computational Geometry. MIT Press. XOR, which no
   single threshold unit computes. Credited in `BUILD-MCCULLOCH-PITTS`.
 - Chow, C. K. (1970). [On optimum recognition error and reject tradeoff](https://doi.org/10.1109/TIT.1970.1054406).
   IEEE Transactions on Information Theory, IT-16(1), 41–46. The error, reject and acceptance rates, with correct
   recognition equal to one less error and reject (eqs. 7–8), and the trade-off between error and reject. Credited in
   `STAT-SELECTIVE` and `STAT-SELECTIVE-LEAN`.
+- Porter, M. F. (1980). [An algorithm for suffix stripping](https://doi.org/10.1108/eb046814). Program, 14(3),
+  130–137. Suffix rules in steps, each written `(condition) S1 -> S2` over the measure m of the stem, the longest
+  matching suffix tried in each step. Credited in `LEX-PORTER`, extended: the rules, their alphabet and the shortest
+  word stemmed are a value the caller hands in, in Porter's notation, and his English rules are one such value.
 - Misra, J., & Gries, D. (1982). [Finding repeated elements](https://doi.org/10.1016/0167-6423(82)90012-0). Science
   of Computer Programming, 2(2), 143–152. The k-reduced bag of algorithm (3): k distinct elements are deleted
   together whenever there are k, so that at most k − 1 remain. Theorem 1 shows that a value occurring more than N ÷ k
@@ -126,7 +134,8 @@ In order of publication. The notebook cites each one in the section that uses it
   `NET-REJECT-OPTION`, and in `STAT-SELECTIVE-LEAN`, whose lean is the most active output such a test turns down.
 - Fowler, G., Noll, L. C., & Vo, P. (1991). [The FNV hash](http://www.isthe.com/chongo/tech/comp/fnv/index.html).
   Glenn Fowler and Phong Vo sent the idea as reviewer comments to the IEEE POSIX P1003.2 committee in 1991, and
-  Landon Curt Noll improved it. FNV-1a names a stream. Credited in `SEED-STREAMS`.
+  Landon Curt Noll improved it. FNV-1a names a stream, and hashes a token to its slot and sign.
+  Credited in `SEED-STREAMS` and `LEX-HASHING`.
 - Haber, S., & Stornetta, W. S. (1991). [How to time-stamp a digital document](https://doi.org/10.1007/BF00196791).
   Journal of Cryptology, 3(2), 99–111. Records linked by hashes. Credited in `LEDGER-HASH-CHAIN`.
 - Sussmann, H. J. (1992). [Uniqueness of the weights for minimal feedforward nets with a given input-output
@@ -142,6 +151,10 @@ In order of publication. The notebook cites each one in the section that uses it
 - Smith, J. E., & Winkler, R. L. (2006). [The optimizer's curse: Skepticism and postdecision surprise in decision
   analysis](https://doi.org/10.1287/mnsc.1050.0451). Management Science, 52(3), 311–322. The best-looking of several
   equally good options looks better than it is. Credited in `STAT-OPTIMIZERS-CURSE`, named after the effect.
+- Weinberger, K., Dasgupta, A., Langford, J., Smola, A., & Attenberg, J. (2009). [Feature hashing for large scale
+  multitask learning](https://doi.org/10.1145/1553374.1553516). ICML 2009, 1113–1120. Each feature is added, with a
+  sign from a second hash, to the slot one hash gives. Credited in `LEX-HASHING`, extended: one 64-bit FNV-1a hash
+  gives both the slot and the sign.
 - El-Yaniv, R., & Wiener, Y. (2010). [On the foundations of noise-free selective
   classification](https://jmlr.org/papers/v11/el-yaniv10a.html). Journal of Machine Learning Research, 11, 1605–1641.
   Coverage, and the risk of a classifier that may reject, counted over the answers it gives (Definitions 1 and 2).

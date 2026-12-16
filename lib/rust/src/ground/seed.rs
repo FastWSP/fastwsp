@@ -33,8 +33,9 @@ const fn mix(z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// The 64-bit FNV-1a hash: XOR each byte in, then multiply by the FNV prime.
-const fn fnv1a(bytes: &[u8]) -> u64 {
+/// The 64-bit FNV-1a hash: XOR each byte in, then multiply by the FNV prime. `lex::fnv1a64`
+/// is this function.
+pub(crate) const fn fnv1a(bytes: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut i = 0;
     while i < bytes.len() {

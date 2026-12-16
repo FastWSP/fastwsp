@@ -82,7 +82,7 @@ impl Stratum {
     /// Its modules. A module name is unique across all strata.
     pub const fn modules(self) -> &'static [&'static str] {
         match self {
-            Self::Ground => &["num", "seed", "net", "text", "edit", "gate", "block"],
+            Self::Ground => &["num", "seed", "net", "text", "edit", "gate", "block", "lex"],
             Self::Law => &["count", "sym", "table"],
             Self::Make => &["build", "grow", "data", "fault"],
             Self::Know => &["bound", "read", "shrink"],
@@ -551,6 +551,9 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("GATE-VALIDITY", Ground, "four validity gates, total", G::Exact, K::Independent, C::Linear, S::Core, "7.2", &["gate::check"], "Gross 2026; Reini 2026"),
         implemented("GATE-SPOT-CHECK", Ground, "stated-output spot check", G::Exact, K::Independent, C::Linear, S::Subclass, "7.2", &["gate::spot_check"], "Gross 2026"),
         implemented("BLOCK-VALUE", Ground, "stacked exact numbers in one canonical array", G::Exact, K::Independent, C::Linear, S::Subclass, "ext 4.1", &["block::Block", "block::Kind"], ""),
+        implemented("LEX-SPLIT", Ground, "sentences and words by fixed rules over delivered lists", G::Exact, K::Independent, C::Linear, S::Core, "ext 4.1", &["lex::Splitter", "lex::Pieces"], ""),
+        implemented("LEX-PORTER", Ground, "suffix stripping by rules in Porter's notation", G::Exact, K::Independent, C::Polynomial, S::Subclass, "ext 4.1", &["lex::SuffixRules", "lex::TermMap"], "Lovins 1968; Porter 1980").extended("the Porter stemmer", "the suffix rules, their alphabet and the shortest word stemmed are a value the caller hands in, in Porter's notation; his English rules of 1980 are one such value"),
+        implemented("LEX-HASHING", Ground, "the hashing trick, on FNV-1a", G::Exact, K::Independent, C::Linear, S::Core, "ext 4.1", &["lex::hashed_counts", "lex::fnv1a64", "lex::Vocabulary"], "Fowler, Noll & Vo 1991; Weinberger et al. 2009").extended("feature hashing", "one 64-bit FNV-1a hash gives both the slot and the sign, where Weinberger and others use two"),
         // law
         implemented("COUNT-PARAMS", Law, "parameter-count law", G::Exact, K::Independent, C::Linear, S::Core, "1.2", &["count::params"], ""),
         implemented("COUNT-EDIT", Law, "edit size and share", G::Exact, K::Independent, C::Linear, S::Core, "1.4", &["count::edit_size", "count::edit_share"], ""),

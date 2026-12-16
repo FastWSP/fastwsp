@@ -226,6 +226,48 @@ def folds_take_blocks():
     return agreement.result(), agreement.digest(), observed.digest(), observed.seen, refused
 
 
+SPLITTER = ("splitter\nterminators . ! ?\nclosers \" ' ) ]\n"
+    "openers \" ' ( [\nabbreviations dr e.g etc i.e mr mrs no\ninitials yes\nlist-markers A) 9. 9) - *\n"
+    "apostrophes ' ’\njoiners . ,\n")
+RULES = ("suffix-rules\nletters a b c d e f g h i j k l m n o p q r s t u v w x y z\nvowels a e i o u\nsemivowels y\n"
+         "cvc-not w x y\nshortest 3\nstep 1a\nSSES -> SS\nIES -> I\nSS -> SS\nS ->\nstep 1b\n(m>0) EED -> EE\n"
+         "(*v*) ED -> then 1b+\n(*v*) ING -> then 1b+\nstep 1b+ follow-up\nAT -> ATE\nBL -> BLE\nIZ -> IZE\n"
+         "(*d and not (*L or *S or *Z)) -> single letter\n(m=1 and *o) -> E\n")
+
+
+@case("ground.lex.Splitter", "ground.lex.Pieces")
+def lex_split():
+    from fastwsp.ground.lex import Pieces, Splitter
+    s = Splitter.read(SPLITTER)
+    p = s.split("We said no. Then we left!  Dr. J. Smith (the host) agreed.\r\n\r\nWhich?\na) the first\n1. The second.")
+    return [s.digest(), s.text(), p.paragraphs(), p.digest(), Pieces.read(p.text()) == p, Pieces(p.paragraphs()) == p,
+            s.words("The cat’s 2.5 kg, 1,000 mice; o'clock! 'Tis 3rd-rate"),
+            run(lambda: Splitter.read(SPLITTER.replace("initials yes", "initials maybe").replace(" ?", " . ?"))),
+            run(lambda: Pieces([["one", " two"]])), run(lambda: Pieces.read("pieces\n\nOne.\n"))]
+
+
+@case("ground.lex.SuffixRules", "ground.lex.TermMap")
+def lex_suffix_rules():
+    from fastwsp.ground.lex import SuffixRules, TermMap
+    r = SuffixRules.read(RULES)
+    words = ["caresses", "ponies", "cats", "agreed", "plastered", "motoring", "conflated", "hopping", "filing", "as", "Ties"]
+    m = TermMap.read("term-map\nmice\tmouse\nran\trun\n")
+    return [r.digest(), r.text(), [(w, r.stem(w), r.measure(w)) for w in words], m.digest(), m.pairs(),
+            m.map(["the", "mice", "ran"]), run(lambda: SuffixRules.read(RULES.replace("(m>0) EED", "(m>) EED"))),
+            run(lambda: TermMap.read("term-map\nmice\tmouse\nmice\trat\n"))]
+
+
+@case("ground.lex.hashed_counts", "ground.lex.fnv1a64", "ground.lex.Vocabulary")
+def lex_hashing():
+    from fastwsp.ground.lex import Vocabulary, fnv1a64, hashed_counts
+    tokens = ["the", "cat", "the", "mat", "sat", "", "école"]
+    v = Vocabulary(["cat", "mat", "the"])
+    return [[fnv1a64(t.encode()) for t in tokens], hashed_counts(tokens, 16), hashed_counts(tokens, 16, False),
+            hashed_counts(tokens, (1 << 64) - 1), v.digest(), v.counts(tokens), v.index("mat"),
+            Vocabulary.read(v.text()) == v, run(lambda: hashed_counts(tokens, 0)),
+            run(lambda: Vocabulary(["cat", "cat"])), run(lambda: Vocabulary.read("vocabulary\n"))]
+
+
 @case("ground.edit.Edit")
 def edit_text():
     from fastwsp.ground.edit import Edit

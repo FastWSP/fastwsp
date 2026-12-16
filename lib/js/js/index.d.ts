@@ -33,6 +33,20 @@ export declare namespace ground {
     const check: typeof m.gate_check;
     const spotCheck: typeof m.gate_spot_check;
   }
+  namespace lex {
+    const Pieces: typeof m.Pieces;
+    type Pieces = m.Pieces;
+    const Splitter: typeof m.Splitter;
+    type Splitter = m.Splitter;
+    const SuffixRules: typeof m.SuffixRules;
+    type SuffixRules = m.SuffixRules;
+    const TermMap: typeof m.TermMap;
+    type TermMap = m.TermMap;
+    const Vocabulary: typeof m.Vocabulary;
+    type Vocabulary = m.Vocabulary;
+    const fnv1a64: typeof m.lex_fnv1a64;
+    const hashedCounts: typeof m.lex_hashed_counts;
+  }
   namespace net {
     const Address: typeof m.Address;
     type Address = m.Address;

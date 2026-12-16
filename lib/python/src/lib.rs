@@ -6,7 +6,7 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
-use fastwsp::ground::{block, edit, gate, net, num, seed, text};
+use fastwsp::ground::{block, edit, gate, lex, net, num, seed, text};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -1836,6 +1836,288 @@ impl PyBlock {
             self.0.denominator()
         )
     }
+}
+
+/// How a text is cut into paragraphs, sentences and words (LEX-SPLIT): fixed rules over the lists
+/// this value holds, terminators, closers, openers, abbreviations, initials, list markers,
+/// apostrophes and joiners, read with `Splitter.read(text)` from the closed form LLD §6.22 gives.
+/// Nothing about a language is built in: the lists are the caller's.
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.lex", name = "Splitter")]
+#[derive(PartialEq, Eq, Hash)]
+struct PySplitter(lex::Splitter);
+
+#[pymethods]
+impl PySplitter {
+    /// The splitter this text writes. Refused with `GrammarError`, every wrong line named.
+    #[staticmethod]
+    fn read(text: &str) -> PyResult<Self> {
+        lex::Splitter::read(text).map(Self).map_err(refused)
+    }
+
+    /// Its text, in the one canonical form.
+    fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A text cut into paragraphs of sentences.
+    fn split(&self, text: &str) -> PyPieces {
+        PyPieces(self.0.split(text))
+    }
+
+    /// The words of a text, in order, lower-cased.
+    fn words(&self, text: &str) -> Vec<String> {
+        self.0.words(text)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Splitter(digest={:?})", self.0.digest())
+    }
+}
+
+/// A text already cut into paragraphs of sentences (LEX-SPLIT): what `Splitter.split` gives, or
+/// what a splitter outside fastwsp gave. `Pieces(paragraphs)` takes a list of paragraphs, each a
+/// list of sentences, and refuses with `OutsideDomain` an empty paragraph, or a sentence that is
+/// empty, has a line break or a space at either end.
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.lex", name = "Pieces")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyPieces(lex::Pieces);
+
+#[pymethods]
+impl PyPieces {
+    #[new]
+    fn new(paragraphs: Vec<Vec<String>>) -> PyResult<Self> {
+        lex::Pieces::new(paragraphs).map(Self).map_err(refused)
+    }
+
+    /// The pieces this text writes. Refused with `GrammarError`, every wrong line named.
+    #[staticmethod]
+    fn read(text: &str) -> PyResult<Self> {
+        lex::Pieces::read(text).map(Self).map_err(refused)
+    }
+
+    /// The paragraphs, each a list of its sentences.
+    fn paragraphs(&self) -> Vec<Vec<String>> {
+        self.0.paragraphs().to_vec()
+    }
+
+    /// Every sentence, in order.
+    fn sentences(&self) -> Vec<String> {
+        self.0.sentences().into_iter().map(str::to_string).collect()
+    }
+
+    /// Its text, in the one canonical form.
+    fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Pieces(paragraphs={}, sentences={})",
+            self.0.paragraphs().len(),
+            self.0.sentences().len()
+        )
+    }
+}
+
+/// Suffix rules in Porter's notation, and the alphabet they read (LEX-PORTER), read with
+/// `SuffixRules.read(text)`. The crate interprets the rules; the rules, Porter's English table of
+/// 1980 among them, are the caller's.
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.lex", name = "SuffixRules")]
+#[derive(PartialEq, Eq, Hash)]
+struct PySuffixRules(lex::SuffixRules);
+
+#[pymethods]
+impl PySuffixRules {
+    /// The rules this text writes. Refused with `GrammarError`, every wrong line named.
+    #[staticmethod]
+    fn read(text: &str) -> PyResult<Self> {
+        lex::SuffixRules::read(text).map(Self).map_err(refused)
+    }
+
+    /// The stem of a word: lower-cased, then every step that is not a follow-up, in order. A word
+    /// shorter than `shortest` or with a character outside the letters comes back lower-cased.
+    fn stem(&self, word: &str) -> String {
+        self.0.stem(word)
+    }
+
+    /// The measure m of a word, lower-cased: the number of changes from a vowel to a consonant.
+    fn measure(&self, word: &str) -> usize {
+        self.0.measure(word)
+    }
+
+    /// Its text, in the one canonical form.
+    fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("SuffixRules(digest={:?})", self.0.digest())
+    }
+}
+
+/// A finite map from term to term (LEX-PORTER): a stemmer's, a lemmatiser's or any normaliser's
+/// output over a vocabulary, run once outside fastwsp and handed in. `TermMap.read(text)` reads
+/// it.
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.lex", name = "TermMap")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyTermMap(lex::TermMap);
+
+#[pymethods]
+impl PyTermMap {
+    /// The map this text writes. Refused with `GrammarError`, every wrong line named.
+    #[staticmethod]
+    fn read(text: &str) -> PyResult<Self> {
+        lex::TermMap::read(text).map(Self).map_err(refused)
+    }
+
+    /// The pairs, in the order the text lists them.
+    fn pairs(&self) -> Vec<(String, String)> {
+        self.0.pairs().to_vec()
+    }
+
+    /// What a term maps to, or None.
+    fn get(&self, term: &str) -> Option<String> {
+        self.0.get(term).map(str::to_string)
+    }
+
+    /// The terms mapped, in order, and how many were not in the map: those pass unchanged and are
+    /// counted, never dropped.
+    fn map(&self, terms: Vec<String>) -> (Vec<String>, usize) {
+        self.0.map(&terms)
+    }
+
+    /// Its text, in the one canonical form.
+    fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.pairs().len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("TermMap(terms={})", self.0.pairs().len())
+    }
+}
+
+/// An ordered list of distinct terms (LEX-HASHING's other path): a term's index is its place.
+/// `Vocabulary(terms)` takes the list, `Vocabulary.read(text)` its text; an empty list, an empty
+/// term, a tab or a space at either end, and a term listed twice are refused.
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.lex", name = "Vocabulary")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyVocabulary(lex::Vocabulary);
+
+#[pymethods]
+impl PyVocabulary {
+    #[new]
+    fn new(terms: Vec<String>) -> PyResult<Self> {
+        lex::Vocabulary::new(terms).map(Self).map_err(refused)
+    }
+
+    /// The vocabulary this text writes. Refused with `GrammarError`, every wrong line named.
+    #[staticmethod]
+    fn read(text: &str) -> PyResult<Self> {
+        lex::Vocabulary::read(text).map(Self).map_err(refused)
+    }
+
+    /// The terms, in order.
+    fn terms(&self) -> Vec<String> {
+        self.0.terms().to_vec()
+    }
+
+    /// A term's place, or None.
+    fn index(&self, term: &str) -> Option<usize> {
+        self.0.index(term)
+    }
+
+    /// How many times each term occurs among the tokens, in the vocabulary's order, and how many
+    /// tokens are not in it: those are counted, never dropped.
+    fn counts(&self, tokens: Vec<String>) -> (Vec<u64>, u64) {
+        self.0.counts(&tokens)
+    }
+
+    /// Its text, in the one canonical form.
+    fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.len()
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Vocabulary(terms={})", self.0.len())
+    }
+}
+
+/// The hashing trick (LEX-HASHING): each token adds its sign to slot `h mod slots`, `h` the 64-bit
+/// FNV-1a hash of its UTF-8 bytes, the sign −1 when `h`'s top bit is set (always +1 when `signed`
+/// is false). The slots that are not 0, in increasing order, as `(slot, count)` pairs. Refused
+/// with `OutsideDomain` when `slots` is 0.
+#[pyfunction]
+#[pyo3(signature = (tokens, slots, signed = true))]
+fn lex_hashed_counts(
+    tokens: Vec<String>,
+    slots: Count<u64>,
+    signed: bool,
+) -> PyResult<Vec<(u64, i64)>> {
+    lex::hashed_counts(&tokens, slots.0, signed).map_err(refused)
+}
+
+/// The 64-bit FNV-1a hash of some bytes (Fowler, Noll and Vo).
+#[pyfunction]
+fn lex_fnv1a64(data: &[u8]) -> u64 {
+    lex::fnv1a64(data)
 }
 
 /// An interval `[lo, hi]` of doubles holding a true value. Interval mode rounds every `+` and `×`
@@ -5921,6 +6203,13 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("net_Network", py.get_type::<PyNetwork>())?;
     m.add("seed_Seed", py.get_type::<PySeed>())?;
     m.add("block_Block", py.get_type::<PyBlock>())?;
+    m.add("lex_Splitter", py.get_type::<PySplitter>())?;
+    m.add("lex_Pieces", py.get_type::<PyPieces>())?;
+    m.add("lex_SuffixRules", py.get_type::<PySuffixRules>())?;
+    m.add("lex_TermMap", py.get_type::<PyTermMap>())?;
+    m.add("lex_Vocabulary", py.get_type::<PyVocabulary>())?;
+    m.add_function(wrap_pyfunction!(lex_hashed_counts, m)?)?;
+    m.add_function(wrap_pyfunction!(lex_fnv1a64, m)?)?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide, m)?)?;

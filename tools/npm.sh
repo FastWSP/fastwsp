@@ -7,7 +7,8 @@
 # 1. wasm-pack builds lib/js for the web target into lib/js/pkg/: one fastwsp_bg.wasm and its glue, which both
 #    entries load, js/web.js in browsers and bundlers and js/node.js in Node.
 # 2. npm pack writes lib/js/dist/fastwsp-fastwsp-<version>.tgz, which must hold exactly the files listed below.
-# 3. The tarball is unpacked into node_modules/@fastwsp/fastwsp of a fresh folder beside a copy of tests/test_js.mjs,
+# 3. The tarball is unpacked into node_modules/@fastwsp/fastwsp of a fresh folder beside a copy of tests/test_js.mjs
+#    and the text values it reads (tests/lex-*.txt),
 #    so the test imports the package by its name, through its exports map, as a user's code would.
 # 4. tools/timing.mjs runs there too (LLD §9.5), one pass with --quick, and its lines go to lib/js/dist/timing.txt.
 # 5. tools/memory.mjs runs there too (LLD §9.6), and its lines go to lib/js/dist/memory.txt; tools/memory.py holds them
@@ -57,7 +58,7 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 mkdir -p "$dir/node_modules/@fastwsp/fastwsp"
 tar -xzf "$tgz" -C "$dir/node_modules/@fastwsp/fastwsp" --strip-components 1
-cp "$root/tests/test_js.mjs" "$root/tools/timing.mjs" "$root/tools/memory.mjs" "$dir/"
+cp "$root/tests/test_js.mjs" "$root/tests/"lex-*.txt "$root/tools/timing.mjs" "$root/tools/memory.mjs" "$dir/"
 node --test "$dir/test_js.mjs"
 echo "npm.sh: $(basename "$tgz") ($(wc -c < "$tgz" | tr -d ' ') bytes) holds its files and passes tests/test_js.mjs"
 

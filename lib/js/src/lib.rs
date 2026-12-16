@@ -14,7 +14,7 @@
 //! as a `BigInt`, a `u128` or an `i128` as its decimal text, which a `u128` going in may also be;
 //! counts and indices as numbers.
 
-use fastwsp::ground::{block, edit, gate, net, num, seed, text};
+use fastwsp::ground::{block, edit, gate, lex, net, num, seed, text};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -1107,6 +1107,297 @@ impl JsBlock {
     pub fn read(data: &[u8]) -> Out<JsBlock> {
         block::Block::read(data).map(JsBlock).map_err(refused)
     }
+}
+
+// ground.lex
+
+/// How a text is cut into paragraphs, sentences and words (LEX-SPLIT): fixed rules over the lists
+/// this value holds, read with `Splitter.read(text)`. Nothing about a language is built in.
+#[wasm_bindgen(js_name = Splitter)]
+pub struct JsSplitter(lex::Splitter);
+
+#[wasm_bindgen(js_class = Splitter)]
+impl JsSplitter {
+    /// The splitter this text writes. Refused with `GrammarError`, every wrong line named.
+    pub fn read(text: &str) -> Out<JsSplitter> {
+        lex::Splitter::read(text).map(JsSplitter).map_err(refused)
+    }
+
+    /// Its text, in the one canonical form.
+    pub fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// A text cut into paragraphs of sentences.
+    pub fn split(&self, text: &str) -> JsPieces {
+        JsPieces(self.0.split(text))
+    }
+
+    /// The words of a text, in order, lower-cased.
+    pub fn words(&self, text: &str) -> Vec<String> {
+        self.0.words(text)
+    }
+}
+
+/// A text already cut into paragraphs of sentences (LEX-SPLIT). `new Pieces(paragraphs)` takes an
+/// array of paragraphs, each an array of sentences.
+#[wasm_bindgen(js_name = Pieces)]
+pub struct JsPieces(lex::Pieces);
+
+#[wasm_bindgen(js_class = Pieces)]
+impl JsPieces {
+    /// Refused with `OutsideDomain`: an empty paragraph, or a sentence that is empty, has a line
+    /// break or a space at either end.
+    #[wasm_bindgen(constructor)]
+    pub fn new(paragraphs: JsValue) -> Out<JsPieces> {
+        let ps = list(&paragraphs, "pieces")?
+            .iter()
+            .map(|p| strings(p, "pieces"))
+            .collect::<Out<Vec<_>>>()?;
+        lex::Pieces::new(ps).map(JsPieces).map_err(refused)
+    }
+
+    /// The pieces this text writes. Refused with `GrammarError`, every wrong line named.
+    pub fn read(text: &str) -> Out<JsPieces> {
+        lex::Pieces::read(text).map(JsPieces).map_err(refused)
+    }
+
+    /// The paragraphs, each an array of its sentences.
+    #[wasm_bindgen(unchecked_return_type = "readonly (readonly string[])[]")]
+    pub fn paragraphs(&self) -> JsValue {
+        frozen(
+            self.0
+                .paragraphs()
+                .iter()
+                .map(|p| frozen(p.iter().map(|t| s(t)))),
+        )
+    }
+
+    /// Every sentence, in order.
+    pub fn sentences(&self) -> Vec<String> {
+        self.0.sentences().into_iter().map(str::to_string).collect()
+    }
+
+    /// Its text, in the one canonical form.
+    pub fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+}
+
+/// Suffix rules in Porter's notation, and the alphabet they read (LEX-PORTER), read with
+/// `SuffixRules.read(text)`. The rules, Porter's English table of 1980 among them, are the
+/// caller's.
+#[wasm_bindgen(js_name = SuffixRules)]
+pub struct JsSuffixRules(lex::SuffixRules);
+
+#[wasm_bindgen(js_class = SuffixRules)]
+impl JsSuffixRules {
+    /// The rules this text writes. Refused with `GrammarError`, every wrong line named.
+    pub fn read(text: &str) -> Out<JsSuffixRules> {
+        lex::SuffixRules::read(text)
+            .map(JsSuffixRules)
+            .map_err(refused)
+    }
+
+    /// The stem of a word: lower-cased, then every step that is not a follow-up, in order.
+    pub fn stem(&self, word: &str) -> String {
+        self.0.stem(word)
+    }
+
+    /// The measure m of a word, lower-cased: the number of changes from a vowel to a consonant.
+    pub fn measure(&self, word: &str) -> usize {
+        self.0.measure(word)
+    }
+
+    /// Its text, in the one canonical form.
+    pub fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+}
+
+/// A finite map from term to term (LEX-PORTER), read with `TermMap.read(text)`.
+#[wasm_bindgen(js_name = TermMap)]
+pub struct JsTermMap(lex::TermMap);
+
+#[wasm_bindgen(js_class = TermMap)]
+impl JsTermMap {
+    /// The map this text writes. Refused with `GrammarError`, every wrong line named.
+    pub fn read(text: &str) -> Out<JsTermMap> {
+        lex::TermMap::read(text).map(JsTermMap).map_err(refused)
+    }
+
+    /// The pairs, in the order the text lists them, each `[term, mapped]`.
+    #[wasm_bindgen(unchecked_return_type = "readonly (readonly [string, string])[]")]
+    pub fn pairs(&self) -> JsValue {
+        frozen(self.0.pairs().iter().map(|(a, b)| frozen([s(a), s(b)])))
+    }
+
+    /// What a term maps to, or `undefined`.
+    pub fn get(&self, term: &str) -> Option<String> {
+        self.0.get(term).map(str::to_string)
+    }
+
+    /// `{ terms, outside }`: the terms mapped, in order, and how many were not in the map; those
+    /// pass unchanged and are counted, never dropped.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ readonly terms: readonly string[]; readonly outside: number }"
+    )]
+    pub fn map(&self, terms: JsValue) -> Out<JsValue> {
+        let (out, outside) = self.0.map(&strings(&terms, "terms")?);
+        record(&[
+            ("terms", frozen(out.iter().map(|t| s(t)))),
+            ("outside", n(outside)),
+        ])
+    }
+
+    /// The number of terms it maps.
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> usize {
+        self.0.pairs().len()
+    }
+
+    /// Its text, in the one canonical form.
+    pub fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+}
+
+/// An ordered list of distinct terms (LEX-HASHING's other path): a term's index is its place.
+/// `new Vocabulary(terms)` takes the array, `Vocabulary.read(text)` its text.
+#[wasm_bindgen(js_name = Vocabulary)]
+pub struct JsVocabulary(lex::Vocabulary);
+
+#[wasm_bindgen(js_class = Vocabulary)]
+impl JsVocabulary {
+    /// Refused with `OutsideDomain`: no term, an empty term, a tab or a space at either end, or a
+    /// term listed twice.
+    #[wasm_bindgen(constructor)]
+    pub fn new(terms: JsValue) -> Out<JsVocabulary> {
+        lex::Vocabulary::new(strings(&terms, "a vocabulary")?)
+            .map(JsVocabulary)
+            .map_err(refused)
+    }
+
+    /// The vocabulary this text writes. Refused with `GrammarError`, every wrong line named.
+    pub fn read(text: &str) -> Out<JsVocabulary> {
+        lex::Vocabulary::read(text)
+            .map(JsVocabulary)
+            .map_err(refused)
+    }
+
+    /// The terms, in order.
+    pub fn terms(&self) -> Vec<String> {
+        self.0.terms().to_vec()
+    }
+
+    /// A term's place, or `undefined`.
+    pub fn index(&self, term: &str) -> Option<usize> {
+        self.0.index(term)
+    }
+
+    /// `{ counts, outside }`: how many times each term occurs among the tokens, in the
+    /// vocabulary's order, and how many tokens are not in it; those are counted, never dropped.
+    #[wasm_bindgen(
+        unchecked_return_type = "{ readonly counts: readonly number[]; readonly outside: number }"
+    )]
+    pub fn counts(&self, tokens: JsValue) -> Out<JsValue> {
+        let (counts, outside) = self.0.counts(&strings(&tokens, "tokens")?);
+        record(&[
+            (
+                "counts",
+                frozen(counts.iter().map(|c| JsValue::from_f64(*c as f64))),
+            ),
+            ("outside", JsValue::from_f64(outside as f64)),
+        ])
+    }
+
+    /// The number of terms.
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Its text, in the one canonical form.
+    pub fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+}
+
+/// The hashing trick (LEX-HASHING): each token adds its sign to slot `h mod slots`, `h` the 64-bit
+/// FNV-1a hash of its UTF-8 bytes, the sign −1 when `h`'s top bit is set (always +1 when `signed`
+/// is `false`; `true` when not given). The slots that are not 0, in increasing order, each
+/// `[slot, count]`; a slot is a number, or a `BigInt` when `slots` passes 2⁵³ − 1. Refused with
+/// `OutsideDomain` when `slots` is 0.
+#[wasm_bindgen(unchecked_return_type = "readonly (readonly [number | bigint, number])[]")]
+pub fn lex_hashed_counts(tokens: JsValue, slots: JsValue, signed: Option<bool>) -> Out<JsValue> {
+    let slots: u64 = count(&slots)?;
+    let counts = lex::hashed_counts(&strings(&tokens, "tokens")?, slots, signed.unwrap_or(true))
+        .map_err(refused)?;
+    let big = slots > (1 << 53) - 1;
+    Ok(frozen(counts.into_iter().map(|(slot, c)| {
+        let slot = if big {
+            BigInt::from(slot).into()
+        } else {
+            JsValue::from_f64(slot as f64)
+        };
+        frozen([slot, JsValue::from_f64(c as f64)])
+    })))
+}
+
+/// The 64-bit FNV-1a hash of some bytes (Fowler, Noll and Vo), a `BigInt`.
+#[wasm_bindgen]
+pub fn lex_fnv1a64(data: &[u8]) -> u64 {
+    lex::fnv1a64(data)
 }
 
 // ground.gate

@@ -1,0 +1,9 @@
+splitter
+terminators . ! ?
+closers " ' ) ] ’ ”
+openers " ' ( [ “ ‘
+abbreviations mr mrs ms dr prof sr jr st vs etc e.g i.e cf al fig vol approx inc ltd co dept est
+initials yes
+list-markers A) 9. 9) - * •
+apostrophes ' ’
+joiners . ,

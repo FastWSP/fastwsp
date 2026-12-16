@@ -7,6 +7,25 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::lex`: sentences, words and counts, by rules over lists the caller hands in. fastwsp holds no vocabulary,
+  word list or language: each list is a value read from a closed text form, refused whole with every wrong line named,
+  and named by the SHA-256 digest of its bytes
+  ([§6.22 of the design](FASTWSP-SPEC-LLD.md#622-words-as-data-that-flows-through-lex-split-lex-porter-lex-hashing)).
+- `lex::Splitter` and `lex::Pieces` (LEX-SPLIT): a text cut into paragraphs of sentences, and into words, by fixed
+  rules over the terminators, closers, openers, abbreviations, initials, list markers, apostrophes and joiners a
+  splitter lists. A list item is a sentence of its own, and its marker never ends a sentence.
+- `lex::SuffixRules` and `lex::TermMap` (LEX-PORTER): suffix rules written in Porter's notation, over an alphabet the
+  rules name, read and run by the crate; `stem` and `measure`. Porter's English rules of 1980 are one such value,
+  carried by the tests. A term map is any normaliser's output, handed in; the terms it does not hold are counted.
+- `lex::hashed_counts`, `lex::fnv1a64` and `lex::Vocabulary` (LEX-HASHING): the hashing trick, each token's sign
+  added to its slot, both from one 64-bit FNV-1a hash, the same one SEED-STREAMS keys its streams with; or counts
+  over a vocabulary handed in, with the tokens it does not hold counted.
+- Python `fastwsp.ground.lex` and JavaScript `ground.lex` carry every name, with the same bytes and digests.
+
 ## 0.6.3
 
 ### Added

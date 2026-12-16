@@ -1,2 +1,5 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
+registry_capabilities LEX-SPLIT, LEX-PORTER and LEX-HASHING are added after BLOCK-VALUE: sentences, words and counts by rules over delivered lists (LLD §6.22)
+registry_strata_bands_and_checks the ground stratum lists the module lex after block
+registry_records the registry holds 107 capabilities, with LEX-SPLIT, LEX-PORTER and LEX-HASHING

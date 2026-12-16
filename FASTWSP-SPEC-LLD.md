@@ -28,14 +28,14 @@
 
   **ground → law → make → know → measure → search → host**
 
-  The 26 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **104 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 78 are exact, 11 certified, 4 bounded, 5 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 28 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 24 extend one with the departure named, and 70 are fastwsp's own (§7.4).
+  The 27 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
+- **107 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 81 are exact, 11 certified, 4 bounded, 5 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 31 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 26 extend one with the departure named, and 71 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **86.7**.
-  - The bands are **Law 62 · Proof 22 · Bound 9 · Trial 5 · Frontier 6**.
+  - The mean is **87.0**.
+  - The bands are **Law 64 · Proof 23 · Bound 9 · Trial 5 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 71.5 and the host stratum 49.4. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -93,7 +93,7 @@ NB §14.5 lists what the notebook did not take on, as "a decision to stop and th
 | a plotting library | **No.** fastwsp's output is tables, typed values and ledger bytes. |
 | a client for a language model | **Never.** fastwsp hosts a programmer (SOCKET-PROGRAMMER) and never is one. Whoever plugs a programmer in brings their own. |
 | a call to the programmer, a thread, or an async runtime | **None in the core.** fastwsp is synchronous: values in, values out. It never calls the programmer: the caller drives each session, step by step, and awaits whatever it likes between the steps (§6.10). Whatever embeds fastwsp decides the concurrency. |
-| a tokenizer | **No.** Lengths are counted in characters (TEXT-LENGTH), as in NB §10, takeaway 7. |
+| a tokenizer | **Only as data that flows through.** fastwsp contains no vocabulary, word list or language. A vocabulary, a stop list, an abbreviation list or a table of suffix rules is a value the caller hands in, as a network or a table is: read in a closed form the crate interprets, refused whole when one line is wrong, and named by its digest (§6.22). Lengths are counted in characters (TEXT-LENGTH), as in NB §10, takeaway 7. |
 | a boundary for code that a model writes | **Not needed.** fastwsp never runs code it is handed. A reading is data the grader interprets, never run (NB §13.2). fastwsp extends that rule to every recipe (BUILD-RECIPE), edit and rule list: closed forms, interpreted by the crate. |
 
 One more exclusion follows from scope. The core class is the feed-forward network of NB §1.1. NB §1.2 also gives the parameter count of one convolutional network; that count, and every other layer kind, is outside version 1 (§10, question 4).
@@ -131,7 +131,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` | 16 | 95.3 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` | 19 | 95.5 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 92.1 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
@@ -192,7 +192,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   │   │   ├── lib.rs                 #![forbid(unsafe_code)]; pub mod error, registry and the seven strata
 │   │   │   ├── error.rs               one enum, one variant per kind of refusal
 │   │   │   ├── registry.rs            CAPABILITIES, CONFORMANCE; Stratum, Guarantee, Check, Cost, Scope, Band, Status
-│   │   │   ├── ground/   mod.rs  num.rs  seed.rs  net.rs  text.rs  edit.rs  gate.rs  block.rs
+│   │   │   ├── ground/   mod.rs  num.rs  seed.rs  net.rs  text.rs  edit.rs  gate.rs  block.rs  lex.rs
 │   │   │   ├── law/      mod.rs  count.rs  sym.rs  table.rs
 │   │   │   ├── make/     mod.rs  build.rs  grow.rs  data.rs  fault.rs
 │   │   │   ├── know/     mod.rs  bound.rs  read.rs  shrink.rs
@@ -217,7 +217,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   │       ├── __init__.py            __version__, capabilities, Refused and one subclass per Error variant
 │   │       ├── registry.py            capabilities, strata, bands, conformance, and their records' classes
 │   │       ├── __init__.pyi  registry.pyi  …  a stub beside every module, and py.typed (tools/stubs.py)
-│   │       ├── ground/__init__.py  ground/num.py … ground/block.py
+│   │       ├── ground/__init__.py  ground/num.py … ground/lex.py
 │   │       ├── …
 │   │       └── host/socket.py         re-export lines only (L1)
 │   └── js/                            crate `fastwsp-js` (publish = false), built into the npm package `@fastwsp/fastwsp`
@@ -229,7 +229,7 @@ fastwsp/                               the repository; no Cargo workspace
 ├── examples/                          one folder an example, each standing alone; never published
 │   └── live/                          fastwsp in a browser Worker, its time and memory drawn as it runs
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_ground.py  test_law.py  test_measure.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_timing.py  test_memory.py  test_stubs.py  test_js.mjs
+│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_ground.py  test_law.py  test_measure.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_timing.py  test_memory.py  test_stubs.py  test_lex.py  test_js.mjs
 │   ├── regress-declared.txt           the differences from the last release a change makes on purpose
 │   └── memory-budget.txt              the most memory each case of the memory run may take (§9.6)
 └── tools/
@@ -298,8 +298,8 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 62 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 22 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 64 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 23 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 9 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 5 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
@@ -357,26 +357,26 @@ Every capability was scored a second time, independently of the first, before 1.
 
 It was not given this document, the notebook, the index, the READMEs or the bindings, and it was told to run nothing. It gave each component one value and a reason citing the code; the data file carries each reason.
 
-**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so.
+**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and LEX-SPLIT, LEX-PORTER and LEX-HASHING, added in 0.6.4, were each scored so by an agent of their own.
 
 **What it could see besides.** Each agent's context held the five most recent commit subjects of the repository. One of them, the subject of the 0.5.0 change that re-scored fourteen capabilities, says in words how that change read them. Those fourteen are marked `exposed` in the data file, and the agreement below is given with and without them.
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 92 | 81 | 77 | 74 | 48 |
-| The final score agrees with the first | 98 | 88 | 81 | 68 | 52 |
-| The final score agrees with the second | 98 | 95 | 93 | 92 | 70 |
+| The second agrees with the first | 95 | 84 | 78 | 75 | 48 |
+| The final score agrees with the first | 101 | 91 | 83 | 70 | 53 |
+| The final score agrees with the second | 101 | 98 | 95 | 94 | 72 |
 
-The mean CDS is 88.9 by the first scoring, 85.2 by the second and 86.7 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 90, for 40.
+The mean CDS is 89.1 by the first scoring, 85.4 by the second and 87.0 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 93, for 40.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
 | Ruling | What it means | Components |
 |---|---|--:|
-| **first** | The first score stands against the second, for the reason given. | 23 |
-| **second** | The second score is taken: the code, read by the reading cited, decides it. | 67 |
+| **first** | The first score stands against the second, for the reason given. | 24 |
+| **second** | The second score is taken: the code, read by the reading cited, decides it. | 69 |
 | **reading** | A reading gives a score that neither scorer gave. | 13 |
-| **code** | The code changed: the second scoring found a defect, and the changed code decides. | 2 |
+| **code** | The code changed: the second scoring found a defect, and the changed code decides. | 3 |
 
 **The defect it found.** SYM-CANONICAL gave a network and a symmetric copy of it different forms when two units of a layer have one incoming row, or a unit's incoming row is zero: neither has one canonical place or scale. The canonical form now refuses both (§6.3), so it is exact on every network it takes, and its scope is a subclass.
 
@@ -390,6 +390,9 @@ The mean CDS is 88.9 by the first scoring, 85.2 by the second and 86.7 as settle
 | EDIT-PROGRAM | E/25/20/15 = 100 | E/25/15/15 = 95 | E/25/20/15 = 100 | **C** first: one pass over each statement's places (pass, depth) |
 | EDIT-PROJECT | E/25/15/15 = 95 | E/25/20/15 = 100 | E/25/20/15 = 100 | **C** second: one dot product and one update for each column (pass) |
 | GATE-SPOT-CHECK | E/25/20/10 = 95 | E/25/15/10 = 90 | E/25/20/10 = 95 | **C** first: one forward pass for each case (pass) |
+| LEX-SPLIT | E/25/20/15 = 100 | E/25/15/10 = 90 | E/25/20/15 = 100 | **C** code: holds_back read the whole run before each full stop it held open; it now reads only the word before the stop, so a run is one pass (pass) · **S** first: split and words refuse no text; the lists are values the caller hands in, as a network's weights are (no-refusal) |
+| LEX-PORTER | E/25/20/10 = 95 | E/25/15/10 = 90 | E/25/15/10 = 90 | **C** second: each condition tested reads the stem again, so a stem costs the rules times the word (repeat) |
+| LEX-HASHING | E/25/20/10 = 95 | E/25/20/15 = 100 | E/25/20/15 = 100 | **S** second: it refuses no token list, only slots = 0, where no slot exists (no-refusal) |
 | COUNT-COMPILED | E/25/20/15 = 100 | E/25/20/5 = 90 | E/25/20/5 = 90 | **S** second: a law of the networks the compiler writes (family) |
 | SYM-CANONICAL | E/25/15/15 = 95 | B/25/15/15 = 79 | E/25/20/10 = 95 | **G** code: two units of a layer with one incoming row, or a unit whose incoming row is zero, gave a symmetric copy another form; both are now refused, and the form is exact on what it takes · **C** reading: a pass, a sort and a copy for each layer (pass, sort, depth) · **S** code: it now refuses those networks (refusal) |
 | SYM-COPY | E/25/20/15 = 100 | S/25/15/15 = 67 | E/25/15/15 = 95 | **G** first: every draw computes the same function and has the same canonical form (seeded) · **C** second: each move copies the whole network (repeat) |
@@ -459,7 +462,7 @@ The published method each capability computes, and how it relates to it, is §7.
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-### 5.1 ground: 16 capabilities, mean CDS 95.3
+### 5.1 ground: 19 capabilities, mean CDS 95.5
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -479,6 +482,9 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | GATE-VALIDITY | four validity gates, total | `gate::check` | E | 40·25·20·15 | **100** | §7.2 | Gross 2026; Reini 2026 |
 | GATE-SPOT-CHECK | stated-output spot check | `gate::spot_check` | E | 40·25·20·10 | **95** | §7.2 | Gross 2026 |
 | BLOCK-VALUE | stacked exact numbers in one canonical array | `block::Block`, `block::Kind` | E | 40·25·20·10 | **95** | ext of §4.1 |  |
+| LEX-SPLIT | sentences and words by fixed rules over delivered lists | `lex::Splitter`, `lex::Pieces` | E | 40·25·20·15 | **100** | ext of §4.1 |  |
+| LEX-PORTER | suffix stripping by rules in Porter's notation | `lex::SuffixRules`, `lex::TermMap` | E | 40·25·15·10 | **90** | ext of §4.1 | Lovins 1968; Porter 1980 |
+| LEX-HASHING | the hashing trick, on FNV-1a | `lex::hashed_counts`, `lex::fnv1a64`, `lex::Vocabulary` | E | 40·25·20·15 | **100** | ext of §4.1 | Fowler, Noll & Vo 1991; Weinberger et al. 2009 |
 
 ### 5.2 law: 15 capabilities, mean CDS 92.2
 
@@ -607,14 +613,14 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 104 capabilities, ordered by CDS.
+These are the same 107 capabilities, ordered by CDS.
 
-- **Law (62)**
-  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
+- **Law (64)**
+  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
   - **95:** NUM-RATIONAL, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
-- **Proof (22)**
+- **Proof (23)**
   - **92:** COUNT-ROUNDING
-  - **90:** COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES
+  - **90:** LEX-PORTER, COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES
   - **87:** NUM-INTERVAL, BOUND-INTERVAL, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, SHRINK-DEAD
   - **85:** READ-POSITION
   - **84:** TABLE-KEEP, GROW-DEEPER-TANH
@@ -1456,7 +1462,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
-| **ground** | 22 of 22 | `num` `seed` `net` `text` `edit` `gate` `block` |
+| **ground** | 29 of 29 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` |
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 36 of 36 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
@@ -2204,6 +2210,43 @@ A **block** (`ground::block::Block`) holds many exact numbers in one array, so t
 - **JavaScript.** `Block.fromI32(shape, numerators, denominator)` and `fromI64` take an `Int32Array` or a `BigInt64Array`, or an array of whole numbers, copied once into the module's memory. `asI32()` and `asI64()` copy the numerators out, into a typed array the caller owns.
 - **No view over the module's memory.** Such a view would save the copy, but JavaScript can make it neither read-only nor revocable. A view kept after the block it shows is freed, or after the block was made from it, writes into a value fastwsp holds as fixed, or into freed memory. js-sys marks such views `unsafe` for that reason, and the bindings hold no `unsafe` code.
 
+### 6.22 Words as data that flows through (LEX-SPLIT, LEX-PORTER, LEX-HASHING)
+
+`ground::lex` turns a text into sentences, words and counts, by fixed rules over lists the caller hands in. **Nothing in it knows a language.** The terminators and abbreviations of a splitter, the alphabet and suffix rules of a stemmer, a term map and a vocabulary are each a value, as a network or a table is:
+- **Read strictly.** Each is read from a closed text form. One wrong line refuses the whole value with `GrammarError`, and every wrong line is named, not only the first. Anything listed twice and an empty list where one is needed are refused with a reason.
+- **Recorded.** Each writes one canonical text, whatever spacing it was read with, and `bytes()` and `digest()` (SHA-256) name it, so a run that used one can record which, and a replay reads the same value back.
+- **Counted, never dropped.** A term outside a term map or a vocabulary is counted, as a fold counts what it discards.
+- **What a character is** comes from Rust's Unicode tables: a letter, a digit, an upper-case letter and a space are what they say. The tables move with the toolchain, so a test pins `char::UNICODE_VERSION` (17.0.0), and a change is a declared regression. Texts are compared as given; normalization, such as NFC, is the caller's.
+- **Lower case is taken a character at a time**, in a text, a word and a rule alike, so it never depends on a character's neighbours: `Σ` becomes `σ` at the end of a word too, and `ς` stays `ς`.
+
+The tests and the notebook carry published lists as examples (Porter's rules of 1980, a splitter for English), never the crate.
+
+**Sentences and words (LEX-SPLIT).** A `Splitter` holds eight lists: terminators, closers, openers, abbreviations, initials (yes or no), list markers, apostrophes and joiners. Its text is the line `splitter`, then one line for each list, in that order: its name, then its items. The terminators, closers, openers, apostrophes and joiners are single characters that are neither letters nor digits; no character is both a terminator and a closer, or both an apostrophe and a joiner; an abbreviation is written without its final full stop, the first terminator. `split(text)` gives `Pieces`, paragraphs of sentences:
+- A line of spaces alone, or no characters, ends a paragraph. `\r\n` and `\r` are line breaks.
+- Inside a paragraph, a line that starts with a list marker and a space is a run of its own, so a list item is never joined to the line before it. In a marker, `A` stands for one letter and `9` for one or more digits. The marker stays at the front of the item's first sentence and never ends a sentence.
+- The other lines of a paragraph are joined, each trimmed, by one space.
+- A sentence ends after a run of terminators, then any closers, then at least one space, when the next character is an upper-case letter, a digit or an opener.
+- A single terminator that is the first one listed (the full stop) does not end a sentence after an abbreviation (the word before it, with openers taken off both ends and lower-cased), or, if initials are on, after a word of one letter. So "We said no. Then" is one sentence when "no" is listed, and "than I. The" is one when initials are on: both are the caller's choice of list, and the rule stays fixed. Only the word before the full stop is read, so a long run of abbreviations is still one pass over the text.
+
+`words(text)` gives a text's words, lower-cased, in order: runs of letters with an apostrophe inside between two letters, written as the first apostrophe listed, and runs of digits with a joiner inside between two digits, so "1,000" and "2.5" are words. `Pieces` can also be built from paragraphs a splitter outside fastwsp gave; it refuses an empty paragraph, and a sentence that is empty, holds a line break or has a space at either end.
+
+**Suffix rules (LEX-PORTER).** `SuffixRules` interprets suffix rules written in Porter's notation (Porter 1980), as Lovins's stemmer of 1968 first removed endings under conditions:
+- **The alphabet is part of the value:** its letters, its vowels, its semivowels (a vowel after a consonant, a consonant elsewhere, as Porter's y), the letters `*o` excludes and the shortest word stemmed. A word with a character that is not one of the letters, or shorter than the shortest, comes back lower-cased and otherwise unchanged.
+- **The measure m** of a stem counts its changes from a vowel to a consonant, Porter's `[C] (VC)^m [V]`.
+- **A rule** is `(condition) S1 -> S2`. The condition is optional and built from `m>n`, `m=n`, `m<n`, `*v*`, `*d`, `*o` and `*X`, with `and`, `or`, `not` and parentheses. In place of S2, `single letter` drops the last letter of the stem. After the rule, `then STEP` runs a follow-up step, which runs only so.
+- **A step** tries the rules whose suffix is the longest one the word ends with, in order; the first whose condition holds on the stem replaces the suffix, and if none holds the step does nothing.
+- **Read in two parts.** The rules are read over the alphabet, so the five lines before the first step are read first; when one is wrong, those are the lines named. A condition nests at most 32 deep, by `not` and parentheses, so reading, writing and testing one never runs out of stack.
+- **Its cost** is the size of the rules times the length of the word: each condition tried reads the stem again.
+- `stem(word)` lower-cases the word, then runs every step that is not a follow-up, in order; `measure(word)` gives m.
+
+The tests carry Porter's English table of 1980, with his reference program's rule that words of one or two letters are left alone, and check its stems against the published algorithm's: those of NLTK's `PorterStemmer` in its `ORIGINAL_ALGORITHM` mode, and Porter's own examples. A table for another alphabet is read and run the same way; the tests run one for Greek. A `TermMap` is the other path: any stemmer's or lemmatiser's output over a vocabulary, run once outside fastwsp and handed in as `term`, tab, `mapped` lines. `map(terms)` maps each term and counts those it does not hold, which pass unchanged.
+
+**Counts (LEX-HASHING).** Two ways to turn tokens into counts:
+- **Without a vocabulary**, `hashed_counts(tokens, slots, signed)` adds each token's sign to slot `h mod slots`, where `h` is the 64-bit FNV-1a hash of its UTF-8 bytes, the same function SEED-STREAMS keys its streams with, and `fnv1a64` gives it. The sign is −1 when `h`'s top bit is set, and always +1 when `signed` is false. One hash gives both the slot and the sign, where Weinberger and others use two. The result is the slots that are not 0, in increasing order, each with its count, so a long text gives no long list of zeros. `slots` = 0 is refused with `OutsideDomain`.
+- **With a vocabulary** the caller hands in, `Vocabulary::counts(tokens)` counts each term at its place in the list, and counts the tokens it does not hold.
+
+**Across the bindings.** Python's `fastwsp.ground.lex` and JavaScript's `ground.lex` carry the same names. A splitter, a rule table, pieces and counts are the same bytes and digests in Rust, Python and JavaScript: the Python and JavaScript tests read the splitter and the rules the Rust tests hold, from `tests/lex-splitter.txt` and `tests/lex-porter-1980.txt`, and pin the same digests. In JavaScript, `fnv1a64` gives a `BigInt`, and a slot of `hashedCounts` is a `BigInt` when `slots` passes 2⁵³ − 1.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2239,7 +2282,7 @@ A **block** (`ground::block::Block`) holds many exact numbers in one array, so t
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Twenty-six extensions
+### 7.2 Twenty-nine extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
@@ -2266,6 +2309,9 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | STAT-SELECTIVE | The measures of a classifier that may abstain | NB §8.1: its wins and losses go to the paired standard error |
 | STAT-SELECTIVE-LEAN | The lean of a classifier that may abstain, and answers that never came | STAT-SELECTIVE, with each ask's lean kept and a fourth case for an answer that never came; NB §8.1's paired standard error takes its wins and losses under a declared order |
 | REPAIR-VISIBLE, REPAIR-INVISIBLE, REPAIR-BY-READING | Three repair arms | P2 solved by structure; NB §13, takeaway 6 (a reading shows the fault); NB §12's arms as the bar |
+| LEX-SPLIT | Sentences and words by fixed rules over delivered lists | NB §4.1's table, whose points come in as data: a text comes in as data too, and is cut by rules over lists the caller hands in, so the same text and lists always give the same pieces |
+| LEX-PORTER | Suffix stripping by rules in Porter's notation | NB §4.1, as LEX-SPLIT: a word's stem is computed by rules handed in as a value, read strictly and named by its digest |
+| LEX-HASHING | The hashing trick, and counts over a delivered vocabulary | NB §4.1, as LEX-SPLIT: tokens become exact counts, a table's input; the hash is the FNV-1a that SEED-STREAMS keys its streams with |
 
 ### 7.3 What fastwsp deliberately leaves out
 
@@ -2273,7 +2319,7 @@ Each extension has no notebook section of its own. Each is derived from a stated
 |---|---|
 | The predictions of NB §14.4 | They concern programmers, and fastwsp is never the programmer (L9) |
 | The convolutional count of NB §1.2, and all other layer kinds | The core class is NB §1.1's feed-forward network; widening it would change every S score |
-| A tokenizer, plotting, a model client, an array library, and running untrusted code | §1.2 |
+| A vocabulary or a language built into the crate, plotting, a model client, an array library, and running untrusted code | §1.2 |
 | Fixing the numbers of one random draw | Seeded figures, such as the thresholds of D1, D2 and D6, the knots of D8, the splits and the simulations, come from fastwsp's generator (SEED). A claim about them is stated and checked as a claim that holds for every seed, never as the numbers of one draw (§9) |
 
 
@@ -2296,6 +2342,8 @@ The method's name is the one its source gives it, or, where the source names non
 | TEXT-GRAMMAR | the edit language of the car-policy replication | extended | fractions added, so a text is exact; a network is written in it from all zeros; one unreadable line refuses the whole text, where the source's parser skips it | Reini 2026 |
 | EDIT-PROGRAM | the edit language of the car-policy replication | extended | fractions added, so an edit is exact | Reini 2026 |
 | EDIT-PROJECT | a direction removed from a matrix's columns | extended | computed exactly as d d^T / (d^T d), so d need not have length 1 | Takehi, Teoh, Zhang & Khattab 2026 |
+| LEX-PORTER | the Porter stemmer | extended | the suffix rules, their alphabet and the shortest word stemmed are a value the caller hands in, in Porter's notation; his English rules of 1980 are one such value | Lovins 1968; Porter 1980 |
+| LEX-HASHING | feature hashing | extended | one 64-bit FNV-1a hash gives both the slot and the sign, where Weinberger and others use two | Fowler, Noll & Vo 1991; Weinberger et al. 2009 |
 | COUNT-SIGNATURE | the share of exact zeros and the number of distinct values | as published |  | Lindholz et al. 2026 |
 | SYM-PERMUTE | the permutation of a hidden layer's units | as published |  | Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993 |
 | SYM-RESCALE | the positive rescaling of a ReLU unit | as published |  | Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017 |
@@ -2425,6 +2473,7 @@ Every capability in the index is implemented, every notebook check is green, and
   - Limits: the size gate's limit is the one given, and the reference's otherwise; an observed table's is its lookup's.
   - Chains: a chain gives the bytes a ledger keeps, with its head, after resuming, and refuses what a ledger refuses.
 - `test_folds.py`: each fold gives its list form's result one item at a time, in blocks, merged and read back from its bytes. A filter keeps one class and counts the rest; the last w points give the support of the last w; a lookup taught by counting is the observed table's, and the report part is refused. The k commonest give a ceiling within their slack of the true one, and refuse to merge. A policy a fold does not take, and a malformed text, are refused.
+- `test_lex.py`: a splitter, Porter's rules of 1980, a term map and a vocabulary read back from their own text to the same value and digest, refuse a wrong line by its number, and are the texts the crate's tests hold. The pieces of a text with abbreviations, initials and list items, the words of a text, the stems Porter's algorithm gives, and the hashing trick against FNV-1a written again from its definition, at slots from 1 to 2^20, signed and not.
 
 **JavaScript.**
 - `test_js.mjs`:

@@ -1,0 +1,77 @@
+suffix-rules
+letters a b c d e f g h i j k l m n o p q r s t u v w x y z
+vowels a e i o u
+semivowels y
+cvc-not w x y
+shortest 3
+step 1a
+SSES -> SS
+IES -> I
+SS -> SS
+S ->
+step 1b
+(m>0) EED -> EE
+(*v*) ED -> then 1b+
+(*v*) ING -> then 1b+
+step 1b+ follow-up
+AT -> ATE
+BL -> BLE
+IZ -> IZE
+(*d and not (*L or *S or *Z)) -> single letter
+(m=1 and *o) -> E
+step 1c
+(*v*) Y -> I
+step 2
+(m>0) ATIONAL -> ATE
+(m>0) TIONAL -> TION
+(m>0) ENCI -> ENCE
+(m>0) ANCI -> ANCE
+(m>0) IZER -> IZE
+(m>0) ABLI -> ABLE
+(m>0) ALLI -> AL
+(m>0) ENTLI -> ENT
+(m>0) ELI -> E
+(m>0) OUSLI -> OUS
+(m>0) IZATION -> IZE
+(m>0) ATION -> ATE
+(m>0) ATOR -> ATE
+(m>0) ALISM -> AL
+(m>0) IVENESS -> IVE
+(m>0) FULNESS -> FUL
+(m>0) OUSNESS -> OUS
+(m>0) ALITI -> AL
+(m>0) IVITI -> IVE
+(m>0) BILITI -> BLE
+step 3
+(m>0) ICATE -> IC
+(m>0) ATIVE ->
+(m>0) ALIZE -> AL
+(m>0) ICITI -> IC
+(m>0) ICAL -> IC
+(m>0) FUL ->
+(m>0) NESS ->
+step 4
+(m>1) AL ->
+(m>1) ANCE ->
+(m>1) ENCE ->
+(m>1) ER ->
+(m>1) IC ->
+(m>1) ABLE ->
+(m>1) IBLE ->
+(m>1) ANT ->
+(m>1) EMENT ->
+(m>1) MENT ->
+(m>1) ENT ->
+(m>1 and (*S or *T)) ION ->
+(m>1) OU ->
+(m>1) ISM ->
+(m>1) ATE ->
+(m>1) ITI ->
+(m>1) OUS ->
+(m>1) IVE ->
+(m>1) IZE ->
+step 5a
+(m>1) E ->
+(m=1 and not *o) E ->
+step 5b
+(m>1 and *d and *L) -> single letter
