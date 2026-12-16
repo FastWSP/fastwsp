@@ -2456,7 +2456,7 @@ Every capability in the index is implemented, every notebook check is green, and
    - **the timing run** (§9.5) in Rust, and in Python against that wheel and against the last release, set side by side in the job's summary;
    - **the memory run** (§9.6) the same way, Rust's figures held to their limits.
 
-   A musllinux wheel's Rust half runs as a static musl build on the runner, and its Python half in an Alpine container. The identity run also runs as `wasm32-wasip1` under Node's WASI, and **the eight identities must be equal**. No digest is typed into the repository: the platforms are checked against each other, and each release against the one before it.
+   A musllinux wheel's Rust half runs as a static musl build on the runner, and its Python half in an Alpine container: the official Python image for Alpine, pinned by its digest and pulled before the build, from Amazon ECR Public or else Docker Hub, which serve it with the same digest. The identity run also runs as `wasm32-wasip1` under Node's WASI, and **the eight identities must be equal**. No identity is typed into the repository: the platforms are checked against each other, and each release against the one before it.
 3. **The sdist**, built by maturin.
 4. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, times it and measures its memory, its figures held to their limits, each beside the last release on npm (`tools/npm.sh`, §9.5, §9.6).
 

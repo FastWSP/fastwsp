@@ -8,8 +8,9 @@
 #   python  the cross-library tests (tests/) against the installed wheel, and the regression suite (tools/regress.py)
 #           against that wheel and against the last release from PyPI, compared, with the names each carries
 # A musllinux wheel's Rust half runs as a static musl build on the runner itself, and its Python half in an Alpine
-# container, since a musllinux wheel installs only into a musl Python. No digest is typed into the repository: the
-# identities are checked against each other, and the new build against the last release.
+# container, since a musllinux wheel installs only into a musl Python. No identity is typed into the repository: the
+# identities are checked against each other, and the new build against the last release. The container's image is
+# typed in, by its digest, so that either registry that serves it gives the same bytes.
 name: platforms
 
 on:
@@ -76,6 +77,28 @@ jobs:
       PREVIOUS: ${{ needs.previous.outputs.version }}
       MUSL: ${{ matrix.platform.musl }}
     steps:
+      # The official Python image for Alpine, python:3.13-alpine, pinned by its digest. Docker publishes its official
+      # images on Amazon ECR Public as well as on Docker Hub, the same digest on both, so the pull tries ECR Public,
+      # then Docker Hub, three rounds. It comes first, so that a registry that will not serve the image fails the job
+      # in a minute rather than after the build, and the tests below never pull. To move to a newer image, set IMAGE
+      # to the digest `docker buildx imagetools inspect python:3.13-alpine` gives.
+      - name: The musl Python image
+        if: matrix.platform.musl != ''
+        env:
+          IMAGE: python@sha256:8451adc2cf05f2fb0c76ef80e3a9f9b6866b1d20137f6d39e9dc955c41cb7f56
+        run: |
+          for round in 1 2 3; do
+            for registry in public.ecr.aws/docker/library docker.io/library; do
+              if docker pull -q "$registry/$IMAGE"; then
+                docker tag "$registry/$IMAGE" musl-python
+                exit 0
+              fi
+            done
+            sleep $((round * 10))
+          done
+          echo "::error::neither Amazon ECR Public nor Docker Hub served $IMAGE"
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -117,7 +140,7 @@ jobs:
       - name: The wheel, the cross-library tests, the regression suite, the timing run and the memory run, in a musl Python
         if: matrix.platform.musl != ''
         run: |
-          docker run --rm -v "$PWD:/w" -w /w python:3.13-alpine \
+          docker run --rm --pull never -v "$PWD:/w" -w /w musl-python \
             sh -c 'apk add --no-cache bash > /dev/null && bash tools/platform.sh python lib/python/dist "$0" out' "$PREVIOUS"
 
       # Only a wheel that passed everything above is attested. GitHub attests only for public repositories on its free
