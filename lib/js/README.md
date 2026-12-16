@@ -122,6 +122,7 @@ The full index lists every capability with its code, scores, notebook anchor, cr
 | [FASTWSP-DETERMINISM-SCORE-INDEX.csv](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor, credit and published method |
 | [ATTRIBUTIONS.md](https://github.com/FastWSP/fastwsp/blob/main/ATTRIBUTIONS.md) | Everyone whose work fastwsp and the notebook rest on |
 | [CHANGELOG.md](https://github.com/FastWSP/fastwsp/blob/main/CHANGELOG.md) | What each release changes for code that uses fastwsp, newest first |
+| [examples/](https://github.com/FastWSP/fastwsp/tree/main/examples) | Examples that run fastwsp, each standing alone: the first runs it in a browser Worker and draws its time and memory as it runs |
 
 ## Trying it
 

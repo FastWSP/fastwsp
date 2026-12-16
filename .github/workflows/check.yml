@@ -40,7 +40,7 @@ jobs:
         working-directory: lib/rust
         run: |
           cargo clippy --all-targets --all-features --locked -- -D warnings
-          cargo clippy --test seeds --test identity --test timing --all-features --locked -- -D warnings
+          cargo clippy --test seeds --test identity --test timing --test memory --all-features --locked -- -D warnings
       - name: rust test
         working-directory: lib/rust
         run: cargo test --all-features --locked

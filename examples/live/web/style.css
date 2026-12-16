@@ -1,0 +1,45 @@
+:root {
+  --text: #1f2328; --text-2: #59636e; --line: #d8dee4; --panel: #f4f5f7; --bg: #fff;
+  --c1: #2b7bd6; --c2: #ec7432; --c3: #13a88a; --c4: #e8a90b; --bad: #c62828;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); background: var(--bg);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --text: #e6e8eb; --text-2: #9aa4ae; --line: #3a4048; --panel: #1d2127; --bg: #121417; }
+}
+body { max-width: 1240px; margin: 24px auto; padding: 0 24px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h1 span { font-weight: 400; color: var(--text-2); font-size: 14px; }
+h2 { font-size: 15px; margin: 26px 0 10px; }
+header p { margin: 0 0 16px; color: var(--text-2); max-width: 900px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; background: var(--panel); padding: 12px; border-radius: 8px; }
+.controls label { display: flex; gap: 6px; align-items: center; color: var(--text-2); }
+.controls [hidden] { display: none; }
+.controls input { width: 80px; }
+.controls input, .controls select, .controls button { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+.controls button { cursor: pointer; }
+.controls button.primary { background: var(--c1); border-color: var(--c1); color: #fff; }
+.controls button:disabled { opacity: 0.5; cursor: default; }
+#status { margin-left: auto; color: var(--text-2); }
+#status.bad { color: var(--bad); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 14px; }
+.tile { background: var(--panel); border-radius: 8px; padding: 10px 12px; }
+.tile h3 { margin: 0; font-size: 12px; font-weight: 400; color: var(--text-2); }
+.tile b { display: block; font-size: 20px; margin: 2px 0; }
+.tile small { color: var(--text-2); }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 12px; }
+.chart { background: var(--panel); border-radius: 8px; padding: 10px 12px; min-height: 230px; }
+.chart h3 { margin: 0 0 6px; font-size: 13px; }
+.chart svg { width: 100%; height: 190px; display: block; overflow: visible; }
+.chart .empty { color: var(--text-2); padding: 40px 0; text-align: center; }
+.chart .grid line { stroke: var(--line); }
+.chart .axis text { fill: var(--text-2); font-size: 10px; }
+.chart .keys { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); }
+.chart .keys i, .legend i { display: inline-block; width: 12px; height: 3px; vertical-align: middle; margin-right: 4px; }
+.bar { display: flex; height: 20px; border-radius: 4px; overflow: hidden; background: var(--panel); }
+.bar div { height: 100%; transition: width 0.2s; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; color: var(--text-2); font-size: 12px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 500; color: var(--text-2); }
+td.bad { color: var(--bad); }

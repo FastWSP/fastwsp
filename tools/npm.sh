@@ -9,8 +9,11 @@
 # 2. npm pack writes lib/js/dist/fastwsp-fastwsp-<version>.tgz, which must hold exactly the files listed below.
 # 3. The tarball is unpacked into node_modules/@fastwsp/fastwsp of a fresh folder beside a copy of tests/test_js.mjs,
 #    so the test imports the package by its name, through its exports map, as a user's code would.
-# 4. tools/timing.mjs runs there too (LLD §9.5), one pass with --quick, and its lines go to lib/js/dist/timing.txt; in
-#    GitHub Actions they are also set out as a table in the job's summary.
+# 4. tools/timing.mjs runs there too (LLD §9.5), one pass with --quick, and its lines go to lib/js/dist/timing.txt.
+# 5. tools/memory.mjs runs there too (LLD §9.6), and its lines go to lib/js/dist/memory.txt; tools/memory.py holds them
+#    to their limits in tests/memory-budget.txt.
+# 6. In GitHub Actions the last release on npm, when it is not this version, runs both from a folder of its own, and
+#    the two tables, which set it beside this package, go to the job's summary.
 #
 # Needs the wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown), wasm-pack and Node with npm.
 set -euo pipefail
@@ -54,11 +57,29 @@ dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 mkdir -p "$dir/node_modules/@fastwsp/fastwsp"
 tar -xzf "$tgz" -C "$dir/node_modules/@fastwsp/fastwsp" --strip-components 1
-cp "$root/tests/test_js.mjs" "$root/tools/timing.mjs" "$dir/"
+cp "$root/tests/test_js.mjs" "$root/tools/timing.mjs" "$root/tools/memory.mjs" "$dir/"
 node --test "$dir/test_js.mjs"
 echo "npm.sh: $(basename "$tgz") ($(wc -c < "$tgz" | tr -d ' ') bytes) holds its files and passes tests/test_js.mjs"
 
 node "$dir/timing.mjs" ${1:+"$1"} | tee "$js/dist/timing.txt"
+node "$dir/memory.mjs" | tee "$js/dist/memory.txt"
+timings=("$js/dist/timing.txt")
+memories=("$js/dist/memory.txt")
+last=""
+if [ -n "${GITHUB_ACTIONS:-}" ]; then last=$(npm view @fastwsp/fastwsp version 2>/dev/null || true); fi
+if [ -n "$last" ] && [ "$last" != "$version" ]; then
+  old="$dir/last"
+  mkdir -p "$old/node_modules/@fastwsp/fastwsp"
+  (cd "$old" && npm pack --silent "@fastwsp/fastwsp@$last" >/dev/null)
+  tar -xzf "$old/fastwsp-fastwsp-$last.tgz" -C "$old/node_modules/@fastwsp/fastwsp" --strip-components 1
+  cp "$root/tools/timing.mjs" "$root/tools/memory.mjs" "$old/"
+  if node "$old/timing.mjs" ${1:+"$1"} > "$old/timing.txt"; then timings=("$old/timing.txt" "${timings[@]}"); else
+    echo "npm.sh: @fastwsp/fastwsp $last does not run the timing workload; it is left out"; fi
+  if node "$old/memory.mjs" > "$old/memory.txt"; then memories=("$old/memory.txt" "${memories[@]}"); else
+    echo "npm.sh: @fastwsp/fastwsp $last does not run the memory cases; it is left out"; fi
+fi
+python3 "$root/tools/memory.py" --table "${memories[@]}" > "$dir/memory.md"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-  { echo "### Timing, JavaScript"; echo; python3 "$root/tools/timing.py" --table "$js/dist/timing.txt"; } >> "$GITHUB_STEP_SUMMARY"
+  { echo "### Timing, JavaScript"; echo; python3 "$root/tools/timing.py" --table "${timings[@]}"; echo;
+    echo "### Memory, JavaScript"; echo; cat "$dir/memory.md"; } >> "$GITHUB_STEP_SUMMARY"
 fi

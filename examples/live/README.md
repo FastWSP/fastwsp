@@ -1,0 +1,43 @@
+# live: fastwsp in a browser Worker, drawn as it runs
+
+A page that runs fastwsp in a Worker and draws what happens while it happens: the time spent inside fastwsp and
+elsewhere, the module's memory, the work done, and what goes to the browser's private file system (OPFS). It uses the
+npm package exactly as `tools/npm.sh` builds it in `lib/js`, and it has no dependencies.
+
+## Run it
+
+```sh
+tools/npm.sh --quick                 # builds lib/js/pkg (needs wasm-pack and the wasm32-unknown-unknown target)
+node examples/live/server.mjs        # http://127.0.0.1:8795/ (localhost only; another port as its argument)
+```
+
+Open the address in a current Chrome, Edge, Firefox or Safari, choose a run and press **Run**, or **Run all three**.
+
+## The runs
+
+| Run | What it does | What to watch |
+|---|---|---|
+| Forward passes | The timing run's workload (FASTWSP-SPEC-LLD.md §9.5): five networks of widths 16-64-64-16, each with its own kind of weight, over 1,000 points, exact, in floats and scaled to whole weights. Each time is the best pass. | Exact against float against scaled, a kind of weight at a time; the scaled sum must equal the exact sum. Memory stays flat. |
+| A fold over a stream | Table D5's 512 points added again and again to an `ObservedFold` as blocks. Every 100 blocks the fold's own bytes are written to OPFS; at the end they are read back from OPFS and must give the same fold, and the fold's result is read. | Memory stays flat however long the stream, and the fold's bytes stay the same size. Reading the result at the end compiles the lookup into a network, which costs what an observed table of D5's 512 inputs costs. |
+| Observed tables, growing | `make.data.fromPoints` with one point for each of 250, 500, … distinct inputs of a 64 × 64 domain, each size in a Worker of its own. | What one table costs: the module's memory grows with the square of the distinct inputs. 1,000 inputs take about 70 MB, 1,500 about 200 MB and 4,096 about 1 GB, the same in Chrome and in Node. Each Worker gives its memory back when it is closed. Built one after another in one Worker, the same sizes climb higher still, because what is freed cannot always be reused. |
+
+## What is measured, and how
+
+- **Module memory** is `WebAssembly.Memory.buffer.byteLength` of the instance the package loaded in the Worker. It is
+  exact, and it is the same on every machine for the same run. It grows and never shrinks, so the page starts a fresh
+  Worker for every run and closes it at the end: closing the Worker is the only way to give that memory back.
+- **Page JS heap** is `performance.memory`, which only Chrome offers, and only for the page's main thread. The
+  Worker's JS heap is not shown.
+- **Time** is split three ways: inside fastwsp (each call timed), OPFS (opening, writing and reading back), and
+  everything else, which is JavaScript building inputs and reporting.
+- **The tab's whole memory** is not measured here. A browser does not give a page a reliable figure for it; use the
+  browser's task manager.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `server.mjs` | Serves `web/` and the package (`lib/js/js` and `lib/js/pkg`) on 127.0.0.1, cross-origin isolated, never cached. |
+| `web/worker.js` | One run: loads the package, runs fastwsp, reports samples and rows, writes to OPFS through a `SyncAccessHandle`. |
+| `web/app.js` | Starts a Worker per run, draws the tiles, the charts over time, the time split and the tables, then closes the Worker. |
+| `web/index.html`, `web/style.css` | The page. |

@@ -8,9 +8,11 @@
 #   3. lib/js, on its own: fmt, clippy for wasm32 (warnings denied)
 #   4. build lib/python into the local virtualenv (maturin develop --release), as CI builds every wheel
 #   5. the cross-library tests in tests/, against that build
-#   6. the npm package: built, packed, checked, tested and timed from Node (tools/npm.sh --quick)
+#   6. the npm package: built, packed, checked, tested, timed and measured from Node (tools/npm.sh --quick)
 #   7. the README's generated index section is current (tools/cds.py)
 #   8. the timing run in Rust, Python and JavaScript, set side by side (tools/timing.py)  their sums must agree
+#   9. the memory run in Rust, Python and JavaScript, set side by side (tools/memory.py)  Rust's and JavaScript's
+#      figures within their limits in tests/memory-budget.txt
 #
 # The Python is the one pyenv selects here (.python-version), or $PYTHON. It must be a virtualenv with maturin.
 # lib/js needs the wasm32-unknown-unknown target, wasm-pack and Node with npm; the identity run, wasm32-wasip1 and Node.
@@ -33,7 +35,7 @@ step() { printf '\n== %s\n' "$*"; }
 
 step "lib/rust"
 (cd lib/rust && cargo fmt --check && cargo clippy --all-targets --all-features --locked -q -- -D warnings \
-  && cargo clippy --test seeds --test identity --test timing --all-features --locked -q -- -D warnings \
+  && cargo clippy --test seeds --test identity --test timing --test memory --all-features --locked -q -- -D warnings \
   && cargo test --all-features --locked -q \
   && RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --all-features --locked -q \
   && cargo test --profile sweep --all-features --locked -q --test seeds)
@@ -74,5 +76,10 @@ trap 'rm -rf "$times"' EXIT
 (cd lib/rust && cargo test --release --all-features --locked -q --test timing -- --quick | grep '^timing ') > "$times/rust.txt"
 "$py" tools/timing.py --quick > "$times/python.txt"
 "$py" tools/timing.py --table "$times/rust.txt" "$times/python.txt" lib/js/dist/timing.txt
+
+step "the memory run, in Rust, Python and JavaScript, each case on its own"
+(cd lib/rust && cargo test --release --all-features --locked -q --test memory | grep '^memory ') > "$times/memory-rust.txt"
+"$py" tools/memory.py > "$times/memory-python.txt"
+"$py" tools/memory.py --table "$times/memory-rust.txt" "$times/memory-python.txt" lib/js/dist/memory.txt
 
 printf '\ngate: green\n'

@@ -1,0 +1,18 @@
+# tests/memory-budget.txt: the most memory each case of the memory run may take (LLD §9.6), in bytes, for the two
+# libraries whose figures are the same on every machine: Rust's counted bytes (lib/rust/tests/memory.rs) and the growth
+# of JavaScript's WebAssembly memory (tools/memory.mjs). tools/memory.py --table fails a line over its limit, and a
+# line with no limit here. Each limit is the figure it was set from plus a tenth, rounded up to a KiB for Rust and to a
+# 64 KiB page for JavaScript. A change that lowers a figure lowers its limit with it.
+#
+# library case limit
+rust forward 1400832
+rust stream 216064
+rust result 10696704
+rust table-250 3740672
+rust table-1000 42748928
+js load 1376256
+js forward 524288
+js stream 327680
+js result 20316160
+js table-250 6094848
+js table-1000 79036416

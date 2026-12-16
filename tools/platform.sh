@@ -3,7 +3,8 @@
 #
 #   tools/platform.sh rust <out-dir> [<target>]
 #       lib/rust's tests, with the notebook's 125 checks, then the seed sweep, then the identity run, whose one line
-#       goes to <out-dir>/identity.txt, then the timing run in a release build, to <out-dir>/timing-rust.txt. A
+#       goes to <out-dir>/identity.txt, then the timing run in a release build, to <out-dir>/timing-rust.txt, and
+#       the memory run, to <out-dir>/memory-rust.txt. A
 #       <target> such as x86_64-unknown-linux-musl builds for it; its tests must run on this machine.
 #
 #   tools/platform.sh python <wheel-dir> <previous-version> <out-dir>
@@ -13,7 +14,9 @@
 #       tests/regress-declared.txt says why not, and must carry every name the last release carried, except what a
 #       minor release declares removed there. Last, the timing run (tools/timing.py) against both, set side by side
 #       with the Rust timing when the rust part ran first: their sums must agree, and the table also goes to the
-#       job's summary in GitHub Actions. A last release that cannot run the workload is left out of the table.
+#       job's summary in GitHub Actions. A last release that cannot run the workload is left out of the table. Then
+#       the memory run (tools/memory.py) the same way: against both, beside the Rust memory run, whose figures must
+#       be within their limits in tests/memory-budget.txt.
 #
 # The release and check workflows run both parts on each of the seven wheel platforms. The Python is $PYTHON, or
 # python3; it must be 3.11 or later and have venv and pip.
@@ -43,6 +46,10 @@ case "${1:-}" in
     cargo test --release --all-features --locked ${target[@]+"${target[@]}"} --test timing | grep '^timing ' \
       > "$out/timing-rust.txt"
     cat "$out/timing-rust.txt"
+    step "the memory run ${3:-}"
+    cargo test --release --all-features --locked ${target[@]+"${target[@]}"} --test memory | grep '^memory ' \
+      > "$out/memory-rust.txt"
+    cat "$out/memory-rust.txt"
     ;;
   python)
     wheels=$(here "${2:?usage: tools/platform.sh python <wheel-dir> <previous-version> <out-dir>}")
@@ -84,6 +91,18 @@ case "${1:-}" in
     "$new" tools/timing.py --table "${runs[@]}" | tee "$out/timing.md"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -w "${GITHUB_STEP_SUMMARY:-}" ]; then
       { echo "### Timing, $(uname -sm)"; echo; cat "$out/timing.md"; } >> "$GITHUB_STEP_SUMMARY"
+    fi
+
+    step "the memory run, against fastwsp $previous"
+    runs=()
+    if "$old" tools/memory.py > "$out/memory-old.txt"; then runs+=("$out/memory-old.txt"); else
+      echo "memory: fastwsp $previous does not run the cases; it is left out"; fi
+    "$new" tools/memory.py > "$out/memory-new.txt"
+    runs+=("$out/memory-new.txt")
+    if [ -f "$out/memory-rust.txt" ]; then runs+=("$out/memory-rust.txt"); fi
+    "$new" tools/memory.py --table "${runs[@]}" | tee "$out/memory.md"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -w "${GITHUB_STEP_SUMMARY:-}" ]; then
+      { echo "### Memory, $(uname -sm)"; echo; cat "$out/memory.md"; } >> "$GITHUB_STEP_SUMMARY"
     fi
     ;;
   *)

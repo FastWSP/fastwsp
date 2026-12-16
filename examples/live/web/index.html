@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fastwsp, live</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>fastwsp, live <span id="version"></span></h1>
+  <p>fastwsp runs in a Worker of its own, and what it does is drawn as it happens: its time, the module's memory, and
+  what it writes to the browser's private file system (OPFS). Each run starts a fresh Worker and closes it at the end,
+  because a WebAssembly memory never shrinks.</p>
+</header>
+
+<section class="controls">
+  <label>Run
+    <select id="run">
+      <option value="forward">Forward passes: exact, float and scaled</option>
+      <option value="stream">A fold over a stream, its state to OPFS</option>
+      <option value="table">Observed tables, growing</option>
+    </select>
+  </label>
+  <label data-for="forward">Passes <input id="passes" type="number" min="1" max="20" value="3"></label>
+  <label data-for="stream">Blocks of 512 points <input id="blocks" type="number" min="1" max="100000" value="2000"></label>
+  <label data-for="stream">Keep
+    <select id="keep"><option>all</option><option>commonest 8</option><option>last 64</option></select>
+  </label>
+  <label data-for="table">Up to distinct inputs <input id="max" type="number" min="250" max="4096" step="250" value="1500"></label>
+  <button id="go" class="primary">Run</button>
+  <button id="all">Run all three</button>
+  <button id="clear">Delete OPFS output</button>
+  <span id="status"></span>
+</section>
+
+<section class="tiles">
+  <div class="tile"><h3>Elapsed</h3><b id="t-elapsed">–</b><small id="t-elapsed-note"></small></div>
+  <div class="tile"><h3>Module memory</h3><b id="t-memory">–</b><small id="t-memory-note">WebAssembly memory, never shrinks</small></div>
+  <div class="tile"><h3>Loaded in</h3><b id="t-load">–</b><small id="t-load-note"></small></div>
+  <div class="tile"><h3>Work done</h3><b id="t-items">–</b><small id="t-items-note"></small></div>
+  <div class="tile"><h3>Written to OPFS</h3><b id="t-opfs">–</b><small id="t-opfs-note"></small></div>
+  <div class="tile"><h3>Page JS heap</h3><b id="t-heap">–</b><small id="t-heap-note">main thread</small></div>
+</section>
+
+<h2>Over time</h2>
+<section class="charts">
+  <div class="chart" id="c-memory"></div>
+  <div class="chart" id="c-items"></div>
+  <div class="chart" id="c-result"></div>
+</section>
+
+<h2>Where the Worker's time went</h2>
+<div class="bar" id="bar"></div>
+<div class="legend" id="bar-legend"></div>
+
+<h2>This run</h2>
+<table id="rows"></table>
+
+<h2>Runs</h2>
+<table id="runs"></table>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

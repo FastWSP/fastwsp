@@ -7,6 +7,19 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- [examples/live](examples/live/README.md): a page that runs fastwsp in a browser Worker and draws, as it runs, its time, the
+  module's memory and what it writes to the browser's private file system (OPFS): forward passes, a fold streaming its
+  state to OPFS and read back, and observed tables of growing size, each in a Worker of its own. It uses the npm
+  package as built, and needs no dependency.
+- The memory run ([§9.6 of the design](FASTWSP-SPEC-LLD.md#96-the-memory-run)) measures a fixed set of cases in Rust,
+  Python and JavaScript, with every check: Rust counts the bytes the core allocates, JavaScript the growth of the
+  module's memory, Python the process's peak. Rust's and JavaScript's figures are held to limits in
+  `tests/memory-budget.txt`. The timing run and the memory run in JavaScript are set beside the last npm release.
+
 ## 0.5.2
 
 ### Changed

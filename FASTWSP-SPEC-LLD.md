@@ -208,6 +208,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   │       ├── scaled.rs              the scaled network at every point of every table and of the workload
 │   │       ├── identity.rs            one fixed run, whose digest every platform must print alike
 │   │       ├── timing.rs              one fixed workload, timed as in every library (§9.5)
+│   │       ├── memory.rs              fixed cases, their bytes counted, as in every library (§9.6)
 │   │       └── workload/mod.rs        that workload, shared by timing.rs and scaled.rs
 │   ├── python/                        crate `fastwsp-py` (publish = false), built into the PyPI wheel `fastwsp`
 │   │   ├── Cargo.toml  Cargo.lock  pyproject.toml
@@ -225,19 +226,23 @@ fastwsp/                               the repository; no Cargo workspace
 │       └── js/
 │           ├── api.js  index.d.ts     the names, placed in their strata and modules, and their types
 │           └── web.js  node.js        the entries: each loads the one WebAssembly module
+├── examples/                          one folder an example, each standing alone; never published
+│   └── live/                          fastwsp in a browser Worker, its time and memory drawn as it runs
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_ground.py  test_law.py  test_measure.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_timing.py  test_stubs.py  test_js.mjs
-│   └── regress-declared.txt           the differences from the last release a change makes on purpose
+│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_ground.py  test_law.py  test_measure.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_timing.py  test_memory.py  test_stubs.py  test_js.mjs
+│   ├── regress-declared.txt           the differences from the last release a change makes on purpose
+│   └── memory-budget.txt              the most memory each case of the memory run may take (§9.6)
 └── tools/
     ├── cds.py                         renders the index and its CDS from the crate; writes the CSV; checks the README,
     │                                  this document and the CSV
     ├── notebook.py                    runs the notebook's cells and stores their output; checks it is current
     ├── gate.sh                        the whole local gate
-    ├── npm.sh                         builds, packs, checks, tests and times the npm package
+    ├── npm.sh                         builds, packs, checks, tests, times and measures the npm package
     ├── platform.sh                    what each wheel platform must pass (§9.3)
     ├── regress.py                     the regression suite, and its comparison with the last release
     ├── stubs.py                       writes the Python package's typing stubs from the binding; checks they are current
     ├── timing.py  timing.mjs          the timing run in Python and in JavaScript, and its table (§9.5)
+    ├── memory.py  memory.mjs          the memory run in Python and in JavaScript, and its table (§9.6)
     ├── wasi.mjs                       runs a wasm32-wasip1 build under Node's WASI
     └── bump.py                        one version for every crate, lockfile and the npm package
 ```
@@ -2310,6 +2315,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | `lib/rust/tests/seeds.rs` | Every seed-dependent claim under seeds 0 … 99. NB §15.2 asks that a seeded claim hold for every seed; this test is that sweep, inside the gate. A check that names `SEED-STREAMS` is ported as a function of the seed, which its test runs under the notebook's seed; `seeds.rs` runs each such function under every seed. `cargo test` leaves it out; the gate runs it under the `sweep` profile, optimised, with a test build's overflow checks and debug assertions kept on. It runs one thread a core, but one thread in all under musl, whose allocator takes one lock for every thread: there the sweep took 1100 s on four threads and 216 s on one. |
 | `lib/rust/tests/identity.rs` | **The identity run**: P1 on D5 with two arms over four repeats, in exact mode, under one seed. It prints `identity <digest>`, the SHA-256 of the record's bytes, and requires only that the run is one run: written twice it writes the same bytes, read back it writes them again, and each replays the other. It also scales D5's reference to whole weights (NET-SCALED, §6.2) and requires its `f64` path to give the exact outputs at all 512 points, so a platform whose floats round otherwise fails it. No digest is typed into the repository; CI requires every platform's to be equal (§9.3). `cargo test` leaves it out; the gate runs it here and as `wasm32-wasip1` under `tools/wasi.mjs` and requires the two to agree. |
 | `lib/rust/tests/timing.rs` | **The timing run** (§9.5): the workload, `workload/mod.rs`, timed in Rust, printing a line a kind of weight with its exact sum. Nothing judges its times; it has no test harness, and `cargo test` leaves it out. |
+| `lib/rust/tests/memory.rs` | **The memory run** (§9.6): the cases measured in Rust, printing a line a case with the most bytes the core allocated at once during it and the bytes its result holds, counted by the test's own global allocator. It has no test harness, and `cargo test` leaves it out. |
 | `lib/rust/tests/refusals.rs` | Every variant of `Error` is returned by a public function (L5). One test for each variant holds a refusal to its exact error, fields included; one more holds the refusals to `Error::NAMES`, so a variant without a refusal fails it. |
 | `lib/rust/tests/scaled.rs` | **The scaled network held** (NET-SCALED, §6.2): at every point of D1 to D8 under seeds 0 … 99, 1,049 points a seed, and of the timing run's five networks, 1,000 points each, the network scaled to whole weights has a bound below $2^{53}$, gives $C$ times the outputs, and its `f64` path gives the exact outputs. |
 | each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). |
@@ -2393,21 +2399,23 @@ Every capability in the index is implemented, every notebook check is green, and
   - Its comparison passes the same text and new cases, finds a changed or dropped case, takes a declared change, and refuses a declaration that names no change.
   - Its check of the names passes an added name and finds a removed one. It takes a removal a minor release declares, refuses any removal in a patch release, and refuses a declared removal of a name still carried.
 - `test_timing.py`: the timing run's table (§9.5) sets runs side by side with each time's multiple of the first run's. It fails where two runs of a kind give different sums or a run leaves a kind out, refuses a file without timing lines, and warns of a slower run of the first run's library only in GitHub Actions.
+- `test_memory.py`: the memory run's table (§9.6) sets runs side by side, each Rust and JavaScript figure with its share of its limit. It fails where the last run of either is over a limit or has a case without one, sets an earlier run of either beside it without judging it, never judges Python, warns of a Python run that takes more than half as much again only in GitHub Actions, and requires a limit for every case Rust and JavaScript run.
 
 ### 9.3 CI
 
 `.github/workflows/check.yml` runs on every pull request and every push to `main`, unless the change is only under `host/`, and publishes nothing. Each push to `main` carries its own version (§8), so this is where a version is built and proven, once:
 
-1. **Gate**, inside each crate. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature (clippy also on `seeds.rs`, `identity.rs` and `timing.rs` by name, since `--all-targets` leaves out a target `cargo test` skips), then `cargo doc` with warnings denied, so every link in the documentation resolves, then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
+1. **Gate**, inside each crate. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature (clippy also on `seeds.rs`, `identity.rs`, `timing.rs` and `memory.rs` by name, since `--all-targets` leaves out a target `cargo test` skips), then `cargo doc` with warnings denied, so every link in the documentation resolves, then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
 2. **Wheels** for seven platforms, each built and proven on its own platform by `platforms.yml`. Each wheel targets the stable ABI of CPython 3.11 (`abi3-py311`, `requires-python >= 3.11`), so one wheel a platform serves every later CPython; 3.11 is the floor because its stable ABI holds the buffer protocol. On Linux x86_64 and arm64, musllinux x86_64 and arm64, Windows x64, and macOS x86_64 and arm64, `tools/platform.sh` runs:
    - `lib/rust`'s tests with the 165 checks, the seed sweep, and the identity run (§9.1);
    - the wheel, installed into a fresh virtualenv, with `import fastwsp` resolving to it, and **the cross-library tests against it** (§9.2);
    - **the regression suite** against that wheel and against the last release installed from PyPI, each in its own virtualenv, compared, and the names each carries. The last release is the newest tag before the commit that PyPI serves, so a tag whose release is still publishing, or never published, is passed over;
-   - **the timing run** (§9.5) in Rust, and in Python against that wheel and against the last release, set side by side in the job's summary.
+   - **the timing run** (§9.5) in Rust, and in Python against that wheel and against the last release, set side by side in the job's summary;
+   - **the memory run** (§9.6) the same way, Rust's figures held to their limits.
 
    A musllinux wheel's Rust half runs as a static musl build on the runner, and its Python half in an Alpine container. The identity run also runs as `wasm32-wasip1` under Node's WASI, and **the eight identities must be equal**. No digest is typed into the repository: the platforms are checked against each other, and each release against the one before it.
 3. **The sdist**, built by maturin.
-4. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, and times it (`tools/npm.sh`, §9.5).
+4. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, times it and measures its memory, its figures held to their limits, each beside the last release on npm (`tools/npm.sh`, §9.5, §9.6).
 
 On a push to `main`, each wheel that passed everything on its platform, the sdist and the npm tarball are attested with build provenance by the job that built them, and kept with the run. GitHub's free plan does not attest from a private repository; there the files are kept without.
 
@@ -2438,7 +2446,20 @@ The timing run times one fixed workload the same way in each library, so that ea
 - **The workload.** Five networks of widths 16-64-64-16, relu, relu, linear, each `Network.random` under seed 1 with its own kind of weight: `binary` (±1), `ternary` (−1, 0, 1), `sparse-whole` (two in three zero, the rest ±1 … ±3), `dyadic` (the defaults, ±1 … ±4 over 1, 2 and 4) and `fractions` (±1 … ±5 over 7, 9 and 10). Each runs over 1,000 points, input $i$ of point $p$ being the whole number $(7p + 3i + pi) \bmod 6$.
 - **A line a kind**: `timing <library> <version> <kind> exact <µs> float <µs> scaled <µs> sum <text>`. Each time is the best of five passes over the points, one with `--quick`, in microseconds a point. Exact and float go through `forward` as a caller calls it; in float mode that includes converting the network on each call. Scaled goes through `Scaled.forward`, the network scaled to whole weights once over the inputs 0 … 5 (NET-SCALED, §6.2). The sum is that of every exact output at every point, so equal sums say the work was the same, and the scaled outputs must give the same sum. A release before 0.4.14 has no scaled network, and its line leaves `scaled <µs>` out.
 - **The table.** `tools/timing.py --table` sets runs side by side, a row a kind and three columns a run, each time after the first run's followed by its multiple of the first run's that has the column; a run without a scaled time leaves that cell empty. It fails only when two runs of one kind give different sums. How fast is fast enough depends on the machine, so no time is judged; a later run of the first run's library more than half as slow again marks a GitHub Actions run with a warning, without failing it.
-- **Where it runs.** The gate runs it once a pass in all three libraries and sets them side by side (`tools/gate.sh`). In CI each wheel platform runs it in Rust and in Python against the new wheel and against the last release, on the same machine, so the comparison with the last release is free of the differences between machines; the npm job runs it in JavaScript. Each table goes to its job's summary, and the lines and tables are kept with the run.
+- **Where it runs.** The gate runs it once a pass in all three libraries and sets them side by side (`tools/gate.sh`). In CI each wheel platform runs it in Rust and in Python against the new wheel and against the last release, on the same machine, so the comparison with the last release is free of the differences between machines; the npm job runs it in JavaScript, beside the last release on npm. Each table goes to its job's summary, and the lines and tables are kept with the run.
+
+### 9.6 The memory run
+
+The memory run measures what a fixed set of cases takes in memory, the same way in each library, so that each release shows whether fastwsp got bigger, and what costs memory is on record. It is `lib/rust/tests/memory.rs` in Rust, `tools/memory.py` in Python and `tools/memory.mjs` in JavaScript.
+- **The cases.** `load`, the package loaded, in Python and JavaScript; `forward`, the timing run's five networks through every exact, float and scaled pass over its 1,000 points; `stream`, an observed fold of table D5 under seed 20261204, its 512 points added 1,000 times; `result`, that fold's result read, which compiles its majority lookup into a network; `table-250` and `table-1000`, an observed table of one point for each of that many distinct inputs of a 64 × 64 domain. Each case's inputs are made before it begins.
+- **A line a case**: `memory <library> <version> <case> peak <bytes>`, and in Rust `held <bytes>` after it. Each library gives what it can measure exactly:
+  - **Rust** counts the bytes the core allocates, with the test's own global allocator, which passes every call on to the system's. `peak` is the most allocated at once during the case, above what was allocated before it, and `held` what its result still holds. Both are the same on every 64-bit platform.
+  - **JavaScript** gives the growth of the WebAssembly module's memory over the case, each case in a fresh Worker. That memory grows by 64 KiB pages and never shrinks, so its growth is what a browser tab keeps until the Worker ends. It is the same on every machine.
+  - **Python** gives the growth of the process's peak resident memory over the case, each case in a fresh process. It holds Python's own objects too and depends on the machine.
+- **The limits.** `tests/memory-budget.txt` gives each case of Rust and of JavaScript its most bytes: the figure it was set from plus a tenth, rounded up to a KiB for Rust and to a page for JavaScript. A change that lowers a figure lowers its limit with it.
+- **The table.** `tools/memory.py --table` sets runs side by side, a row a case and a column a run, in MB, each Rust and JavaScript figure with its share of its limit. It fails where the last run of Rust or of JavaScript is over a limit or has a case without one; an earlier run of either, such as the last release, is set beside it without being judged. Python is never judged: a later Python run of a case that takes more than half as much again as the first marks a GitHub Actions run with a warning, without failing it.
+- **Where it runs.** The gate runs it in all three libraries and sets them side by side (`tools/gate.sh`). In CI each wheel platform runs it in Rust, held to the limits, and in Python against the new wheel and against the last release, on the same machine; the npm job runs it in JavaScript, held to the limits, beside the last release on npm. Each table goes to its job's summary, and the lines and tables are kept with the run.
+- **What it shows.** An observed table's network grows with the square of its distinct inputs: compiled in the `Layered` layout, a decision list of r rules has a priority layer of r × r weights. A fold's result is such a table, so `result` costs what an observed table of D5's 512 inputs costs, while `stream` stays small however long the stream.
 
 ---
 

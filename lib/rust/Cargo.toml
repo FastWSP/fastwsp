@@ -37,6 +37,13 @@ name = "timing"
 harness = false
 test = false
 
+# The memory run (LLD §9.6): its own global allocator counts the bytes each case takes. It has no test harness, and
+# `cargo test` leaves it out; it runs in a release build with `cargo test --release --all-features --locked --test memory`.
+[[test]]
+name = "memory"
+harness = false
+test = false
+
 # The sweep's profile: optimised, with the overflow checks and debug assertions of a test build kept on.
 [profile.sweep]
 inherits = "release"

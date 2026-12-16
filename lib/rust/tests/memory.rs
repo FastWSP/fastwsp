@@ -1,0 +1,160 @@
+//! The memory run (LLD §9.6): the timing run's twin for memory. Each case is one piece of work,
+//! the same in Rust, Python and JavaScript, and its line says how much memory the work took above
+//! what was held before it began:
+//!
+//! ```text
+//! memory rust <version> <case> peak <bytes> held <bytes>
+//! ```
+//!
+//! - **peak**: the most bytes allocated at once while the work ran, above those allocated before;
+//! - **held**: the bytes still allocated when it is done, while its result is alive.
+//!
+//! The cases: `forward`, the timing run's workload (`workload/mod.rs`) through every exact, float
+//! and scaled pass; `stream`, an observed fold over table D5's 512 points added 1,000 times;
+//! `result`, that fold's result read, which compiles its lookup into a network; `table-250` and
+//! `table-1000`, an observed table of that many distinct inputs over a 64 × 64 domain. Inputs are
+//! made before a case's count begins, as Python and JavaScript make theirs in their own heaps.
+//!
+//! The bytes are counted by this binary's own global allocator, which counts each allocation and
+//! passes it to the system's: they are the core's own, and the same on every 64-bit platform, so
+//! `tests/memory-budget.txt` holds each case to a limit (`tools/memory.py --table`). It has no test
+//! harness, and `cargo test` leaves it out:
+//!
+//! ```text
+//! cargo test --release --all-features --locked --test memory
+//! ```
+
+mod workload;
+
+use fastwsp::ground::net::{evaluate, scaled, Mode};
+use fastwsp::ground::num::Rational;
+use fastwsp::ground::seed::Seed;
+use fastwsp::law::table::{Keep, Point, Role};
+use fastwsp::make::data::{from_points, from_rule, ObservedFold, Points};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::hint::black_box;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use workload::{domain, networks, points};
+
+/// The system's allocator, counting: the bytes allocated now, and the most at once since the last
+/// reset.
+struct Counting;
+
+static NOW: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+fn grew(by: usize) {
+    let now = NOW.fetch_add(by, Relaxed) + by;
+    PEAK.fetch_max(now, Relaxed);
+}
+
+// SAFETY: every call is passed unchanged to the system's allocator; only the counts are added.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller's contract for `alloc`, passed on.
+        let p = unsafe { System.alloc(layout) };
+        if !p.is_null() {
+            grew(layout.size());
+        }
+        p
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: the caller's contract for `alloc_zeroed`, passed on.
+        let p = unsafe { System.alloc_zeroed(layout) };
+        if !p.is_null() {
+            grew(layout.size());
+        }
+        p
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        // SAFETY: the caller's contract for `dealloc`, passed on.
+        unsafe { System.dealloc(p, layout) };
+        NOW.fetch_sub(layout.size(), Relaxed);
+    }
+
+    unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        // SAFETY: the caller's contract for `realloc`, passed on.
+        let q = unsafe { System.realloc(p, layout, size) };
+        if !q.is_null() {
+            if size >= layout.size() {
+                grew(size - layout.size());
+            } else {
+                NOW.fetch_sub(layout.size() - size, Relaxed);
+            }
+        }
+        q
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// The work's peak and held bytes, above those allocated before it began, and what it gives.
+fn measure<T>(work: impl FnOnce() -> T) -> (usize, usize, T) {
+    let start = NOW.load(Relaxed);
+    PEAK.store(start, Relaxed);
+    let out = work();
+    let (peak, now) = (PEAK.load(Relaxed), NOW.load(Relaxed));
+    (peak - start, now.saturating_sub(start), out)
+}
+
+fn print(case: &str, (peak, held): (usize, usize)) {
+    println!(
+        "memory rust {} {case} peak {peak} held {held}",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+fn main() {
+    let xs = points();
+    let box_ = domain();
+    let (peak, held, ()) = measure(|| {
+        for (kind, net) in networks() {
+            for mode in [Mode::Exact, Mode::Float] {
+                for x in &xs {
+                    black_box(evaluate(&net, x, mode).expect("the pass"));
+                }
+            }
+            let whole = scaled(&net, &box_).unwrap_or_else(|e| panic!("{kind}: {e}"));
+            for x in &xs {
+                black_box(whole.forward(x).expect("the scaled pass"));
+            }
+        }
+    });
+    print("forward", (peak, held));
+
+    let table = from_rule("D5", Some(Seed(20_261_204))).expect("table D5");
+    let Points::Classes(d5) = &table.points else {
+        panic!("D5 is a table of classes")
+    };
+    let (peak, held, fold) = measure(|| {
+        let mut fold =
+            ObservedFold::new(&table.domain, &table.classes, Keep::All).expect("the fold");
+        for _ in 0..1000 {
+            fold.add_all(d5, Role::Aim).expect("a block of D5's points");
+        }
+        fold
+    });
+    print("stream", (peak, held));
+    let (peak, held, lookup) = measure(|| fold.result().expect("the fold's result"));
+    print("result", (peak, held));
+    drop((lookup, fold));
+
+    let values: Vec<Rational> = (0..64).map(Rational::integer).collect();
+    let square = vec![values.clone(), values];
+    let classes: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+    for n in [250_i128, 1000] {
+        let observed: Vec<Point> = (0..n)
+            .map(|i| {
+                let x = vec![Rational::integer(i % 64), Rational::integer(i / 64)];
+                (x, usize::try_from(i % 3).expect("a class"))
+            })
+            .collect();
+        let (peak, held, table) =
+            measure(|| from_points(&square, &classes, &observed).expect("the observed table"));
+        print(&format!("table-{n}"), (peak, held));
+        drop(table);
+    }
+}
