@@ -13,7 +13,9 @@
 //! text form, refused whole when one line is wrong (every wrong line is named), and named by the
 //! SHA-256 digest of its bytes, so a run that used one can record which. What the crate keeps is
 //! the rules that read them, and what a character is: a letter, a digit, an upper-case letter
-//! and a space are what Rust's Unicode tables say they are (Unicode 17.0.0, pinned by a test).
+//! and a space are what the Unicode tables of the Rust that built the crate say they are. A test
+//! names the versions the module has been checked under, 17.0.0 and 18.0.0, and fails on any
+//! other until it is checked and named.
 //! Lower case is taken character by character, so it never depends on a character's neighbours:
 //! `Σ` becomes `σ` at the end of a word too, and `ς` stays `ς`.
 //!
@@ -1657,9 +1659,17 @@ step 5b
 
     #[test]
     fn rust_unicode_tables_are_the_ones_this_module_states() {
-        // A letter, a digit, an upper-case letter and a space are what these tables say. When
-        // Rust moves to new tables, check what changed for those four, then move this pin.
-        assert_eq!(char::UNICODE_VERSION, (17, 0, 0));
+        // A letter, a digit, an upper-case letter and a space are what these tables say. The
+        // check that builds a release runs the newest stable Rust, whose tables move on their
+        // own: 0.6.4's was built with 18.0.0, the earlier toolchains carry 17.0.0, and every
+        // other test passes under both. When Rust moves to new tables, check what changed for
+        // those four, then name the version here.
+        const CHECKED: [(u8, u8, u8); 2] = [(17, 0, 0), (18, 0, 0)];
+        assert!(
+            CHECKED.contains(&char::UNICODE_VERSION),
+            "Unicode {:?} is not one this module has been checked under",
+            char::UNICODE_VERSION
+        );
     }
 
     #[test]
