@@ -906,6 +906,16 @@ else: 0
 
    With `Layered`, exactly one output is 1 at every point and the others are 0.
 
+   **How it is held.** Every weight after the first layer is a small whole number: −1, 0 or 1 in the AND layer, the
+   priority layer and a `Layered` output. The compiler builds those layers as one byte a weight naming one of the few
+   values the layer uses, where a layer otherwise holds a whole exact number a weight, two 128-bit integers. The
+   network is the same either way: its weights, its text, its digest and every result. The priority layer has a place
+   for every pair of rules, so this is what an observed table, a decision list of one rule an input, costs: r² bytes
+   rather than 32 r² (§9.6). Setting a weight keeps the bytes while the layer names fewer than 256 values, and holds
+   the layer whole after that. In Rust, `Layer::w_all` returns `W` as one slice, so for a layer held as bytes its
+   first call makes that slice and keeps it with the layer; `w`, `entries`, `get`, `weights`, the forward pass and
+   the bindings' `layers()` read the bytes.
+
 **Ties.** A decision's tie goes to the lower index (NB §3.4). With the exponent one lower, $2^{r-i}$, the last rule only ties with the default, and the tie goes to whichever of the two has the lower index. In the notebook's example that is the default.
 
 **The priority weights and layer (BUILD-PRIORITY).** `priority(r)` is $[2^{r}, \ldots, 4, 2]$, empty for r = 0. Each weight exceeds all later weights together plus the default's 1 by exactly 1, so a weighted network decides with a margin of at least 1, and the margin is exactly 1 for some lists. `priority_layer(r)` is a network of one relu layer, $W_{ij} = 1$ for $j = i$, $-1$ for $j < i$ and 0 otherwise, with bias 0. On $\{0, 1\}^r$ it gives the one-hot of the first 1, or zeros.
@@ -2459,7 +2469,7 @@ The memory run measures what a fixed set of cases takes in memory, the same way 
 - **The limits.** `tests/memory-budget.txt` gives each case of Rust and of JavaScript its most bytes: the figure it was set from plus a tenth, rounded up to a KiB for Rust and to a page for JavaScript. A change that lowers a figure lowers its limit with it.
 - **The table.** `tools/memory.py --table` sets runs side by side, a row a case and a column a run, in MB, each Rust and JavaScript figure with its share of its limit. It fails where the last run of Rust or of JavaScript is over a limit or has a case without one; an earlier run of either, such as the last release, is set beside it without being judged. Python is never judged: a later Python run of a case that takes more than half as much again as the first marks a GitHub Actions run with a warning, without failing it.
 - **Where it runs.** The gate runs it in all three libraries and sets them side by side (`tools/gate.sh`). In CI each wheel platform runs it in Rust, held to the limits, and in Python against the new wheel and against the last release, on the same machine; the npm job runs it in JavaScript, held to the limits, beside the last release on npm. Each table goes to its job's summary, and the lines and tables are kept with the run.
-- **What it shows.** An observed table's network grows with the square of its distinct inputs: compiled in the `Layered` layout, a decision list of r rules has a priority layer of r × r weights. A fold's result is such a table, so `result` costs what an observed table of D5's 512 inputs costs, while `stream` stays small however long the stream.
+- **What it shows.** An observed table's network grows with the square of its distinct inputs: compiled in the `Layered` layout, a decision list of r rules has a priority layer of r × r weights, held as a byte each (§6.4, "How it is held"). A fold's result is such a table, so `result` costs what an observed table of D5's 512 inputs costs, while `stream` stays small however long the stream.
 
 ---
 

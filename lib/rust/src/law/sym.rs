@@ -55,9 +55,9 @@ impl Pair {
             rows: l.rows(),
             cols: l.cols(),
             act: l.act(),
-            w: l.w_all().to_vec(),
+            w: l.w_iter().copied().collect(),
             b: l.b_all().to_vec(),
-            out: next.w_all().to_vec(),
+            out: next.w_iter().copied().collect(),
         })
     }
 

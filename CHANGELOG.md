@@ -7,6 +7,22 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Changed
+
+- A network the rule compiler builds holds every weight after its first layer, each −1, 0 or 1, as one byte naming it,
+  where it held a whole exact number of 32 bytes. Its priority layer has a place for every pair of rules, so this is
+  most of what an observed table (`make::data::from_points`) and an observed fold's result cost. The networks are the
+  same: their weights, text, digests and every result. In the memory run
+  ([§9.6 of the design](FASTWSP-SPEC-LLD.md#96-the-memory-run)) a fold's result over D5's 512 inputs takes 0.71 MB in
+  Rust and 0.69 MB in JavaScript, down from 9.27 MB and 17.56 MB, and an observed table of 1,000 inputs 1.92 MB and
+  2.06 MB, down from 37.06 MB and 68.50 MB. In JavaScript an observed table of 4,096 inputs takes 21 MB, down from about
+  1 GB. Memory still grows with the square of the distinct inputs, at a byte a pair.
+- In Rust, `Layer::w_all` makes the whole `W` the first time it is asked for, for a layer held as bytes, and keeps it
+  with the layer; `Layer::w`, `Network::entries`, `get`, `weights` and the forward pass read the bytes, and so do
+  `layers()` in Python and JavaScript.
+
 ## 0.6.1
 
 ### Added

@@ -61,15 +61,168 @@ impl std::str::FromStr for Act {
     }
 }
 
+/// The most values an indexed `W` names: one byte a place.
+const INDEXED: usize = 256;
+
+/// How a layer holds `W`: each value in its place, or, where a few values recur, each place a
+/// byte naming one of them. A compiled rule list keeps every weight after its first layer in
+/// {−1, 0, 1}, and its priority layer has a place for every pair of rules, so held whole it
+/// takes a 128-bit pair for each byte this needs. The values are the same either way, and so is
+/// every result: only the memory differs.
+#[derive(Clone)]
+enum Store<S> {
+    Full(Vec<S>),
+    Indexed { values: Vec<S>, index: Vec<u8> },
+}
+
+impl<S> Store<S> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Full(w) => w.len(),
+            Self::Indexed { index, .. } => index.len(),
+        }
+    }
+
+    fn at(&self, k: usize) -> &S {
+        match self {
+            Self::Full(w) => &w[k],
+            Self::Indexed { values, index } => &values[usize::from(index[k])],
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &S> {
+        (0..self.len()).map(move |k| self.at(k))
+    }
+
+    fn range(&self, from: usize, to: usize) -> impl Iterator<Item = &S> {
+        (from..to).map(move |k| self.at(k))
+    }
+
+    fn map<T>(&self, f: impl Fn(&S) -> T) -> Store<T> {
+        match self {
+            Self::Full(w) => Store::Full(w.iter().map(f).collect()),
+            Self::Indexed { values, index } => Store::Indexed {
+                values: values.iter().map(f).collect(),
+                index: index.clone(),
+            },
+        }
+    }
+
+    fn try_map<T>(&self, f: impl Fn(&S) -> Result<T, Error>) -> Result<Store<T>, Error> {
+        Ok(match self {
+            Self::Full(w) => Store::Full(w.iter().map(f).collect::<Result<_, _>>()?),
+            Self::Indexed { values, index } => Store::Indexed {
+                values: values.iter().map(f).collect::<Result<_, _>>()?,
+                index: index.clone(),
+            },
+        })
+    }
+}
+
+impl<S: Clone> Store<S> {
+    /// Sets place `k`: an indexed store names the value as a new one while it has room, and is
+    /// held whole once it has none.
+    fn set(&mut self, k: usize, value: S) {
+        match self {
+            Self::Full(w) => w[k] = value,
+            Self::Indexed { values, index } if values.len() < INDEXED => {
+                index[k] = u8::try_from(values.len()).expect("fewer than 256 values");
+                values.push(value);
+            }
+            Self::Indexed { .. } => {
+                let mut w: Vec<S> = self.iter().cloned().collect();
+                w[k] = value;
+                *self = Self::Full(w);
+            }
+        }
+    }
+
+    /// The values, held whole.
+    fn full(&mut self) -> &mut Vec<S> {
+        if let Self::Indexed { .. } = self {
+            *self = Self::Full(self.iter().cloned().collect());
+        }
+        match self {
+            Self::Full(w) => w,
+            Self::Indexed { .. } => unreachable!("held whole above"),
+        }
+    }
+}
+
+impl<S: fmt::Debug> fmt::Debug for Store<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl<S: PartialEq> PartialEq for Store<S> {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+impl<S: Eq> Eq for Store<S> {}
+
+impl<S: std::hash::Hash> std::hash::Hash for Store<S> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.len().hash(state);
+        for v in self.iter() {
+            v.hash(state);
+        }
+    }
+}
+
+/// An indexed `W` held whole, made the first time [`Layer::w_all`] asks for it. It is no part of
+/// the layer's value: a clone starts without it, and equality and hashing pass it by.
+struct Whole<S>(std::sync::OnceLock<Vec<S>>);
+
+impl<S> Default for Whole<S> {
+    fn default() -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+}
+
+impl<S> Clone for Whole<S> {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl<S> PartialEq for Whole<S> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl<S> Eq for Whole<S> {}
+
+impl<S> std::hash::Hash for Whole<S> {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
 /// One fully connected layer: `rows` units, each reading `cols` inputs.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Layer<S> {
     name: String,
     rows: usize,
     cols: usize,
-    w: Vec<S>,
+    w: Store<S>,
+    whole: Whole<S>,
     b: Vec<S>,
     act: Act,
+}
+
+impl<S: fmt::Debug> fmt::Debug for Layer<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Layer")
+            .field("name", &self.name)
+            .field("rows", &self.rows)
+            .field("cols", &self.cols)
+            .field("w", &self.w)
+            .field("b", &self.b)
+            .field("act", &self.act)
+            .finish()
+    }
 }
 
 impl<S: Clone> Layer<S> {
@@ -82,7 +235,52 @@ impl<S: Clone> Layer<S> {
         b: Vec<S>,
         act: Act,
     ) -> Result<Self, Error> {
+        Self::checked(name.into(), rows, cols, Store::Full(w), b, act)
+    }
+
+    /// A layer whose weights are a few values, each recurring: `values` lists them, at most 256,
+    /// and `index` names, row by row, the one in each place. It holds a byte a weight where
+    /// [`Layer::new`] holds a whole value, and is the same layer: equal to it, and giving the
+    /// same results. The rule compiler builds its layers after the first this way.
+    pub(crate) fn indexed(
+        name: impl Into<String>,
+        rows: usize,
+        cols: usize,
+        values: Vec<S>,
+        index: Vec<u8>,
+        b: Vec<S>,
+        act: Act,
+    ) -> Result<Self, Error> {
         let name = name.into();
+        if values.is_empty() || values.len() > INDEXED {
+            return Err(Error::OutsideDomain {
+                operation: "a layer",
+                reason: format!(
+                    "{name}.W names {}; an indexed layer names 1 to {INDEXED}",
+                    amount(values.len(), "value")
+                ),
+            });
+        }
+        if let Some(k) = index.iter().find(|&&k| usize::from(k) >= values.len()) {
+            return Err(Error::OutsideDomain {
+                operation: "a layer",
+                reason: format!(
+                    "{name}.W names value {k} of {}",
+                    amount(values.len(), "value")
+                ),
+            });
+        }
+        Self::checked(name, rows, cols, Store::Indexed { values, index }, b, act)
+    }
+
+    fn checked(
+        name: String,
+        rows: usize,
+        cols: usize,
+        w: Store<S>,
+        b: Vec<S>,
+        act: Act,
+    ) -> Result<Self, Error> {
         let refuse = |reason: String| Error::OutsideDomain {
             operation: "a layer",
             reason,
@@ -111,9 +309,20 @@ impl<S: Clone> Layer<S> {
             rows,
             cols,
             w,
+            whole: Whole::default(),
             b,
             act,
         })
+    }
+
+    fn set_w(&mut self, k: usize, value: S) {
+        self.whole = Whole::default();
+        self.w.set(k, value);
+    }
+
+    fn w_full(&mut self) -> &mut Vec<S> {
+        self.whole = Whole::default();
+        self.w.full()
     }
 
     /// Its name, such as `L1`.
@@ -138,7 +347,7 @@ impl<S: Clone> Layer<S> {
 
     /// `W[row, col]`.
     pub fn w(&self, row: usize, col: usize) -> &S {
-        &self.w[row * self.cols + col]
+        self.w.at(row * self.cols + col)
     }
 
     /// `b[row]`.
@@ -146,9 +355,27 @@ impl<S: Clone> Layer<S> {
         &self.b[row]
     }
 
-    /// `W`, row by row.
+    /// `W`, row by row. A layer the rule compiler built holds its weights as bytes naming a few
+    /// values; the first call makes the whole list and keeps it with the layer, at the cost of a
+    /// whole value a weight, which [`Layer::w`] and the forward pass never pay.
     pub fn w_all(&self) -> &[S] {
-        &self.w
+        match &self.w {
+            Store::Full(w) => w,
+            Store::Indexed { .. } => self
+                .whole
+                .0
+                .get_or_init(|| self.w.iter().cloned().collect()),
+        }
+    }
+
+    /// Row `row` of `W`, without making the whole list.
+    pub(crate) fn w_row(&self, row: usize) -> impl Iterator<Item = &S> {
+        self.w.range(row * self.cols, (row + 1) * self.cols)
+    }
+
+    /// `W`, row by row, without making the whole list.
+    pub(crate) fn w_iter(&self) -> impl Iterator<Item = &S> {
+        self.w.iter()
     }
 
     /// `b`.
@@ -325,7 +552,7 @@ impl<S: Clone> Network<S> {
                             layer: l.name.clone(),
                             place: Place::W { row, col },
                         },
-                        &l.w[row * l.cols + col],
+                        l.w.at(row * l.cols + col),
                     )
                 })
             });
@@ -389,7 +616,7 @@ impl<S: Clone> Network<S> {
     pub fn get(&self, a: &Address) -> Result<&S, Error> {
         let (i, at) = self.slot(a)?;
         Ok(match a.place {
-            Place::W { .. } => &self.layers[i].w[at],
+            Place::W { .. } => self.layers[i].w.at(at),
             Place::B { .. } => &self.layers[i].b[at],
         })
     }
@@ -398,7 +625,7 @@ impl<S: Clone> Network<S> {
     pub fn set(&mut self, a: &Address, value: S) -> Result<(), Error> {
         let (i, at) = self.slot(a)?;
         match a.place {
-            Place::W { .. } => self.layers[i].w[at] = value,
+            Place::W { .. } => self.layers[i].set_w(at, value),
             Place::B { .. } => self.layers[i].b[at] = value,
         }
         Ok(())
@@ -414,7 +641,8 @@ impl<S: Clone> Network<S> {
                     name: l.name.clone(),
                     rows: l.rows,
                     cols: l.cols,
-                    w: l.w.iter().map(&f).collect(),
+                    w: l.w.map(&f),
+                    whole: Whole::default(),
                     b: l.b.iter().map(&f).collect(),
                     act: l.act,
                 })
@@ -553,7 +781,8 @@ impl Network<Rational> {
                         break row;
                     }
                 };
-                l.w[r * l.cols..(r + 1) * l.cols].copy_from_slice(&row[..l.cols]);
+                let cols = l.cols;
+                l.w_full()[r * cols..(r + 1) * cols].copy_from_slice(&row[..cols]);
                 l.b[r] = row[l.cols];
                 drawn.push(row);
             }
@@ -584,8 +813,18 @@ pub fn forward<S: Scalar>(net: &Network<S>, x: &[S]) -> Result<Vec<S>, Error> {
         let mut next = Vec::with_capacity(l.rows);
         for i in 0..l.rows {
             let mut z = S::zero();
-            for (j, hj) in h.iter().enumerate() {
-                z = z.add(&l.w[i * l.cols + j].mul(hj)?)?;
+            let at = i * l.cols;
+            match &l.w {
+                Store::Full(w) => {
+                    for (wj, hj) in w[at..at + l.cols].iter().zip(&h) {
+                        z = z.add(&wj.mul(hj)?)?;
+                    }
+                }
+                Store::Indexed { values, index } => {
+                    for (&k, hj) in index[at..at + l.cols].iter().zip(&h) {
+                        z = z.add(&values[usize::from(k)].mul(hj)?)?;
+                    }
+                }
             }
             z = z.add(&l.b[i])?;
             next.push(match l.act {
@@ -827,15 +1066,13 @@ pub fn evaluate(net: &Network<Rational>, x: &[Rational], mode: Mode) -> Result<O
         Mode::Interval(radius) => {
             let mut layers = Vec::with_capacity(net.layers.len());
             for l in &net.layers {
-                let widen = |v: &Vec<Rational>| -> Result<Vec<Interval>, Error> {
-                    v.iter().map(|w| Interval::around(w, &radius)).collect()
-                };
-                layers.push(Layer::new(
+                let widen = |w: &Rational| Interval::around(w, &radius);
+                layers.push(Layer::checked(
                     l.name.clone(),
                     l.rows,
                     l.cols,
-                    widen(&l.w)?,
-                    widen(&l.b)?,
+                    l.w.try_map(widen)?,
+                    l.b.iter().map(widen).collect::<Result<_, _>>()?,
                     l.act,
                 )?);
             }
@@ -985,28 +1222,25 @@ pub fn scaled(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<Scale
     let mut layers = Vec::with_capacity(net.layers.len());
     for l in &net.layers {
         let mut d = 1;
-        for w in &l.w {
+        for w in l.w_iter() {
             d = lcm(d, w.denominator())?;
         }
         for b in &l.b {
             d = lcm(d, b.checked_mul(&c)?.denominator())?;
         }
         let d = Rational::integer(d);
-        let w =
-            l.w.iter()
-                .map(|v| v.checked_mul(&d))
-                .collect::<Result<Vec<_>, _>>()?;
+        let w = l.w.try_map(|v| v.checked_mul(&d))?;
         let cd = c.checked_mul(&d)?;
         let b =
             l.b.iter()
                 .map(|v| v.checked_mul(&cd))
                 .collect::<Result<Vec<_>, _>>()?;
         let mut next = Vec::with_capacity(l.rows);
-        for i in 0..l.rows {
-            let mut sum = b[i].numerator().unsigned_abs();
+        for (i, bi) in b.iter().enumerate() {
+            let mut sum = bi.numerator().unsigned_abs();
             bound = bound.max(sum);
-            for (j, h) in below.iter().enumerate() {
-                let m = w[i * l.cols + j].numerator().unsigned_abs();
+            for (wij, h) in w.range(i * l.cols, (i + 1) * l.cols).zip(&below) {
+                let m = wij.numerator().unsigned_abs();
                 bound = bound.max(m);
                 sum = sum.saturating_add(m.saturating_mul(*h));
             }
@@ -1015,7 +1249,7 @@ pub fn scaled(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<Scale
         }
         below = next;
         c = cd;
-        layers.push(Layer::new(l.name.clone(), l.rows, l.cols, w, b, l.act)?);
+        layers.push(Layer::checked(l.name.clone(), l.rows, l.cols, w, b, l.act)?);
     }
     let whole = Network::new(layers)?;
     Ok(Scaled {
@@ -1782,5 +2016,115 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(scaled(&far, &[ints(&[0])]).unwrap_err().name(), "Overflow");
+    }
+
+    /// The 3×3 priority layer of three rules, built whole and indexed.
+    fn both() -> (Network<Rational>, Network<Rational>) {
+        let w = [1, 0, 0, -1, 1, 0, -1, -1, 1];
+        let index: Vec<u8> = w.iter().map(|&v| u8::try_from(v + 1).unwrap()).collect();
+        let b = ints(&[0, 1, -1]);
+        let whole = Layer::new("L1", 3, 3, ints(&w), b.clone(), Act::Relu).unwrap();
+        let indexed = Layer::indexed("L1", 3, 3, ints(&[-1, 0, 1]), index, b, Act::Relu).unwrap();
+        let out = Layer::new("L2", 1, 3, ints(&[1, 2, 3]), ints(&[0]), Act::Linear).unwrap();
+        (
+            Network::new(vec![whole, out.clone()]).unwrap(),
+            Network::new(vec![indexed, out]).unwrap(),
+        )
+    }
+
+    fn hash<T: std::hash::Hash>(v: &T) -> u64 {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        BuildHasherDefault::<DefaultHasher>::default().hash_one(v)
+    }
+
+    #[test]
+    fn an_indexed_layer_is_the_layer_it_names() {
+        let (whole, indexed) = both();
+        assert_eq!(indexed, whole);
+        assert_eq!(hash(&indexed), hash(&whole));
+        assert_eq!(format!("{indexed:?}"), format!("{whole:?}"));
+        assert_eq!(indexed.weights(), whole.weights());
+        let (a, b) = (&indexed.layers()[0], &whole.layers()[0]);
+        for r in 0..3 {
+            assert!(a.w_row(r).eq(b.w_row(r)));
+            for c in 0..3 {
+                assert_eq!(a.w(r, c), b.w(r, c));
+            }
+        }
+        assert!(a.w_iter().eq(b.w_all()));
+        assert_eq!(a.w_all(), b.w_all());
+        assert!(indexed.entries().eq(whole.entries()));
+        let domain = [ints(&[-2, 0, 3]), ints(&[1, 5]), ints(&[0, 7])];
+        for x in grid(&domain, 3).unwrap() {
+            for mode in [Mode::Exact, Mode::Float, Mode::Interval(q(1, 10))] {
+                assert_eq!(
+                    evaluate(&indexed, &x, mode).unwrap(),
+                    evaluate(&whole, &x, mode).unwrap()
+                );
+            }
+        }
+        assert_eq!(to_float(&indexed), to_float(&whole));
+        assert_eq!(
+            scaled(&indexed, &domain).unwrap(),
+            scaled(&whole, &domain).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_weight_set_in_an_indexed_layer_is_read_back_everywhere() {
+        let (mut whole, mut indexed) = both();
+        let at = Address {
+            layer: "L1".into(),
+            place: Place::W { row: 2, col: 1 },
+        };
+        // The whole list, once asked for, does not outlive a change.
+        assert_eq!(indexed.layers()[0].w_all()[7], q(-1, 1));
+        whole.set(&at, q(5, 2)).unwrap();
+        indexed.set(&at, q(5, 2)).unwrap();
+        assert_eq!(indexed.get(&at).unwrap(), &q(5, 2));
+        assert_eq!(indexed.layers()[0].w_all()[7], q(5, 2));
+        assert_eq!(indexed, whole);
+        // Past 256 values the layer is held whole, and stays the same layer.
+        for k in 0..300 {
+            let at = Address {
+                layer: "L1".into(),
+                place: Place::W {
+                    row: k % 3,
+                    col: (k / 3) % 3,
+                },
+            };
+            let v = Rational::integer(i128::try_from(k).unwrap());
+            whole.set(&at, v).unwrap();
+            indexed.set(&at, v).unwrap();
+            assert_eq!(indexed, whole);
+        }
+        assert_eq!(indexed.layers()[0].w_all(), whole.layers()[0].w_all());
+        // A clone starts without the whole list, and is equal.
+        let copy = indexed.clone();
+        assert_eq!(copy, indexed);
+        assert_eq!(hash(&copy), hash(&whole));
+    }
+
+    #[test]
+    fn an_indexed_layer_names_1_to_256_values_and_only_those() {
+        let refused = |values: Vec<Rational>, index: Vec<u8>| {
+            Layer::indexed("L1", 1, 2, values, index, ints(&[0]), Act::Relu)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(refused(vec![], vec![0, 0]).contains("names 0 values"));
+        assert!(refused(ints(&[0; 257]), vec![0, 0]).contains("names 257 values"));
+        assert!(refused(ints(&[0, 1]), vec![0, 2]).contains("names value 2 of 2 values"));
+        assert!(refused(ints(&[0]), vec![0]).contains("has 1 value for 2 places"));
+        assert!(Layer::indexed(
+            "L1",
+            1,
+            2,
+            ints(&[0; 256]),
+            vec![255, 0],
+            ints(&[0]),
+            Act::Relu
+        )
+        .is_ok());
     }
 }

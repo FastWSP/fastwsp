@@ -223,7 +223,7 @@ fn d3() -> Result<Table, Error> {
 fn d4() -> Result<Table, Error> {
     let p = parity(6)?;
     let (hidden, out) = (&p.layers()[0], &p.layers()[1]);
-    let row = out.w_all().to_vec();
+    let row: Vec<Rational> = out.w_iter().copied().collect();
     let negated = row
         .iter()
         .map(Rational::checked_neg)
@@ -473,7 +473,9 @@ pub(crate) fn move_rows(net: &Network<Rational>, to: &[usize]) -> Result<Network
     let mut w = vec![Rational::ZERO; rows * cols];
     let mut b = vec![Rational::ZERO; rows];
     for (y, &t) in to.iter().enumerate() {
-        w[t * cols..(t + 1) * cols].copy_from_slice(&l.w_all()[y * cols..(y + 1) * cols]);
+        for (place, v) in w[t * cols..(t + 1) * cols].iter_mut().zip(l.w_row(y)) {
+            *place = *v;
+        }
         b[t] = *l.b(y);
     }
     layers[last] = Layer::new(l.name(), rows, cols, w, b, l.act())?;
@@ -592,7 +594,7 @@ pub fn feature_twin(table: &Table, i: usize, j: usize) -> Result<Table, Error> {
     let mut layers = table.reference.layers().to_vec();
     let first = &layers[0];
     let (rows, cols) = (first.rows(), first.cols());
-    let mut w = first.w_all().to_vec();
+    let mut w: Vec<Rational> = first.w_iter().copied().collect();
     for r in 0..rows {
         w.swap(r * cols + i, r * cols + j);
     }
@@ -836,7 +838,8 @@ pub struct Observed {
 ///   when every input equals its value there, the answer is the input's commonest class, the
 ///   lowest on a tie. An input never seen gets the commonest class of all the points, the lowest
 ///   on a tie. The rule compiler builds it exactly, [`Layout::Layered`], so its weights after the
-///   first layer stay in {−1, 0, 1} however many inputs are seen.
+///   first layer stay in {−1, 0, 1} however many inputs are seen, each held as a byte: r inputs
+///   seen cost about r² bytes, for the priority layer's place for every pair of rules.
 /// - **Law.** The reference's agreement on the points is the ceiling, and the ceiling is 1
 ///   exactly when no input is seen in two classes. The order of the points changes nothing but
 ///   the order the table keeps them in.

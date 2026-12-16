@@ -104,7 +104,7 @@ fn widen(
     first: impl Fn(usize, &Rational) -> Result<Rational, Error>,
 ) -> Result<Network<Rational>, Error> {
     let (l, next) = (&net.layers()[i], &net.layers()[i + 1]);
-    let mut w = l.w_all().to_vec();
+    let mut w: Vec<Rational> = l.w_iter().copied().collect();
     w.extend_from_slice(row);
     let mut b = l.b_all().to_vec();
     b.push(bias);
@@ -173,7 +173,7 @@ pub fn add_silent_input(net: &Network<Rational>) -> Result<Network<Rational>, Er
     let cols = first.cols();
     let mut w = Vec::with_capacity(first.rows() * (cols + 1));
     for r in 0..first.rows() {
-        w.extend_from_slice(&first.w_all()[r * cols..(r + 1) * cols]);
+        w.extend(first.w_row(r).copied());
         w.push(Rational::ZERO);
     }
     let wider = Layer::new(
@@ -210,7 +210,7 @@ pub fn split_unit(
         });
     }
     let two = Rational::integer(2);
-    let row = l.w_all()[unit * l.cols()..(unit + 1) * l.cols()].to_vec();
+    let row: Vec<Rational> = l.w_row(unit).copied().collect();
     let halves = (0..next.rows())
         .map(|r| next.w(r, unit).checked_div(&two))
         .collect::<Result<Vec<_>, _>>()?;
@@ -300,9 +300,9 @@ pub fn add_identity_layer(
     let next = &net.layers()[i + 1];
     let mut nw = Vec::with_capacity(next.rows() * 2 * w);
     for r in 0..next.rows() {
-        let row = &next.w_all()[r * w..(r + 1) * w];
-        nw.extend_from_slice(row);
-        for v in row {
+        let row: Vec<Rational> = next.w_row(r).copied().collect();
+        nw.extend_from_slice(&row);
+        for v in &row {
             nw.push(v.checked_neg()?);
         }
     }
@@ -360,8 +360,7 @@ pub fn add_near_identity_layer(
     }
     let next = &net.layers()[i + 1];
     let nw = next
-        .w_all()
-        .iter()
+        .w_iter()
         .map(|v| v.checked_mul(&inverse))
         .collect::<Result<Vec<_>, _>>()?;
     let next = Layer::new(

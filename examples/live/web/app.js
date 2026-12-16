@@ -175,8 +175,8 @@ function rowsOf(r) {
     return [["Points seen", "Kept", "Keep", "Writes to OPFS", "Fold's bytes", "Rules", "Read back from OPFS = same fold", "Digest"],
       r.rows.map((w) => [num(w.seen), num(w.kept), w.keep, num(w.writes), `${num(w.size)} B`, num(w.rules), yes(w.readBack), `${w.digest.slice(0, 16)}…`])];
   }
-  return [["Distinct inputs", "Built in", "Memory grew", "Module memory after", "64 B × inputs²"],
-    r.rows.map((w) => [num(w.n), `${w.ms.toFixed(0)} ms`, MB(w.grew), MB(w.memory), MB(64 * w.n * w.n)])];
+  return [["Distinct inputs", "Built in", "Memory grew", "Module memory after", "1 B × inputs²"],
+    r.rows.map((w) => [num(w.n), `${w.ms.toFixed(0)} ms`, MB(w.grew), MB(w.memory), MB(w.n * w.n)])];
 }
 
 function draw() {
@@ -227,7 +227,7 @@ function draw() {
   } else {
     chart($("c-result"), "Module memory against distinct inputs (MB)", [
       { name: "module memory after", color: css("--c1"), points: r.rows.map((w) => [w.n, mb(w.memory)]) },
-      { name: "64 B × inputs², for scale", color: css("--c2"), dashed: true, points: r.rows.map((w) => [w.n, mb(64 * w.n * w.n)]) },
+      { name: "1 B × inputs², for scale", color: css("--c2"), dashed: true, points: r.rows.map((w) => [w.n, mb(w.n * w.n)]) },
     ]);
   }
 

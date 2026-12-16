@@ -179,16 +179,49 @@ pub fn priority_layer(r: usize) -> Result<Network<Rational>, Error> {
 }
 
 fn priority_rows(name: &str, r: usize) -> Result<Layer<Rational>, Error> {
-    let w = (0..r)
-        .flat_map(|i| {
-            (0..r).map(move |j| match j {
-                j if j == i => int(1),
-                j if j < i => int(-1),
-                _ => int(0),
-            })
-        })
+    let places = r.checked_mul(r).ok_or(Error::Overflow {
+        operation: "the priority layer",
+    })?;
+    let mut w = Vec::with_capacity(places);
+    for i in 0..r {
+        w.extend((0..r).map(|j| match j {
+            j if j == i => 1,
+            j if j < i => -1,
+            _ => 0,
+        }));
+    }
+    small(name, r, r, w, vec![int(0); r], Act::Relu)
+}
+
+/// A layer whose weights are small whole numbers, held as bytes naming them (`Layer::indexed`):
+/// the rule compiler's layers after the first, whose places grow with the square of the rules.
+fn small(
+    name: &str,
+    rows: usize,
+    cols: usize,
+    w: Vec<i8>,
+    b: Vec<Rational>,
+    act: Act,
+) -> Result<Layer<Rational>, Error> {
+    let mut seen = [false; 256];
+    for &v in &w {
+        seen[usize::from(v.cast_unsigned())] = true;
+    }
+    let mut at = [0u8; 256];
+    let mut values = Vec::new();
+    for v in i8::MIN..=i8::MAX {
+        let k = usize::from(v.cast_unsigned());
+        if seen[k] {
+            at[k] = u8::try_from(values.len()).expect("at most 256 values");
+            values.push(int(i128::from(v)));
+        }
+    }
+    // Each byte is turned into its index where it lies, so the layer never needs a second list.
+    let index = w
+        .into_iter()
+        .map(|v| at[usize::from(v.cast_unsigned())])
         .collect();
-    Layer::new(name, r, r, w, vec![int(0); r], Act::Relu)
+    Layer::indexed(name, rows, cols, values, index, b, act)
 }
 
 /// The piecewise-linear curve through `knots` `(x_0, y_0) … (x_k, y_k)`, with `x` strictly
@@ -478,6 +511,11 @@ fn literals(c: &Comparison) -> Result<Vec<Literal>, Error> {
 /// The compiler does not apply the gate's bound. A weighted list of 20 rules or more is built and
 /// is right, and its first weight `2^20` is past the bound `10^6`, so the gate refuses it
 /// (NB §7.2). [`Layout::Layered`] keeps every weight after the first layer in {−1, 0, 1}.
+///
+/// The layers after the first are held as a byte a weight naming one of the few values they use,
+/// not a whole exact number, so the `r × r` priority layer of [`Layout::Layered`] takes `r²`
+/// bytes. The network is the same either way; [`Layer::w_all`] makes the whole list on its first
+/// call.
 pub fn compile_rules(
     rules: &[Rule],
     default: usize,
@@ -576,8 +614,9 @@ pub fn compile_rules(
         b1.push(int(1).checked_sub(c)?);
         b1.push(c.checked_neg()?);
     }
-    let mut w2 = vec![int(0); r * units];
+    let mut w2 = vec![0i8; r * units];
     let mut b2 = Vec::with_capacity(r);
+    let overflow = || Error::Overflow { operation: OP };
     for (i, lits) in ands.iter().enumerate() {
         let row = &mut w2[i * units..(i + 1) * units];
         let mut negated = 0;
@@ -588,8 +627,8 @@ pub fn compile_rules(
             } else {
                 1
             };
-            row[2 * k] = row[2 * k].checked_add(&int(s))?;
-            row[2 * k + 1] = row[2 * k + 1].checked_sub(&int(s))?;
+            row[2 * k] = row[2 * k].checked_add(s).ok_or_else(overflow)?;
+            row[2 * k + 1] = row[2 * k + 1].checked_sub(s).ok_or_else(overflow)?;
         }
         let m = count(lits.len(), OP)?;
         b2.push(int(negated - (m - 1)));
@@ -599,7 +638,7 @@ pub fn compile_rules(
         .collect();
     let mut layers = vec![
         Layer::new("L1", units, d, w1, b1, Act::Relu)?,
-        Layer::new("L2", r, units, w2, b2, Act::Relu)?,
+        small("L2", r, units, w2, b2, Act::Relu)?,
     ];
     let output: Vec<Rational> =
         match layout {
@@ -1098,7 +1137,7 @@ fn renamed(layers: Vec<Layer<Rational>>) -> Result<Network<Rational>, Error> {
             format!("L{}", i + 1),
             l.rows(),
             l.cols(),
-            l.w_all().to_vec(),
+            l.w_iter().copied().collect(),
             l.b_all().to_vec(),
             l.act(),
         )?);

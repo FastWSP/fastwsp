@@ -178,7 +178,7 @@ pub fn merge_duplicates(net: &Network<Rational>) -> Result<Network<Rational>, Er
                     }
                     let mut layers = out.layers().to_vec();
                     let next = &layers[i + 1];
-                    let mut w = next.w_all().to_vec();
+                    let mut w: Vec<Rational> = next.w_iter().copied().collect();
                     for r in 0..next.rows() {
                         let add = next.w(r, j).checked_mul(&c)?;
                         w[r * next.cols() + k] = w[r * next.cols() + k].checked_add(&add)?;

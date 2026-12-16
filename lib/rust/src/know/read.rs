@@ -360,7 +360,7 @@ fn three(
 }
 
 fn row(l: &Layer<Rational>, r: usize) -> Vec<Rational> {
-    l.w_all()[r * l.cols()..(r + 1) * l.cols()].to_vec()
+    l.w_row(r).copied().collect()
 }
 
 /// The default: the one output bias that is 1, every other 0.

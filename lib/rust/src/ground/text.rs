@@ -682,7 +682,7 @@ pub fn render(net: &Network<Rational>, layout: Layout, digits: Digits) -> String
     match layout {
         Layout::Dense => {
             for l in net.layers() {
-                let w: Vec<String> = l.w_all().iter().map(|v| number(v, digits)).collect();
+                let w: Vec<String> = l.w_iter().map(|v| number(v, digits)).collect();
                 let b: Vec<String> = l.b_all().iter().map(|v| number(v, digits)).collect();
                 lines.push(format!("{}.W[:, :] = [{}]", l.name(), w.join(", ")));
                 lines.push(format!("{}.b[:] = [{}]", l.name(), b.join(", ")));

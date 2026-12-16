@@ -247,7 +247,7 @@ pub fn visible(
     }
     let mut statements = Vec::new();
     let first = &net.layers()[0];
-    let mut w = first.w_all().to_vec();
+    let mut w: Vec<Rational> = first.w_iter().copied().collect();
     let mut b = first.b_all().to_vec();
     for r in 0..first.rows() {
         let row = (0..first.cols())
@@ -278,7 +278,7 @@ pub fn visible(
             statements.push(format!("{}.b[{r}] = {want}", last.name()));
         }
     }
-    out = rebuilt(&out, at, last.w_all().to_vec(), b)?;
+    out = rebuilt(&out, at, last.w_iter().copied().collect(), b)?;
     if statements.is_empty() || !full(spec, &out, domain)? {
         return Ok(None);
     }

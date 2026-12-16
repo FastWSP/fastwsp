@@ -167,9 +167,9 @@ fn pair(what: &str, (i, j): (usize, usize), n: usize) -> Result<(), Error> {
 pub fn plant(net: &Network<Rational>, fault: Fault) -> Result<Network<Rational>, Error> {
     let layers = net.layers();
     let (first, last) = (&layers[0], &layers[layers.len() - 1]);
-    let mut w1 = first.w_all().to_vec();
+    let mut w1: Vec<Rational> = first.w_iter().copied().collect();
     let mut b1 = first.b_all().to_vec();
-    let mut wl = last.w_all().to_vec();
+    let mut wl: Vec<Rational> = last.w_iter().copied().collect();
     let mut bl = last.b_all().to_vec();
     match fault {
         Fault::HotUnit { unit } => {
@@ -225,13 +225,14 @@ pub fn is_invisible(faulty: &Network<Rational>, healthy: &Network<Rational>) -> 
     if faulty.widths() != healthy.widths() || faulty.acts() != healthy.acts() {
         return false;
     }
-    let sorted = |v: &[Rational]| {
-        let mut v = v.to_vec();
+    let sorted = |v: &mut dyn Iterator<Item = &Rational>| {
+        let mut v: Vec<Rational> = v.copied().collect();
         v.sort_unstable();
         v
     };
     faulty.layers().iter().zip(healthy.layers()).all(|(a, b)| {
-        sorted(a.w_all()) == sorted(b.w_all()) && sorted(a.b_all()) == sorted(b.b_all())
+        sorted(&mut a.w_iter()) == sorted(&mut b.w_iter())
+            && sorted(&mut a.b_all().iter()) == sorted(&mut b.b_all().iter())
     })
 }
 

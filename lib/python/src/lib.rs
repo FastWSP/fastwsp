@@ -1541,10 +1541,8 @@ impl PyNetwork {
             .layers()
             .iter()
             .map(|l| {
-                let w = l
-                    .w_all()
-                    .chunks(l.cols())
-                    .map(|row| fractions(py, row))
+                let w = (0..l.rows())
+                    .map(|r| (0..l.cols()).map(|c| fraction(py, l.w(r, c))).collect())
                     .collect::<PyResult<Vec<_>>>()?;
                 Ok((w, fractions(py, l.b_all())?, l.act().name()))
             })

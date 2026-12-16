@@ -7,12 +7,12 @@
 # library case limit
 rust forward 1400832
 rust stream 216064
-rust result 10696704
-rust table-250 3740672
-rust table-1000 42748928
+rust result 815104
+rust table-250 363520
+rust table-1000 2211840
 js load 1376256
 js forward 524288
 js stream 327680
-js result 20316160
-js table-250 6094848
-js table-1000 79036416
+js result 851968
+js table-250 393216
+js table-1000 2424832

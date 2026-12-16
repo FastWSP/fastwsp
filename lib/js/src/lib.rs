@@ -502,7 +502,14 @@ impl JsNetwork {
             .layers()
             .iter()
             .map(|l| {
-                let w: Array = l.w_all().chunks(l.cols()).map(exacts_out).collect();
+                let w: Array = (0..l.rows())
+                    .map(|r| -> JsValue {
+                        (0..l.cols())
+                            .map(|c| exact_out(l.w(r, c)))
+                            .collect::<Array>()
+                            .into()
+                    })
+                    .collect();
                 tuple(&[w.into(), exacts_out(l.b_all()), s(l.act().name())])
             })
             .collect()
