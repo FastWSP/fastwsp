@@ -11,7 +11,8 @@ structure reader's reading of the reference is already the specification.
 
 The perceptron and Winnow learn from labelled points, one mistake at a time: each run is replayed by a plain
 re-implementation with Fraction, which must make the same mistakes and end on the same weights, and the edit carries
-the start to the end. The perceptron repairs the network naive Bayes compiles.
+the start to the end. The perceptron repairs the network naive Bayes compiles. The averaged perceptron is held to
+Collins's mean over every point of every pass, taken here by summing the weights after each point.
 """
 import random
 import unittest
@@ -27,8 +28,8 @@ from fastwsp.search.arm import placebo, random_search, reference, trained
 from fastwsp.ground.edit import apply
 from fastwsp.ground.net import decide
 from fastwsp.make.data import NaiveBayesFold
-from fastwsp.search.repair import (Learned, from_reading, invisible, invisible_candidates, perceptron, visible,
-                                   winnow)
+from fastwsp.search.repair import (Learned, averaged_perceptron, from_reading, invisible, invisible_candidates,
+                                   perceptron, visible, winnow)
 from fastwsp.search.choose import pick
 
 
@@ -145,6 +146,25 @@ def replay_perceptron(w, b, points, passes):
     return w, b, mistakes, passes, False
 
 
+def replay_averaged(w, b, points, passes):
+    """Collins (2002), section 2.5, with Fraction: every pass run, the weights summed after each point, over nT."""
+    w, b = [row[:] for row in w], b[:]
+    sw, sb = [[F(0)] * len(row) for row in w], [F(0)] * len(b)
+    for _ in range(passes):
+        for x, y in points:
+            scores = [sum(F(a) * F(v) for a, v in zip(row, x)) + bias for row, bias in zip(w, b)]
+            z = scores.index(max(scores))
+            if z != y:
+                w[y] = [a + F(v) for a, v in zip(w[y], x)]
+                w[z] = [a - F(v) for a, v in zip(w[z], x)]
+                b[y] += 1
+                b[z] -= 1
+            sw = [[s + a for s, a in zip(srow, row)] for srow, row in zip(sw, w)]
+            sb = [s + a for s, a in zip(sb, b)]
+    steps = len(points) * passes
+    return [[s / steps for s in row] for row in sw], [s / steps for s in sb]
+
+
 def replay_winnow(points, alpha, theta, demote, passes):
     """Littlestone (1988), Algorithms 3 and 4, with Fraction."""
     w = [F(1)] * len(points[0][0])
@@ -194,6 +214,27 @@ class Learning(unittest.TestCase):
             self.assertEqual(rows(got.network), (w, b))
             self.assertEqual(apply(start, got.edit), got.network)
 
+    def test_the_averaged_perceptron_is_the_mean_after_every_point_of_every_pass(self):
+        rng = random.Random(20261217)
+        moved = 0
+        for _ in range(60):
+            d, c = rng.randint(1, 4), rng.randint(2, 4)
+            points = [([rng.randint(-3, 3) for _ in range(d)], rng.randrange(c)) for _ in range(rng.randint(1, 12))]
+            w0 = [[F(rng.randint(-2, 2), rng.randint(1, 3)) for _ in range(d)] for _ in range(c)]
+            b0 = [F(rng.randint(-2, 2)) for _ in range(c)]
+            text = f"arch {d}-{c} linear\nL1.W[:, :] = [{', '.join(str(v) for row in w0 for v in row)}]\n" \
+                   f"L1.b[:] = [{', '.join(str(v) for v in b0)}]"
+            start = fastwsp.ground.text.parse(text)
+            passes = rng.randint(1, 6)
+            got = averaged_perceptron(start, points, passes)
+            run = perceptron(start, points, passes)
+            self.assertIsInstance(got, Learned)
+            self.assertEqual((got.mistakes, got.passes, got.converged), (run.mistakes, run.passes, run.converged))
+            self.assertEqual(rows(got.network), replay_averaged(w0, b0, points, passes))
+            self.assertEqual(apply(start, got.edit), got.network)
+            moved += got.network != run.network
+        self.assertGreater(moved, 20)
+
     def test_the_perceptron_repairs_naive_bayes(self):
         docs = [([3, 5, 4], 0), ([3, 0, 5, 2], 0), ([1, 0, 5, 0, 1], 1), ([1, 4, 3, 0], 2), ([4, 2], 2),
                 ([2, 2, 2, 5, 1], 2), ([3, 1, 5, 0], 2), ([1, 0, 4], 1)]
@@ -210,6 +251,12 @@ class Learning(unittest.TestCase):
         self.assertEqual(apply(start, learned.edit), learned.network)
         w0, b0 = rows(start)
         self.assertEqual(rows(learned.network), replay_perceptron(w0, b0, points, 50)[:2])
+        averaged = averaged_perceptron(start, points, 50)
+        self.assertEqual((averaged.mistakes, averaged.passes), (learned.mistakes, learned.passes))
+        self.assertEqual(str(averaged.edit), "L1.W[0, 0] = -68813/100\nL1.W[0, 2] = -68813/100\nL1.W[0, 3] = -53813/100\n"
+                         "L1.W[0, 5] = -53813/100\nL1.W[2, 0] = -72287/100\nL1.W[2, 2] = -53487/100\n"
+                         "L1.W[2, 3] = -72287/100\nL1.W[2, 5] = -72287/100\nL1.b[0] = -50813/100\nL1.b[2] = -25987/100")
+        self.assertEqual([decide(averaged.network, x) for x, _ in points], [y for _, y in points])
 
     def test_winnow_is_littlestones_and_its_network_decides_as_it_does(self):
         rng = random.Random(20261224)
@@ -236,6 +283,12 @@ class Learning(unittest.TestCase):
         self.assertEqual(w1.mistakes, [(0, 1, 0), (0, 3, 0), (1, 1, 0), (1, 3, 0)])
         self.assertEqual(str(w1.edit), "L1.W[1, 0] = 4\nL1.W[1, 1] = 4")
         self.assertEqual(str(winnow([([1, 1, 0], 0)], 2, 1, "demote", 1).edit), "L1.W[1, 0] = 1/2\nL1.W[1, 1] = 1/2")
+        # One mistake at the second point of the first pass, then none: the mean of 0 and three times the last.
+        averaged = averaged_perceptron(fastwsp.ground.text.parse("arch 1-2 linear"), [([-1], 0), ([1], 1)], 2)
+        self.assertEqual((averaged.mistakes, averaged.passes, averaged.converged), ([(0, 1, 0)], 2, True))
+        self.assertEqual(str(averaged.edit), "L1.W[0, 0] = -3/4\nL1.W[1, 0] = 3/4\nL1.b[0] = -3/4\nL1.b[1] = 3/4")
+        ten = averaged_perceptron(fastwsp.ground.text.parse("arch 1-2 linear"), [([-1], 0), ([1], 1)], 10)
+        self.assertEqual((ten.passes, rows(ten.network)), (2, ([[F(-19, 20)], [F(19, 20)]], [F(-19, 20), F(19, 20)])))
 
     def test_refusals(self):
         start = fastwsp.ground.text.parse("arch 1-2 linear")
@@ -244,6 +297,15 @@ class Learning(unittest.TestCase):
                 perceptron(start, *args)
         with self.assertRaises(fastwsp.OutsideDomain):
             perceptron(fastwsp.ground.text.parse("arch 1-2-2 relu linear"), [([1], 1)], 1)
+        for args in [([], 1), ([([1], 1)], 0), ([([1, 2], 1)], 1), ([([1], 2)], 1)]:
+            with self.assertRaises(fastwsp.OutsideDomain):
+                averaged_perceptron(start, *args)
+        with self.assertRaises(fastwsp.OutsideDomain):
+            averaged_perceptron(fastwsp.ground.text.parse("arch 1-2-2 relu linear"), [([1], 1)], 1)
+        # The points times the passes past 2^64 cannot be counted, while the perceptron stops after two passes.
+        self.assertEqual(perceptron(start, [([-1], 0), ([1], 1)], 2 ** 63).passes, 2)
+        with self.assertRaises(fastwsp.Overflow):
+            averaged_perceptron(start, [([-1], 0), ([1], 1)], 2 ** 63)
         for points, alpha, variant in [([([1], 1)], 1, "demote"), ([([2], 1)], 2, "demote"), ([([1], 2)], 2, "demote"),
                                        ([([1], 1)], 2, "halve"), ([], 2, "demote")]:
             with self.assertRaises(fastwsp.OutsideDomain):

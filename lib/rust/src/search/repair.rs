@@ -5,7 +5,7 @@
 //! - REPAIR-VISIBLE visible faults by structure: [`visible`], implemented
 //! - REPAIR-INVISIBLE invisible faults by class enumeration: [`invisible`], [`invisible_candidates`], implemented
 //! - REPAIR-BY-READING repair guided by a reading: [`from_reading`], implemented
-//! - REPAIR-PERCEPTRON the perceptron, as edits from any one-layer linear network: [`perceptron`], [`Learned`], [`Mistake`], implemented
+//! - REPAIR-PERCEPTRON the perceptron, as edits from any one-layer linear network: [`perceptron`], [`averaged_perceptron`], [`Learned`], [`Mistake`], implemented
 //! - REPAIR-WINNOW Winnow, its weights exact, as a two-output network: [`winnow`], [`Winnow`], implemented
 //!
 //! Three repairs that need no model. Each takes the faulty network, the specification as a
@@ -405,16 +405,120 @@ pub fn perceptron(
     points: &[Point],
     passes: usize,
 ) -> Result<Learned, Error> {
-    const OP: &str = "the perceptron";
+    let run = run_perceptron("the perceptron", start, points, passes, false)?;
+    learned(start, run.network, run.mistakes, run.passes, run.converged)
+}
+
+/// The averaged perceptron (REPAIR-PERCEPTRON): Collins's (2002, §2.5) "averaged parameters",
+/// each weight and bias the mean of its values after each point of each pass,
+///
+/// ```text
+/// γ_s = Σ_{t = 1 … T, i = 1 … n} α_s^{t,i} / nT
+/// ```
+///
+/// where `α_s^{t,i}` is the value of parameter `s` after the `i`-th point has been processed in
+/// pass `t`, `T` is `passes` and `n` the number of points. The run is [`perceptron`]'s from the same
+/// arguments, with the same mistakes, passes run and convergence; what it gives as `network` is the
+/// averaged one, and `edit` goes from `start` to it. A run that converges before `passes` holds its
+/// last weights through the passes it does not run, which would change nothing, so its average is
+/// the one a run of all `T` passes gives, as Collins runs them.
+///
+/// The mean is exact: each parameter's sum is a fraction, kept as it changes (its value times the
+/// points it held for, so a parameter that does not change costs nothing per point), and divided
+/// by `nT` at the end, so an averaged weight may carry the denominator `nT`. Collins found the
+/// averaged parameters significantly better than the final ones on his tagging and chunking
+/// development data; the theorem for the final ones (at most `R²/δ²` mistakes on separable data)
+/// is about the run, which is the same.
+///
+/// Refused as [`perceptron`] refuses, and with [`Error::Overflow`] also where `nT` passes `2^64` or
+/// a sum leaves `i128`: a sum is at most `nT` times the largest value its parameter takes.
+pub fn averaged_perceptron(
+    start: &Network<Rational>,
+    points: &[Point],
+    passes: usize,
+) -> Result<Learned, Error> {
+    let run = run_perceptron("the averaged perceptron", start, points, passes, true)?;
+    let averaged = run.averaged.expect("an averaged run keeps its sums");
+    learned(start, averaged, run.mistakes, run.passes, run.converged)
+}
+
+/// What a learning repair gives, its edit taken from `start` to `network`.
+fn learned(
+    start: &Network<Rational>,
+    network: Network<Rational>,
+    mistakes: Vec<Mistake>,
+    passes: usize,
+    converged: bool,
+) -> Result<Learned, Error> {
+    Ok(Learned {
+        edit: diff(start, &network)?,
+        network,
+        mistakes,
+        passes,
+        converged,
+    })
+}
+
+/// The perceptron's run: the network it ends with, every mistake, the passes run, whether the last
+/// made no mistake, and with `average` the averaged network.
+struct PerceptronRun {
+    network: Network<Rational>,
+    averaged: Option<Network<Rational>>,
+    mistakes: Vec<Mistake>,
+    passes: usize,
+    converged: bool,
+}
+
+/// A parameter's running sum for the average: its value times each point it held through, added
+/// when it changes and at the end.
+struct Sums {
+    sum: Vec<Rational>,
+    since: Vec<u64>,
+}
+
+impl Sums {
+    fn new(n: usize) -> Self {
+        Self {
+            sum: vec![Rational::ZERO; n],
+            since: vec![0; n],
+        }
+    }
+
+    /// Parameter `k`, of value `value` since step `since[k]`, changes after step `step`'s point:
+    /// it held `value` for the steps `since[k] … step − 1`.
+    fn settle(&mut self, k: usize, value: &Rational, step: u64) -> Result<(), Error> {
+        let held = Rational::integer(i128::from(step - self.since[k]));
+        self.sum[k] = self.sum[k].checked_add(&value.checked_mul(&held)?)?;
+        self.since[k] = step;
+        Ok(())
+    }
+
+    /// Each parameter's mean over `steps` steps, its last value held to the end.
+    fn means(mut self, values: &[Rational], steps: u64) -> Result<Vec<Rational>, Error> {
+        let total = Rational::integer(i128::from(steps));
+        for (k, v) in values.iter().enumerate() {
+            self.settle(k, v, steps)?;
+        }
+        self.sum.iter().map(|s| s.checked_div(&total)).collect()
+    }
+}
+
+fn run_perceptron(
+    op: &'static str,
+    start: &Network<Rational>,
+    points: &[Point],
+    passes: usize,
+    average: bool,
+) -> Result<PerceptronRun, Error> {
     let [layer] = start.layers() else {
         return Err(learning(
-            OP,
+            op,
             format!("{} layers; it learns one", start.layers().len()),
         ));
     };
     if layer.act() != Act::Linear {
         return Err(learning(
-            OP,
+            op,
             format!(
                 "{} is {}; it learns a linear layer",
                 layer.name(),
@@ -423,9 +527,21 @@ pub fn perceptron(
         ));
     }
     let (rows, cols) = (layer.rows(), layer.cols());
-    checked_points(OP, points, cols, rows, passes)?;
+    checked_points(op, points, cols, rows, passes)?;
     let mut w = layer.w_all().to_vec();
     let mut b = layer.b_all().to_vec();
+    let n = points.len() as u64;
+    // Only an averaged run counts its steps, one a point of each pass: nT, which the averages
+    // divide by. The perceptron itself runs any number of passes.
+    let steps = if average {
+        u64::try_from(passes)
+            .ok()
+            .and_then(|t| n.checked_mul(t))
+            .ok_or(Error::Overflow { operation: op })?
+    } else {
+        0
+    };
+    let mut sums = average.then(|| (Sums::new(w.len()), Sums::new(b.len())));
     let mut mistakes = Vec::new();
     let mut run = 0;
     let mut converged = false;
@@ -446,6 +562,20 @@ pub fn perceptron(
             if chosen == *y {
                 continue;
             }
+            if let Some((sw, sb)) = sums.as_mut() {
+                // This point's step, counted from 0, below nT: the parameters it changes hold
+                // their new values from it on, so the old ones held through the step before.
+                let step = pass as u64 * n + i as u64;
+                for (j, xj) in x.iter().enumerate() {
+                    if *xj != Rational::ZERO {
+                        let (k, l) = (y * cols + j, chosen * cols + j);
+                        sw.settle(k, &w[k], step)?;
+                        sw.settle(l, &w[l], step)?;
+                    }
+                }
+                sb.settle(*y, &b[*y], step)?;
+                sb.settle(chosen, &b[chosen], step)?;
+            }
             for (j, xj) in x.iter().enumerate() {
                 w[y * cols + j] = w[y * cols + j].checked_add(xj)?;
                 w[chosen * cols + j] = w[chosen * cols + j].checked_sub(xj)?;
@@ -463,17 +593,23 @@ pub fn perceptron(
             break;
         }
     }
-    let network = Network::new(vec![Layer::new(
-        layer.name(),
-        rows,
-        cols,
-        w,
-        b,
-        Act::Linear,
-    )?])?;
-    Ok(Learned {
-        edit: diff(start, &network)?,
-        network,
+    let one = |w: Vec<Rational>, b: Vec<Rational>| {
+        Network::new(vec![Layer::new(
+            layer.name(),
+            rows,
+            cols,
+            w,
+            b,
+            Act::Linear,
+        )?])
+    };
+    let averaged = match sums {
+        Some((sw, sb)) => Some(one(sw.means(&w, steps)?, sb.means(&b, steps)?)?),
+        None => None,
+    };
+    Ok(PerceptronRun {
+        network: one(w, b)?,
+        averaged,
         mistakes,
         passes: run,
         converged,
@@ -1211,5 +1347,140 @@ mod tests {
             Winnow::Eliminate,
             1
         )));
+    }
+
+    #[test]
+    fn the_averaged_perceptron_by_hand() {
+        // From 0: point 0 (class 0) ties at [0, 0] and class 0 is chosen, its own; point 1 (class
+        // 1) ties too, and class 0 is chosen, the one mistake: W = [−1, 1], b = [−1, 1] from step
+        // 1 on, and pass 1 makes no mistake. So the parameters are 0 after step 0 and the final
+        // ones after every later step: over nT steps the mean is (nT − 1)/nT of the final.
+        let points = vec![(ints(&[-1]), 0), (ints(&[1]), 1)];
+        let start = zero(2, 1);
+        for (passes, mean, run, converged) in [
+            (1, q(1, 2), 1, false),
+            (2, q(3, 4), 2, true),
+            // The run converges after 2 passes; the 8 it does not run hold the final weights.
+            (10, q(19, 20), 2, true),
+        ] {
+            let a = averaged_perceptron(&start, &points, passes).unwrap();
+            let plain = perceptron(&start, &points, passes).unwrap();
+            let want = |v: &[i128]| -> Vec<Rational> {
+                v.iter()
+                    .map(|x| Rational::integer(*x).checked_mul(&mean).unwrap())
+                    .collect()
+            };
+            assert_eq!(a.network.layers()[0].w_all(), &want(&[-1, 1])[..]);
+            assert_eq!(a.network.layers()[0].b_all(), &want(&[-1, 1])[..]);
+            assert_eq!((a.passes, a.converged), (run, converged));
+            assert_eq!((plain.passes, plain.converged), (run, converged));
+            assert_eq!(a.mistakes, plain.mistakes);
+            assert_eq!(apply(&start, &a.edit).unwrap(), a.network);
+        }
+    }
+
+    #[test]
+    fn the_averaged_perceptron_is_the_mean_after_every_point_of_every_pass() {
+        let mut rng = Seed(12).stream("averaged perceptron");
+        let mut draw = |n: u64| rng.below(n).unwrap();
+        let mut averaged_apart = 0;
+        for _ in 0..60 {
+            let (d, c) = (1 + draw(4) as usize, 2 + draw(3) as usize);
+            let points: Vec<Point> = (0..1 + draw(12))
+                .map(|_| {
+                    let x: Vec<i128> = (0..d).map(|_| draw(7) as i128 - 3).collect();
+                    (ints(&x), draw(c as u64) as usize)
+                })
+                .collect();
+            let w0: Vec<Rational> = (0..c * d)
+                .map(|_| q(draw(9) as i128 - 4, 1 + draw(3) as i128))
+                .collect();
+            let b0: Vec<Rational> = (0..c).map(|_| q(draw(5) as i128 - 2, 1)).collect();
+            let start = Network::new(vec![Layer::new(
+                "L1",
+                c,
+                d,
+                w0.clone(),
+                b0.clone(),
+                Act::Linear,
+            )
+            .unwrap()])
+            .unwrap();
+            let passes = 1 + draw(6) as usize;
+            // Collins's γ by its definition: every pass of the T, every point, the parameters
+            // after it added whole, then divided by nT.
+            let (mut w, mut b) = (w0, b0);
+            let (mut sw, mut sb) = (vec![Rational::ZERO; c * d], vec![Rational::ZERO; c]);
+            for _ in 0..passes {
+                for (x, y) in &points {
+                    let sc: Vec<Rational> = (0..c)
+                        .map(|r| {
+                            let dot = (0..d).fold(Rational::ZERO, |a, j| {
+                                a.checked_add(&w[r * d + j].checked_mul(&x[j]).unwrap())
+                                    .unwrap()
+                            });
+                            dot.checked_add(&b[r]).unwrap()
+                        })
+                        .collect();
+                    let z = (0..c).fold(0, |best, r| if sc[r] > sc[best] { r } else { best });
+                    if z != *y {
+                        for j in 0..d {
+                            w[y * d + j] = w[y * d + j].checked_add(&x[j]).unwrap();
+                            w[z * d + j] = w[z * d + j].checked_sub(&x[j]).unwrap();
+                        }
+                        b[*y] = b[*y].checked_add(&Rational::ONE).unwrap();
+                        b[z] = b[z].checked_sub(&Rational::ONE).unwrap();
+                    }
+                    for (s, v) in sw.iter_mut().zip(&w).chain(sb.iter_mut().zip(&b)) {
+                        *s = s.checked_add(v).unwrap();
+                    }
+                }
+            }
+            let nt = Rational::integer((points.len() * passes) as i128);
+            let mean = |s: &[Rational]| -> Vec<Rational> {
+                s.iter().map(|v| v.checked_div(&nt).unwrap()).collect()
+            };
+            let a = averaged_perceptron(&start, &points, passes).unwrap();
+            let plain = perceptron(&start, &points, passes).unwrap();
+            assert_eq!(a.network.layers()[0].w_all(), &mean(&sw)[..]);
+            assert_eq!(a.network.layers()[0].b_all(), &mean(&sb)[..]);
+            assert_eq!(
+                (&a.mistakes, a.passes, a.converged),
+                (&plain.mistakes, plain.passes, plain.converged)
+            );
+            assert_eq!(apply(&start, &a.edit).unwrap(), a.network);
+            averaged_apart += usize::from(a.network != plain.network);
+        }
+        assert!(
+            averaged_apart > 20,
+            "{averaged_apart} averages differ from the final"
+        );
+    }
+
+    #[test]
+    fn the_averaged_perceptron_refuses_as_the_perceptron_and_past_2_64_steps() {
+        let outside = |r: Result<Learned, Error>| matches!(r, Err(Error::OutsideDomain { .. }));
+        let overflow = |r: Result<Learned, Error>| matches!(r, Err(Error::Overflow { .. }));
+        let points = vec![(ints(&[1]), 1), (ints(&[-1]), 0)];
+        assert!(outside(averaged_perceptron(&zero(2, 1), &[], 1)));
+        assert!(outside(averaged_perceptron(&zero(2, 1), &points, 0)));
+        assert!(outside(averaged_perceptron(&zero(2, 2), &points, 1)));
+        assert!(outside(averaged_perceptron(
+            &zero(2, 1),
+            &[(ints(&[1]), 2)],
+            1
+        )));
+        // Two points a pass for usize::MAX passes: nT passes 2^64. The perceptron itself runs
+        // them, and converges in two.
+        assert!(overflow(averaged_perceptron(
+            &zero(2, 1),
+            &points,
+            usize::MAX
+        )));
+        assert!(
+            perceptron(&zero(2, 1), &points, usize::MAX)
+                .unwrap()
+                .converged
+        );
     }
 }

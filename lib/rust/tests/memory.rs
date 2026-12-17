@@ -18,7 +18,8 @@
 //! TextTiling over 100,000 tokens of 997 terms, every fifth one left out: the block scores of
 //! sequences of 20 tokens in blocks of 10, then the depth stage, smoothed once over a width of 2
 //! with the conservative cutoff, boundaries 3 apart; `bm25`, a BM25 collection of 1,000 documents
-//! of 100 tokens over 997 terms, then each document scored for a query of five terms; `bayes`, the
+//! of 100 tokens over 997 terms, then each document scored for a query of five terms; `rank`, the
+//! same 1,000 documents ranked for that query in one call, the ten of highest score kept; `bayes`, the
 //! same documents in four classes counted by a naive Bayes fold, each scored for every class, and
 //! the fold compiled into its network; `lex`, a text of 2,000 sentences of twelve words in 100
 //! paragraphs, split into its pieces and its words by `tests/lex-splitter.txt`, each word stemmed by
@@ -28,7 +29,8 @@
 //! the first, and the vectors' digest; `two-way`, a two-way fold of 2,000 rows of 100 columns, then its analysis; `permutation`, 999
 //! arrangements drawn of 1,000 units in ten blocks of 100, a statistic computed at each, and their
 //! p-value; `learning`, the perceptron for five passes over 1,000 points of 64 values in four
-//! classes from a zero network, and Winnow's demotion for five passes over 1,000 points of 64 bits.
+//! classes from a zero network, and Winnow's demotion for five passes over 1,000 points of 64 bits;
+//! `averaged`, the averaged perceptron for the same five passes over the same 1,000 points.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -54,7 +56,7 @@ use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::data::{from_points, from_rule, NaiveBayesFold, ObservedFold, Points};
 use fastwsp::measure::rank::Collection;
 use fastwsp::measure::stat::{Permutations, TwoWayFold};
-use fastwsp::search::repair::{perceptron, winnow, Winnow};
+use fastwsp::search::repair::{averaged_perceptron, perceptron, winnow, Winnow};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -238,7 +240,15 @@ fn main() {
         (collection, scores)
     });
     print("bm25", (peak, held));
-    drop(ranked);
+    let (collection, scores) = ranked;
+    drop(scores);
+    let (peak, held, top) = measure(|| {
+        collection
+            .rank(&[1, 17, 300, 512, 996], &documents, k1, b, 16, 10)
+            .expect("a ranking")
+    });
+    print("rank", (peak, held));
+    drop((collection, top));
 
     let (peak, held, bayes) = measure(|| {
         let mut fold = NaiveBayesFold::new(997, 4).expect("a fold");
@@ -338,6 +348,11 @@ fn main() {
     });
     print("learning", (peak, held));
     drop(learned);
+
+    let (peak, held, averaged) =
+        measure(|| averaged_perceptron(&start, &counted, 5).expect("the averaged perceptron"));
+    print("averaged", (peak, held));
+    drop(averaged);
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

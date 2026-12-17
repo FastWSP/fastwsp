@@ -1578,6 +1578,48 @@ impl JsCollection {
             .map_err(refused)
     }
 
+    /// The `documents` ranked for `query` by their BM25 scores at `2^fracBits`: the `top` of
+    /// highest score (all where `top` is not given), each a frozen `[index, score]`, the score
+    /// as decimal text, the highest first and, among equal scores, the lowest index first.
+    pub fn rank(
+        &self,
+        query: JsValue,
+        documents: JsValue,
+        k1: JsValue,
+        b: JsValue,
+        frac_bits: JsValue,
+        top: JsValue,
+    ) -> Out<JsValue> {
+        if !Array::is_array(&documents) {
+            return Err(outside(
+                "documents",
+                format!("{} is not an array", show(&documents)),
+            ));
+        }
+        let query = indices(&query, "a query")?;
+        let (k1, b, frac_bits) = (exact(&k1)?, exact(&b)?, count(&frac_bits)?);
+        let top = given(&top).map(count).transpose()?.unwrap_or(usize::MAX);
+        // Each document crosses as it is scored, so the module never holds them all at once; the
+        // first that cannot be read ends the ranking with its refusal.
+        let array = documents.unchecked_ref::<Array>();
+        let mut unread = None;
+        let each = (0..array.length()).map_while(|i| {
+            indices(&array.get(i), "a document")
+                .map_err(|e| unread = Some(e))
+                .ok()
+        });
+        let ranked = self.0.rank(&query, each, k1, b, frac_bits, top);
+        if let Some(e) = unread {
+            return Err(e);
+        }
+        let ranked = ranked.map_err(refused)?;
+        Ok(frozen(
+            ranked
+                .iter()
+                .map(|(i, score)| frozen([n(*i), s(&score.to_string())])),
+        ))
+    }
+
     /// Whether `other` holds the same counts.
     pub fn equals(&self, other: &JsCollection) -> bool {
         self.0 == other.0
@@ -6580,6 +6622,21 @@ impl JsLearned {
 pub fn repair_perceptron(start: &JsNetwork, points: JsValue, passes: JsValue) -> Out<JsLearned> {
     let points = labelled(&points, "the perceptron")?;
     repair::perceptron(&start.0, &points, count(&passes)?)
+        .map(JsLearned)
+        .map_err(refused)
+}
+
+/// The averaged perceptron (Collins 2002, §2.5): the run `perceptron` makes from the same
+/// arguments, its network each weight and bias's exact mean over every point of every pass, a run
+/// that converges early holding its last weights through the passes it does not run.
+#[wasm_bindgen]
+pub fn repair_averaged_perceptron(
+    start: &JsNetwork,
+    points: JsValue,
+    passes: JsValue,
+) -> Out<JsLearned> {
+    let points = labelled(&points, "the averaged perceptron")?;
+    repair::averaged_perceptron(&start.0, &points, count(&passes)?)
         .map(JsLearned)
         .map_err(refused)
 }

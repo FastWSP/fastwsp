@@ -297,6 +297,7 @@ export declare namespace search {
     const pick: typeof m.choose_pick;
   }
   namespace repair {
+    const averagedPerceptron: typeof m.repair_averaged_perceptron;
     const fromReading: typeof m.repair_from_reading;
     const invisible: typeof m.repair_invisible;
     const invisibleCandidates: typeof m.repair_invisible_candidates;

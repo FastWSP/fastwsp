@@ -15,8 +15,8 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
-const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "bayes",
-  "lex", "vectors", "two-way", "permutation", "learning"];
+const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
+  "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -117,6 +117,17 @@ if (isMainThread) {
     } else {
       line = false; // a release from before BM25
     }
+  } else if (name === "rank") {
+    if (fastwsp.measure.rank?.Collection?.prototype.rank) {
+      const documents = Array.from({ length: 1000 }, (_, j) =>
+        Array.from({ length: 100 }, (_, i) => (j * 7919 + i * 104729) % 997));
+      held = new fastwsp.measure.rank.Collection();
+      for (const d of documents) held.add(d);
+      before = memory();
+      held.top = held.rank([1, 17, 300, 512, 996], documents, "6/5", "3/4", 16, 10);
+    } else {
+      line = false; // a release from before BM25's rank
+    }
   } else if (name === "bayes") {
     if (make.data.NaiveBayesFold) {
       const documents = Array.from({ length: 1000 }, (_, j) =>
@@ -188,6 +199,16 @@ if (isMainThread) {
       held.net = fastwsp.search.repair.winnow(bits, 2, 32, "demote", 5);
     } else {
       line = false; // a release from before the learners
+    }
+  } else if (name === "averaged") {
+    if (fastwsp.search.repair?.averagedPerceptron) {
+      const counted = Array.from({ length: 1000 }, (_, i) =>
+        [Array.from({ length: 64 }, (_, j) => (i * 7919 + j * 104729) % 5), (i * 31) % 4]);
+      const start = ground.text.parse("arch 64-4 linear");
+      before = memory();
+      held = fastwsp.search.repair.averagedPerceptron(start, counted, 5);
+    } else {
+      line = false; // a release from before the averaged perceptron
     }
   }
   parentPort.postMessage(line ? `memory js ${version} ${name} peak ${memory() - before}` : "");

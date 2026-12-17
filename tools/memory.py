@@ -9,8 +9,8 @@ The cases are the ones lib/rust/tests/memory.rs and tools/memory.mjs run: `load`
 the timing run's workload through every exact, float and scaled pass; `stream`, an observed fold over table D5's 512
 points added 1,000 times; `stream-block`, the same with the points given as two blocks, the inputs and the classes;
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
-observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `bayes`, `lex`, `vectors`,
-`two-way`, `permutation` and `learning`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case
+observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
+`two-way`, `permutation`, `learning` and `averaged`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case
 uses, as a release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -33,8 +33,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
-CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "bayes",
-         "lex", "vectors", "two-way", "permutation", "learning"]
+CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
+         "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -157,6 +157,20 @@ def case(name):
             collection.add(d)
         scores = [collection.bm25([1, 17, 300, 512, 996], d, Fraction(6, 5), Fraction(3, 4), 16)  # noqa: F841
                   for d in documents]
+    elif name == "rank":
+        try:
+            from fastwsp.measure.rank import Collection
+        except ImportError:
+            return None  # a release from before BM25: no line
+        if not hasattr(Collection, "rank"):
+            return None  # a release from before BM25's rank: no line
+        from fractions import Fraction
+        documents = [[(j * 7919 + i * 104729) % 997 for i in range(100)] for j in range(1000)]
+        collection = Collection()
+        for d in documents:
+            collection.add(d)
+        before = peak_rss()
+        top = collection.rank([1, 17, 300, 512, 996], documents, Fraction(6, 5), Fraction(3, 4), 16, 10)  # noqa: F841
     elif name == "bayes":
         try:
             from fastwsp.make.data import NaiveBayesFold
@@ -228,6 +242,16 @@ def case(name):
         start = parse("arch 64-4 linear")
         before = peak_rss()
         learned = (perceptron(start, counted, 5), winnow(bits, 2, 32, "demote", 5))  # noqa: F841
+    elif name == "averaged":
+        try:
+            from fastwsp.search.repair import averaged_perceptron
+        except ImportError:
+            return None  # a release from before the averaged perceptron: no line
+        from fastwsp.ground.text import parse
+        counted = [([(i * 7919 + j * 104729) % 5 for j in range(64)], i * 31 % 4) for i in range(1000)]
+        start = parse("arch 64-4 linear")
+        before = peak_rss()
+        averaged = averaged_perceptron(start, counted, 5)  # noqa: F841
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

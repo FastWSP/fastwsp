@@ -93,7 +93,7 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 
 ### In JavaScript
 
-The npm package carries every one of the Python package's 180 names, and its registry as `registry`: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.
+The npm package carries every one of the Python package's 181 names, and its registry as `registry`: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
@@ -102,7 +102,7 @@ The npm package carries every one of the Python package's 180 names, and its reg
 | **make** | 37 of 37 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
 | **measure** | 47 of 47 | `oracle` `stat` `rank` `ledger` |
-| **search** | 14 of 14 | `arm` `repair` `choose` |
+| **search** | 15 of 15 | `arm` `repair` `choose` |
 | **host** | 11 of 11 | `task` `protocol` `socket` |
 
 ### The road to 1.0

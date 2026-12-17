@@ -167,8 +167,9 @@ In order of publication. The notebook cites each one in the section that uses it
   posterior, and the model compiled into a one-layer network; the counts are a fold.
 - Collins, M. (2002). [Discriminative Training Methods for Hidden Markov Models: Theory and Experiments with
   Perceptron Algorithms](https://aclanthology.org/W02-1001/). Proceedings of EMNLP 2002, 1–8. The perceptron of its
-  Figure 2 and the mistake bound of its Theorem 1. Credited in `REPAIR-PERCEPTRON`, extended: one feature block a class
-  with a bias, a tie to the lowest class, and any one-layer network as the start, so the mistakes are an edit.
+  Figure 2, the mistake bound of its Theorem 1 and the averaged parameters of its section 2.5. Credited in
+  `REPAIR-PERCEPTRON`, extended: one feature block a class with a bias, a tie to the lowest class, and any one-layer
+  network as the start, so the mistakes are an edit; the averaged parameters are an exact mean.
 - Littlestone, N. (1988). [Learning Quickly When Irrelevant Attributes Abound: A New Linear-threshold
   Algorithm](https://doi.org/10.1007/BF00116827). Machine Learning, 2, 285–318. WINNOW1 and WINNOW2 and their mistake
   bounds (Theorems 7 and 9). Credited in `REPAIR-WINNOW`, extended: a sum equal to θ chooses 0, the weights are exact,

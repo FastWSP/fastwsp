@@ -2239,6 +2239,29 @@ impl PyCollection {
         scored.map_err(refused)
     }
 
+    /// The `documents` ranked for `query` by their BM25 scores at `2^frac_bits`: the `top` of
+    /// highest score (all where `top` is None), each `(index, score)`, the highest first and,
+    /// among equal scores, the lowest index first.
+    #[pyo3(signature = (query, documents, k1, b, frac_bits, top = None))]
+    fn rank(
+        &self,
+        query: Vec<Count<usize>>,
+        documents: Vec<Vec<Count<usize>>>,
+        k1: Exact,
+        b: Exact,
+        frac_bits: Count<u32>,
+        top: Option<Count<usize>>,
+    ) -> PyResult<Vec<(usize, i128)>> {
+        let query: Vec<usize> = query.into_iter().map(|t| t.0).collect();
+        let documents: Vec<Vec<usize>> = documents
+            .into_iter()
+            .map(|d| d.into_iter().map(|t| t.0).collect())
+            .collect();
+        let top = top.map_or(usize::MAX, |t| t.0);
+        let ranked = locked(&self.0).rank(&query, &documents, k1.0, b.0, frac_bits.0, top);
+        ranked.map_err(refused)
+    }
+
     fn __eq__(&self, other: &PyCollection) -> bool {
         let theirs = locked(&other.0).clone();
         *locked(&self.0) == theirs
@@ -6593,6 +6616,20 @@ fn repair_perceptron(
         .map_err(refused)
 }
 
+/// The averaged perceptron (Collins 2002, §2.5): the run `perceptron` makes from the same
+/// arguments, its network each weight and bias's exact mean over every point of every pass, a run
+/// that converges early holding its last weights through the passes it does not run.
+#[pyfunction]
+fn repair_averaged_perceptron(
+    start: &PyNetwork,
+    points: Vec<(Vec<Exact>, Count<usize>)>,
+    passes: Count<usize>,
+) -> PyResult<PyLearned> {
+    repair::averaged_perceptron(&start.0, &labelled(points), passes.0)
+        .map(PyLearned)
+        .map_err(refused)
+}
+
 /// Winnow (Littlestone 1988) over `points` of 0 and 1 with a class 0 or 1, the weights all 1 at
 /// first, choosing 1 where the sum passes `theta`: `variant` `"eliminate"` (WINNOW1) or `"demote"`
 /// (WINNOW2), the weights multiplied or divided by `alpha`, at most `passes` passes. The network
@@ -7097,6 +7134,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;
     m.add_function(wrap_pyfunction!(repair_from_reading, m)?)?;
     m.add_function(wrap_pyfunction!(repair_perceptron, m)?)?;
+    m.add_function(wrap_pyfunction!(repair_averaged_perceptron, m)?)?;
     m.add_function(wrap_pyfunction!(repair_winnow, m)?)?;
     m.add("repair_Learned", py.get_type::<PyLearned>())?;
     m.add_function(wrap_pyfunction!(ledger_sha256, m)?)?;

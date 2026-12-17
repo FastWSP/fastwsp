@@ -757,6 +757,23 @@ def rank_bm25():
             run(lambda: c.bm25([0], [0], 1, 0, 49))]
 
 
+@case("measure.rank.Collection", needs=("measure.rank.Collection.rank",))
+def rank_bm25_rank():
+    from fastwsp.measure.rank import Collection
+    docs = [[0, 1, 2, 0], [1, 3, 4], [0, 4, 4, 4, 2], [5], [1, 2, 3, 6, 6], [], [6, 0, 0, 0, 1]]
+    c = Collection()
+    for d in docs:
+        c.add(d)
+    blank = Collection()
+    blank.add([])
+    ranked = [[c.rank(q, docs, k1, b, f, top) for top in (None, 0, 1, 3, 7, 8)]
+              for q, k1, b, f in [([0, 4, 6], F(6, 5), F(3, 4), 16), ([1, 1, 2, 7], 2, F(1, 2), 24), ([5, 6], 0, 1, 8),
+                                  ([0], F(3, 2), 0, 0), ([9], 1, 0, 16)]]
+    return [ranked, c.rank([0], [], 1, 0, 16), run(lambda: Collection().rank([0], [], 1, 0, 16)),
+            run(lambda: c.rank([0], [], -1, 0, 16)), run(lambda: c.rank([0], [], 1, 2, 16)),
+            run(lambda: c.rank([0], [], 1, 0, 49)), run(lambda: blank.rank([0], [[1], [0]], 1, F(1, 2), 16, 0))]
+
+
 @case("measure.stat.se", "measure.stat.se_variance", "measure.stat.se_paired", "measure.stat.se_paired_variance")
 def stat_errors():
     from fastwsp.measure.stat import se, se_paired, se_paired_variance, se_variance
@@ -959,6 +976,25 @@ def learning_repairs():
             [run(lambda: winnow(pts, a, t, v, 4)) for pts in (disjunction, noisy) for a, t in ((2, 2), (F(3, 2), 1))
              for v in ("eliminate", "demote")],
             run(lambda: winnow(disjunction, 1, 2, "demote", 4)), run(lambda: winnow([([1], 0)], F(7, 5), -1, "demote", 1000))]
+
+
+@case("search.repair.averaged_perceptron", "search.repair.Learned")
+def learning_averaged_perceptron():
+    from fastwsp.make.data import NaiveBayesFold
+    from fastwsp.ground.text import parse
+    from fastwsp.search.repair import averaged_perceptron
+    docs = [([3, 5, 4], 0), ([3, 0, 5, 2], 0), ([1, 0, 5, 0, 1], 1), ([1, 4, 3, 0], 2), ([4, 2], 2),
+            ([2, 2, 2, 5, 1], 2), ([3, 1, 5, 0], 2), ([1, 0, 4], 1)]
+    f = NaiveBayesFold(6, 3)
+    for d, c in docs:
+        f.add(d, c)
+    points = [([d.count(t) for t in range(6)], c) for d, c in docs]
+    zero = parse("arch 2-2 linear")
+    return [[run(lambda: averaged_perceptron(f.network(8), points, t)) for t in (1, 5, 50)],
+            run(lambda: averaged_perceptron(hot(), [([0, 0, 0], 0)], 1)),
+            [run(lambda: averaged_perceptron(zero, [([1, 2], 1), ([-1, 0], 0), ([2, -3], 1)], t)) for t in (1, 3, 10)],
+            run(lambda: averaged_perceptron(parse("arch 1-2 linear"), [([-1], 0), ([1], 1)], 1 << 63)),
+            run(lambda: averaged_perceptron(zero, [], 1)), run(lambda: averaged_perceptron(zero, [([1, 2], 1)], 0))]
 
 
 # host

@@ -8,7 +8,7 @@ from fastwsp.ground.net import Network
 from fastwsp.ground.num import Rational
 from fastwsp.know.read import RuleList
 
-__all__ = ["Learned", "from_reading", "invisible", "invisible_candidates", "perceptron", "visible", "winnow"]
+__all__ = ["Learned", "averaged_perceptron", "from_reading", "invisible", "invisible_candidates", "perceptron", "visible", "winnow"]
 
 
 @final
@@ -29,6 +29,7 @@ class Learned:
     __hash__: ClassVar[None]  # type: ignore[assignment]
 
 
+def averaged_perceptron(start: Network, points: Sequence[tuple[Sequence[Rational | int | Fraction], int]], passes: int) -> Learned: ...
 def from_reading(net: Network, spec: RuleList, domain: Sequence[Sequence[Rational | int | Fraction]]) -> tuple[Network | None, tuple[Literal["outputs", "inputs"], list[int]] | tuple[Literal["program"], str] | None]: ...
 def invisible(net: Network, spec: RuleList, domain: Sequence[Sequence[Rational | int | Fraction]]) -> tuple[Network | None, tuple[Literal["outputs", "inputs"], list[int]] | tuple[Literal["program"], str] | None]: ...
 def invisible_candidates(net: Network) -> list[tuple[Network, tuple[Literal["outputs", "inputs"], list[int]]]]: ...

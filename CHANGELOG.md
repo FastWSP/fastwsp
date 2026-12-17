@@ -7,6 +7,27 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `repair::averaged_perceptron(start, points, passes)` (REPAIR-PERCEPTRON): the averaged parameters of Collins (2002,
+  §2.5). Each weight and bias is the exact mean of its values after every point of every pass. The run, its mistakes
+  and its convergence are the perceptron's, and the `Learned` holds the averaged network and the edit to it. A run that
+  converges early holds its last weights through the passes it does not run. Python `averaged_perceptron`, JavaScript
+  `averagedPerceptron`.
+- `rank::Collection::rank(query, documents, k1, b, frac_bits, top)` (RANK-BM25): the documents ranked by their BM25
+  scores, the `top` of highest score as `(index, score)`, highest first, a tie to the lower index. The documents are
+  any iterator, each scored and let go, and only the `top` are held. Python `Collection.rank` takes a list, with
+  `top=None` for all. JavaScript `Collection.rank` reads each document only as it scores it, so ranking 1,000
+  documents does not grow the module's memory.
+- The memory run ([§9.6 of the design](FASTWSP-SPEC-LLD.md#96-the-memory-run)) has two cases more, in Rust, Python and
+  JavaScript:
+  - `rank`, the `bm25` case's 1,000 documents ranked in one call with the top ten kept. It takes 632 bytes in Rust
+    and no pages in JavaScript, held to 1 KiB and one page.
+  - `averaged`, the averaged perceptron over the `learning` case's points. It takes 0.28 MB in Rust and 36 pages in
+    JavaScript, held to 318 KiB and 40 pages.
+
 ## 0.6.16
 
 ### Added

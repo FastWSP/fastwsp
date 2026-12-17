@@ -164,7 +164,89 @@ impl Collection {
         b: Rational,
         frac_bits: u32,
     ) -> Result<i128, Error> {
-        if self.documents == 0 {
+        let mut scorer = Scorer::new(self, query, k1, b, frac_bits)?;
+        scorer.score(document)
+    }
+
+    /// The documents ranked for `query` by their BM25 scores (RANK-BM25): the `top` of highest
+    /// score, each `(index, score)`, its index in `documents` and its score the one
+    /// [`Collection::bm25`] gives it, the highest first and, among equal scores, the lowest index
+    /// first. `top` at or past the number of documents ranks them all; a document without a query
+    /// term scores 0 and is ranked with the rest. `documents` is any iterator of documents, each
+    /// scored as it comes and then let go, so they need not all be held at once.
+    ///
+    /// The order is of the scores as computed, each within `3q` below the real one for a query of
+    /// `q` terms (see [`Collection::bm25`]), so where two documents' scores differ by at least
+    /// `3q` the real scores are in the same order; nearer than that, the order is the computed
+    /// one's, and a tie goes to the lower index, so the same collection, query and documents
+    /// always give the same ranking. Each query term's logarithm is taken once for the whole
+    /// ranking, and only the `top` are held while the documents are scored.
+    ///
+    /// Refused as [`Collection::bm25`] refuses, the parameters checked even where there are no
+    /// documents, and a document's refusal is the ranking's: every document is scored, whatever
+    /// `top` is.
+    pub fn rank<I>(
+        &self,
+        query: &[usize],
+        documents: I,
+        k1: Rational,
+        b: Rational,
+        frac_bits: u32,
+        top: usize,
+    ) -> Result<Vec<(usize, i128)>, Error>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<[usize]>,
+    {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        let mut scorer = Scorer::new(self, query, k1, b, frac_bits)?;
+        let documents = documents.into_iter();
+        // The `top` best so far, the worst on top: better is a higher score, then a lower index.
+        let mut best: BinaryHeap<Reverse<(i128, Reverse<usize>)>> = BinaryHeap::new();
+        best.try_reserve_exact(top.min(documents.size_hint().0).saturating_add(1))
+            .map_err(|_| overflow())?;
+        // Every document is scored, whatever `top` is, so a document `bm25` refuses is refused here.
+        for (i, document) in documents.enumerate() {
+            let score = scorer.score(document.as_ref())?;
+            if best.len() == best.capacity() {
+                best.try_reserve(1).map_err(|_| overflow())?;
+            }
+            best.push(Reverse((score, Reverse(i))));
+            if best.len() > top {
+                best.pop();
+            }
+        }
+        // Ascending by `Reverse(key)` is descending by key: the best first.
+        Ok(best
+            .into_sorted_vec()
+            .into_iter()
+            .map(|Reverse((score, Reverse(i)))| (i, score))
+            .collect())
+    }
+}
+
+/// BM25 for one query against one collection, its parameters checked once: what each document's
+/// score shares, and each query term's weight `r` as the first document that holds it asks for it.
+struct Scorer<'c> {
+    collection: &'c Collection,
+    /// Each distinct query term, ascending, with the times the query asks for it and its `r`
+    /// once computed.
+    asked: Vec<(usize, u64, Option<i128>)>,
+    k1: Rational,
+    b: Rational,
+    frac_bits: u32,
+}
+
+impl<'c> Scorer<'c> {
+    fn new(
+        collection: &'c Collection,
+        query: &[usize],
+        k1: Rational,
+        b: Rational,
+        frac_bits: u32,
+    ) -> Result<Self, Error> {
+        if collection.documents == 0 {
             return Err(refuse("a collection of no documents"));
         }
         if k1 < Rational::ZERO {
@@ -178,36 +260,51 @@ impl Collection {
                 "{frac_bits} binary places; at most {LOG2_FRAC_BITS}"
             )));
         }
-        // How often each query term is asked for, and how often it occurs in the document.
-        let mut asked: BTreeMap<usize, (u64, u64)> = BTreeMap::new();
+        // How often each query term is asked for.
+        let mut times: BTreeMap<usize, u64> = BTreeMap::new();
         for t in query {
-            asked.entry(*t).or_insert((0, 0)).0 += 1;
+            *times.entry(*t).or_insert(0) += 1;
         }
+        Ok(Self {
+            collection,
+            asked: times.into_iter().map(|(t, n)| (t, n, None)).collect(),
+            k1,
+            b,
+            frac_bits,
+        })
+    }
+
+    /// The score of one document, as [`Collection::bm25`] defines it.
+    fn score(&mut self, document: &[usize]) -> Result<i128, Error> {
+        let c = self.collection;
+        // How often each query term occurs in the document.
+        let mut tfs = vec![0u64; self.asked.len()];
         for t in document {
-            if let Some((_, tf)) = asked.get_mut(t) {
-                *tf += 1;
+            if let Ok(k) = self.asked.binary_search_by_key(t, |a| a.0) {
+                tfs[k] += 1;
             }
         }
         let whole = |x: u64| Rational::integer(i128::from(x));
         let dl = whole(u64::try_from(document.len()).map_err(|_| overflow())?);
+        let (k1, b) = (self.k1, self.b);
         // k1·B, the same for every term: 0 where k1 = 0, k1 where b = 0, and else it needs L > 0.
         let saturation = if k1 == Rational::ZERO {
             Some(Rational::ZERO)
         } else if b == Rational::ZERO {
             Some(k1)
-        } else if self.length == 0 {
+        } else if c.length == 0 {
             None
         } else {
             let relative = dl
-                .checked_mul(&whole(self.documents))?
-                .checked_div(&whole(self.length))?;
+                .checked_mul(&whole(c.documents))?
+                .checked_div(&whole(c.length))?;
             let norm = Rational::ONE
                 .checked_sub(&b)?
                 .checked_add(&b.checked_mul(&relative)?)?;
             Some(k1.checked_mul(&norm)?)
         };
         let mut score: i128 = 0;
-        for (t, (times, tf)) in asked {
+        for ((t, times, weight), tf) in self.asked.iter_mut().zip(tfs) {
             if tf == 0 {
                 continue;
             }
@@ -216,17 +313,22 @@ impl Collection {
                     "a collection of no terms, while the document holds a query term and k1·b > 0",
                 ));
             };
-            let n = i128::from(self.containing(t));
-            let documents = i128::from(self.documents);
-            let ratio = Rational::new(2 * (documents - n) + 1, 2 * n + 1)?;
-            let r = Rational::integer(log2_fixed(&ratio, frac_bits)?);
+            let r = match weight {
+                Some(r) => *r,
+                None => {
+                    let n = i128::from(c.containing(*t));
+                    let documents = i128::from(c.documents);
+                    let ratio = Rational::new(2 * (documents - n) + 1, 2 * n + 1)?;
+                    *weight.insert(log2_fixed(&ratio, self.frac_bits)?)
+                }
+            };
             let tf = whole(tf);
-            let weight = r
+            let w = Rational::integer(r)
                 .checked_mul(&tf)?
                 .checked_div(&saturation.checked_add(&tf)?)?;
-            let c = weight.numerator().div_euclid(weight.denominator());
+            let c = w.numerator().div_euclid(w.denominator());
             score = c
-                .checked_mul(i128::from(times))
+                .checked_mul(i128::from(*times))
                 .and_then(|x| score.checked_add(x))
                 .ok_or_else(overflow)?;
         }
@@ -427,5 +529,77 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn rank_orders_bm25s_scores_highest_first_a_tie_to_the_lower_index() {
+        let mut rng = Seed(9).stream("rank");
+        let mut draw = |n: u64| rng.below(n).unwrap();
+        let mut ties = 0;
+        for _ in 0..80 {
+            let terms = 1 + draw(12);
+            let docs: Vec<Vec<usize>> = (0..1 + draw(25))
+                .map(|_| (0..draw(15)).map(|_| draw(terms) as usize).collect())
+                .collect();
+            let collection = of(&docs.iter().map(Vec::as_slice).collect::<Vec<_>>());
+            if collection.length() == 0 {
+                continue;
+            }
+            let query: Vec<usize> = (0..draw(5)).map(|_| draw(terms + 2) as usize).collect();
+            let (k1, b, f) = (
+                q(draw(9) as i128, 4),
+                q(draw(5) as i128, 4),
+                draw(20) as u32,
+            );
+            let mut want: Vec<(usize, i128)> = docs
+                .iter()
+                .enumerate()
+                .map(|(i, d)| (i, collection.bm25(&query, d, k1, b, f).unwrap()))
+                .collect();
+            want.sort_by_key(|&(i, s)| (std::cmp::Reverse(s), i));
+            ties += want.windows(2).filter(|w| w[0].1 == w[1].1).count();
+            for top in 0..=docs.len() + 1 {
+                let got = collection.rank(&query, &docs, k1, b, f, top).unwrap();
+                assert_eq!(got, want[..top.min(docs.len())], "top {top}");
+                // An iterator that makes each document as it is asked for, and tells no length,
+                // ranks the same.
+                let made = (0..docs.len()).map(|i| docs[i].clone()).filter(|_| true);
+                let lazy = collection.rank(&query, made, k1, b, f, top).unwrap();
+                assert_eq!(lazy, got, "top {top}, made as asked");
+            }
+            // Documents outside the collection are ranked as bm25 scores them, as slices too.
+            let slices: Vec<&[usize]> = docs.iter().rev().map(Vec::as_slice).collect();
+            let reversed = collection
+                .rank(&query, &slices, k1, b, f, usize::MAX)
+                .unwrap();
+            assert_eq!(reversed.len(), docs.len());
+            for (i, score) in reversed {
+                assert_eq!(score, collection.bm25(&query, slices[i], k1, b, f).unwrap());
+            }
+        }
+        assert!(ties > 20, "{ties} ties seen");
+    }
+
+    #[test]
+    fn rank_refuses_as_bm25_even_with_no_documents() {
+        let none: [&[usize]; 0] = [];
+        let outside =
+            |r: Result<Vec<(usize, i128)>, Error>| matches!(r, Err(Error::OutsideDomain { .. }));
+        let (k1, b) = (q(6, 5), q(3, 4));
+        assert!(outside(Collection::new().rank(&[0], &none, k1, b, 8, 5)));
+        let c = of(&[&[0, 1], &[1]]);
+        assert!(outside(c.rank(&[0], &none, q(-1, 1), b, 8, 5)));
+        assert!(outside(c.rank(&[0], &none, k1, q(5, 4), 8, 5)));
+        assert!(outside(c.rank(&[0], &none, k1, b, LOG2_FRAC_BITS + 1, 5)));
+        assert_eq!(c.rank(&[0], &none, k1, b, 8, 5).unwrap(), []);
+        // A collection of no terms: a document holding a query term cannot be scored with
+        // k1·b > 0, and that refusal is the ranking's; without one, it scores 0.
+        let empty = of(&[&[]]);
+        assert!(outside(empty.rank(&[0], &[vec![1], vec![0]], k1, b, 8, 5)));
+        assert!(outside(empty.rank(&[0], &[vec![1], vec![0]], k1, b, 8, 0)));
+        assert_eq!(
+            empty.rank(&[0], &[vec![1], vec![2]], k1, b, 8, 5).unwrap(),
+            [(0, 0), (1, 0)]
+        );
     }
 }

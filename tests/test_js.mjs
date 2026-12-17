@@ -876,6 +876,16 @@ test("BM25 over a collection folded by its counts is Python's, as decimal text",
   assert.throws(() => new Collection().bm25([0], [0], 1, 0, 16), refusal("OutsideDomain"));
   assert.throws(() => c.bm25([0], [0], 1.2, "3/4", 16), refusal("InexactRefused"));
   assert.throws(() => c.add([0, -1]), refusal("OutsideDomain"));
+  // rank: the scores highest first, a tie to the lower index, each a frozen [index, score].
+  const ranked = c.rank([0, 4, 6], docs, "6/5", "3/4", 16);
+  assert.deepEqual(ranked, [[4, "58519"], [2, "33449"], [0, "19280"], [1, "15518"], [3, "0"]]);
+  assert.ok(Object.isFrozen(ranked) && Object.isFrozen(ranked[0]));
+  assert.deepEqual(c.rank([0, 4, 6], docs, "6/5", "3/4", 16, 2), [[4, "58519"], [2, "33449"]]);
+  assert.deepEqual(c.rank([0, 4, 6], docs, "6/5", "3/4", 16, 0), []);
+  assert.deepEqual(c.rank([0, 9], [[1], [2], [1]], 1, 0, 8), [[0, "0"], [1, "0"], [2, "0"]]);
+  assert.throws(() => c.rank([0], [], 1, "5/4", 16), refusal("OutsideDomain"));
+  assert.throws(() => new Collection().rank([0], [], 1, 0, 16), refusal("OutsideDomain"));
+  assert.throws(() => c.rank([0], [[0, -1]], 1, 0, 16), refusal("OutsideDomain"));
 });
 
 test("naive Bayes counted as a fold scores as Python's, as decimal text, and its network decides", () => {
@@ -1284,8 +1294,8 @@ test("Fisher's Table 45 from his Table 44, and a permutation test dealt as Pytho
   assert.throws(() => new Permutations([], 5, 1, "perm"), refusal("OutsideDomain"));
 });
 
-test("the perceptron repairs naive Bayes's network, and Winnow learns a disjunction, as Python does", () => {
-  const { Learned, perceptron, winnow } = search.repair;
+test("the perceptron and its average repair naive Bayes's network, and Winnow learns a disjunction, as Python does", () => {
+  const { Learned, averagedPerceptron, perceptron, winnow } = search.repair;
   const docs = [[[3, 5, 4], 0], [[3, 0, 5, 2], 0], [[1, 0, 5, 0, 1], 1], [[1, 4, 3, 0], 2], [[4, 2], 2],
     [[2, 2, 2, 5, 1], 2], [[3, 1, 5, 0], 2], [[1, 0, 4], 1]];
   const fold = new make.data.NaiveBayesFold(6, 3);
@@ -1300,6 +1310,19 @@ test("the perceptron repairs naive Bayes's network, and Winnow learns a disjunct
     "L1.W[2, 0] = -723\nL1.W[2, 2] = -535\nL1.W[2, 3] = -723\nL1.W[2, 5] = -723\nL1.b[0] = -508\nL1.b[2] = -260");
   assert.equal(String(ground.edit.apply(start, learned.edit)), String(learned.network));
   assert.deepEqual(points.map(([x]) => ground.net.decide(learned.network, x)), points.map(([, y]) => y));
+  const averaged = averagedPerceptron(start, points, 50);
+  assert.ok(averaged instanceof Learned);
+  assert.deepEqual([averaged.mistakes, averaged.passes, averaged.converged], [learned.mistakes, 5, true]);
+  assert.equal(String(averaged.edit), "L1.W[0, 0] = -68813/100\nL1.W[0, 2] = -68813/100\nL1.W[0, 3] = -53813/100\n" +
+    "L1.W[0, 5] = -53813/100\nL1.W[2, 0] = -72287/100\nL1.W[2, 2] = -53487/100\nL1.W[2, 3] = -72287/100\n" +
+    "L1.W[2, 5] = -72287/100\nL1.b[0] = -50813/100\nL1.b[2] = -25987/100");
+  assert.equal(String(ground.edit.apply(start, averaged.edit)), String(averaged.network));
+  assert.deepEqual(points.map(([x]) => ground.net.decide(averaged.network, x)), points.map(([, y]) => y));
+  const zero = ground.text.parse("arch 1-2 linear");
+  assert.equal(String(averagedPerceptron(zero, [[[-1], 0], [[1], 1]], 2).edit),
+    "L1.W[0, 0] = -3/4\nL1.W[1, 0] = 3/4\nL1.b[0] = -3/4\nL1.b[1] = 3/4");
+  assert.throws(() => averagedPerceptron(zero, [[[-1], 0], [[1], 1]], 2n ** 63n), refusal("Overflow"));
+  assert.throws(() => averagedPerceptron(start, [[[1, 2], 0]], 5), refusal("OutsideDomain"));
   const disjunction = [[[1, 1, 1], 1], [[1, 0, 0], 1], [[0, 0, 1], 0], [[0, 1, 0], 1], [[1, 0, 1], 1], [[0, 1, 1], 1]];
   for (const variant of ["eliminate", "demote"]) {
     const w = winnow(disjunction, 2, "2", variant, 5);

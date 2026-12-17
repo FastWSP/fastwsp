@@ -213,6 +213,44 @@ class BM25(unittest.TestCase):
             c.bm25([0], [0], 1.2, F(3, 4), 16)
         self.assertEqual(repr(c), "Collection(documents=5, length=18, terms=7)")
 
+    def test_rank_orders_bm25s_scores_highest_first_a_tie_to_the_lower_index(self):
+        rng = random.Random(20261218)
+        ties = 0
+        for _ in range(80):
+            terms = rng.randint(1, 6)
+            docs = [[rng.randrange(terms) for _ in range(rng.randrange(8))] for _ in range(rng.randint(1, 10))]
+            c = self.collection(docs)
+            if not c.length:
+                continue
+            query = [rng.randrange(terms + 1) for _ in range(rng.randint(1, 4))]
+            k1, b, f = F(rng.randint(0, 25), 10), F(rng.randint(0, 4), 4), rng.choice([0, 8, 16])
+            scores = [c.bm25(query, d, k1, b, f) for d in docs]
+            want = sorted(enumerate(scores), key=lambda p: (-p[1], p[0]))
+            ties += len(set(scores)) < len(scores)
+            self.assertEqual(c.rank(query, docs, k1, b, f), want)
+            for top in range(len(docs) + 2):
+                self.assertEqual(c.rank(query, docs, k1, b, f, top), want[:top])
+        self.assertGreater(ties, 20)
+
+    def test_rank_pins_and_refusals(self):
+        c = self.collection(self.DOCS)
+        self.assertEqual(c.rank([0, 4, 6], self.DOCS, F(6, 5), F(3, 4), 16),
+                         [(4, 58519), (2, 33449), (0, 19280), (1, 15518), (3, 0)])
+        self.assertEqual(c.rank([0, 4, 6], self.DOCS, F(6, 5), F(3, 4), 16, 2), [(4, 58519), (2, 33449)])
+        self.assertEqual(c.rank([0, 4, 6], [], F(6, 5), F(3, 4), 16), [])
+        # The parameters are checked even with no documents, and a document bm25 refuses is refused whatever top is.
+        for args in [(F(-1, 2), F(3, 4), 16), (1, F(5, 4), 16), (1, -1, 16), (1, 0, 49)]:
+            with self.assertRaises(OutsideDomain):
+                c.rank([0], [], *args)
+        with self.assertRaises(OutsideDomain):
+            Collection().rank([0], [], 1, 0, 16)
+        blank = self.collection([[], []])
+        for top in (None, 0, 1):
+            with self.assertRaises(OutsideDomain):
+                blank.rank([0], [[1], [0]], 1, F(1, 2), 16, top)
+        with self.assertRaises(InexactRefused):
+            c.rank([0], [], 1.2, F(3, 4), 16)
+
 
 
 def anova(table):
