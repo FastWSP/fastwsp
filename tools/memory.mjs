@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
-const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000"];
+const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling"];
 
 if (isMainThread) {
   for (const name of CASES) {
@@ -82,6 +82,14 @@ if (isMainThread) {
     const points = Array.from({ length: n }, (_, i) => [[i % 64, Math.floor(i / 64)], i % 3]);
     before = memory();
     held = make.data.fromPoints([values, values], ["a", "b", "c"], points);
+  } else if (name === "tiling") {
+    if (ground.lex?.blockScores) {
+      const tokens = Array.from({ length: 100000 }, (_, i) => (i % 5 ? (i * 7919) % 997 : null));
+      before = memory();
+      held = ground.lex.tile(ground.lex.blockScores(tokens, 20, 10, 16), 2, 1, "conservative", 3);
+    } else {
+      line = false; // a release from before TextTiling
+    }
   }
   parentPort.postMessage(line ? `memory js ${version} ${name} peak ${memory() - before}` : "");
   held?.free();

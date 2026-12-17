@@ -14,8 +14,11 @@
 //! `stream-block`, the same with the points given as two blocks (`ground::block`), the inputs and
 //! the classes; `result`, the first fold's result read, which compiles its lookup into a network;
 //! `table-250` and
-//! `table-1000`, an observed table of that many distinct inputs over a 64 × 64 domain. Inputs are
-//! made before a case's count begins, as Python and JavaScript make theirs in their own heaps.
+//! `table-1000`, an observed table of that many distinct inputs over a 64 × 64 domain; `tiling`,
+//! TextTiling over 100,000 tokens of 997 terms, every fifth one left out: the block scores of
+//! sequences of 20 tokens in blocks of 10, then the depth stage, smoothed once over a width of 2
+//! with the conservative cutoff, boundaries 3 apart. Inputs are made before a case's count begins,
+//! as Python and JavaScript make theirs in their own heaps.
 //!
 //! The bytes are counted by this binary's own global allocator, which counts each allocation and
 //! passes it to the system's: they are the core's own, and the same on every 64-bit platform, so
@@ -29,6 +32,7 @@
 mod workload;
 
 use fastwsp::ground::block::Block;
+use fastwsp::ground::lex::{block_scores, tile, Cutoff};
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
@@ -179,4 +183,18 @@ fn main() {
         print(&format!("table-{n}"), (peak, held));
         drop(table);
     }
+
+    let tokens: Vec<Option<usize>> = (0..100_000_usize)
+        .map(|i| (i % 5 != 0).then_some(i * 7919 % 997))
+        .collect();
+    let (peak, held, tiling) = measure(|| {
+        let scores: Vec<Rational> = block_scores(&tokens, 20, 10, 16)
+            .expect("the block scores")
+            .into_iter()
+            .map(Rational::integer)
+            .collect();
+        tile(&scores, 2, 1, Cutoff::Conservative, 3).expect("the tiling")
+    });
+    print("tiling", (peak, held));
+    drop(tiling);
 }

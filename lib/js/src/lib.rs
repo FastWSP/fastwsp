@@ -1433,6 +1433,103 @@ pub fn lex_fnv1a64(data: &[u8]) -> u64 {
     lex::fnv1a64(data)
 }
 
+/// TextTiling's block comparison (LEX-TEXTTILING, Hearst 1997 §5.2.1): one score a gap between
+/// token-sequences of `w` tokens, the cosine of the term counts of the `k` sequences before it and
+/// the `k` after, as `⌊cos · 2^fracBits⌋`, its decimal text. Each token is its term's index, or
+/// `null` for a token that counts towards its sequence's size and nothing else (a stop word). Gap
+/// `i` lies after token `(i + 1) · w`. Refused with `OutsideDomain` when `w` or `k` is 0 or
+/// `fracBits` passes 62.
+#[wasm_bindgen(unchecked_return_type = "readonly string[]")]
+pub fn lex_block_scores(
+    tokens: JsValue,
+    w: JsValue,
+    k: JsValue,
+    frac_bits: JsValue,
+) -> Out<JsValue> {
+    if !Array::is_array(&tokens) {
+        return Err(outside(
+            "tokens",
+            format!("{} is not an array", show(&tokens)),
+        ));
+    }
+    // Read in place into a list of the array's length: a text's tokens are many, and every byte
+    // taken here stays with the page.
+    let array = tokens.unchecked_ref::<Array>();
+    let mut tokens: Vec<Option<usize>> = Vec::with_capacity(array.length() as usize);
+    for i in 0..array.length() {
+        let t = array.get(i);
+        tokens.push(given(&t).map(count).transpose()?);
+    }
+    let scores =
+        lex::block_scores(&tokens, count(&w)?, count(&k)?, count(&frac_bits)?).map_err(refused)?;
+    Ok(frozen(scores.iter().map(|x| s(&x.to_string()))))
+}
+
+/// TextTiling's depth stage (LEX-TEXTTILING-DEPTH, Hearst 1997 §5.3–5.5) on any exact gap scores
+/// (whole numbers, `BigInt`s or exact texts): the scores smoothed `rounds` times over `width`
+/// (even) gaps, each gap's depth, and the gaps at a valley's floor (no neighbour below them) whose
+/// positive depth exceeds the mean less the standard deviation (`cutoff` `"liberal"`), less half
+/// of it (`"conservative"`) or a fixed exact depth (a whole number, a `BigInt` or an exact text,
+/// for scores still arriving), taken deepest first, each at least `minApart` gaps from those
+/// taken. Every step is exact. Refused with `OutsideDomain` when `width` is odd, `minApart` is 0
+/// or `cutoff` is none of these, and with `Overflow` past 128 bits.
+#[wasm_bindgen]
+pub fn lex_tile(
+    scores: JsValue,
+    width: JsValue,
+    rounds: JsValue,
+    cutoff: JsValue,
+    min_apart: JsValue,
+) -> Out<JsTiling> {
+    let cutoff = match cutoff.as_string().as_deref() {
+        Some("liberal") => lex::Cutoff::Liberal,
+        Some("conservative") => lex::Cutoff::Conservative,
+        Some(text) => lex::Cutoff::Above(text.parse().map_err(|e| match e {
+            fastwsp::Error::GrammarError { .. } => outside(
+                "text tiling",
+                format!("the cutoff `{text}` is `liberal`, `conservative` or an exact depth"),
+            ),
+            other => refused(other),
+        })?),
+        None => lex::Cutoff::Above(exact(&cutoff)?),
+    };
+    lex::tile(
+        &exacts(&scores)?,
+        count(&width)?,
+        count(&rounds)?,
+        cutoff,
+        count(&min_apart)?,
+    )
+    .map(JsTiling)
+    .map_err(refused)
+}
+
+/// TextTiling's boundaries from gap scores: `smoothed` and `depths` (exact texts, one a gap) and
+/// `boundaries` (the gaps that are boundaries, in increasing order).
+#[wasm_bindgen(js_name = Tiling)]
+pub struct JsTiling(lex::Tiling);
+
+#[wasm_bindgen(js_class = Tiling)]
+impl JsTiling {
+    /// The scores after smoothing.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly string[]")]
+    pub fn smoothed(&self) -> JsValue {
+        frozen(self.0.smoothed.iter().map(exact_out))
+    }
+
+    /// Each gap's depth.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly string[]")]
+    pub fn depths(&self) -> JsValue {
+        frozen(self.0.depths.iter().map(exact_out))
+    }
+
+    /// The gaps that are boundaries, in increasing order.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly number[]")]
+    pub fn boundaries(&self) -> JsValue {
+        frozen(self.0.boundaries.iter().map(|b| n(*b)))
+    }
+}
+
 // ground.vec
 
 /// Floats given as a `Float64Array` or a `Float32Array` (each value widened exactly), copied once

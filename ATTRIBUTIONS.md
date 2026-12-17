@@ -148,6 +148,12 @@ In order of publication. The notebook cites each one in the section that uses it
 - Chen, A. M., Lu, H., & Hecht-Nielsen, R. (1993). [On the geometry of feedforward neural network error
   surfaces](https://doi.org/10.1162/neco.1993.5.6.910). Neural Computation, 5(6), 910–927. Permutations and sign flips
   as a group, and minimal search sets. Credited in `SYM-PERMUTE`, `SYM-SIGN-FLIP` and `SYM-CANONICAL`.
+- Hearst, M. A. (1997). [TextTiling: Segmenting Text into Multi-paragraph Subtopic
+  Passages](https://aclanthology.org/J97-1003/). Computational Linguistics, 23(1), 33–64. Block comparison of
+  token-sequences by the cosine of term counts, depth scores of the valleys by climbing to the peaks on each side,
+  average smoothing, and the cutoffs s̄ − σ and s̄ − σ/2. Credited in `LEX-TEXTTILING` and `LEX-TEXTTILING-DEPTH`, each
+  extended: the cosine is exact in fixed point, and the cutoff is decided by comparing squares or given as a fixed
+  depth, on any exact gap scores.
 - Rüger, S. M., & Ossen, A. (1997). [The metric structure of weight space](https://doi.org/10.1023/A:1009657318698).
   Neural Processing Letters, 5(2). Representatives in a fundamental domain. Credited in `SYM-CANONICAL`.
 - Wang, S., & Sun, X. (2005). [Generalization of hinging hyperplanes](https://doi.org/10.1109/TIT.2005.859246). IEEE

@@ -268,6 +268,20 @@ def lex_hashing():
             run(lambda: Vocabulary(["cat", "cat"])), run(lambda: Vocabulary.read("vocabulary\n"))]
 
 
+@case("ground.lex.block_scores", "ground.lex.tile", "ground.lex.Tiling")
+def lex_texttiling():
+    from fastwsp.ground.lex import block_scores, tile
+    tokens = [0, None, 0, 1, 1, 1, 2, None, 3, 2, 3, 4, 0, 4, 4, None, 1, 0, 5, 5, 6, 5, None, 6]
+    scores = block_scores(tokens, 3, 2, 16)
+    tilings = [tile(scores, width, rounds, cutoff, apart)
+               for width, rounds, cutoff, apart in [(0, 0, "liberal", 1), (2, 1, "conservative", 1), (4, 2, "liberal", 3)]]
+    return [scores, block_scores(tokens, 4, 1, 0), [(t.smoothed, t.depths, t.boundaries) for t in tilings],
+            tile([0, 2, 3, 6, 5, 2], 0, 0, "liberal", 1).boundaries, tile([5, 6, 3, 2, 2, 0], 0, 0, "liberal", 1).boundaries,
+            [tile([5, 3, 1, 3, 5, 4, 2, 4], 0, 0, at, 1).boundaries for at in (3, 5, 8)],
+            run(lambda: block_scores(tokens, 0, 1, 16)), run(lambda: tile([1, 2], 0, 0, 0.5, 1)),
+            run(lambda: tile([1, 2], 1, 1, "liberal", 1)), run(lambda: tile([2**126, 0, 2**126], 0, 0, "liberal", 1))]
+
+
 @case("ground.vec.Int8Vectors")
 def vec_int8():
     from fastwsp.ground.vec import Int8Vectors

@@ -1,18 +1,35 @@
-"""The lex module from Python (LEX-SPLIT, LEX-PORTER, LEX-HASHING): a splitter, suffix rules, a term map and a
-vocabulary handed in as values, read strictly and named by their digests, and the hashing trick.
+"""The lex module from Python (LEX-SPLIT, LEX-PORTER, LEX-HASHING, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH): a splitter,
+suffix rules, a term map and a vocabulary handed in as values, read strictly and named by their digests, the hashing
+trick, and Hearst's TextTiling.
 
 The splitter and Porter's rules of 1980 are the files beside this one, tests/lex-splitter.txt and
 tests/lex-porter-1980.txt, the same texts the crate's own tests hold and the npm package's tests read, so the three
 languages are held to the same answers. The stems checked are those of the crate's tests: Porter's algorithm as
 published, from NLTK's original-algorithm mode and Porter's own examples. The hashing trick is checked against
-FNV-1a written again here, from its definition.
+FNV-1a written again here, from its definition. TextTiling's block scores are checked against the floor of the
+cosine's definition, by squares of integers, and its depth stage against Hearst's procedure written again here, its
+standard deviation taken to fifty digits; a text of two subjects is cut where its subject changes.
 """
+import random
 import re
 import unittest
+from decimal import Decimal, localcontext
+from fractions import Fraction as F
 from pathlib import Path
 
-from fastwsp import GrammarError, OutsideDomain
-from fastwsp.ground.lex import Pieces, Splitter, SuffixRules, TermMap, Vocabulary, fnv1a64, hashed_counts
+from fastwsp import GrammarError, InexactRefused, OutsideDomain, Overflow
+from fastwsp.ground.lex import (
+    Pieces,
+    Splitter,
+    SuffixRules,
+    TermMap,
+    Tiling,
+    Vocabulary,
+    block_scores,
+    fnv1a64,
+    hashed_counts,
+    tile,
+)
 
 HERE = Path(__file__).resolve().parent
 LEX_RS = HERE.parent / "lib" / "rust" / "src" / "ground" / "lex.rs"
@@ -155,6 +172,158 @@ class Hashing(unittest.TestCase):
             Vocabulary(["cat", "cat"])
         with self.assertRaises(GrammarError):
             Vocabulary.read("vocabulary\n")
+
+
+def counts_of(sequences):
+    """Each term's count over some token-sequences, the tokens left out not counted."""
+    c = {}
+    for seq in sequences:
+        for t in seq:
+            if t is not None:
+                c[t] = c.get(t, 0) + 1
+    return c
+
+
+def hearst(scores, width, rounds, cutoff, min_apart):
+    """TextTiling's depth stage as Hearst (1997, §5.3-5.5) describes it, written again: smoothing, the climbs, the
+    valleys, the cutoff against the mean less the standard deviation (or half of it) of the depths, taken to
+    fifty digits, or a fixed depth, and the spacing, deepest first. Gives the depths, the boundaries, and the gaps
+    whose depth is within 1e-40 of the cutoff, where fifty digits do not decide."""
+    s = [F(x) for x in scores]
+    n = len(s)
+    for _ in range(rounds if width else 0):
+        before = s[:]
+        s = []
+        for g in range(n):
+            window = before[max(0, g - width // 2): g + width // 2 + 1]
+            s.append(sum(window, F(0)) / len(window))
+    depths, valley = [], []
+    for i in range(n):
+        left = i
+        while left > 0 and s[left - 1] >= s[left]:
+            left -= 1
+        right = i
+        while right + 1 < n and s[right + 1] >= s[right]:
+            right += 1
+        depths.append((s[left] - s[i]) + (s[right] - s[i]))
+        valley.append((i == 0 or s[left] > s[i]) and (i + 1 == n or s[right] > s[i]))
+    if not n:
+        return s, depths, [], []
+    with localcontext() as ctx:
+        ctx.prec = 50
+        mean = sum(depths, F(0)) / n
+        variance = sum(((d - mean) ** 2 for d in depths), F(0)) / n
+        sigma = (Decimal(variance.numerator) / Decimal(variance.denominator)).sqrt()
+        if isinstance(cutoff, str):
+            cut = Decimal(mean.numerator) / Decimal(mean.denominator) - (sigma / 2 if cutoff == "conservative" else sigma)
+            near = [i for i, d in enumerate(depths)
+                    if abs(Decimal(d.numerator) / Decimal(d.denominator) - cut) < Decimal("1e-40")]
+            passing = [i for i, d in enumerate(depths) if Decimal(d.numerator) / Decimal(d.denominator) > cut]
+        else:
+            near, passing = [], [i for i, d in enumerate(depths) if d > F(cutoff)]
+    # A valley (§5.3, "if one occurs"): the scores climb on both sides, or on the one side of the first or last gap.
+    passing = [i for i in passing if depths[i] > 0 and valley[i]]
+    passing.sort(key=lambda i: (-depths[i], i))
+    taken = []
+    for g in passing:
+        if all(abs(g - b) >= min_apart for b in taken):
+            taken.append(g)
+    return s, depths, sorted(taken), near
+
+
+class TextTiling(unittest.TestCase):
+    """Hearst, "TextTiling: Segmenting Text into Multi-paragraph Subtopic Passages", 1997: the gap scores of block
+    comparison (§5.2.1) and the depth stage (§5.3-5.5), on any exact gap scores."""
+
+    TEXT = (
+        "The river runs to the sea. The river carries water and stones. Water in the river is cold. "
+        "Stones in the water shine. The sea takes the river water. "
+        "The engine burns fuel. The engine turns the wheel and the wheel turns the axle. Fuel feeds the engine. "
+        "The axle and the wheel carry the load. An engine needs fuel."
+    )
+    STOP = {"the", "to", "and", "in", "is", "an"}
+
+    def test_block_scores_are_the_floor_of_the_cosine_of_the_blocks_counts(self):
+        rng = random.Random(20261217)
+        for _ in range(400):
+            terms = rng.randint(1, 9)
+            tokens = [x if x < terms else None for x in (rng.randint(0, terms + 2) for _ in range(rng.randint(0, 90)))]
+            w, k, f = rng.randint(1, 8), rng.randint(1, 5), rng.choice([0, 1, 16, 32, 62])
+            got = block_scores(tokens, w, k, f)
+            seqs = [tokens[j * w:(j + 1) * w] for j in range(-(-len(tokens) // w))]
+            self.assertEqual(len(got), max(0, len(seqs) - 1))
+            for i, c in enumerate(got):
+                a = counts_of(seqs[max(0, i + 1 - k): i + 1])
+                b = counts_of(seqs[i + 1: i + k + 1])
+                dot = sum(x * b.get(t, 0) for t, x in a.items())
+                na, nb = sum(x * x for x in a.values()), sum(x * x for x in b.values())
+                if na == 0 or nb == 0:
+                    self.assertEqual(c, 0)
+                else:
+                    # c = floor(dot · 2^f / sqrt(na · nb)), by its definition: c ≤ that < c + 1, squared.
+                    self.assertTrue(c * c * na * nb <= dot * dot << 2 * f < (c + 1) ** 2 * na * nb)
+        self.assertEqual(block_scores([0, None, 0, 1, 1, 1], 2, 2, 16), [20724, 29308])
+        self.assertEqual(block_scores([1, 2, 3], 3, 2, 16), [])
+        for w, k, f in [(0, 1, 16), (1, 0, 16), (1, 1, 63)]:
+            with self.assertRaises(OutsideDomain):
+                block_scores([1, 2], w, k, f)
+
+    def test_the_depth_stage_is_hearsts_procedure_exactly(self):
+        rng = random.Random(20261218)
+        for _ in range(400):
+            scores = [F(rng.randint(-60, 60), rng.randint(1, 5)) for _ in range(rng.randint(0, 24))]
+            width, rounds, min_apart = 2 * rng.randint(0, 2), rng.randint(0, 2), rng.randint(1, 4)
+            for cutoff in ("liberal", "conservative", F(rng.randint(-10, 120), rng.randint(1, 5))):
+                got = tile(scores, width, rounds, cutoff, min_apart)
+                self.assertIsInstance(got, Tiling)
+                smoothed, depths, boundaries, near = hearst(scores, width, rounds, cutoff, min_apart)
+                self.assertEqual((got.smoothed, got.depths), (smoothed, depths))
+                if not near:
+                    self.assertEqual(got.boundaries, boundaries)
+        # A gap on a slope has depth but no valley lies there: 5 3 1 3 5 4 2 4 has depths 0 2 8 2 0 1 5 0 and valleys
+        # at gaps 2 and 6. The first and last gaps are half a valley when the scores climb from them; a flat floor lies
+        # in the valley at every gap, a step of equal scores on a slope does not.
+        slopes = tile([5, 3, 1, 3, 5, 4, 2, 4], 0, 0, "liberal", 1)
+        self.assertEqual((slopes.depths, slopes.boundaries), ([0, 2, 8, 2, 0, 1, 5, 0], [2, 6]))
+        self.assertEqual(tile([0, 2, 3, 6, 5, 2], 0, 0, "liberal", 1).boundaries, [0, 5])
+        self.assertEqual(tile([5, 3, 3, 5], 0, 0, "liberal", 1).boundaries, [1, 2])
+        self.assertEqual(tile([8, 4, 4, 0, 8], 0, 0, "liberal", 1).boundaries, [3])
+        self.assertEqual(tile([2, 2, 4, 6, 2], 0, 0, "conservative", 1).boundaries, [0, 4])
+        # A valley's depth exactly at the cutoff does not exceed it: 1 0 3 4 4 6 has s̄ = 3, σ = 2, and gap 0's depth 1
+        # is s̄ − σ; 1 0 6 0 4 has s̄ = 11/5, σ = 12/5, and gap 0's depth 1 is s̄ − σ/2.
+        at = tile([5, 6, 3, 2, 2, 0], 0, 0, "liberal", 1)
+        self.assertEqual((at.depths, at.boundaries), ([1, 0, 3, 4, 4, 6], [5]))
+        self.assertEqual(tile([5, 6, 3, 2, 2, 0], 0, 0, 0, 1).boundaries, [0, 5])
+        self.assertEqual(tile([5, 6, 2, 4, 0], 0, 0, "conservative", 1).boundaries, [2, 4])
+        self.assertEqual(tile([5, 6, 2, 4, 0], 0, 0, "liberal", 1).boundaries, [0, 2, 4])
+        smoothed = tile([5, 3, 1, 3, 5, 4, 2, 4], 2, 1, "conservative", 1)
+        self.assertEqual(smoothed.smoothed, [4, 3, F(7, 3), 3, 4, F(11, 3), F(10, 3), 3])
+        self.assertEqual(smoothed.boundaries, [2, 7])
+        self.assertEqual(tile([5, 3, 1, 3, 5, 4, 2, 4], 0, 0, "liberal", 5).boundaries, [2])
+        # A fixed depth: the floors deeper than it, one equal to it not.
+        self.assertEqual([tile([5, 3, 1, 3, 5, 4, 2, 4], 0, 0, at, 1).boundaries for at in (3, F(9, 2), 5, 8)],
+                         [[2, 6], [2, 6], [2], []])
+        for args in [(3, 1, "liberal", 1), (2, 1, "liberal", 0), (2, 1, "loose", 1), (2, 1, "Liberal", 1)]:
+            with self.assertRaises(OutsideDomain):
+                tile([1, 2, 3], *args)
+        with self.assertRaises(InexactRefused):
+            tile([1, 2, 3], 2, 1, 0.5, 1)
+        with self.assertRaises(Overflow):
+            tile([2**126, 0, 2**126], 0, 0, "liberal", 1)
+
+    def test_a_text_of_two_subjects_is_cut_where_its_subject_changes(self):
+        words = Splitter.read(SPLITTER).words(self.TEXT)
+        terms = sorted({w for w in words if w not in self.STOP})
+        vocabulary = Vocabulary.read("vocabulary\n" + "\n".join(terms) + "\n")
+        tokens = [None if w in self.STOP else vocabulary.index(w) for w in words]
+        self.assertEqual((len(words), words.index("engine")), (60, 30))
+        scores = block_scores(tokens, 6, 2, 16)
+        self.assertEqual(scores, [22816, 38617, 46106, 20958, 0, 26346, 29192, 41283, 21845])
+        tiling = tile(scores, 2, 1, "conservative", 3)
+        self.assertEqual(tiling.depths[4], 36584)
+        # Gap 4 lies after the first (4 + 1) · 6 = 30 tokens, the last of them `The`, the second subject's first
+        # word. Gap 0 is an edge, where the first block holds one token-sequence.
+        self.assertEqual(tiling.boundaries, [0, 4])
 
 
 if __name__ == "__main__":

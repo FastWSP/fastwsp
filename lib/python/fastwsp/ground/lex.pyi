@@ -2,9 +2,11 @@
 
 import builtins
 from collections.abc import Sequence
-from typing import Self, final
+from fractions import Fraction
+from typing import ClassVar, Literal, Self, final
+from fastwsp.ground.num import Rational
 
-__all__ = ["Pieces", "Splitter", "SuffixRules", "TermMap", "Vocabulary", "fnv1a64", "hashed_counts"]
+__all__ = ["Pieces", "Splitter", "SuffixRules", "TermMap", "Tiling", "Vocabulary", "block_scores", "fnv1a64", "hashed_counts", "tile"]
 
 
 @final
@@ -71,6 +73,20 @@ class TermMap:
 
 
 @final
+class Tiling:
+    @property
+    def smoothed(self) -> list[Fraction]: ...
+    @property
+    def depths(self) -> list[Fraction]: ...
+    @property
+    def boundaries(self) -> list[int]: ...
+    def __repr__(self) -> str: ...
+    def __eq__(self, other: object, /) -> bool: ...
+    def __ne__(self, other: object, /) -> bool: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+
+
+@final
 class Vocabulary:
     def __new__(cls, terms: Sequence[str]) -> Self: ...
     @staticmethod
@@ -88,5 +104,7 @@ class Vocabulary:
     def __hash__(self) -> int: ...
 
 
+def block_scores(tokens: Sequence[int | None], w: int, k: int, frac_bits: int) -> list[int]: ...
 def fnv1a64(data: bytes) -> int: ...
 def hashed_counts(tokens: Sequence[str], slots: int, signed: bool = True) -> list[tuple[int, int]]: ...
+def tile(scores: Sequence[Rational | int | Fraction], width: int, rounds: int, cutoff: Literal["liberal", "conservative"] | Rational | int | Fraction, min_apart: int) -> Tiling: ...

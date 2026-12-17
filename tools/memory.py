@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
-CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000"]
+CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling"]
 JUDGED = ("rust", "js")
 MORE = 1.5
 
@@ -115,6 +115,14 @@ def case(name):
         points = [([i % 64, i // 64], i % 3) for i in range(n)]
         before = peak_rss()
         observed = data.from_points(domain, ["a", "b", "c"], points)  # noqa: F841, held while the peak is read
+    elif name == "tiling":
+        try:
+            from fastwsp.ground.lex import block_scores, tile
+        except ImportError:
+            return None  # a release from before TextTiling: no line
+        tokens = [i * 7919 % 997 if i % 5 else None for i in range(100_000)]
+        before = peak_rss()
+        tiling = tile(block_scores(tokens, 20, 10, 16), 2, 1, "conservative", 3)  # noqa: F841, held while read
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

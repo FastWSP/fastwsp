@@ -29,13 +29,13 @@
   **ground → law → make → know → measure → search → host**
 
   The 28 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **110 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 82 are exact, 12 certified, 5 bounded, 5 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 34 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 28 extend one with the departure named, and 72 are fastwsp's own (§7.4).
+- **112 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 84 are exact, 12 certified, 5 bounded, 5 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 36 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 30 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **87.0**.
-  - The bands are **Law 65 · Proof 24 · Bound 10 · Trial 5 · Frontier 6**.
+  - The mean is **87.2**.
+  - The bands are **Law 67 · Proof 24 · Bound 10 · Trial 5 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 71.5 and the host stratum 49.4. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -131,7 +131,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` | 22 | 94.4 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` | 24 | 94.4 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 92.1 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
@@ -304,7 +304,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 65 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 67 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 24 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 10 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 5 |
@@ -363,24 +363,24 @@ Every capability was scored a second time, independently of the first, before 1.
 
 It was not given this document, the notebook, the index, the READMEs or the bindings, and it was told to run nothing. It gave each component one value and a reason citing the code; the data file carries each reason.
 
-**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and LEX-SPLIT, LEX-PORTER and LEX-HASHING, added in 0.6.4, were each scored so by an agent of their own.
+**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7) was scored so by an agent of its own.
 
 **What it could see besides.** Each agent's context held the five most recent commit subjects of the repository. One of them, the subject of the 0.5.0 change that re-scored fourteen capabilities, says in words how that change read them. Those fourteen are marked `exposed` in the data file, and the agreement below is given with and without them.
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 98 | 87 | 81 | 78 | 51 |
-| The final score agrees with the first | 104 | 94 | 86 | 73 | 56 |
-| The final score agrees with the second | 104 | 101 | 98 | 97 | 75 |
+| The second agrees with the first | 100 | 89 | 82 | 79 | 52 |
+| The final score agrees with the first | 106 | 96 | 87 | 74 | 57 |
+| The final score agrees with the second | 106 | 103 | 100 | 99 | 77 |
 
-The mean CDS is 89.0 by the first scoring, 85.5 by the second and 87.0 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 96, for 43.
+The mean CDS is 89.2 by the first scoring, 85.6 by the second and 87.2 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 98, for 44.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
 | Ruling | What it means | Components |
 |---|---|--:|
 | **first** | The first score stands against the second, for the reason given. | 24 |
-| **second** | The second score is taken: the code, read by the reading cited, decides it. | 69 |
+| **second** | The second score is taken: the code, read by the reading cited, decides it. | 71 |
 | **reading** | A reading gives a score that neither scorer gave. | 13 |
 | **code** | The code changed: the second scoring found a defect, and the changed code decides. | 3 |
 
@@ -399,6 +399,7 @@ The mean CDS is 89.0 by the first scoring, 85.5 by the second and 87.0 as settle
 | LEX-SPLIT | E/25/20/15 = 100 | E/25/15/10 = 90 | E/25/20/15 = 100 | **C** code: holds_back read the whole run before each full stop it held open; it now reads only the word before the stop, so a run is one pass (pass) · **S** first: split and words refuse no text; the lists are values the caller hands in, as a network's weights are (no-refusal) |
 | LEX-PORTER | E/25/20/10 = 95 | E/25/15/10 = 90 | E/25/15/10 = 90 | **C** second: each condition tested reads the stem again, so a stem costs the rules times the word (repeat) |
 | LEX-HASHING | E/25/20/10 = 95 | E/25/20/15 = 100 | E/25/20/15 = 100 | **S** second: it refuses no token list, only slots = 0, where no slot exists (no-refusal) |
+| LEX-TEXTTILING-DEPTH | E/25/20/10 = 95 | E/25/15/15 = 95 | E/25/15/15 = 95 | **C** second: smoothing repeats a pass over the gaps for each round, a product of declared counts (repeat) · **S** second: it takes any exact scores and refuses only an odd width, min_apart 0 and a result past i128 (no-refusal) |
 | COUNT-COMPILED | E/25/20/15 = 100 | E/25/20/5 = 90 | E/25/20/5 = 90 | **S** second: a law of the networks the compiler writes (family) |
 | SYM-CANONICAL | E/25/15/15 = 95 | B/25/15/15 = 79 | E/25/20/10 = 95 | **G** code: two units of a layer with one incoming row, or a unit whose incoming row is zero, gave a symmetric copy another form; both are now refused, and the form is exact on what it takes · **C** reading: a pass, a sort and a copy for each layer (pass, sort, depth) · **S** code: it now refuses those networks (refusal) |
 | SYM-COPY | E/25/20/15 = 100 | S/25/15/15 = 67 | E/25/15/15 = 95 | **G** first: every draw computes the same function and has the same canonical form (seeded) · **C** second: each move copies the whole network (repeat) |
@@ -468,7 +469,7 @@ The published method each capability computes, and how it relates to it, is §7.
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-### 5.1 ground: 22 capabilities, mean CDS 94.4
+### 5.1 ground: 24 capabilities, mean CDS 94.4
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -493,6 +494,8 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | LEX-SPLIT | sentences and words by fixed rules over delivered lists | `lex::Splitter`, `lex::Pieces` | E | 40·25·20·15 | **100** | ext of §4.1 |  |
 | LEX-PORTER | suffix stripping by rules in Porter's notation | `lex::SuffixRules`, `lex::TermMap` | E | 40·25·15·10 | **90** | ext of §4.1 | Lovins 1968; Porter 1980 |
 | LEX-HASHING | the hashing trick, on FNV-1a | `lex::hashed_counts`, `lex::fnv1a64`, `lex::Vocabulary` | E | 40·25·20·15 | **100** | ext of §4.1 | Fowler, Noll & Vo 1991; Weinberger et al. 2009 |
+| LEX-TEXTTILING | TextTiling's block comparison: gap scores in fixed point | `lex::block_scores` | E | 40·25·20·10 | **95** | ext of §4.1 | Hearst 1997 |
+| LEX-TEXTTILING-DEPTH | TextTiling's depths and boundaries, on any exact gap scores | `lex::tile`, `lex::Tiling`, `lex::Cutoff` | E | 40·25·15·15 | **95** | ext of §4.1 | Hearst 1997 |
 | VEC-INT8 | int8 codes of vectors, with an exact similarity and a certified bound | `vec::Int8Vectors` | C | 32·25·20·10 | **87** | ext of §4.1 | Dettmers et al. 2022 |
 
 ### 5.2 law: 15 capabilities, mean CDS 92.2
@@ -622,11 +625,11 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 110 capabilities, ordered by CDS.
+These are the same 112 capabilities, ordered by CDS.
 
-- **Law (65)**
+- **Law (67)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
-  - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
+  - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
 - **Proof (24)**
   - **92:** COUNT-ROUNDING
   - **90:** LEX-PORTER, COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES
@@ -1471,7 +1474,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
-| **ground** | 32 of 32 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` |
+| **ground** | 35 of 35 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` |
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 36 of 36 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
@@ -2295,6 +2298,29 @@ Vectors arrive as data: an encoder's output, or counts from the hashing trick. f
 
 **Across the bindings.** Python's `fastwsp.ground.vec.Int8Vectors` reads a buffer of doubles or of `int64`, or a list. numpy reads the codes in place, read-only, through `__array_interface__`, with the shape `(len, dim)`. JavaScript's `ground.vec.Int8Vectors` reads a `Float64Array`, a `Float32Array` (each value widened exactly), a `BigInt64Array` or an array, and copies the codes out as an `Int8Array`. `similarity` and `bound` are exact numbers, as every exact output is (a `Fraction`; exact text), and the cosine is a whole number (an `int`; decimal text).
 
+### 6.25 Text tiled by its vocabulary (LEX-TEXTTILING, LEX-TEXTTILING-DEPTH)
+
+TextTiling, after [Hearst (1997)](https://aclanthology.org/J97-1003/), cuts a text where its vocabulary changes. It comes in two stages, each its own capability, so that units other than Hearst's token-sequences can be tiled through the same depth stage. Each stage is exact.
+
+**The block scores (LEX-TEXTTILING).** `lex::block_scores(tokens, w, k, frac_bits)` is Hearst's block comparison (§5.2.1).
+- The tokens are the text's, in order, each the index of its term or none. A token with no term counts towards the size of its token-sequence and not towards the similarity, as Hearst's stop words do. Which words are stop words, and how a word becomes a term (lower case, a stem by `SuffixRules`, a place in a `Vocabulary`, a hashed slot), is the caller's (§6.22).
+- The tokens are cut into token-sequences of `w` tokens; the last holds what is left. Gap `i` lies between sequences `i` and `i + 1`, after the first `(i + 1)·w` tokens.
+- Its two blocks are the `k` sequences that end at sequence `i` and the `k` that start at sequence `i + 1`, each cut short at the text's start or end. (The paper's printed index ranges hold `k + 1` sequences; its prose, followed here, says `k`.)
+- A block's weight for a term is its count there, as the paper's evaluated version has it. The score is the cosine of the two blocks' counts, `⌊cos·2^f⌋` exactly, by `cos_fixed` (§6.23). A gap where either block holds no term scores 0: the blocks share nothing.
+- The distinct terms are numbered by their order, inserted one token at a time into an ordered set, so the memory beside the tokens is in the distinct terms alone. Each token then enters and leaves each block once and finds its number by a search, so the scores take time linear in the tokens but for those searches. A `k` past the text's sequences is the whole text on each side. `w = 0`, `k = 0` and `frac_bits` past 62 are refused with `OutsideDomain`, and a product of two squared norms past 128 bits (blocks of about 2^32 tokens of one term) with `Overflow`. A text of one token-sequence has no gap.
+
+**The depth stage (LEX-TEXTTILING-DEPTH).** `lex::tile(scores, width, rounds, cutoff, min_apart)` takes any exact gap scores: `block_scores`', or any other exact score of the gaps between units, such as a cosine of sentence vectors (§6.24). It gives a `Tiling`: the smoothed scores, each gap's depth and the boundaries.
+- **Smoothing** (§5.4). `rounds` times, each score becomes the mean of its own and those of the `width/2` gaps on each side, taken from the round before. At the ends it is the mean of the gaps there are. An odd `width` is refused; a width of 0 or no rounds leave the scores as they are.
+- **Depth** (§5.3). From each gap the scores are climbed to the left while the next one is not smaller, and to the right the same way. The depth is the two climbs' heights summed, `(s_l − s_i) + (s_r − s_i)`. The climbs cross equal scores. A gap on a slope climbs on one side only, and its depth is that climb's height, but no valley lies there, nor at a step of equal scores on a slope. It is 0 at a peak, where the scores climb no higher on either side. Every gap of a flat floor between two higher scores has the same depth, and each lies in the valley.
+- **The cutoff** (§5.5). A gap is a candidate where a valley occurs, "the depth of the valley (if one occurs)" as the paper puts it: the scores climb on both sides of it, or on its one side at the first or the last gap, which is half a valley. So no neighbour's score is below its own. Its depth must then exceed the cutoff. With `s̄` and `σ` the mean and the population standard deviation of all the gaps' depths, that is `s̄ − σ` (`Cutoff::Liberal`) or `s̄ − σ/2` (`Cutoff::Conservative`). `Cutoff::Above(d)` is a fixed exact depth instead, for scores whose `s̄` and `σ` are not yet known, such as those of a text still being read.
+- `σ` is irrational in general, so the test is decided by squares. With `n` gaps, `S = Σd` and `V = nΣd² − S²`, a depth `d` exceeds `s̄ − cσ` exactly when `S − nd < 0` or `(S − nd)² < c²V`. A depth exactly at the cutoff does not exceed it.
+- **Spacing** (§5.3). The candidates are taken deepest first, and the earlier gap first among equal depths. Each is taken only if it lies at least `min_apart` gaps from every boundary taken. Hearst requires at least three intervening token-sequences: `min_apart` 3. `min_apart = 0` is refused.
+- Sums, means and squares that leave the rationals of `i128` are refused with `Overflow`. Fixed-point scores of 16 binary places stay far inside them; of 62, the squares of their depths do not, and each round of smoothing can multiply the denominators by up to `width + 1`. A round that changes nothing ends the smoothing.
+
+Hearst's parameters (`w`, `k`, the smoothing, the cutoff, the spacing) are arguments with no default, and so are the stop words and the terms (R18). Boundaries are gaps between token-sequences. Moving them to the nearest paragraph break, as the paper does when breaks are marked, is the caller's: gap `i` lies after token `(i + 1)·w`. How good the boundaries are is a question for a measure such as Pk or WindowDiff on a corpus, which this release does not claim.
+
+**Across the bindings.** Python's `fastwsp.ground.lex.block_scores` takes a list of ints and `None` and gives ints, and `tile(scores, width, rounds, cutoff, min_apart)` takes ints or `Fraction`s with `cutoff` `"liberal"`, `"conservative"` or an exact depth (an int or a `Fraction`; a float is refused), and gives a `Tiling` whose `smoothed` and `depths` are `Fraction`s. JavaScript's `ground.lex.blockScores` takes an array of numbers and `null` and gives decimal texts. `ground.lex.tile` takes whole numbers, `BigInt`s or exact texts, its `cutoff` `"liberal"`, `"conservative"` or an exact depth in any of those forms, and gives a `Tiling` of exact texts and its boundaries. It reads the tokens in place into a list of their number, so a text's tokens take 8 bytes each in the page's memory and no more.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2330,7 +2356,7 @@ Vectors arrive as data: an encoder's output, or counts from the hashing trick. f
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Thirty-two extensions
+### 7.2 Thirty-four extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
@@ -2362,6 +2388,8 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | LEX-SPLIT | Sentences and words by fixed rules over delivered lists | NB §4.1's table, whose points come in as data: a text comes in as data too, and is cut by rules over lists the caller hands in, so the same text and lists always give the same pieces |
 | LEX-PORTER | Suffix stripping by rules in Porter's notation | NB §4.1, as LEX-SPLIT: a word's stem is computed by rules handed in as a value, read strictly and named by its digest |
 | LEX-HASHING | The hashing trick, and counts over a delivered vocabulary | NB §4.1, as LEX-SPLIT: tokens become exact counts, a table's input; the hash is the FNV-1a that SEED-STREAMS keys its streams with |
+| LEX-TEXTTILING | TextTiling's block scores, in fixed point | NB §11.3, as NUM-COS-FIXED: the cosine of two blocks' term counts, given exactly by integers, so the same text scores the same on every platform |
+| LEX-TEXTTILING-DEPTH | TextTiling's depths and boundaries, on any exact gap scores | NB §11.3 and §4.1: exact numbers in, exact decisions out; the standard deviation's cutoff is decided by comparing squares, so no square root is taken |
 | VEC-INT8 | Vectors as int8 codes, with an exact similarity and its bound | NB §11.3, as NUM-COS-FIXED: vectors that arrive as data become whole numbers whose products are the same on every platform, and the bound says where their ranking is the vectors' own |
 
 ### 7.3 What fastwsp deliberately leaves out
@@ -2396,6 +2424,8 @@ The method's name is the one its source gives it, or, where the source names non
 | EDIT-PROJECT | a direction removed from a matrix's columns | extended | computed exactly as d d^T / (d^T d), so d need not have length 1 | Takehi, Teoh, Zhang & Khattab 2026 |
 | LEX-PORTER | the Porter stemmer | extended | the suffix rules, their alphabet and the shortest word stemmed are a value the caller hands in, in Porter's notation; his English rules of 1980 are one such value | Lovins 1968; Porter 1980 |
 | LEX-HASHING | feature hashing | extended | one 64-bit FNV-1a hash gives both the slot and the sign, where Weinberger and others use two | Fowler, Noll & Vo 1991; Weinberger et al. 2009 |
+| LEX-TEXTTILING | TextTiling's lexical score by block comparison | extended | the cosine of the blocks' counts is exact in fixed point, by integers alone, and a gap whose block holds no term scores 0; the stop words and the terms are the caller's, as tokens left out and term indices | Hearst 1997 |
+| LEX-TEXTTILING-DEPTH | TextTiling's smoothing, depth scores and cutoff | extended | on any exact gap scores, every step exact: a boundary is a gap the scores climb from on both sides (on its one side at an end), the cutoff s̄ − σ or s̄ − σ/2 is decided by comparing squares or is a fixed depth, and the spacing takes the deepest first, the earlier among equals | Hearst 1997 |
 | VEC-INT8 | absmax quantization into [-127, 127], a scale a vector | extended | the scale is the least 24-bit dyadic number that holds the peak, so the codes, the similarity and its bound are exact numbers, the same on every platform | Dettmers et al. 2022 |
 | COUNT-SIGNATURE | the share of exact zeros and the number of distinct values | as published |  | Lindholz et al. 2026 |
 | SYM-PERMUTE | the permutation of a hidden layer's units | as published |  | Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993 |
@@ -2526,7 +2556,7 @@ Every capability in the index is implemented, every notebook check is green, and
   - Limits: the size gate's limit is the one given, and the reference's otherwise; an observed table's is its lookup's.
   - Chains: a chain gives the bytes a ledger keeps, with its head, after resuming, and refuses what a ledger refuses.
 - `test_folds.py`: each fold gives its list form's result one item at a time, in blocks, merged and read back from its bytes. A filter keeps one class and counts the rest; the last w points give the support of the last w; a lookup taught by counting is the observed table's, and the report part is refused. The k commonest give a ceiling within their slack of the true one, and refuse to merge. A policy a fold does not take, and a malformed text, are refused.
-- `test_lex.py`: a splitter, Porter's rules of 1980, a term map and a vocabulary read back from their own text to the same value and digest, refuse a wrong line by its number, and are the texts the crate's tests hold. The pieces of a text with abbreviations, initials and list items, the words of a text, the stems Porter's algorithm gives, and the hashing trick against FNV-1a written again from its definition, at slots from 1 to 2^20, signed and not.
+- `test_lex.py`: a splitter, Porter's rules of 1980, a term map and a vocabulary read back from their own text to the same value and digest, refuse a wrong line by its number, and are the texts the crate's tests hold. The pieces of a text with abbreviations, initials and list items, the words of a text, the stems Porter's algorithm gives, the hashing trick against FNV-1a written again from its definition, at slots from 1 to 2^20, signed and not, and TextTiling: its block scores against the floor of the cosine's definition by squares of integers, its depth stage against Hearst's procedure written again with the standard deviation to fifty digits, and a text of two subjects cut where its subject changes.
 
 **JavaScript.**
 - `test_js.mjs`:
@@ -2596,7 +2626,7 @@ The timing run times one fixed workload the same way in each library, so that ea
 ### 9.6 The memory run
 
 The memory run measures what a fixed set of cases takes in memory, the same way in each library, so that each release shows whether fastwsp got bigger, and what costs memory is on record. It is `lib/rust/tests/memory.rs` in Rust, `tools/memory.py` in Python and `tools/memory.mjs` in JavaScript.
-- **The cases.** `load`, the package loaded, in Python and JavaScript; `forward`, the timing run's five networks through every exact, float and scaled pass over its 1,000 points; `stream`, an observed fold of table D5 under seed 20261204, its 512 points added 1,000 times; `stream-block`, the same with the points given as two blocks (§6.21); `result`, the first fold's result read, which compiles its majority lookup into a network; `table-250` and `table-1000`, an observed table of one point for each of that many distinct inputs of a 64 × 64 domain. Each case's inputs are made before it begins. A package without what a case uses, such as a release from before blocks, gives no line for it.
+- **The cases.** `load`, the package loaded, in Python and JavaScript; `forward`, the timing run's five networks through every exact, float and scaled pass over its 1,000 points; `stream`, an observed fold of table D5 under seed 20261204, its 512 points added 1,000 times; `stream-block`, the same with the points given as two blocks (§6.21); `result`, the first fold's result read, which compiles its majority lookup into a network; `table-250` and `table-1000`, an observed table of one point for each of that many distinct inputs of a 64 × 64 domain; `tiling`, TextTiling over 100,000 tokens of 997 terms, every fifth left out: the block scores of sequences of 20 tokens in blocks of 10, then the depth stage, smoothed once over a width of 2 with the conservative cutoff, boundaries 3 apart (§6.25). Each case's inputs are made before it begins. A package without what a case uses, such as a release from before blocks, gives no line for it.
 - **A line a case**: `memory <library> <version> <case> peak <bytes>`, and in Rust `held <bytes>` after it. Each library gives what it can measure exactly:
   - **Rust** counts the bytes the core allocates, with the test's own global allocator, which passes every call on to the system's. `peak` is the most allocated at once during the case, above what was allocated before it, and `held` what its result still holds. Both are the same on every 64-bit platform.
   - **JavaScript** gives the growth of the WebAssembly module's memory over the case, each case in a fresh Worker. That memory grows by 64 KiB pages and never shrinks, so its growth is what a browser tab keeps until the Worker ends. It is the same on every machine.

@@ -7,6 +7,25 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::lex::block_scores` (LEX-TEXTTILING): TextTiling's block comparison after Hearst (1997), one score a gap
+  between token-sequences, the cosine of the term counts of the blocks on each side as `⌊cos·2^f⌋`, exactly. Tokens
+  are term indices, or none for a token that counts towards its sequence's size only (a stop word); which words are
+  stop words and how a word becomes a term is the caller's. Linear in the tokens.
+- `ground::lex::tile`, `Tiling` and `Cutoff` (LEX-TEXTTILING-DEPTH): TextTiling's depth stage on any exact gap scores
+  (block scores, or a cosine of sentence vectors): smoothing, each gap's depth, and the boundaries. A boundary is a
+  gap the scores climb from on both sides (on its one side at the first or last gap) whose depth exceeds the mean
+  less the standard deviation (or half of it), decided by comparing squares, or a fixed exact depth (`Cutoff::Above`,
+  for scores still arriving). They are taken deepest first, at least a given number of gaps apart ([§6.25 of the
+  design](FASTWSP-SPEC-LLD.md#625-text-tiled-by-its-vocabulary-lex-texttiling-lex-texttiling-depth)).
+- Python `fastwsp.ground.lex.block_scores`, `tile` and `Tiling`, the cutoff `"liberal"`, `"conservative"` or an int
+  or `Fraction`; JavaScript `ground.lex.blockScores`, `tile` and `Tiling`, the cutoff a name or an exact value.
+- The memory run has a case `tiling`, TextTiling over 100,000 tokens, held to 0.59 MB in Rust and 1.06 MB in
+  JavaScript.
+
 ## 0.6.6
 
 ### Added

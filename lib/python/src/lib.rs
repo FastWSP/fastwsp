@@ -2120,6 +2120,91 @@ fn lex_fnv1a64(data: &[u8]) -> u64 {
     lex::fnv1a64(data)
 }
 
+/// TextTiling's block comparison (LEX-TEXTTILING, Hearst 1997 §5.2.1): one score a gap between
+/// token-sequences of `w` tokens, the cosine of the term counts of the `k` sequences before it and
+/// the `k` after, as `⌊cos · 2^frac_bits⌋`, an int. Each token is its term's index, or None for a
+/// token that counts towards its sequence's size and nothing else (a stop word). Gap `i` lies
+/// after token `(i + 1) · w`.
+#[pyfunction]
+fn lex_block_scores(
+    tokens: Vec<Option<Count<usize>>>,
+    w: Count<usize>,
+    k: Count<usize>,
+    frac_bits: Count<u32>,
+) -> PyResult<Vec<i128>> {
+    let tokens: Vec<Option<usize>> = tokens.into_iter().map(|t| t.map(|c| c.0)).collect();
+    lex::block_scores(&tokens, w.0, k.0, frac_bits.0).map_err(refused)
+}
+
+fn cutoff_of(cutoff: &Bound<'_, PyAny>) -> PyResult<lex::Cutoff> {
+    let Ok(name) = cutoff.cast::<PyString>() else {
+        return Ok(lex::Cutoff::Above(cutoff.extract::<Exact>()?.0));
+    };
+    match name.to_str()? {
+        "liberal" => Ok(lex::Cutoff::Liberal),
+        "conservative" => Ok(lex::Cutoff::Conservative),
+        other => Err(refused(fastwsp::Error::OutsideDomain {
+            operation: "text tiling",
+            reason: format!("the cutoff `{other}` is `liberal`, `conservative` or an exact depth"),
+        })),
+    }
+}
+
+/// TextTiling's depth stage (LEX-TEXTTILING-DEPTH, Hearst 1997 §5.3–5.5) on any exact gap scores
+/// (ints or Fractions): the scores smoothed `rounds` times over `width` (even) gaps, each gap's
+/// depth, and the gaps at a valley's floor (no neighbour below them) whose positive depth exceeds
+/// the mean less the standard deviation (`cutoff="liberal"`), less half of it (`"conservative"`)
+/// or a fixed exact depth (an int or a Fraction, for scores still arriving), taken deepest first,
+/// each at least `min_apart` gaps from those taken. Every step is exact.
+#[pyfunction]
+fn lex_tile(
+    scores: Vec<Exact>,
+    width: Count<usize>,
+    rounds: Count<usize>,
+    cutoff: &Bound<'_, PyAny>,
+    min_apart: Count<usize>,
+) -> PyResult<PyTiling> {
+    let scores: Vec<num::Rational> = scores.into_iter().map(|e| e.0).collect();
+    lex::tile(&scores, width.0, rounds.0, cutoff_of(cutoff)?, min_apart.0)
+        .map(PyTiling)
+        .map_err(refused)
+}
+
+/// TextTiling's boundaries from gap scores: `smoothed` and `depths` (lists of Fraction, one a
+/// gap) and `boundaries` (the gaps that are boundaries, in increasing order).
+#[pyclass(frozen, eq, module = "fastwsp.ground.lex", name = "Tiling")]
+#[derive(PartialEq)]
+struct PyTiling(lex::Tiling);
+
+#[pymethods]
+impl PyTiling {
+    /// The scores after smoothing.
+    #[getter]
+    fn smoothed<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        fractions(py, &self.0.smoothed)
+    }
+
+    /// Each gap's depth.
+    #[getter]
+    fn depths<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        fractions(py, &self.0.depths)
+    }
+
+    /// The gaps that are boundaries, in increasing order.
+    #[getter]
+    fn boundaries(&self) -> Vec<usize> {
+        self.0.boundaries.clone()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Tiling(gaps={}, boundaries={:?})",
+            self.0.depths.len(),
+            self.0.boundaries
+        )
+    }
+}
+
 /// Vectors of one dimension as int8 codes, each with one dyadic scale (VEC-INT8): the scale of a
 /// vector is `m·2^e`, `m` a 24-bit whole number, the least with `127·m·2^e` at least the vector's
 /// largest magnitude, and each value is coded as itself over the scale, rounded to nearest, ties
@@ -6398,6 +6483,9 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("lex_Vocabulary", py.get_type::<PyVocabulary>())?;
     m.add_function(wrap_pyfunction!(lex_hashed_counts, m)?)?;
     m.add_function(wrap_pyfunction!(lex_fnv1a64, m)?)?;
+    m.add_function(wrap_pyfunction!(lex_block_scores, m)?)?;
+    m.add_function(wrap_pyfunction!(lex_tile, m)?)?;
+    m.add("lex_Tiling", py.get_type::<PyTiling>())?;
     m.add("vec_Int8Vectors", py.get_type::<PyInt8Vectors>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;

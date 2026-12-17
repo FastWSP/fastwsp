@@ -11,6 +11,7 @@ rust stream-block 220160
 rust result 815104
 rust table-250 363520
 rust table-1000 2211840
+rust tiling 616448
 js load 1376256
 js forward 524288
 js stream 327680
@@ -18,3 +19,4 @@ js stream-block 65536
 js result 851968
 js table-250 393216
 js table-1000 2424832
+js tiling 1114112

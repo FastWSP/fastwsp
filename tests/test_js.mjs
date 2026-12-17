@@ -806,6 +806,52 @@ test("a splitter, suffix rules, a term map and a vocabulary are values with the 
   assert.throws(() => hashedCounts(tokens, 0), refusal("OutsideDomain"));
 });
 
+test("TextTiling's block scores and depth stage are Python's, a text of two subjects cut where it changes", () => {
+  const { Splitter, Tiling, Vocabulary, blockScores, tile } = ground.lex;
+  assert.deepEqual(blockScores([0, null, 0, 1, 1, 1], 2, 2, 16), ["20724", "29308"]);
+  assert.deepEqual(blockScores([1, 2, 3], 3, 2, 16), []);
+  for (const [w, k, f] of [[0, 1, 16], [1, 0, 16], [1, 1, 63]]) {
+    assert.throws(() => blockScores([1, 2], w, k, f), refusal("OutsideDomain"));
+  }
+  const smoothed = tile([5, 3, 1, 3, 5, 4, 2, 4], 2, 1, "conservative", 1);
+  assert.ok(smoothed instanceof Tiling);
+  assert.deepEqual([smoothed.smoothed, smoothed.depths, smoothed.boundaries],
+    [["4", "3", "7/3", "3", "4", "11/3", "10/3", "3"], ["0", "1", "10/3", "1", "0", "1/3", "2/3", "1"], [2, 7]]);
+  // Gaps on a slope have depth but no valley lies there, nor at a step of equal scores on a slope; the first and last
+  // gaps are half a valley when the scores climb from them.
+  assert.deepEqual(tile([5, 3, 1, 3, 5, 4, 2, 4], 0, 0, "liberal", 1).boundaries, [2, 6]);
+  assert.deepEqual(tile([5, 3, 1, 3, 5, 4, 2, 4], 0, 0, "liberal", 5).boundaries, [2]);
+  assert.deepEqual(tile(["0", 2n, 3, 6, 5, 2], 0, 0, "liberal", 1).boundaries, [0, 5]);
+  assert.deepEqual(tile([2, 2, 4, 6, 2], 0, 0, "conservative", 1).boundaries, [0, 4]);
+  assert.deepEqual(tile([8, 4, 4, 0, 8], 0, 0, "liberal", 1).boundaries, [3]);
+  // A valley's depth exactly at the cutoff does not exceed it, in exact texts and BigInts as in whole numbers.
+  assert.deepEqual(tile([5, "6", 3, 2n, 2, 0], 0, 0, "liberal", 1).boundaries, [5]);
+  assert.deepEqual(tile([5, 6, 3, 2, 2, 0], 0, 0, 0n, 1).boundaries, [0, 5]);
+  assert.deepEqual(tile([5, 6, 2, 4, 0], 0, 0, "conservative", 1).boundaries, [2, 4]);
+  // A fixed depth, as a whole number, a BigInt or an exact text.
+  assert.deepEqual([3, "9/2", 5n, 8].map((at) => tile([5, 3, 1, 3, 5, 4, 2, 4], 0, 0, at, 1).boundaries),
+    [[2, 6], [2, 6], [2], []]);
+  assert.throws(() => tile([1, 2, 3], 3, 1, "liberal", 1), refusal("OutsideDomain"));
+  assert.throws(() => tile([1, 2, 3], 2, 1, "loose", 1), refusal("OutsideDomain"));
+  assert.throws(() => tile([1, 2, 3], 2, 1, 0.5, 1), refusal("InexactRefused"));
+  assert.throws(() => tile([1.5], 0, 0, "liberal", 1), refusal("InexactRefused"));
+  assert.throws(() => tile([String(2n ** 126n), 0, String(2n ** 126n)], 0, 0, "liberal", 1), refusal("Overflow"));
+  // The text tests/test_lex.py cuts: the same tokens, scores and boundaries.
+  const here = dirname(fileURLToPath(import.meta.url));
+  const text = "The river runs to the sea. The river carries water and stones. Water in the river is cold. " +
+    "Stones in the water shine. The sea takes the river water. " +
+    "The engine burns fuel. The engine turns the wheel and the wheel turns the axle. Fuel feeds the engine. " +
+    "The axle and the wheel carry the load. An engine needs fuel.";
+  const stop = new Set(["the", "to", "and", "in", "is", "an"]);
+  const words = Splitter.read(readFileSync(join(here, "lex-splitter.txt"), "utf8")).words(text);
+  const vocabulary = new Vocabulary([...new Set(words.filter((w) => !stop.has(w)))].sort());
+  const scores = blockScores(words.map((w) => (stop.has(w) ? null : vocabulary.index(w))), 6, 2, 16);
+  assert.deepEqual(scores, ["22816", "38617", "46106", "20958", "0", "26346", "29192", "41283", "21845"]);
+  const tiling = tile(scores, 2, 1, "conservative", 3);
+  assert.equal(tiling.depths[4], "36584");
+  assert.deepEqual(tiling.boundaries, [0, 4]);
+});
+
 test("a logarithm and a cosine in fixed point are Python's, as decimal text", () => {
   const { Rational, cosFixed, log2Fixed } = ground.num;
   assert.equal(log2Fixed("3/2", 16), "38336");
@@ -1386,8 +1432,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 110);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9572);
+  assert.equal(caps.length, 112);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9762);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",

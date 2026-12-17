@@ -1,5 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities VEC-INT8 is added after LEX-HASHING: vectors as int8 codes, with an exact similarity and its bound (LLD §6.24)
-registry_strata_bands_and_checks the ground stratum's capabilities and bands count it
-registry_records the registry holds 110 capabilities, with VEC-INT8
+registry_capabilities LEX-TEXTTILING and LEX-TEXTTILING-DEPTH are added after LEX-HASHING: TextTiling's block scores and its depth stage (LLD §6.25)
+registry_records the registry holds 112 capabilities, with LEX-TEXTTILING and LEX-TEXTTILING-DEPTH

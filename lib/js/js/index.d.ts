@@ -42,10 +42,14 @@ export declare namespace ground {
     type SuffixRules = m.SuffixRules;
     const TermMap: typeof m.TermMap;
     type TermMap = m.TermMap;
+    const Tiling: typeof m.Tiling;
+    type Tiling = m.Tiling;
     const Vocabulary: typeof m.Vocabulary;
     type Vocabulary = m.Vocabulary;
+    const blockScores: typeof m.lex_block_scores;
     const fnv1a64: typeof m.lex_fnv1a64;
     const hashedCounts: typeof m.lex_hashed_counts;
+    const tile: typeof m.lex_tile;
   }
   namespace net {
     const Address: typeof m.Address;

@@ -6,6 +6,8 @@
 //! - LEX-SPLIT sentences and words by fixed rules over delivered lists: [`Splitter`], [`Pieces`], implemented
 //! - LEX-PORTER suffix stripping by rules in Porter's notation: [`SuffixRules`], [`TermMap`], implemented
 //! - LEX-HASHING the hashing trick, on FNV-1a: [`hashed_counts`], [`fnv1a64`], [`Vocabulary`], implemented
+//! - LEX-TEXTTILING TextTiling's block comparison, gap scores in fixed point: [`block_scores`], implemented
+//! - LEX-TEXTTILING-DEPTH TextTiling's depths and boundaries, on any exact gap scores: [`tile`], [`Tiling`], [`Cutoff`], implemented
 //!
 //! **Nothing here knows a language.** The terminators, abbreviations and list markers of a
 //! [`Splitter`], the alphabet and suffix rules of [`SuffixRules`], a [`TermMap`] and a
@@ -26,6 +28,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::ground::num::Rational;
 use crate::ground::seed::fnv1a;
 use crate::ground::text::{hex, sha256};
 use crate::Error;
@@ -33,6 +36,7 @@ use crate::Error;
 const OP_HASH: &str = "the hashing trick";
 const OP_PIECES: &str = "pieces";
 const OP_VOCABULARY: &str = "a vocabulary";
+const OP_TILING: &str = "text tiling";
 
 fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
     Error::OutsideDomain {
@@ -1486,9 +1490,326 @@ impl Vocabulary {
     }
 }
 
+/// The scores of TextTiling's block comparison (LEX-TEXTTILING, Hearst 1997 §5.2.1), one a gap
+/// between token-sequences, each the cosine of the two blocks' term counts in fixed point with
+/// `frac_bits` binary places: exactly `⌊cos · 2^f⌋`, by [`crate::ground::num::cos_fixed`].
+///
+/// The tokens are the text's, in order, each the index of its term or `None`. A `None` is a
+/// token that counts towards the size of its token-sequence and not towards the similarity:
+/// Hearst's stop words, or any token the caller leaves out. Which words are stop words, and how a
+/// word becomes a term (lower case, a [`SuffixRules`] stem, a [`Vocabulary`] place, a hashed
+/// slot), is the caller's, so the same counting serves every language.
+///
+/// The tokens are cut into token-sequences of `w` tokens, the last holding what is left. Gap `i`
+/// lies between sequences `i` and `i + 1`, after token `(i + 1) · w`. Its two blocks are the `k`
+/// sequences that end at sequence `i` and the `k` that start at sequence `i + 1`, as the paper's
+/// prose has them, each cut short at the text's start or end. A block's weight for a term is its
+/// count there, as in the paper. A gap where either block holds no term, so has no direction,
+/// scores 0: the blocks share nothing. The distinct terms are numbered by their order, and then
+/// each token enters and leaves each block once, finding its number by a search, so the scores
+/// take time linear in the tokens but for that order, and memory in the distinct terms and the
+/// gaps. A `k` past the text's sequences is the whole text on each side.
+///
+/// Refused with [`Error::OutsideDomain`] when `w` or `k` is 0, or `frac_bits` passes
+/// [`crate::ground::num::COS_FRAC_BITS`], and with [`Error::Overflow`] when the product of a
+/// gap's two squared norms passes 128 bits (blocks of about 2^32 tokens of one term). A text of
+/// one token-sequence has no gap: no scores.
+pub fn block_scores(
+    tokens: &[Option<usize>],
+    w: usize,
+    k: usize,
+    frac_bits: u32,
+) -> Result<Vec<i128>, Error> {
+    if w == 0 || k == 0 {
+        return Err(refuse(
+            OP_TILING,
+            format!("a token-sequence of {w} tokens and a block of {k}; each at least 1"),
+        ));
+    }
+    if frac_bits > crate::ground::num::COS_FRAC_BITS {
+        return Err(refuse(
+            OP_TILING,
+            format!(
+                "{frac_bits} binary places; at most {}",
+                crate::ground::num::COS_FRAC_BITS
+            ),
+        ));
+    }
+    let sequences = tokens.len().div_ceil(w);
+    if sequences < 2 {
+        return Ok(Vec::new());
+    }
+    // The distinct terms, numbered densely by their order, so the counts take memory in the number
+    // of distinct terms alone, and each token finds its number as it enters or leaves a block.
+    // Inserted one at a time: a set collected from an iterator first gathers and sorts every token.
+    let mut distinct = BTreeSet::new();
+    for t in tokens.iter().flatten() {
+        distinct.insert(*t);
+    }
+    let terms: Vec<usize> = distinct.into_iter().collect();
+    let number = |t: &usize| terms.binary_search(t).unwrap_or_default();
+    let sequence = |j: usize| {
+        tokens[j * w..((j + 1) * w).min(tokens.len())]
+            .iter()
+            .flatten()
+            .map(number)
+    };
+    let mut blocks = Blocks {
+        left: vec![0; terms.len()],
+        right: vec![0; terms.len()],
+        dot: 0,
+        norm2_left: 0,
+        norm2_right: 0,
+    };
+    blocks.enter_left(sequence(0));
+    for j in 1..=k.min(sequences - 1) {
+        blocks.enter_right(sequence(j));
+    }
+    let mut scores = Vec::with_capacity(sequences - 1);
+    for i in 0..sequences - 1 {
+        if i > 0 {
+            // Sequence i crosses from the right block to the left; one may leave the left at
+            // its start and one join the right at its end.
+            blocks.leave_right(sequence(i));
+            blocks.enter_left(sequence(i));
+            if i >= k {
+                blocks.leave_left(sequence(i - k));
+            }
+            if k < sequences - i {
+                blocks.enter_right(sequence(i + k));
+            }
+        }
+        scores.push(if blocks.norm2_left == 0 || blocks.norm2_right == 0 {
+            0
+        } else {
+            crate::ground::num::cos_fixed(
+                blocks.dot,
+                blocks.norm2_left,
+                blocks.norm2_right,
+                frac_bits,
+            )?
+        });
+    }
+    Ok(scores)
+}
+
+/// The two blocks' term counts, their dot product and their squared norms, kept as tokens enter
+/// and leave: each count moves by one, and the sums by what that changes.
+struct Blocks {
+    left: Vec<i128>,
+    right: Vec<i128>,
+    dot: i128,
+    norm2_left: i128,
+    norm2_right: i128,
+}
+
+impl Blocks {
+    fn enter_left(&mut self, ids: impl Iterator<Item = usize>) {
+        for t in ids {
+            self.dot += self.right[t];
+            self.norm2_left += 2 * self.left[t] + 1;
+            self.left[t] += 1;
+        }
+    }
+
+    fn leave_left(&mut self, ids: impl Iterator<Item = usize>) {
+        for t in ids {
+            self.left[t] -= 1;
+            self.norm2_left -= 2 * self.left[t] + 1;
+            self.dot -= self.right[t];
+        }
+    }
+
+    fn enter_right(&mut self, ids: impl Iterator<Item = usize>) {
+        for t in ids {
+            self.dot += self.left[t];
+            self.norm2_right += 2 * self.right[t] + 1;
+            self.right[t] += 1;
+        }
+    }
+
+    fn leave_right(&mut self, ids: impl Iterator<Item = usize>) {
+        for t in ids {
+            self.right[t] -= 1;
+            self.norm2_right -= 2 * self.right[t] + 1;
+            self.dot -= self.left[t];
+        }
+    }
+}
+
+/// The cutoff a depth must exceed to mark a boundary (Hearst 1997 §5.5): with `s̄` and `σ` the
+/// mean and the standard deviation of the depths, `Liberal` is `s̄ − σ` and `Conservative`
+/// `s̄ − σ/2`; `Above` is a fixed exact depth, for scores whose `s̄` and `σ` are not yet known,
+/// such as a text still being read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Cutoff {
+    /// `s̄ − σ` (LC): more boundaries.
+    Liberal,
+    /// `s̄ − σ/2` (HC): fewer, more precise.
+    Conservative,
+    /// This depth, exactly.
+    Above(Rational),
+}
+
+/// TextTiling's boundaries from gap scores: the smoothed scores, each gap's depth, and the gaps
+/// that are boundaries, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Tiling {
+    /// The scores after smoothing.
+    pub smoothed: Vec<Rational>,
+    /// Each gap's depth: how far the scores climb on both sides before they fall.
+    pub depths: Vec<Rational>,
+    /// The gaps that are boundaries, in increasing order.
+    pub boundaries: Vec<usize>,
+}
+
+/// TextTiling's depth stage (LEX-TEXTTILING-DEPTH, Hearst 1997 §5.3–5.5), on any gap scores:
+/// [`block_scores`]'s, or any other exact score of the gaps between units (sentences, a cosine of
+/// two block sums), so every kind of unit tiles through the same stage. Every step is exact.
+///
+/// 1. **Smoothing** (§5.4): `rounds` times, each score becomes the mean of the scores of the
+///    `width / 2` gaps on each side of it and its own, taken from the round before; at the ends,
+///    of the gaps there are. A `width` of 0 or no rounds leave the scores as they are.
+/// 2. **Depth** (§5.3): from each gap the scores are climbed to the left while the next is not
+///    smaller, and to the right the same way, and the depth is the two climbs' heights summed:
+///    `(s_l − s_i) + (s_r − s_i)`. A gap on a slope climbs on one side only, and its depth is that
+///    climb's height, but no valley lies there; nor at a step of equal scores on a slope. It is 0
+///    at a peak, where the scores climb no higher on either side. Every gap of a flat floor
+///    between two higher scores has the same depth, and each lies in the valley.
+/// 3. **The cutoff** (§5.5): a gap is a boundary candidate where a valley occurs — the scores climb
+///    on both sides of it, or on its one side at the first or the last gap, which is half a
+///    valley — and its depth exceeds the cutoff: `s̄ − σ` ([`Cutoff::Liberal`]),
+///    `s̄ − σ/2` ([`Cutoff::Conservative`]), `s̄` and `σ` the mean and the population standard
+///    deviation of all the gaps' depths, or a fixed depth ([`Cutoff::Above`]). `σ` is irrational
+///    in general, so Hearst's two are decided by squares: with `n` gaps, `S = Σd` and
+///    `V = nΣd² − S²`, a depth `d` exceeds `s̄ − cσ` exactly when `S − nd < 0` or
+///    `(S − nd)² < c²V`.
+/// 4. **Spacing** (§5.3): the candidates are taken deepest first, the earlier gap first among
+///    equal depths, each only if it lies at least `min_apart` gaps from every boundary taken.
+///    Hearst requires at least three intervening token-sequences: `min_apart` 3.
+///
+/// Refused with [`Error::OutsideDomain`] when `width` is odd or `min_apart` is 0, and with
+/// [`Error::Overflow`] where a sum, a mean or a square leaves the rationals of `i128`. Block
+/// scores of 16 binary places stay far inside them; of 62, the squares of their depths do not,
+/// though a fixed cutoff forms no square, and each round of smoothing can multiply the
+/// denominators by up to `width + 1`.
+pub fn tile(
+    scores: &[Rational],
+    width: usize,
+    rounds: usize,
+    cutoff: Cutoff,
+    min_apart: usize,
+) -> Result<Tiling, Error> {
+    if width % 2 == 1 {
+        return Err(refuse(
+            OP_TILING,
+            format!("a smoothing width of {width}; it is even"),
+        ));
+    }
+    if min_apart == 0 {
+        return Err(refuse(
+            OP_TILING,
+            "boundaries at least 0 gaps apart; at least 1",
+        ));
+    }
+    let n = scores.len();
+    let mut smoothed = scores.to_vec();
+    if width > 0 {
+        for _ in 0..rounds {
+            let before = smoothed.clone();
+            for (g, out) in smoothed.iter_mut().enumerate() {
+                let window = &before[g.saturating_sub(width / 2)..(g + width / 2 + 1).min(n)];
+                let mut sum = Rational::ZERO;
+                for s in window {
+                    sum = sum.checked_add(s)?;
+                }
+                *out = sum.checked_div(&Rational::integer(window.len() as i128))?;
+            }
+            if smoothed == before {
+                break;
+            }
+        }
+    }
+    // The climb from a gap goes where the climb from its neighbour goes, once it steps there.
+    let mut left_peak: Vec<usize> = (0..n).collect();
+    for i in 1..n {
+        if smoothed[i - 1] >= smoothed[i] {
+            left_peak[i] = left_peak[i - 1];
+        }
+    }
+    let mut right_peak: Vec<usize> = (0..n).collect();
+    for i in (0..n.saturating_sub(1)).rev() {
+        if smoothed[i + 1] >= smoothed[i] {
+            right_peak[i] = right_peak[i + 1];
+        }
+    }
+    let mut depths = Vec::with_capacity(n);
+    for i in 0..n {
+        let up_left = smoothed[left_peak[i]].checked_sub(&smoothed[i])?;
+        let up_right = smoothed[right_peak[i]].checked_sub(&smoothed[i])?;
+        depths.push(up_left.checked_add(&up_right)?);
+    }
+    // Hearst's two cutoffs need the depths' sum and spread; a fixed depth needs neither.
+    let count = Rational::integer(n as i128);
+    let spread = match cutoff {
+        Cutoff::Liberal | Cutoff::Conservative => {
+            let (mut sum, mut squares) = (Rational::ZERO, Rational::ZERO);
+            for d in &depths {
+                sum = sum.checked_add(d)?;
+                squares = squares.checked_add(&d.checked_mul(d)?)?;
+            }
+            let spread = count
+                .checked_mul(&squares)?
+                .checked_sub(&sum.checked_mul(&sum)?)?;
+            Some((sum, spread))
+        }
+        Cutoff::Above(_) => None,
+    };
+    let mut candidates = Vec::new();
+    for (i, d) in depths.iter().enumerate() {
+        // A valley: the scores climb on both sides of the gap, or on its one side at an end.
+        let valley = (i == 0 || smoothed[left_peak[i]] > smoothed[i])
+            && (i + 1 == n || smoothed[right_peak[i]] > smoothed[i]);
+        if *d <= Rational::ZERO || !valley {
+            continue;
+        }
+        let exceeds = match (cutoff, spread) {
+            (Cutoff::Above(at), _) => *d > at,
+            (_, Some((sum, spread))) => {
+                let scale = Rational::integer(if cutoff == Cutoff::Liberal { 1 } else { 4 });
+                let x = sum.checked_sub(&count.checked_mul(d)?)?;
+                x < Rational::ZERO || scale.checked_mul(&x.checked_mul(&x)?)? < spread
+            }
+            (_, None) => false,
+        };
+        if exceeds {
+            candidates.push(i);
+        }
+    }
+    candidates.sort_by(|a, b| depths[*b].cmp(&depths[*a]).then(a.cmp(b)));
+    let mut taken = BTreeSet::new();
+    for g in candidates {
+        let near = taken
+            .range(g.saturating_sub(min_apart - 1)..=g.saturating_add(min_apart - 1))
+            .next()
+            .is_some();
+        if !near {
+            taken.insert(g);
+        }
+    }
+    Ok(Tiling {
+        smoothed,
+        depths,
+        boundaries: taken.into_iter().collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ground::seed::Seed;
 
     /// An example splitter for English, as a caller would hand one in.
     pub(crate) const SPLITTER: &str = "splitter
@@ -2039,5 +2360,308 @@ step 5b
         }
         assert!(Vocabulary::new(vec![]).is_err());
         assert!(Vocabulary::new(vec!["a\tb".into()]).is_err());
+    }
+
+    /// The block scores, recounted from scratch at every gap.
+    fn block_scores_by_recount(tokens: &[Option<usize>], w: usize, k: usize, f: u32) -> Vec<i128> {
+        let m = tokens.len().div_ceil(w);
+        let seq = |j: usize| &tokens[j * w..((j + 1) * w).min(tokens.len())];
+        let counts = |from: usize, to: usize| {
+            let mut c = BTreeMap::new();
+            for j in from..to {
+                for t in seq(j).iter().flatten() {
+                    *c.entry(*t).or_insert(0i128) += 1;
+                }
+            }
+            c
+        };
+        (0..m.saturating_sub(1))
+            .map(|i| {
+                let (a, b) = (
+                    counts((i + 1).saturating_sub(k), i + 1),
+                    counts(i + 1, (i + k + 1).min(m)),
+                );
+                let dot: i128 = a.iter().map(|(t, x)| x * b.get(t).unwrap_or(&0)).sum();
+                let (na, nb): (i128, i128) = (
+                    a.values().map(|x| x * x).sum(),
+                    b.values().map(|x| x * x).sum(),
+                );
+                if na == 0 || nb == 0 {
+                    0
+                } else {
+                    crate::ground::num::cos_fixed(dot, na, nb, f).unwrap()
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn block_scores_are_the_cosines_of_the_blocks_counts_as_a_recount_gives_them() {
+        // Two blocks of one sequence each: the same terms, then none shared.
+        let t = |v: &[usize]| v.iter().map(|x| Some(*x)).collect::<Vec<_>>();
+        assert_eq!(
+            block_scores(&t(&[0, 1, 0, 1, 2, 3]), 2, 1, 16).unwrap(),
+            [65536, 0]
+        );
+        // A token left out counts towards its sequence's size and nothing else: 1/√10 and 2/√20.
+        let mixed = [Some(0), None, Some(0), Some(1), Some(1), Some(1)];
+        assert_eq!(block_scores(&mixed, 2, 2, 16).unwrap(), [20724, 29308]);
+        // A block with no term scores 0, and a text of one sequence has no gap.
+        assert_eq!(
+            block_scores(&[None, None, Some(7), Some(7)], 2, 1, 16).unwrap(),
+            [0]
+        );
+        assert!(block_scores(&t(&[1, 2, 3]), 3, 2, 16).unwrap().is_empty());
+        assert!(block_scores(&[], 3, 2, 16).unwrap().is_empty());
+        // A block of any size is cut at the text's ends: usize::MAX is the whole text on each side.
+        let long: Vec<Option<usize>> = (0..40).map(|i| Some(i % 7)).collect();
+        assert_eq!(
+            block_scores(&long, 3, usize::MAX, 16).unwrap(),
+            block_scores(&long, 3, 14, 16).unwrap()
+        );
+        // Seeded texts of every shape: the kept sums give what a recount gives, terms far apart.
+        let mut seed = Seed(71).stream("tokens");
+        for case in 0..300 {
+            let n = seed.below(120).unwrap() as usize;
+            let terms = 1 + seed.below(12).unwrap();
+            let tokens: Vec<Option<usize>> = (0..n)
+                .map(|_| {
+                    let x = seed.below(terms + 2).unwrap();
+                    (x < terms).then_some(x as usize * 1_000_003 + case)
+                })
+                .collect();
+            let (w, k) = (
+                1 + seed.below(9).unwrap() as usize,
+                1 + seed.below(6).unwrap() as usize,
+            );
+            for f in [0, 16, 62] {
+                assert_eq!(
+                    block_scores(&tokens, w, k, f).unwrap(),
+                    block_scores_by_recount(&tokens, w, k, f)
+                );
+            }
+        }
+        for (w, k, f) in [(0, 1, 16), (1, 0, 16), (1, 1, 63)] {
+            assert!(matches!(
+                block_scores(&t(&[1, 2]), w, k, f),
+                Err(Error::OutsideDomain { .. })
+            ));
+        }
+    }
+
+    fn whole(v: &[i128]) -> Vec<Rational> {
+        v.iter().map(|x| Rational::integer(*x)).collect()
+    }
+
+    #[test]
+    fn tile_smooths_climbs_cuts_and_spaces_as_hearst_describes() {
+        let scores = whole(&[5, 3, 1, 3, 5, 4, 2, 4]);
+        let t = tile(&scores, 0, 0, Cutoff::Liberal, 1).unwrap();
+        assert_eq!(t.smoothed, scores);
+        assert_eq!(t.depths, whole(&[0, 2, 8, 2, 0, 1, 5, 0]));
+        // Gaps 1, 3 and 5 have depth, on a slope; valleys occur only at 2 and 6.
+        assert_eq!(t.boundaries, [2, 6]);
+        assert_eq!(
+            tile(&scores, 0, 0, Cutoff::Liberal, 3).unwrap().boundaries,
+            [2, 6]
+        );
+        // Deepest first, each at least five gaps from those taken.
+        assert_eq!(
+            tile(&scores, 0, 0, Cutoff::Liberal, 5).unwrap().boundaries,
+            [2]
+        );
+        // A fixed cutoff: a depth must exceed it, and one equal to it does not.
+        let above = |at: i128| {
+            tile(&scores, 0, 0, Cutoff::Above(Rational::integer(at)), 1)
+                .unwrap()
+                .boundaries
+        };
+        assert_eq!(above(3), [2, 6]);
+        assert_eq!(above(5), [2]);
+        assert!(above(8).is_empty());
+        assert_eq!(above(-1), [2, 6]);
+        assert_eq!(
+            tile(
+                &scores,
+                0,
+                0,
+                Cutoff::Above(Rational::new(9, 2).unwrap()),
+                1
+            )
+            .unwrap()
+            .boundaries,
+            [2, 6]
+        );
+        // Smoothed once over a width of 2: each the mean of itself and its neighbours there are.
+        let t = tile(&scores, 2, 1, Cutoff::Conservative, 1).unwrap();
+        let q = |a, b| Rational::new(a, b).unwrap();
+        assert_eq!(
+            t.smoothed,
+            [
+                q(4, 1),
+                q(3, 1),
+                q(7, 3),
+                q(3, 1),
+                q(4, 1),
+                q(11, 3),
+                q(10, 3),
+                q(3, 1)
+            ]
+        );
+        assert_eq!(
+            t.depths,
+            [
+                q(0, 1),
+                q(1, 1),
+                q(10, 3),
+                q(1, 1),
+                q(0, 1),
+                q(1, 3),
+                q(2, 3),
+                q(1, 1)
+            ]
+        );
+        assert_eq!(t.boundaries, [2, 7]);
+        // The first and the last gap are half a valley when the scores climb from them. A flat
+        // floor lies in the valley at every gap; a step of equal scores on a slope does not, nor a
+        // flat run to an end beside the end's own gap.
+        let ends = tile(&whole(&[0, 2, 3, 6, 5, 2]), 0, 0, Cutoff::Liberal, 1).unwrap();
+        assert_eq!(
+            (ends.depths, ends.boundaries),
+            (whole(&[6, 4, 3, 0, 1, 4]), vec![0, 5])
+        );
+        assert_eq!(
+            tile(&whole(&[5, 3, 3, 5]), 0, 0, Cutoff::Liberal, 1)
+                .unwrap()
+                .boundaries,
+            [1, 2]
+        );
+        let step = tile(&whole(&[8, 4, 4, 0, 8]), 0, 0, Cutoff::Liberal, 1).unwrap();
+        assert_eq!(
+            (step.depths, step.boundaries),
+            (whole(&[0, 4, 4, 16, 0]), vec![3])
+        );
+        for cutoff in [Cutoff::Liberal, Cutoff::Conservative] {
+            let flat = tile(&whole(&[2, 2, 4, 6, 2]), 0, 0, cutoff, 1).unwrap();
+            assert_eq!(
+                (flat.depths, flat.boundaries),
+                (whole(&[4, 4, 2, 0, 4]), vec![0, 4])
+            );
+        }
+        // A valley's depth exactly at the cutoff does not exceed it. Depths 1 0 3 4 4 6: s̄ = 3,
+        // σ = 2, and gap 0's depth 1 is s̄ − σ; depths 1 0 6 0 4: s̄ = 11/5, σ = 12/5, and gap 0's
+        // depth 1 is s̄ − σ/2.
+        let at = tile(&whole(&[5, 6, 3, 2, 2, 0]), 0, 0, Cutoff::Liberal, 1).unwrap();
+        assert_eq!(
+            (at.depths, at.boundaries),
+            (whole(&[1, 0, 3, 4, 4, 6]), vec![5])
+        );
+        assert_eq!(
+            tile(
+                &whole(&[5, 6, 3, 2, 2, 0]),
+                0,
+                0,
+                Cutoff::Above(Rational::ZERO),
+                1
+            )
+            .unwrap()
+            .boundaries,
+            [0, 5]
+        );
+        let at = tile(&whole(&[5, 6, 2, 4, 0]), 0, 0, Cutoff::Conservative, 1).unwrap();
+        assert_eq!(
+            (at.depths, at.boundaries),
+            (whole(&[1, 0, 6, 0, 4]), vec![2, 4])
+        );
+        assert_eq!(
+            tile(&whole(&[5, 6, 2, 4, 0]), 0, 0, Cutoff::Liberal, 1)
+                .unwrap()
+                .boundaries,
+            [0, 2, 4]
+        );
+        // No gaps, one gap, a flat line: no boundary.
+        for v in [&[][..], &[3][..], &[2, 2, 2][..]] {
+            assert!(tile(&whole(v), 2, 3, Cutoff::Liberal, 1)
+                .unwrap()
+                .boundaries
+                .is_empty());
+        }
+        assert!(matches!(
+            tile(&scores, 3, 1, Cutoff::Liberal, 1),
+            Err(Error::OutsideDomain { .. })
+        ));
+        assert!(matches!(
+            tile(&scores, 2, 1, Cutoff::Liberal, 0),
+            Err(Error::OutsideDomain { .. })
+        ));
+        let huge = whole(&[i128::MAX / 2, 0, i128::MAX / 2]);
+        assert!(matches!(
+            tile(&huge, 0, 0, Cutoff::Liberal, 1),
+            Err(Error::Overflow { .. })
+        ));
+    }
+
+    #[test]
+    fn tile_keeps_its_laws_on_every_scores() {
+        let mut seed = Seed(72).stream("scores");
+        for _ in 0..400 {
+            let n = seed.below(30).unwrap() as usize;
+            let scores: Vec<i128> = (0..n).map(|_| seed.below(65537).unwrap() as i128).collect();
+            let (width, rounds) = (
+                2 * seed.below(3).unwrap() as usize,
+                seed.below(3).unwrap() as usize,
+            );
+            let min_apart = 1 + seed.below(4).unwrap() as usize;
+            let at = Rational::integer(seed.below(40000).unwrap() as i128);
+            let three = Rational::integer(3);
+            for cutoff in [Cutoff::Liberal, Cutoff::Conservative, Cutoff::Above(at)] {
+                let t = tile(&whole(&scores), width, rounds, cutoff, min_apart).unwrap();
+                let s = &t.smoothed;
+                // Climbed again, one step at a time: the scores rise somewhere before they fall.
+                let rises = |b: usize, step: &dyn Fn(usize) -> Option<usize>| {
+                    let mut j = b;
+                    while let Some(next) = step(j).filter(|n| s[*n] >= s[j]) {
+                        j = next;
+                    }
+                    s[j] > s[b]
+                };
+                let floor = |b: usize| {
+                    (b == 0 || rises(b, &|j| j.checked_sub(1)))
+                        && (b + 1 == s.len() || rises(b, &|j| (j + 1 < s.len()).then_some(j + 1)))
+                };
+                assert!(t.depths.iter().all(|d| *d >= Rational::ZERO));
+                assert!(t
+                    .boundaries
+                    .iter()
+                    .all(|b| t.depths[*b] > Rational::ZERO && floor(*b)));
+                assert!(t.boundaries.windows(2).all(|p| p[1] - p[0] >= min_apart));
+                // A fixed cutoff with no spacing keeps exactly the floors deeper than it.
+                if cutoff == Cutoff::Above(at) && min_apart == 1 {
+                    let deeper: Vec<usize> = (0..s.len())
+                        .filter(|b| floor(*b) && t.depths[*b] > at && t.depths[*b] > Rational::ZERO)
+                        .collect();
+                    assert_eq!(t.boundaries, deeper);
+                }
+                // A positive scale and a shift of every score change no depth's place nor any
+                // boundary, a fixed cutoff scaled with them.
+                let moved: Vec<i128> = scores.iter().map(|s| 3 * s + 7).collect();
+                let scaled = match cutoff {
+                    Cutoff::Above(a) => Cutoff::Above(three.checked_mul(&a).unwrap()),
+                    other => other,
+                };
+                let u = tile(&whole(&moved), width, rounds, scaled, min_apart).unwrap();
+                assert_eq!(u.boundaries, t.boundaries);
+                assert!(u
+                    .depths
+                    .iter()
+                    .zip(&t.depths)
+                    .all(|(a, b)| *a == three.checked_mul(b).unwrap()));
+                // The conservative cutoff keeps no candidate the liberal one drops.
+                if cutoff == Cutoff::Conservative && min_apart == 1 {
+                    let lc = tile(&whole(&scores), width, rounds, Cutoff::Liberal, 1).unwrap();
+                    assert!(t.boundaries.iter().all(|b| lc.boundaries.contains(b)));
+                }
+            }
+        }
     }
 }
