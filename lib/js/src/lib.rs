@@ -3035,6 +3035,108 @@ fn role_of(role: &str) -> Out<table::Role> {
     role.parse().map_err(refused)
 }
 
+/// Multinomial naive Bayes, counted as a fold (DATA-NAIVE-BAYES), after McCallum & Nigam (1998):
+/// `new NaiveBayesFold(terms, classes)` over a vocabulary of `terms` term indices; `add(document,
+/// cls)` adds a labelled document of term indices, a token outside the vocabulary counted aside in
+/// `outside`; `merge(other)` adds another fold's documents. `scores(document, fracBits)` is each
+/// class's `log₂ θ_c + Σ N_t log₂ θ_{t|c}` at `2^fracBits` as decimal text, the word estimates with
+/// the Laplacean prior, each logarithm within 2 units below, so a lead of `2(1 + n)` for a document
+/// of `n` tokens in the vocabulary decides the exact posterior; `network(fracBits)` is the same
+/// scores as a one-layer `Network` read by `decide`.
+#[wasm_bindgen(js_name = NaiveBayesFold)]
+pub struct JsNaiveBayesFold(data::NaiveBayesFold);
+
+#[wasm_bindgen(js_class = NaiveBayesFold)]
+impl JsNaiveBayesFold {
+    #[wasm_bindgen(constructor)]
+    pub fn new(terms: JsValue, classes: JsValue) -> Out<JsNaiveBayesFold> {
+        data::NaiveBayesFold::new(count(&terms)?, count(&classes)?)
+            .map(JsNaiveBayesFold)
+            .map_err(refused)
+    }
+
+    /// Adds a document of class `cls`, given as its term indices.
+    pub fn add(&mut self, document: JsValue, cls: JsValue) -> Out<()> {
+        self.0
+            .add(&indices(&document, "a document")?, count(&cls)?)
+            .map_err(refused)
+    }
+
+    /// Adds every document of `other`, a fold of the same vocabulary and classes.
+    pub fn merge(&mut self, other: &JsNaiveBayesFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// The vocabulary's size, `|V|`.
+    #[wasm_bindgen(getter)]
+    pub fn terms(&self) -> f64 {
+        self.0.terms() as f64
+    }
+
+    /// The number of classes.
+    #[wasm_bindgen(getter)]
+    pub fn classes(&self) -> f64 {
+        self.0.classes() as f64
+    }
+
+    /// The number of documents of each class, `D_c`.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly number[]")]
+    pub fn documents(&self) -> JsValue {
+        frozen(
+            self.0
+                .documents()
+                .iter()
+                .map(|d| JsValue::from_f64(*d as f64)),
+        )
+    }
+
+    /// The tokens in the vocabulary of each class's documents, `N_c`.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly number[]")]
+    pub fn tokens(&self) -> JsValue {
+        frozen(self.0.tokens().iter().map(|d| JsValue::from_f64(*d as f64)))
+    }
+
+    /// The tokens added whose index lay outside the vocabulary.
+    #[wasm_bindgen(getter)]
+    pub fn outside(&self) -> f64 {
+        self.0.outside() as f64
+    }
+
+    /// The distinct pairs of a class and a term seen in it.
+    #[wasm_bindgen(getter)]
+    pub fn distinct(&self) -> f64 {
+        self.0.distinct() as f64
+    }
+
+    /// The occurrences of `term` in the documents of class `cls`, `N_ct`.
+    pub fn count(&self, cls: JsValue, term: JsValue) -> Out<f64> {
+        Ok(self.0.count(count(&cls)?, count(&term)?) as f64)
+    }
+
+    /// Each class's score of `document`, at `2^fracBits`, as decimal text.
+    #[wasm_bindgen(unchecked_return_type = "readonly string[]")]
+    pub fn scores(&self, document: JsValue, frac_bits: JsValue) -> Out<JsValue> {
+        let scores = self
+            .0
+            .scores(&indices(&document, "a document")?, count(&frac_bits)?)
+            .map_err(refused)?;
+        Ok(frozen(scores.iter().map(|v| s(&v.to_string()))))
+    }
+
+    /// The fold compiled into a one-layer network whose outputs are the scores.
+    pub fn network(&self, frac_bits: JsValue) -> Out<JsNetwork> {
+        self.0
+            .network(count(&frac_bits)?)
+            .map(JsNetwork)
+            .map_err(refused)
+    }
+
+    /// Whether `other` holds the same counts.
+    pub fn equals(&self, other: &JsNaiveBayesFold) -> bool {
+        self.0 == other.0
+    }
+}
+
 /// Teaching by counting, then compiling: `fromPoints` as a fold the caller holds. `add(x, y,
 /// role)` and `addAll(points, role)` add labelled points of a role, `aim` or `select`; the report
 /// part never teaches. `result()` is the `Lookup` of the points kept, compiled now. `keep` is

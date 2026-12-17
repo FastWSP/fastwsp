@@ -9,6 +9,7 @@
 //! - DATA-TWINS relabelled and feature twins: [`relabel_twin`], [`feature_twin`], implemented
 //! - DATA-SPLIT aim, select, report split: [`split`], implemented
 //! - DATA-TABLE-BYTES a table and its parts as ledger fields: [`Table::bytes`], [`Table::read`], [`Split::bytes`], [`Split::read`], [`Observed::bytes`], [`Observed::read`], [`SplitGiven::bytes`], [`SplitGiven::read`], implemented
+//! - DATA-NAIVE-BAYES multinomial naive Bayes, counted, then compiled to a network: [`NaiveBayesFold`], implemented
 //!
 //! A table is the whole table of a rule (NB §4.1): every point of its domain, first input
 //! slowest, with the answer the **rule** gives there, computed from the rule and never from a
@@ -40,7 +41,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::error::amount;
 use crate::ground::block::Block;
 use crate::ground::net::{grid, Act, Layer, Mode, Network};
-use crate::ground::num::Rational;
+use crate::ground::num::{log2_fixed, Rational, LOG2_FRAC_BITS};
 use crate::ground::seed::Seed;
 use crate::ground::text::{
     field, hex, joined, render, sha256, truth, Digits, Fields, Layout as TextLayout,
@@ -1900,6 +1901,305 @@ impl Observed {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Naive Bayes over term counts (DATA-NAIVE-BAYES), after McCallum & Nigam (1998): the
+// multinomial event model, counted as a fold and compiled to a one-layer network.
+//
+// **Documents arrive as term indices**, each index once for each time its term occurs, as in
+// `measure::rank`. The vocabulary is the indices `0 .. terms`; which words are terms and how a
+// word finds its index is the caller's (`ground::lex`). A token whose index lies outside the
+// vocabulary is counted aside when it is added ([`NaiveBayesFold::outside`]), and a score leaves
+// it out.
+//
+// **The model** is McCallum & Nigam's multinomial one with labelled documents, so each
+// `P(c | d_i)` of their equations is 0 or 1. Their equation 4 gives the class prior and their
+// equation 6 the word estimate with the Laplacean prior:
+//
+// ```text
+// θ_c     = D_c / D
+// θ_{t|c} = (1 + N_ct) / (|V| + N_c)
+// ```
+//
+// where `D_c` counts the documents of class `c` and `D` all of them, `N_ct` the occurrences of
+// term `t` in class `c`'s documents, `N_c` all their occurrences in the vocabulary, and `|V|` the
+// vocabulary's size. By their equation 7 a document goes to the class of the largest posterior;
+// its length and multinomial coefficient are the same for every class, so the class of the
+// largest `log θ_c + Σ_t N_t log θ_{t|c}`, with `N_t` the document's count of term `t`.
+// ---------------------------------------------------------------------------------------------
+const BAYES: &str = "naive Bayes";
+
+fn bayes_overflow() -> Error {
+    Error::Overflow { operation: BAYES }
+}
+
+/// The counts of multinomial naive Bayes (DATA-NAIVE-BAYES), a fold: labelled documents are added
+/// one at a time, and two folds of the same vocabulary and classes merge into the fold of all
+/// their documents, so any order of the same documents gives the same fold. Its memory is in the
+/// distinct pairs of a class and a term seen in it.
+///
+/// [`NaiveBayesFold::scores`] scores a document for every class at `2^f`, and
+/// [`NaiveBayesFold::network`] compiles the same scores into a one-layer network, read by
+/// `ground::net::decide`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NaiveBayesFold {
+    terms: usize,
+    documents: Vec<u64>,
+    tokens: Vec<u64>,
+    counts: BTreeMap<(usize, usize), u64>,
+    outside: u64,
+}
+
+/// A document's counts: each term of the vocabulary it holds, with its count, inserted one token
+/// at a time so the memory is in its distinct terms; then the tokens in the vocabulary and the
+/// tokens outside it.
+fn bayes_counts(document: &[usize], terms: usize) -> (BTreeMap<usize, u64>, u64, u64) {
+    let mut counts: BTreeMap<usize, u64> = BTreeMap::new();
+    let (mut known, mut outside) = (0u64, 0u64);
+    for &t in document {
+        if t < terms {
+            *counts.entry(t).or_insert(0) += 1;
+            known += 1;
+        } else {
+            outside += 1;
+        }
+    }
+    (counts, known, outside)
+}
+
+impl NaiveBayesFold {
+    /// The empty fold over a vocabulary of `terms` terms (`|V|`) and `classes` classes. Refused
+    /// with [`Error::OutsideDomain`] where either is 0.
+    pub fn new(terms: usize, classes: usize) -> Result<Self, Error> {
+        if terms == 0 {
+            return Err(refuse(BAYES, "a vocabulary of no terms"));
+        }
+        if classes == 0 {
+            return Err(refuse(BAYES, "no classes"));
+        }
+        Ok(Self {
+            terms,
+            documents: vec![0; classes],
+            tokens: vec![0; classes],
+            counts: BTreeMap::new(),
+            outside: 0,
+        })
+    }
+
+    /// Add a document of class `class`, given as its term indices. Refused with
+    /// [`Error::OutsideDomain`] where the class is not one of the fold's, and with
+    /// [`Error::Overflow`] where a count leaves `u64`; then the fold is unchanged.
+    pub fn add(&mut self, document: &[usize], class: usize) -> Result<(), Error> {
+        let classes = self.documents.len();
+        if class >= classes {
+            return Err(refuse(
+                BAYES,
+                format!("class {class}; the fold has {}", amount(classes, "class")),
+            ));
+        }
+        let (counts, known, outside) = bayes_counts(document, self.terms);
+        let documents = self.documents[class]
+            .checked_add(1)
+            .ok_or_else(bayes_overflow)?;
+        let tokens = self.tokens[class]
+            .checked_add(known)
+            .ok_or_else(bayes_overflow)?;
+        let outside = self
+            .outside
+            .checked_add(outside)
+            .ok_or_else(bayes_overflow)?;
+        for (t, k) in &counts {
+            let have = self.counts.get(&(class, *t)).copied().unwrap_or(0);
+            have.checked_add(*k).ok_or_else(bayes_overflow)?;
+        }
+        for (t, k) in counts {
+            *self.counts.entry((class, t)).or_insert(0) += k;
+        }
+        self.documents[class] = documents;
+        self.tokens[class] = tokens;
+        self.outside = outside;
+        Ok(())
+    }
+
+    /// Merge another fold into this one: the fold of both's documents. Refused with
+    /// [`Error::OutsideDomain`] where the two differ in vocabulary or classes, and with
+    /// [`Error::Overflow`] where a count leaves `u64`; then this one is unchanged.
+    pub fn merge(&mut self, other: &NaiveBayesFold) -> Result<(), Error> {
+        if other.terms != self.terms || other.documents.len() != self.documents.len() {
+            return Err(refuse(
+                BAYES,
+                format!(
+                    "a fold of {} and {} merged into one of {} and {}",
+                    amount(other.terms, "term"),
+                    amount(other.documents.len(), "class"),
+                    amount(self.terms, "term"),
+                    amount(self.documents.len(), "class")
+                ),
+            ));
+        }
+        let summed = |a: &[u64], b: &[u64]| -> Result<Vec<u64>, Error> {
+            a.iter()
+                .zip(b)
+                .map(|(x, y)| x.checked_add(*y).ok_or_else(bayes_overflow))
+                .collect()
+        };
+        let documents = summed(&self.documents, &other.documents)?;
+        let tokens = summed(&self.tokens, &other.tokens)?;
+        let outside = self
+            .outside
+            .checked_add(other.outside)
+            .ok_or_else(bayes_overflow)?;
+        for (key, k) in &other.counts {
+            let have = self.counts.get(key).copied().unwrap_or(0);
+            have.checked_add(*k).ok_or_else(bayes_overflow)?;
+        }
+        for (key, k) in &other.counts {
+            *self.counts.entry(*key).or_insert(0) += k;
+        }
+        (self.documents, self.tokens, self.outside) = (documents, tokens, outside);
+        Ok(())
+    }
+
+    /// The vocabulary's size, `|V|`.
+    pub fn terms(&self) -> usize {
+        self.terms
+    }
+
+    /// The number of classes.
+    pub fn classes(&self) -> usize {
+        self.documents.len()
+    }
+
+    /// The number of documents of each class, `D_c`.
+    pub fn documents(&self) -> &[u64] {
+        &self.documents
+    }
+
+    /// The number of tokens in the vocabulary in each class's documents, `N_c`.
+    pub fn tokens(&self) -> &[u64] {
+        &self.tokens
+    }
+
+    /// The occurrences of `term` in the documents of `class`, `N_ct`; 0 for a class or term
+    /// outside the fold.
+    pub fn count(&self, class: usize, term: usize) -> u64 {
+        self.counts.get(&(class, term)).copied().unwrap_or(0)
+    }
+
+    /// The number of tokens added whose index lay outside the vocabulary.
+    pub fn outside(&self) -> u64 {
+        self.outside
+    }
+
+    /// The number of distinct pairs of a class and a term seen in it: what the fold's memory is
+    /// in.
+    pub fn distinct(&self) -> usize {
+        self.counts.len()
+    }
+
+    /// The class priors and the checks every score needs: refused where `frac_bits` passes
+    /// [`LOG2_FRAC_BITS`], the fold holds no documents, or a class holds none.
+    fn priors(&self, frac_bits: u32) -> Result<Vec<i128>, Error> {
+        if frac_bits > LOG2_FRAC_BITS {
+            return Err(refuse(
+                BAYES,
+                format!("{frac_bits} binary places; at most {LOG2_FRAC_BITS}"),
+            ));
+        }
+        let mut all: i128 = 0;
+        for d in &self.documents {
+            all += i128::from(*d);
+        }
+        if all == 0 {
+            return Err(refuse(BAYES, "a fold of no documents"));
+        }
+        let mut priors = Vec::with_capacity(self.documents.len());
+        for (c, d) in self.documents.iter().enumerate() {
+            if *d == 0 {
+                return Err(refuse(
+                    BAYES,
+                    format!("class {c} has no documents, so its prior is 0 and has no logarithm"),
+                ));
+            }
+            priors.push(log2_fixed(&Rational::new(i128::from(*d), all)?, frac_bits)?);
+        }
+        Ok(priors)
+    }
+
+    /// `log2_fixed((1 + N_ct) / (|V| + N_c), f)`, the weight of term `t` in class `c`.
+    fn weight(&self, class: usize, count: u64, frac_bits: u32) -> Result<i128, Error> {
+        let size = i128::try_from(self.terms).map_err(|_| bayes_overflow())?;
+        let estimate = Rational::new(1 + i128::from(count), size + i128::from(self.tokens[class]))?;
+        log2_fixed(&estimate, frac_bits)
+    }
+
+    /// The score of `document`, given as its term indices, for each class, at `2^frac_bits`:
+    ///
+    /// ```text
+    /// S_c = log2_fixed(D_c / D, f) + Σ_t N_t · log2_fixed((1 + N_ct) / (|V| + N_c), f)
+    /// ```
+    ///
+    /// over the terms of the vocabulary the document holds, `N_t` times each. A token outside the
+    /// vocabulary adds nothing, as it has no input in [`NaiveBayesFold::network`], which gives the
+    /// same scores.
+    ///
+    /// **What the floors keep.** With `R_c` the real `log₂θ_c + Σ_t N_t log₂θ_{t|c}` at `2^f`,
+    /// [`log2_fixed`] is within 2 units below each logarithm, so for a document of `n` tokens in
+    /// the vocabulary `S_c` lies in `(R_c − 2(1 + n), R_c]`. So where one class's score leads
+    /// another's by at least `2(1 + n)`, its real posterior is the larger, in any base of
+    /// logarithm. A lead under that leaves the real order undecided, so the largest score is naive
+    /// Bayes's choice only where it leads every other by `2(1 + n)`. For a fold of two classes or
+    /// more, `decide_or_abstain` on the network in exact mode with the margin `2n + 1` answers only
+    /// such a class: the exact posterior's largest, or an abstention.
+    ///
+    /// Refused with [`Error::OutsideDomain`] where `frac_bits` passes [`LOG2_FRAC_BITS`], the fold
+    /// holds no documents, or a class holds none, whose prior 0 has no logarithm; and with
+    /// [`Error::Overflow`] where a score leaves `i128`.
+    pub fn scores(&self, document: &[usize], frac_bits: u32) -> Result<Vec<i128>, Error> {
+        let mut scores = self.priors(frac_bits)?;
+        let (counts, _, _) = bayes_counts(document, self.terms);
+        for (c, score) in scores.iter_mut().enumerate() {
+            for (t, k) in &counts {
+                let w = self.weight(c, self.count(c, *t), frac_bits)?;
+                let add = w.checked_mul(i128::from(*k)).ok_or_else(bayes_overflow)?;
+                *score = score.checked_add(add).ok_or_else(bayes_overflow)?;
+            }
+        }
+        Ok(scores)
+    }
+
+    /// The fold compiled into a one-layer linear network, `L1`, of `|V|` inputs, the document's
+    /// count of each term, and one output a class: weight `log2_fixed((1 + N_ct) / (|V| + N_c),
+    /// f)` from term `t` to class `c`, and bias `log2_fixed(D_c / D, f)`. Its outputs at a
+    /// document's counts are [`NaiveBayesFold::scores`], so `decide`, ties to the lowest index,
+    /// chooses by the scores: naive Bayes's choice wherever the largest leads every other by
+    /// `2(1 + n)`. It holds `classes × |V|` weights; the fold holds only the pairs it has seen.
+    /// Refused as [`NaiveBayesFold::scores`] is, and with [`Error::Overflow`] where `classes × |V|`
+    /// leaves `usize`.
+    pub fn network(&self, frac_bits: u32) -> Result<Network<Rational>, Error> {
+        let priors = self.priors(frac_bits)?;
+        let classes = self.documents.len();
+        let places = classes.checked_mul(self.terms).ok_or_else(bayes_overflow)?;
+        let mut w = Vec::with_capacity(places);
+        for c in 0..classes {
+            // The weight of a term the class never saw, the same for all of them.
+            let unseen = Rational::integer(self.weight(c, 0, frac_bits)?);
+            let mut seen = self.counts.range((c, 0)..(c + 1, 0)).peekable();
+            for t in 0..self.terms {
+                match seen.peek() {
+                    Some(((_, s), k)) if *s == t => {
+                        w.push(Rational::integer(self.weight(c, **k, frac_bits)?));
+                        seen.next();
+                    }
+                    _ => w.push(unseen),
+                }
+            }
+        }
+        let b = priors.into_iter().map(Rational::integer).collect();
+        let layer = Layer::new("L1", classes, self.terms, w, b, Act::Linear)?;
+        Network::new(vec![layer])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3168,5 +3468,227 @@ mod tests {
             reason(ObservedFold::read(text.replace("count 7\n1 2 1 1", "count 7\n1 9 1 1").as_bytes()), bytes_op),
             "`count` \"1 9 1 1\" does not read: the point has 9 at input 1, which the domain does not list"
         );
+    }
+}
+
+#[cfg(test)]
+mod naive_bayes_tests {
+    use super::*;
+    use crate::ground::net::{decide, decide_or_abstain, forward, Mode};
+    use crate::ground::seed::Seed;
+
+    /// A document's counts as the network's input.
+    fn input(document: &[usize], terms: usize) -> Vec<Rational> {
+        let mut x = vec![0i128; terms];
+        for t in document {
+            if *t < terms {
+                x[*t] += 1;
+            }
+        }
+        x.into_iter().map(Rational::integer).collect()
+    }
+
+    const DOCS: [(&[usize], usize); 6] = [
+        (&[0, 1, 1, 2], 0),
+        (&[0, 0, 3], 0),
+        (&[2, 4, 4], 1),
+        (&[4, 5, 5, 2], 1),
+        (&[1, 4], 2),
+        (&[7, 3, 3], 2),
+    ];
+
+    fn fold() -> NaiveBayesFold {
+        let mut f = NaiveBayesFold::new(6, 3).unwrap();
+        for (d, c) in DOCS {
+            f.add(d, c).unwrap();
+        }
+        f
+    }
+
+    #[test]
+    fn the_fold_counts_and_merges_in_any_order() {
+        let f = fold();
+        assert_eq!(f.documents(), &[2, 2, 2]);
+        assert_eq!(f.tokens(), &[7, 7, 4]);
+        assert_eq!(f.outside(), 1);
+        assert_eq!(
+            (f.count(0, 0), f.count(0, 1), f.count(1, 4), f.count(2, 3)),
+            (3, 2, 3, 2)
+        );
+        assert_eq!((f.count(2, 7), f.count(5, 0)), (0, 0));
+        assert_eq!(f.distinct(), 10);
+        // Three parts, each filled in reverse order, merged in every order and grouping.
+        let mut parts = vec![NaiveBayesFold::new(6, 3).unwrap(); 3];
+        for (i, (d, c)) in DOCS.iter().enumerate().rev() {
+            parts[i % 3].add(d, *c).unwrap();
+        }
+        let empty = NaiveBayesFold::new(6, 3).unwrap();
+        for order in [
+            [0, 1, 2],
+            [2, 1, 0],
+            [1, 0, 2],
+            [2, 0, 1],
+            [0, 2, 1],
+            [1, 2, 0],
+        ] {
+            let mut left = parts[order[0]].clone();
+            left.merge(&parts[order[1]]).unwrap();
+            left.merge(&parts[order[2]]).unwrap();
+            let mut right = parts[order[1]].clone();
+            right.merge(&parts[order[2]]).unwrap();
+            let mut grouped = empty.clone();
+            grouped.merge(&parts[order[0]]).unwrap();
+            grouped.merge(&right).unwrap();
+            assert_eq!(left, f);
+            assert_eq!(grouped, f);
+        }
+    }
+
+    #[test]
+    fn scores_are_the_definition_and_the_network_gives_them() {
+        let f = fold();
+        let doc = [1, 4, 4, 9, 2];
+        let s = f.scores(&doc, 16).unwrap();
+        let l = |n: i128, d: i128| log2_fixed(&Rational::new(n, d).unwrap(), 16).unwrap();
+        // Class 0: D_0 = 2 of 6; N_0 = 7, so each estimate is over 6 + 7 = 13.
+        assert_eq!(s[0], l(2, 6) + l(1 + 2, 13) + 2 * l(1, 13) + l(1 + 1, 13));
+        assert_eq!(s[1], l(2, 6) + l(1, 13) + 2 * l(1 + 3, 13) + l(1 + 2, 13));
+        assert_eq!(s[2], l(2, 6) + l(1 + 1, 10) + 2 * l(1 + 1, 10) + l(1, 10));
+        let net = f.network(16).unwrap();
+        let x = input(&doc, 6);
+        let out = forward(&net, &x).unwrap();
+        assert_eq!(
+            out,
+            s.iter().map(|v| Rational::integer(*v)).collect::<Vec<_>>()
+        );
+        assert_eq!(decide(&net, &x).unwrap(), 1);
+        // A document of no known tokens scores its priors, here all equal: the lowest class.
+        let blank = f.scores(&[9], 16).unwrap();
+        assert_eq!(blank, vec![l(2, 6); 3]);
+        assert_eq!(decide(&net, &[Rational::ZERO; 6]).unwrap(), 0);
+    }
+
+    #[test]
+    fn refusals() {
+        assert!(NaiveBayesFold::new(0, 2).is_err());
+        assert!(NaiveBayesFold::new(2, 0).is_err());
+        let mut f = NaiveBayesFold::new(3, 2).unwrap();
+        assert!(f.scores(&[0], 8).is_err(), "no documents");
+        assert!(f.add(&[0], 2).is_err(), "no class 2");
+        f.add(&[0, 1], 0).unwrap();
+        assert!(f.scores(&[0], 8).is_err(), "class 1 has no documents");
+        assert!(f.network(8).is_err());
+        f.add(&[], 1).unwrap();
+        assert!(f.scores(&[0], LOG2_FRAC_BITS + 1).is_err());
+        assert_eq!(f.scores(&[0], LOG2_FRAC_BITS).unwrap().len(), 2);
+        assert!(f.merge(&NaiveBayesFold::new(4, 2).unwrap()).is_err());
+        assert!(f.merge(&NaiveBayesFold::new(3, 3).unwrap()).is_err());
+        // Every overflow leaves the fold as it was: of the documents, the tokens, the tokens
+        // outside and a pair, by add and by merge.
+        let one = {
+            let mut one = NaiveBayesFold::new(3, 2).unwrap();
+            one.add(&[2, 7], 1).unwrap();
+            one
+        };
+        let changes: [&dyn Fn(&mut NaiveBayesFold); 4] = [
+            &|g| g.documents[1] = u64::MAX,
+            &|g| g.tokens[1] = u64::MAX,
+            &|g| g.outside = u64::MAX,
+            &|g| {
+                g.counts.insert((1, 2), u64::MAX);
+            },
+        ];
+        for change in changes {
+            let mut before = f.clone();
+            change(&mut before);
+            let mut added = before.clone();
+            assert!(matches!(added.add(&[2, 7], 1), Err(Error::Overflow { .. })));
+            assert_eq!(added, before);
+            let mut merged = before.clone();
+            assert!(matches!(merged.merge(&one), Err(Error::Overflow { .. })));
+            assert_eq!(merged, before);
+        }
+        // A network of more weights than usize holds is refused, not attempted.
+        let mut wide = NaiveBayesFold::new(usize::MAX / 2, 3).unwrap();
+        for c in 0..3 {
+            wide.add(&[0], c).unwrap();
+        }
+        assert!(matches!(wide.network(8), Err(Error::Overflow { .. })));
+    }
+
+    #[test]
+    fn a_lead_of_two_per_token_and_one_decides_the_real_posterior() {
+        // Against f64 logarithms: S_c in (R_c − 2(1 + n), R_c] for n tokens in the vocabulary,
+        // the network's outputs are the scores, and decide_or_abstain at the margin 2n + 1
+        // answers, and often, only a class whose real score is the largest. f64 resolves a unit
+        // up to f = 24; at f = 48 only the network and the lead are checked here, and
+        // tests/test_make.py checks the bound there with sixty-digit logarithms.
+        let mut rng = Seed(7).stream("naive bayes");
+        let mut answered = 0;
+        for round in 0..60 {
+            let (terms, classes) = (
+                2 + rng.below(9).unwrap() as usize,
+                2 + rng.below(3).unwrap() as usize,
+            );
+            let mut f = NaiveBayesFold::new(terms, classes).unwrap();
+            for c in 0..classes {
+                for _ in 0..1 + rng.below(6).unwrap() {
+                    let len = rng.below(12).unwrap() as usize;
+                    let d: Vec<usize> = (0..len)
+                        .map(|_| rng.below(terms as u64 + 2).unwrap() as usize)
+                        .collect();
+                    f.add(&d, c).unwrap();
+                }
+            }
+            let frac = [0, 8, 16, 24, 48][round % 5];
+            let net = f.network(frac).unwrap();
+            for _ in 0..10 {
+                let len = rng.below(10).unwrap() as usize;
+                let d: Vec<usize> = (0..len)
+                    .map(|_| rng.below(terms as u64 + 2).unwrap() as usize)
+                    .collect();
+                let known: Vec<usize> = d.iter().copied().filter(|t| *t < terms).collect();
+                let n = known.len() as i128;
+                let s = f.scores(&d, frac).unwrap();
+                let x = input(&d, terms);
+                let out = forward(&net, &x).unwrap();
+                assert_eq!(
+                    out,
+                    s.iter().map(|v| Rational::integer(*v)).collect::<Vec<_>>()
+                );
+                let total: u64 = f.documents().iter().sum();
+                let scale = (frac as f64).exp2();
+                let real: Vec<f64> = (0..classes)
+                    .map(|c| {
+                        let mut r = (f.documents()[c] as f64 / total as f64).log2();
+                        for t in &known {
+                            let est =
+                                (1 + f.count(c, *t)) as f64 / (terms as u64 + f.tokens()[c]) as f64;
+                            r += est.log2();
+                        }
+                        r * scale
+                    })
+                    .collect();
+                // f64's own rounding, relative to the size of the sum: far below a unit here.
+                let precise = frac <= 24;
+                let slack = 1e-12 * (1.0 + real.iter().fold(0.0_f64, |m, r| m.max(r.abs())));
+                for c in (0..classes).filter(|_| precise) {
+                    let sc = s[c] as f64;
+                    assert!(sc <= real[c] + slack, "{sc} above {}", real[c]);
+                    assert!(sc > real[c] - 2.0 * (1 + n) as f64 - slack);
+                }
+                let margin = Rational::integer(2 * n + 1);
+                if let Some(c) = decide_or_abstain(&net, &x, &margin, Mode::Exact).unwrap() {
+                    answered += 1;
+                    for o in 0..classes {
+                        if o != c {
+                            assert!(s[c] - s[o] >= 2 * (1 + n));
+                            assert!(!precise || real[c] > real[o]);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(answered > 100, "{answered} answers");
     }
 }

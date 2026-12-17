@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
-CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25"]
+CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "bayes"]
 JUDGED = ("rust", "js")
 MORE = 1.5
 
@@ -136,6 +136,18 @@ def case(name):
             collection.add(d)
         scores = [collection.bm25([1, 17, 300, 512, 996], d, Fraction(6, 5), Fraction(3, 4), 16)  # noqa: F841
                   for d in documents]
+    elif name == "bayes":
+        try:
+            from fastwsp.make.data import NaiveBayesFold
+        except ImportError:
+            return None  # a release from before naive Bayes: no line
+        documents = [[(j * 7919 + i * 104729) % 997 for i in range(100)] for j in range(1000)]
+        before = peak_rss()
+        fold = NaiveBayesFold(997, 4)
+        for j, d in enumerate(documents):
+            fold.add(d, j % 4)
+        scores = [fold.scores(d, 16) for d in documents]  # noqa: F841
+        network = fold.network(16)  # noqa: F841
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

@@ -159,6 +159,12 @@ In order of publication. The notebook cites each one in the section that uses it
   the weight with no relevance information (eq. 3.3) and the saturated, length-normalised term frequency (eq. 3.12–3.15),
   summed over the query's terms. Credited in `RANK-BM25`, extended: the logarithm is in base 2 and each term's weight
   floored at 2^f, so a score lies within 3 units a query term below the real one; the collection is a fold.
+- McCallum, A., & Nigam, K. (1998). [A Comparison of Event Models for Naive Bayes Text
+  Classification](https://www.cs.tufts.edu/~nr/cs257/archive/andrew-mccallum/event-models.pdf). AAAI-98 Workshop on
+  Learning for Text Categorization, 41–48. The multinomial event model: the class prior (eq. 4), the word estimate
+  with the Laplacean prior (eq. 6), and the class of the largest posterior (eq. 7). Credited in `DATA-NAIVE-BAYES`,
+  extended: labelled documents only, the logarithm in base 2 in fixed point, so a lead of 2(1 + n) decides the real
+  posterior, and the model compiled into a one-layer network; the counts are a fold.
 - Rüger, S. M., & Ossen, A. (1997). [The metric structure of weight space](https://doi.org/10.1023/A:1009657318698).
   Neural Processing Letters, 5(2). Representatives in a fundamental domain. Credited in `SYM-CANONICAL`.
 - Wang, S., & Sun, X. (2005). [Generalization of hinging hyperplanes](https://doi.org/10.1109/TIT.2005.859246). IEEE

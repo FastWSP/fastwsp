@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
-const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25"];
+const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "bayes"];
 
 if (isMainThread) {
   for (const name of CASES) {
@@ -101,7 +101,20 @@ if (isMainThread) {
     } else {
       line = false; // a release from before BM25
     }
+  } else if (name === "bayes") {
+    if (make.data.NaiveBayesFold) {
+      const documents = Array.from({ length: 1000 }, (_, j) =>
+        Array.from({ length: 100 }, (_, i) => (j * 7919 + i * 104729) % 997));
+      before = memory();
+      held = new make.data.NaiveBayesFold(997, 4);
+      documents.forEach((d, j) => held.add(d, j % 4));
+      held.scored = documents.map((d) => held.scores(d, 16));
+      held.net = held.network(16);
+    } else {
+      line = false; // a release from before naive Bayes
+    }
   }
   parentPort.postMessage(line ? `memory js ${version} ${name} peak ${memory() - before}` : "");
+  held?.net?.free();
   held?.free();
 }

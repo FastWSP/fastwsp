@@ -10,19 +10,28 @@ describes (NB §9.2).
 
 Support says where the points of each part of a table lie on its domain, the part aimed at first, so a place no aim
 point reaches is known to be answered from no data.
+
+Naive Bayes (McCallum & Nigam 1998, the multinomial model) counts labelled documents as a fold, and its scores, each
+logarithm log2_fixed's, are checked against that definition with Fraction and against the real scores, their logarithms
+to sixty digits; the network it compiles gives the same scores, and a lead of 2(1 + n) decides the real posterior.
 """
 import hashlib
 import itertools
+import math
+import random
 import unittest
+from decimal import Decimal, localcontext
 from fractions import Fraction
 
 import fastwsp
-from fastwsp.ground.net import decide, forward
+from fastwsp import OutsideDomain
+from fastwsp.ground.net import decide, decide_or_abstain, forward
+from fastwsp.ground.num import log2_fixed
 from fastwsp.ground.text import parse, render
 from fastwsp.make.build import (Recipe, compile_rules, compile_symmetric, compile_truth_table, conj, curve, disj, neg,
                                 parity, priority, priority_layer, realize, soft_step, step, xor)
 from fastwsp.law.table import same_function, support
-from fastwsp.make.data import Draws, check_every_draw, from_rule, split
+from fastwsp.make.data import Draws, NaiveBayesFold, check_every_draw, from_rule, split
 from fastwsp.make.fault import is_invisible, plant
 from fastwsp.make.grow import add_near_identity_layer
 
@@ -208,6 +217,114 @@ class DrawsAndFaults(unittest.TestCase):
         self.assertTrue(is_invisible(swapped, ref))
         self.assertFalse(same_function(swapped, ref, from_rule("D5", 20261204).domain))
         self.assertTrue(is_invisible(ref, ref))
+
+
+
+def ln(fraction):
+    """The natural logarithm of a positive Fraction, to sixty digits."""
+    with localcontext() as ctx:
+        ctx.prec = 60
+        return Decimal(fraction.numerator).ln() - Decimal(fraction.denominator).ln()
+
+
+class NaiveBayes(unittest.TestCase):
+    """DATA-NAIVE-BAYES, McCallum & Nigam (1998) eq. 4 and 6 with labelled documents: the counts a fold, each score
+    log2_fixed of the prior plus each token's log2_fixed of its word estimate with the Laplacean prior."""
+
+    DOCS = [([0, 1, 1, 2], 0), ([0, 0, 3], 0), ([2, 4, 4], 1), ([4, 5, 5, 2], 1), ([1, 4], 2), ([7, 3, 3], 2)]
+
+    @staticmethod
+    def fold(terms, classes, docs):
+        f = NaiveBayesFold(terms, classes)
+        for d, c in docs:
+            f.add(d, c)
+        return f
+
+    def test_the_fold_counts_and_merges_in_any_order(self):
+        rng = random.Random(20261221)
+        for _ in range(100):
+            terms, classes = rng.randint(1, 8), rng.randint(1, 4)
+            docs = [([rng.randrange(terms + 2) for _ in range(rng.randrange(10))], rng.randrange(classes))
+                    for _ in range(rng.randrange(14))]
+            f = self.fold(terms, classes, docs)
+            self.assertEqual(f.documents, [sum(c == k for _, c in docs) for k in range(classes)])
+            self.assertEqual(f.tokens, [sum(t < terms for d, c in docs if c == k for t in d) for k in range(classes)])
+            self.assertEqual(f.outside, sum(t >= terms for d, _ in docs for t in d))
+            for k in range(classes):
+                for t in range(terms):
+                    self.assertEqual(f.count(k, t), sum(d.count(t) for d, c in docs if c == k))
+            self.assertEqual(f.distinct, len({(c, t) for d, c in docs for t in d if t < terms}))
+            shuffled = docs[:]
+            rng.shuffle(shuffled)
+            cut = rng.randrange(len(docs) + 1)
+            left, right = self.fold(terms, classes, shuffled[:cut]), self.fold(terms, classes, shuffled[cut:])
+            left.merge(right)
+            self.assertEqual(left, f)
+
+    def test_scores_are_the_definition_within_two_units_a_logarithm_and_the_network_gives_them(self):
+        rng = random.Random(20261222)
+        answered = 0
+        for _ in range(120):
+            terms, classes = rng.randint(1, 9), rng.randint(2, 4)
+            docs = [([rng.randrange(terms + 1) for _ in range(rng.randrange(12))], k)
+                    for k in range(classes) for _ in range(rng.randint(1, 4))]
+            f = self.fold(terms, classes, docs)
+            frac = rng.choice([0, 8, 16, 24, 48])
+            net = f.network(frac)
+            total = sum(f.documents)
+            for _ in range(6):
+                doc = [rng.randrange(terms + 2) for _ in range(rng.randrange(12))]
+                known = [t for t in doc if t < terms]
+                n = len(known)
+                got = f.scores(doc, frac)
+                want, real = [], []
+                for c in range(classes):
+                    prior = Fraction(f.documents[c], total)
+                    estimates = [Fraction(1 + f.count(c, t), terms + f.tokens[c]) for t in known]
+                    want.append(log2_fixed(prior, frac) + sum(log2_fixed(e, frac) for e in estimates))
+                    with localcontext() as ctx:
+                        ctx.prec = 60
+                        r = (ln(prior) + sum(ln(e) for e in estimates)) / Decimal(2).ln() * (2 ** frac)
+                    real.append(r)
+                    # Sixty digits leave an exact power of two a hair off its whole value.
+                    self.assertLessEqual(want[c], r + Decimal("1e-40"))
+                    self.assertGreater(want[c], r - 2 * (1 + n))
+                self.assertEqual(got, want)
+                x = [known.count(t) for t in range(terms)]
+                self.assertEqual(forward(net, x), [Fraction(v) for v in got])
+                self.assertEqual(decide(net, x), got.index(max(got)))
+                best = decide_or_abstain(net, x, 2 * n + 1)
+                if best is not None:
+                    answered += 1
+                    self.assertTrue(all(real[best] > real[o] for o in range(classes) if o != best))
+                    self.assertTrue(all(got[best] - got[o] >= 2 * (1 + n) for o in range(classes) if o != best))
+        self.assertGreater(answered, 100)
+
+    def test_pinned_scores(self):
+        f = self.fold(6, 3, self.DOCS)
+        self.assertEqual((f.documents, f.tokens, f.outside, f.distinct), ([2, 2, 2], [7, 7, 4], 1, 10))
+        self.assertEqual(f.scores([1, 4, 4, 9, 2], 16), [-904516, -707908, -778089])
+        self.assertEqual(f.scores([0, 0, 3], 24), [-128954410, -212840490, -167198118])
+        self.assertEqual(f.scores([], 8), [-406, -406, -406])
+        self.assertEqual(decide(f.network(16), [0, 1, 1, 0, 2, 0]), 1)
+
+    def test_refusals(self):
+        for terms, classes in [(0, 2), (2, 0)]:
+            with self.assertRaises(OutsideDomain):
+                NaiveBayesFold(terms, classes)
+        f = NaiveBayesFold(3, 2)
+        with self.assertRaises(OutsideDomain):
+            f.scores([0], 8)
+        with self.assertRaises(OutsideDomain):
+            f.add([0], 2)
+        f.add([0, 1], 0)
+        with self.assertRaises(OutsideDomain):
+            f.network(8)
+        f.add([], 1)
+        with self.assertRaises(OutsideDomain):
+            f.scores([0], 49)
+        with self.assertRaises(OutsideDomain):
+            f.merge(NaiveBayesFold(4, 2))
 
 
 if __name__ == "__main__":

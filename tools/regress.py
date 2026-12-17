@@ -566,6 +566,28 @@ def data_observed_fold():
     return out
 
 
+@case("make.data.NaiveBayesFold")
+def data_naive_bayes():
+    from fastwsp.ground.net import decide
+    from fastwsp.make.data import NaiveBayesFold
+    docs = [([0, 1, 1, 2], 0), ([0, 0, 3], 0), ([2, 4, 4], 1), ([4, 5, 5, 2], 1), ([1, 4], 2), ([7, 3, 3], 2), ([], 1)]
+    f = NaiveBayesFold(6, 3)
+    for d, c in docs:
+        f.add(d, c)
+    half, rest = NaiveBayesFold(6, 3), NaiveBayesFold(6, 3)
+    for d, c in docs[:3]:
+        half.add(d, c)
+    for d, c in docs[3:]:
+        rest.add(d, c)
+    rest.merge(half)
+    scores = [f.scores(d, frac) for d, _ in docs + [([9, 1, 4], 0)] for frac in (0, 16, 24)]
+    net = f.network(16)
+    return [repr(f), f.tokens, f.outside, f.distinct, [[f.count(c, t) for t in range(7)] for c in range(3)], rest == f,
+            scores, show(net), decide(net, [0, 1, 1, 0, 2, 0]), run(lambda: NaiveBayesFold(0, 2)),
+            run(lambda: f.add([0], 3)), run(lambda: f.scores([0], 49)), run(lambda: f.merge(NaiveBayesFold(5, 3))),
+            run(lambda: NaiveBayesFold(2, 2).scores([0], 8))]
+
+
 @case("make.data.feature_twin", "make.data.relabel_twin")
 def data_twins():
     from fastwsp.make.data import feature_twin, relabel_twin

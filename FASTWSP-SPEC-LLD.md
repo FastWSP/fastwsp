@@ -29,13 +29,13 @@
   **ground → law → make → know → measure → search → host**
 
   The 29 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **113 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 84 are exact, 12 certified, 6 bounded, 5 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 37 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 31 extend one with the departure named, and 72 are fastwsp's own (§7.4).
+- **114 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 84 are exact, 12 certified, 7 bounded, 5 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 38 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 32 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **87.1**.
-  - The bands are **Law 67 · Proof 24 · Bound 11 · Trial 5 · Frontier 6**.
+  - The mean is **87.0**.
+  - The bands are **Law 67 · Proof 24 · Bound 12 · Trial 5 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 71.5 and the host stratum 49.4. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -133,7 +133,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 |--:|---|---|---|--:|--:|
 | 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` | 24 | 94.4 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
-| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 92.1 |
+| 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 25 | 91.6 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
 | 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 17 | 91.9 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 71.5 |
@@ -150,7 +150,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
   - the oracle needs the datasets' three parts (measure after make);
   - an arm needs the oracle (search after measure);
   - a protocol needs arms (host last).
-- **It concentrates what is undetermined.** All 22 capabilities scoring below 80 are in ground (2), law (1), make (2), know (2), measure (3), search (6) and host (6). Everything a programmer would have to decide sits in the last stratum.
+- **It concentrates what is undetermined.** All 23 capabilities scoring below 80 are in ground (2), law (1), make (3), know (2), measure (3), search (6) and host (6). Everything a programmer would have to decide sits in the last stratum.
 
 **Why `table` is in law.** "The same function on a domain" and "the score on a table" are the definitions every later stratum is judged by (P1, P3; NB §14.3). They need nothing but a forward pass.
 
@@ -306,7 +306,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 |---|---|---|--:|
 | **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 67 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 24 |
-| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 11 |
+| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 12 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 5 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
 
@@ -363,23 +363,23 @@ Every capability was scored a second time, independently of the first, before 1.
 
 It was not given this document, the notebook, the index, the READMEs or the bindings, and it was told to run nothing. It gave each component one value and a reason citing the code; the data file carries each reason.
 
-**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8) was scored so by an agent of its own.
+**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8, DATA-NAIVE-BAYES in 0.6.9) was scored so by an agent of its own.
 
 **What it could see besides.** Each agent's context held the five most recent commit subjects of the repository. One of them, the subject of the 0.5.0 change that re-scored fourteen capabilities, says in words how that change read them. Those fourteen are marked `exposed` in the data file, and the agreement below is given with and without them.
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 101 | 90 | 83 | 80 | 53 |
-| The final score agrees with the first | 107 | 97 | 88 | 75 | 58 |
-| The final score agrees with the second | 107 | 104 | 101 | 100 | 78 |
+| The second agrees with the first | 102 | 91 | 84 | 80 | 53 |
+| The final score agrees with the first | 108 | 98 | 89 | 76 | 59 |
+| The final score agrees with the second | 108 | 105 | 102 | 100 | 78 |
 
-The mean CDS is 89.1 by the first scoring, 85.6 by the second and 87.1 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 99, for 45.
+The mean CDS is 89.0 by the first scoring, 85.5 by the second and 87.0 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 100, for 45.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
 | Ruling | What it means | Components |
 |---|---|--:|
-| **first** | The first score stands against the second, for the reason given. | 24 |
+| **first** | The first score stands against the second, for the reason given. | 25 |
 | **second** | The second score is taken: the code, read by the reading cited, decides it. | 71 |
 | **reading** | A reading gives a score that neither scorer gave. | 13 |
 | **code** | The code changed: the second scoring found a defect, and the changed code decides. | 3 |
@@ -421,6 +421,7 @@ The mean CDS is 89.1 by the first scoring, 85.6 by the second and 87.1 as settle
 | DATA-TWINS | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: tables of a finite domain (finite) |
 | DATA-SPLIT | E/25/20/15 = 100 | S/25/20/10 = 67 | E/25/20/10 = 95 | **G** first: every split is a partition into parts of the stated sizes (seeded) · **S** second: tables of a finite domain (finite) |
 | DATA-TABLE-BYTES | E/25/20/15 = 100 | E/25/15/10 = 90 | E/25/15/10 = 90 | **C** second: reading an observed table compiles it again (repeat) · **S** second: tables of a finite domain (finite) |
+| DATA-NAIVE-BAYES | B/25/20/10 = 79 | B/25/20/5 = 74 | B/25/20/10 = 79 | **S** first: it takes any documents of whole-number term indices over a vocabulary of |V| and every fold of them, and its scores hold for each, not only for the networks one construction writes; DATA-COUNT-THEN-COMPILE, which compiles its counts into a network the same way, is scored so (finite) |
 | FAULT-VARAM | E/25/20/15 = 100 | E/25/20/5 = 90 | E/25/20/15 = 100 | **S** first: plant puts each of the four faults into any network; the repairs are what holds only for them (no-refusal) |
 | FAULT-INVISIBLE | E/25/15/15 = 95 | E/25/20/15 = 100 | E/25/20/15 = 100 | **C** second: one sort of each layer's values (sort) |
 | READ-DECISION-LIST | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: whole-number features (finite) |
@@ -520,7 +521,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 === §5.3 make
 
-### 5.3 make: 24 capabilities, mean CDS 92.1
+### 5.3 make: 25 capabilities, mean CDS 91.6
 
 | Code | Capability | Rust entry (`fastwsp::make::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -546,6 +547,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | DATA-TWINS | relabelled and feature twins | `data::relabel_twin`, `data::feature_twin` | E | 40·25·20·10 | **95** | §4.2 | Ahmed 2026 |
 | DATA-SPLIT | aim, select, report split | `data::split` | E | 40·25·20·10 | **95** | §4.3 |  |
 | DATA-TABLE-BYTES | a table and its parts as ledger fields | `data::Table::bytes`, `data::Table::read`, `data::Split::bytes`, `data::Split::read`, `data::Observed::bytes`, `data::Observed::read`, `data::SplitGiven::bytes`, `data::SplitGiven::read` | E | 40·25·15·10 | **90** | ext of §4.1 |  |
+| DATA-NAIVE-BAYES | multinomial naive Bayes, counted, then compiled to a network | `data::NaiveBayesFold` | B | 24·25·20·10 | **79** | ext of §4.1 | McCallum & Nigam 1998 |
 | FAULT-VARAM | the four planted faults | `fault::plant` | E | 40·25·20·15 | **100** | P2 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | FAULT-INVISIBLE | invisibility check | `fault::is_invisible` | E | 40·25·20·15 | **100** | §15.1 |  |
 
@@ -626,7 +628,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 113 capabilities, ordered by CDS.
+These are the same 114 capabilities, ordered by CDS.
 
 - **Law (67)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
@@ -639,8 +641,8 @@ These are the same 113 capabilities, ordered by CDS.
   - **84:** TABLE-KEEP, GROW-DEEPER-TANH
   - **83:** TABLE-EXHAUSTIVE, TABLE-SUPPORT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, BOUND-BRANCH-AND-BOUND, READ-GRADE
   - **82:** BOUND-LINEAR-RELAXATION
-- **Bound (11)**
-  - **79:** NUM-LOG2-FIXED, BUILD-SOFT-STEP, RANK-BM25
+- **Bound (12)**
+  - **79:** NUM-LOG2-FIXED, BUILD-SOFT-STEP, DATA-NAIVE-BAYES, RANK-BM25
   - **78:** READ-STRUCTURE
   - **76:** TABLE-SAME-FUNCTION
   - **71:** DATA-EVERY-DRAW
@@ -1477,7 +1479,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 |---|--:|---|
 | **ground** | 35 of 35 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` |
 | **law** | 18 of 18 | `count` `sym` `table` |
-| **make** | 36 of 36 | `build` `grow` `data` `fault` |
+| **make** | 37 of 37 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
 | **measure** | 42 of 42 | `oracle` `stat` `rank` `ledger` |
 | **search** | 11 of 11 | `arm` `repair` `choose` |
@@ -2350,6 +2352,41 @@ w = log((N − n + 0.5)/(n + 0.5)) · tf / (k1·((1 − b) + b·dl/avdl) + tf), 
 
 **Across the bindings.** Python's `fastwsp.measure.rank.Collection` takes lists of ints and gives the score as an int, with `k1` and `b` ints or `Fraction`s; it is equal to another collection of the same counts. JavaScript's `measure.rank.Collection` takes arrays of whole numbers, read in place, and gives the score as decimal text, with `k1` and `b` exact values; `equals` compares two collections.
 
+### 6.27 Naive Bayes, counted, then compiled (DATA-NAIVE-BAYES)
+
+Naive Bayes classifies a document by the class of the largest posterior, each word independent of the others given the class. fastwsp takes the multinomial event model of [McCallum & Nigam (1998)](https://www.cs.tufts.edu/~nr/cs257/archive/andrew-mccallum/event-models.pdf), with labelled documents, so each `P(c | d_i)` of their equations is 0 or 1. It is teaching by counting, then compiling, as DATA-COUNT-THEN-COMPILE is (§6.20): the counts are a fold, and the model is a network.
+
+**The fold.** `data::NaiveBayesFold::new(terms, classes)` holds the counts over a vocabulary of `terms` term indices, `|V|`, and `classes` classes.
+- A document is the indices of its terms, each once for each time it occurs, as BM25's are (§6.26). Which words are terms is the caller's (R18).
+- `add(document, class)` counts the documents of each class `D_c`, the occurrences `N_ct` of each term in each class, and their sum `N_c` over the vocabulary. A token whose index lies outside the vocabulary is counted aside, in `outside()`, and adds to no estimate; a score leaves it out.
+- `merge(other)` adds another fold's documents; the two must have the same vocabulary and classes. The empty fold is merge's identity, and any order or split of the same documents, merged, gives the same fold.
+- Its memory is in the distinct pairs of a class and a term seen in it, `distinct()`: each document is counted one token at a time.
+
+**The scores.** The paper's equation 4 gives the prior and its equation 6 the word estimate with the Laplacean prior:
+
+```text
+θ_c = D_c / D,   θ_{t|c} = (1 + N_ct) / (|V| + N_c)
+```
+
+By its equation 7 a document goes to the class of the largest posterior; a class of no documents, whose prior is 0, is never chosen there, and fastwsp refuses it, as its prior has no logarithm. A document's length and multinomial coefficient are the same for every class, so that is the class of the largest `log θ_c + Σ_t N_t log θ_{t|c}`, with `N_t` the document's count of term `t`. `scores(document, frac_bits)` gives that sum for each class, in base 2, each logarithm by `log2_fixed` (§6.23) at `2^f`:
+
+```text
+S_c = log2_fixed(D_c / D, f) + Σ_t N_t · log2_fixed((1 + N_ct) / (|V| + N_c), f)
+```
+
+A token outside the vocabulary adds nothing to any score.
+
+**The network.** `network(frac_bits)` compiles the same sums into a one-layer linear network `L1`, of `|V|` inputs, the document's count of each term, and one output a class. The weight from term `t` to class `c` is `log2_fixed((1 + N_ct)/(|V| + N_c), f)`, and the bias is `log2_fixed(D_c/D, f)`. At a document's counts its outputs are the scores exactly, so `decide`, which sends a tie to the lowest index, chooses by the scores. It holds `classes × |V|` weights where the fold holds only the pairs it has seen; a class's weights for the terms it never saw are one value, computed once.
+
+**What the floors keep.** `log2_fixed` lies within 2 units below `log₂(x)·2^f`. A document of `n` tokens in the vocabulary takes `1 + n` logarithms for each class, so with `R_c` the real sum at `2^f`, `R_c − 2(1 + n) < S_c ≤ R_c`.
+- Where one class's score leads another's by at least `2(1 + n)`, its real posterior is the larger, in any base of logarithm. A nearer lead leaves the real order undecided, so the largest score, and `decide`'s choice, is naive Bayes's choice where it leads every other by `2(1 + n)`, and may be another class within that.
+- For a fold of two classes or more, `decide_or_abstain` on the network in exact mode with the margin `2n + 1` answers only a class that leads every other by that much. So it gives the exact posterior's largest class, or abstains.
+- `tests/test_make.py` checks every score against this definition, computed with `Fraction` from the library's own `log2_fixed`, and against the real sums with their logarithms taken to sixty digits; the network's outputs against the scores; and every class `decide_or_abstain` answers against the real posteriors.
+
+**Refusals.** `OutsideDomain` for a vocabulary of no terms, no classes, a class outside the fold's, a merge of folds that differ in vocabulary or classes, `frac_bits` past 48, a fold of no documents, and a class of no documents, whose prior 0 has no logarithm. `Overflow` where a count leaves `u64`, a score leaves `i128`, or the network's `classes × |V|` weights leave `usize`; `add` and `merge` refused leave the fold unchanged.
+
+**Across the bindings.** Python's `fastwsp.make.data.NaiveBayesFold` takes lists of ints and gives the scores as ints and the network as a `Network`; it is equal to another fold of the same counts. JavaScript's `make.data.NaiveBayesFold` takes arrays of whole numbers, read in place, and gives the scores as decimal text and the network as a `Network`; `equals` compares two folds.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2385,7 +2422,7 @@ w = log((N − n + 0.5)/(n + 0.5)) · tf / (k1·((1 − b) + b·dl/avdl) + tf), 
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Thirty-five extensions
+### 7.2 Thirty-six extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
@@ -2421,6 +2458,7 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | LEX-TEXTTILING-DEPTH | TextTiling's depths and boundaries, on any exact gap scores | NB §11.3 and §4.1: exact numbers in, exact decisions out; the standard deviation's cutoff is decided by comparing squares, so no square root is taken |
 | VEC-INT8 | Vectors as int8 codes, with an exact similarity and its bound | NB §11.3, as NUM-COS-FIXED: vectors that arrive as data become whole numbers whose products are the same on every platform, and the bound says where their ranking is the vectors' own |
 | RANK-BM25 | BM25 relevance in fixed point, from a collection folded by its counts | NB §11.3 and §8.1: a logarithm in integers gives every platform the same score, and a stated bound says where a ranking is the real one; the collection is a fold, as §6.20's tables are |
+| DATA-NAIVE-BAYES | Multinomial naive Bayes, counted, then compiled to a network | DATA-COUNT-THEN-COMPILE: a model taught by counting and compiled into NB §1.1's network, so `decide` is its choice; NB §11.3 and §8.1, as RANK-BM25: a logarithm in integers gives every platform the same scores, and a stated lead decides the real posterior |
 
 ### 7.3 What fastwsp deliberately leaves out
 
@@ -2471,6 +2509,7 @@ The method's name is the one its source gives it, or, where the source names non
 | GROW-NET2WIDER | Net2WiderNet | as published |  | Chen, Goodfellow & Shlens 2015 |
 | GROW-NET2DEEPER | Net2DeeperNet | extended | a paired form, x = relu(x) - relu(-x), makes it exact after any layer | Chen, Goodfellow & Shlens 2015 |
 | DATA-TWINS | relabelled outputs as a test | extended | a feature twin added, which exchanges two input columns | Ahmed 2026 |
+| DATA-NAIVE-BAYES | the multinomial event model with the Laplacean prior | extended | labelled documents only, so each P(c|d) is 0 or 1; the logarithm in base 2 by log2_fixed at 2^f, so a class's score lies within 2(1 + n) units below the real one for a document of n tokens in the vocabulary, and the choice by the scores, a tie to the lowest class, is the exact posterior's largest where it leads by 2(1 + n), in any base; compiled into a one-layer linear network read by decide; a token outside the vocabulary is counted aside and adds nothing to a score; a class with no documents is refused, where eq. 7 would never choose it; the counts are a fold | McCallum & Nigam 1998 |
 | FAULT-VARAM | four planted faults | extended | on a feed-forward network: a first-layer unit in place of a spatial filter, and two input columns in place of the left and right electrodes | Varam, Aminosharieh Najafi & Atienza 2026 |
 | BOUND-INTERVAL | interval bound propagation | extended | exact rational endpoints, never rounded | Moore 1966; Gowal et al. 2018 |
 | BOUND-LINEAR-RELAXATION | DeepPoly | extended | exact rational bounds, each layer's intersected with the interval step, so never looser than intervals | Weng et al. 2018; Wong & Kolter 2018; Zhang et al. 2018; Singh et al. 2019 |
@@ -2552,7 +2591,7 @@ Every capability in the index is implemented, every notebook check is green, and
 **The strata, through Python.**
 - `test_ground.py`: an interval of doubles holds its exact value; the float error bound is 0 where every value is a double, and refuses tanh; a seed's stream draws the same every time; an edit is the difference and applies whole; a projection removes a direction exactly; the gates name what fails; the spot check names each case got wrong; a network scaled to whole weights gives $C$ times the outputs, and floats the exact ones, at every point of D1 to D8 under seeds 0 … 99 and of the timing run's five networks, and its bound refuses the float path where a double could round. int8 codes are checked against their definition with Fractions at every exponent a double has: the least scale that holds the peak, each code rounded half to even, and the similarity within its bound of the exact dot product.
 - `test_law.py`: the parameter count is the weights and biases, past 64 bits too; an edit's size and share, the signature, the compiled size and the rounding shift; a symmetric copy, a permutation and a positive rescaling keep the function, with the digests the npm package pins, and a move that would change a relu function is refused; a table lists every point, the majority floor is the commonest label's share, and two networks are the same function only where every output agrees.
-- `test_make.py`: a recipe has one canonical text, and a name outside the set or a malformed text is refused with its kind. The leaves build their functions' networks, D5's reference weight for weight, and a composition computes what it claims. Each construction computes its truth table, step, priority, curve or rule list at every input it is shown, with the texts the npm package pins. A near-identity layer keeps every decision of D5 in float mode; every draw of D2 is checked; a fault is invisible exactly when it moves the same numbers.
+- `test_make.py`: a recipe has one canonical text, and a name outside the set or a malformed text is refused with its kind. The leaves build their functions' networks, D5's reference weight for weight, and a composition computes what it claims. Each construction computes its truth table, step, priority, curve or rule list at every input it is shown, with the texts the npm package pins. A near-identity layer keeps every decision of D5 in float mode; every draw of D2 is checked; a fault is invisible exactly when it moves the same numbers. Naive Bayes's fold counts and merges in any order and split; every score is its definition computed with `Fraction` and within 2(1 + n) units below the real sum, its logarithms to sixty digits; the network gives the scores, and a class `decide_or_abstain` answers at the margin 2n + 1 has the largest real posterior.
 - `test_know.py`:
   - Bounds: intervals and linear bounds are exact on N0; a decision is safe only strictly; branch and bound proves N0's maximum, and the checker gives reasons for a forgery; unit status names each relu unit; a short or inverted box, or a float, is refused.
   - Shrinking: each shrink undoes its growth move exactly, and a dead unit goes on its box only.
@@ -2657,7 +2696,7 @@ The timing run times one fixed workload the same way in each library, so that ea
 ### 9.6 The memory run
 
 The memory run measures what a fixed set of cases takes in memory, the same way in each library, so that each release shows whether fastwsp got bigger, and what costs memory is on record. It is `lib/rust/tests/memory.rs` in Rust, `tools/memory.py` in Python and `tools/memory.mjs` in JavaScript.
-- **The cases.** `load`, the package loaded, in Python and JavaScript; `forward`, the timing run's five networks through every exact, float and scaled pass over its 1,000 points; `stream`, an observed fold of table D5 under seed 20261204, its 512 points added 1,000 times; `stream-block`, the same with the points given as two blocks (§6.21); `result`, the first fold's result read, which compiles its majority lookup into a network; `table-250` and `table-1000`, an observed table of one point for each of that many distinct inputs of a 64 × 64 domain; `tiling`, TextTiling over 100,000 tokens of 997 terms, every fifth left out: the block scores of sequences of 20 tokens in blocks of 10, then the depth stage, smoothed once over a width of 2 with the conservative cutoff, boundaries 3 apart (§6.25); `bm25`, a BM25 collection of 1,000 documents of 100 tokens over 997 terms, then each document scored for a query of five terms (§6.26). Each case's inputs are made before it begins. A package without what a case uses, such as a release from before blocks, gives no line for it.
+- **The cases.** `load`, the package loaded, in Python and JavaScript; `forward`, the timing run's five networks through every exact, float and scaled pass over its 1,000 points; `stream`, an observed fold of table D5 under seed 20261204, its 512 points added 1,000 times; `stream-block`, the same with the points given as two blocks (§6.21); `result`, the first fold's result read, which compiles its majority lookup into a network; `table-250` and `table-1000`, an observed table of one point for each of that many distinct inputs of a 64 × 64 domain; `tiling`, TextTiling over 100,000 tokens of 997 terms, every fifth left out: the block scores of sequences of 20 tokens in blocks of 10, then the depth stage, smoothed once over a width of 2 with the conservative cutoff, boundaries 3 apart (§6.25); `bm25`, a BM25 collection of 1,000 documents of 100 tokens over 997 terms, then each document scored for a query of five terms (§6.26); `bayes`, the same documents in four classes counted by a naive Bayes fold, each scored for every class, and the fold compiled into its network (§6.27). Each case's inputs are made before it begins. A package without what a case uses, such as a release from before blocks, gives no line for it.
 - **A line a case**: `memory <library> <version> <case> peak <bytes>`, and in Rust `held <bytes>` after it. Each library gives what it can measure exactly:
   - **Rust** counts the bytes the core allocates, with the test's own global allocator, which passes every call on to the system's. `peak` is the most allocated at once during the case, above what was allocated before it, and `held` what its result still holds. Both are the same on every 64-bit platform.
   - **JavaScript** gives the growth of the WebAssembly module's memory over the case, each case in a fresh Worker. That memory grows by 64 KiB pages and never shrinks, so its growth is what a browser tab keeps until the Worker ends. It is the same on every machine.

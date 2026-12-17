@@ -7,6 +7,22 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `make::data::NaiveBayesFold` (DATA-NAIVE-BAYES): multinomial naive Bayes after McCallum & Nigam (1998), their
+  equations 4 and 6 with labelled documents, counted as a fold: documents per class and each term's occurrences per
+  class, added to and merged in any order; a token outside the vocabulary is counted aside. `scores(document,
+  frac_bits)` is each class's `log θ_c + Σ N_t log θ_{t|c}` in base 2 by `log2_fixed`, the same on every platform
+  and within `2(1 + n)` units below the real sum for a document of `n` tokens, so a lead of that much decides the
+  real posterior. `network(frac_bits)` compiles the same scores into a one-layer network, so `decide` chooses by them and
+  `decide_or_abstain`, in exact mode at the margin `2n + 1`, answers only the real posterior's largest class ([§6.27 of
+  the design](FASTWSP-SPEC-LLD.md#627-naive-bayes-counted-then-compiled-data-naive-bayes)).
+- Python `fastwsp.make.data.NaiveBayesFold`; JavaScript `make.data.NaiveBayesFold`.
+- The memory run has a case `bayes`: the same 1,000 documents in four classes counted, each scored for every class,
+  and the fold compiled into its network, held to 407 KiB in Rust and four pages in JavaScript.
+
 ## 0.6.8
 
 ### Added

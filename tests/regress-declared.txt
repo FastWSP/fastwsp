@@ -1,5 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities RANK-BM25 is added after STAT-SELECTIVE-LEAN: BM25 over a collection folded by its counts (LLD §6.26)
-registry_records the registry holds 113 capabilities, with RANK-BM25
-registry_strata_bands_and_checks the measure stratum gains the module rank
+registry_capabilities DATA-NAIVE-BAYES is added after DATA-TABLE-BYTES: multinomial naive Bayes counted as a fold and compiled to a network (LLD §6.27)
+registry_records the registry holds 114 capabilities, with DATA-NAIVE-BAYES

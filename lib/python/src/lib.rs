@@ -2255,6 +2255,110 @@ impl PyCollection {
     }
 }
 
+/// Multinomial naive Bayes, counted as a fold (DATA-NAIVE-BAYES), after McCallum & Nigam (1998):
+/// `NaiveBayesFold(terms, classes)` over a vocabulary of `terms` term indices; `add(document,
+/// cls)` adds a labelled document of term indices, a token outside the vocabulary counted aside in
+/// `outside`; `merge(other)` adds another fold's documents. `scores(document, frac_bits)` is each
+/// class's `log₂ θ_c + Σ N_t log₂ θ_{t|c}` at `2^frac_bits` as an int, the word estimates with the
+/// Laplacean prior, each logarithm within 2 units below, so a lead of `2(1 + n)` for a document of
+/// `n` tokens in the vocabulary decides the exact posterior; `network(frac_bits)` is the same
+/// scores as a one-layer `Network` read by `decide`.
+#[pyclass(frozen, module = "fastwsp.make.data", name = "NaiveBayesFold")]
+struct PyNaiveBayesFold(std::sync::Mutex<data::NaiveBayesFold>);
+
+#[pymethods]
+impl PyNaiveBayesFold {
+    #[new]
+    fn new(terms: Count<usize>, classes: Count<usize>) -> PyResult<Self> {
+        data::NaiveBayesFold::new(terms.0, classes.0)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    /// Adds a document of class `cls`, given as its term indices.
+    fn add(&self, document: Vec<Count<usize>>, cls: Count<usize>) -> PyResult<()> {
+        let document: Vec<usize> = document.into_iter().map(|t| t.0).collect();
+        let added = locked(&self.0).add(&document, cls.0);
+        added.map_err(refused)
+    }
+
+    /// Adds every document of `other`, a fold of the same vocabulary and classes.
+    fn merge(&self, other: &PyNaiveBayesFold) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// The vocabulary's size, `|V|`.
+    #[getter]
+    fn terms(&self) -> usize {
+        locked(&self.0).terms()
+    }
+
+    /// The number of classes.
+    #[getter]
+    fn classes(&self) -> usize {
+        locked(&self.0).classes()
+    }
+
+    /// The number of documents of each class, `D_c`.
+    #[getter]
+    fn documents(&self) -> Vec<u64> {
+        locked(&self.0).documents().to_vec()
+    }
+
+    /// The tokens in the vocabulary of each class's documents, `N_c`.
+    #[getter]
+    fn tokens(&self) -> Vec<u64> {
+        locked(&self.0).tokens().to_vec()
+    }
+
+    /// The tokens added whose index lay outside the vocabulary.
+    #[getter]
+    fn outside(&self) -> u64 {
+        locked(&self.0).outside()
+    }
+
+    /// The distinct pairs of a class and a term seen in it.
+    #[getter]
+    fn distinct(&self) -> usize {
+        locked(&self.0).distinct()
+    }
+
+    /// The occurrences of `term` in the documents of class `cls`, `N_ct`.
+    fn count(&self, cls: Count<usize>, term: Count<usize>) -> u64 {
+        locked(&self.0).count(cls.0, term.0)
+    }
+
+    /// Each class's score of `document`, at `2^frac_bits`.
+    fn scores(&self, document: Vec<Count<usize>>, frac_bits: Count<u32>) -> PyResult<Vec<i128>> {
+        let document: Vec<usize> = document.into_iter().map(|t| t.0).collect();
+        let scored = locked(&self.0).scores(&document, frac_bits.0);
+        scored.map_err(refused)
+    }
+
+    /// The fold compiled into a one-layer network whose outputs are the scores.
+    fn network(&self, frac_bits: Count<u32>) -> PyResult<PyNetwork> {
+        let compiled = locked(&self.0).network(frac_bits.0);
+        compiled.map(PyNetwork).map_err(refused)
+    }
+
+    fn __eq__(&self, other: &PyNaiveBayesFold) -> bool {
+        let theirs = locked(&other.0).clone();
+        *locked(&self.0) == theirs
+    }
+
+    fn __repr__(&self) -> String {
+        let f = locked(&self.0);
+        format!(
+            "NaiveBayesFold(terms={}, classes={}, documents={:?})",
+            f.terms(),
+            f.classes(),
+            f.documents()
+        )
+    }
+}
+
 /// TextTiling's boundaries from gap scores: `smoothed` and `depths` (lists of Fraction, one a
 /// gap) and `boundaries` (the gaps that are boundaries, in increasing order).
 #[pyclass(frozen, eq, module = "fastwsp.ground.lex", name = "Tiling")]
@@ -6476,6 +6580,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("data_Draws", py.get_type::<PyDraws>())?;
     m.add("data_Observed", py.get_type::<PyObserved>())?;
     m.add("data_ObservedFold", py.get_type::<PyObservedFold>())?;
+    m.add("data_NaiveBayesFold", py.get_type::<PyNaiveBayesFold>())?;
     m.add("data_Lookup", py.get_type::<PyLookup>())?;
     m.add("data_SplitGiven", py.get_type::<PySplitGiven>())?;
     m.add_function(wrap_pyfunction!(read_grade, m)?)?;

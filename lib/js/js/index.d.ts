@@ -141,6 +141,8 @@ export declare namespace make {
     type Draws = m.Draws;
     const Lookup: typeof m.Lookup;
     type Lookup = m.Lookup;
+    const NaiveBayesFold: typeof m.NaiveBayesFold;
+    type NaiveBayesFold = m.NaiveBayesFold;
     const Observed: typeof m.Observed;
     type Observed = m.Observed;
     const ObservedFold: typeof m.ObservedFold;

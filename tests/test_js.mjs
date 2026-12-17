@@ -878,6 +878,35 @@ test("BM25 over a collection folded by its counts is Python's, as decimal text",
   assert.throws(() => c.add([0, -1]), refusal("OutsideDomain"));
 });
 
+test("naive Bayes counted as a fold scores as Python's, as decimal text, and its network decides", () => {
+  const { NaiveBayesFold } = make.data;
+  const { decide, forward } = ground.net;
+  const docs = [[[0, 1, 1, 2], 0], [[0, 0, 3], 0], [[2, 4, 4], 1], [[4, 5, 5, 2], 1], [[1, 4], 2], [[7, 3, 3], 2]];
+  const f = new NaiveBayesFold(6, 3);
+  for (const [d, c] of docs) f.add(d, c);
+  assert.deepEqual([f.terms, f.classes, f.documents, f.tokens, f.outside, f.distinct, f.count(0, 0), f.count(2, 7)],
+    [6, 3, [2, 2, 2], [7, 7, 4], 1, 10, 3, 0]);
+  assert.deepEqual(f.scores([1, 4, 4, 9, 2], 16), ["-904516", "-707908", "-778089"]);
+  assert.deepEqual(f.scores([0, 0, 3], 24), ["-128954410", "-212840490", "-167198118"]);
+  assert.deepEqual(f.scores([], 8), ["-406", "-406", "-406"]);
+  const net = f.network(16);
+  assert.deepEqual(forward(net, [0, 1, 1, 0, 2, 0]), ["-904516", "-707908", "-778089"]);
+  assert.equal(decide(net, [0, 1, 1, 0, 2, 0]), 1);
+  // Any split of the same documents, merged, is the same fold.
+  const [left, right] = [new NaiveBayesFold(6, 3), new NaiveBayesFold(6, 3)];
+  for (const [d, c] of docs.slice(0, 3)) left.add(d, c);
+  for (const [d, c] of docs.slice(3)) right.add(d, c);
+  right.merge(left);
+  assert.ok(right.equals(f));
+  assert.throws(() => new NaiveBayesFold(0, 2), refusal("OutsideDomain"));
+  assert.throws(() => f.add([0], 3), refusal("OutsideDomain"));
+  assert.throws(() => f.scores([0], 49), refusal("OutsideDomain"));
+  assert.throws(() => f.merge(new NaiveBayesFold(5, 3)), refusal("OutsideDomain"));
+  const unseen = new NaiveBayesFold(3, 2);
+  unseen.add([0], 0);
+  assert.throws(() => unseen.network(8), refusal("OutsideDomain"));
+});
+
 test("a logarithm and a cosine in fixed point are Python's, as decimal text", () => {
   const { Rational, cosFixed, log2Fixed } = ground.num;
   assert.equal(log2Fixed("3/2", 16), "38336");
@@ -1458,8 +1487,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 113);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9841);
+  assert.equal(caps.length, 114);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9920);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",

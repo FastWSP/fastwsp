@@ -18,7 +18,9 @@
 //! TextTiling over 100,000 tokens of 997 terms, every fifth one left out: the block scores of
 //! sequences of 20 tokens in blocks of 10, then the depth stage, smoothed once over a width of 2
 //! with the conservative cutoff, boundaries 3 apart; `bm25`, a BM25 collection of 1,000 documents
-//! of 100 tokens over 997 terms, then each document scored for a query of five terms. Inputs are
+//! of 100 tokens over 997 terms, then each document scored for a query of five terms; `bayes`, the
+//! same documents in four classes counted by a naive Bayes fold, each scored for every class, and
+//! the fold compiled into its network. Inputs are
 //! made before a case's count begins, as Python and JavaScript make theirs in their own heaps.
 //!
 //! The bytes are counted by this binary's own global allocator, which counts each allocation and
@@ -38,7 +40,7 @@ use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
 use fastwsp::law::table::{Keep, Point, Role};
-use fastwsp::make::data::{from_points, from_rule, ObservedFold, Points};
+use fastwsp::make::data::{from_points, from_rule, NaiveBayesFold, ObservedFold, Points};
 use fastwsp::measure::rank::Collection;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -224,4 +226,19 @@ fn main() {
     });
     print("bm25", (peak, held));
     drop(ranked);
+
+    let (peak, held, bayes) = measure(|| {
+        let mut fold = NaiveBayesFold::new(997, 4).expect("a fold");
+        for (j, d) in documents.iter().enumerate() {
+            fold.add(d, j % 4).expect("a document");
+        }
+        let scores: Vec<Vec<i128>> = documents
+            .iter()
+            .map(|d| fold.scores(d, 16).expect("the scores"))
+            .collect();
+        let network = fold.network(16).expect("the network");
+        (fold, scores, network)
+    });
+    print("bayes", (peak, held));
+    drop(bayes);
 }
