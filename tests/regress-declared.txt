@@ -1,3 +1,2 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities REPAIR-PERCEPTRON lists repair::averaged_perceptron and names the averaged parameters of section 2.5; RANK-BM25 says rank orders documents by their scores

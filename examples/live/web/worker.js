@@ -244,9 +244,9 @@ const RUNS = {
   // too. Each document is split into words and each word stemmed; its stems are hashed into `slots` signed slots and
   // held as int8 vectors, which go to OPFS and are read back, and the others are ranked by the cosine of their vectors
   // to document 0's. The stems are also indexed in the corpus's vocabulary, the hashing trick's other path, where no
-  // two terms share a place: every document is ranked by BM25 for a query of a few words, naive Bayes is counted from
-  // the even documents and judged on the odd ones, and the perceptron learns from the even documents, from Bayes's
-  // network and from zeros.
+  // two terms share a place: every document is ranked by BM25 for a query of a few words, the top 10 kept in one call,
+  // naive Bayes is counted from the even documents and judged on the odd ones, and the perceptron and the averaged
+  // perceptron learn from the even documents, from Bayes's network and from zeros.
   async text({ documents = 600, slots = 256 }) {
     const { lex, vec, net, text } = fw.ground;
     const [splitter, rules] = await Promise.all(["lex-splitter.txt", "lex-porter-1980.txt"].map(async (name) => {
@@ -335,10 +335,14 @@ const RUNS = {
         .filter((t) => t !== undefined);
       const collection = new fw.measure.rank.Collection();
       core(() => terms.forEach((t) => collection.add(t)));
-      const scores = core(() => terms.map((t) => BigInt(collection.bm25(query, t, "6/5", "3/4", 16))));
+      // One call ranks every document and keeps the top 10, each document crossing into the module only while it is
+      // scored, where the package has rank; before it, one call a document and the sort in JavaScript.
+      const ranked = collection.rank !== undefined;
+      const best = ranked
+        ? core(() => collection.rank(query, terms, "6/5", "3/4", 16, 10)).map(([j]) => j)
+        : top(core(() => terms.map((t) => BigInt(collection.bm25(query, t, "6/5", "3/4", 16)))));
       collection.free();
-      const best = top(scores);
-      return `${best.filter((j) => docs[j].topic === 0).length} of the top 10 on "sea", for the ${query.length} of its terms in a vocabulary of ${vocabulary.length}`;
+      return `${best.filter((j) => docs[j].topic === 0).length} of the top 10 on "sea"${ranked ? ", ranked in one call" : ""}, for the ${query.length} of its terms in a vocabulary of ${vocabulary.length}`;
     });
 
     let bayes;
@@ -349,31 +353,38 @@ const RUNS = {
     };
     const train = terms.flatMap((t, j) => (j % 2 ? [] : [[counts(t), docs[j].topic]]));
     const held = terms.flatMap((t, j) => (j % 2 ? [[counts(t), docs[j].topic]] : []));
-    const right = (network) => core(() => held.filter(([x, y]) => net.decide(network, x) === y).length);
+    const right = (network) => num(core(() => held.filter(([x, y]) => net.decide(network, x) === y).length));
     await step("count naive Bayes from the even documents, judge it on the odd ones", () => {
       const fold = new fw.make.data.NaiveBayesFold(vocabulary.length, TOPICS.length);
       core(() => terms.forEach((t, j) => { if (j % 2 === 0) fold.add(t, docs[j].topic); }));
       const byScores = core(() => held.filter(([, y], i) => largest(fold.scores(terms[2 * i + 1], 16).map(BigInt)) === y).length);
       bayes = core(() => fold.network(16));
       fold.free();
-      return `${byScores} of ${held.length} right by its scores, ${right(bayes)} by decide on its network`;
+      return `${num(byScores)} of ${num(held.length)} right by its scores, ${right(bayes)} by decide on its network`;
     });
 
-    await step("the perceptron, five passes over the even documents from Bayes's network", () => {
-      const learned = core(() => fw.search.repair.perceptron(bayes, train, 5));
-      const gave = `${num(learned.mistakes.length)} mistakes in ${passes(learned.passes)}${learned.converged ? ", converged" : ""}; ${right(learned.network)} of ${held.length} right`;
-      learned.free();
-      return gave;
-    });
-
-    await step("the perceptron, five passes over the even documents from zeros", () => {
-      const zeros = core(() => text.parse(`arch ${vocabulary.length}-${TOPICS.length} linear`));
-      const learned = core(() => fw.search.repair.perceptron(zeros, train, 5));
-      const gave = `${num(learned.mistakes.length)} mistakes in ${passes(learned.passes)}${learned.converged ? ", converged" : ""}; ${right(learned.network)} of ${held.length} right`;
-      for (const value of [learned, zeros]) value.free();
-      return gave;
-    });
-    for (const value of [bayes, again, vocabulary, splitter, rules]) value.free();
+    // The perceptron, then, where the package has it, the averaged perceptron: the same run, its network the mean of
+    // the weights after every document of every pass (Collins 2002, section 2.5), exact.
+    const { perceptron, averagedPerceptron } = fw.search.repair;
+    const learn = async (from, start) => {
+      await step(`the perceptron, five passes over the even documents from ${from}`, () => {
+        const learned = core(() => perceptron(start, train, 5));
+        const gave = `${num(learned.mistakes.length)} mistakes in ${passes(learned.passes)}${learned.converged ? ", converged" : ""}; ${right(learned.network)} of ${num(held.length)} right`;
+        learned.free();
+        return gave;
+      });
+      if (!averagedPerceptron) return;
+      await step(`the averaged perceptron, the same five passes from ${from}`, () => {
+        const learned = core(() => averagedPerceptron(start, train, 5));
+        const gave = `the mean of the weights after each of ${num(train.length * 5)} documents seen; ${right(learned.network)} of ${num(held.length)} right`;
+        learned.free();
+        return gave;
+      });
+    };
+    await learn("Bayes's network", bayes);
+    const zeros = core(() => text.parse(`arch ${vocabulary.length}-${TOPICS.length} linear`));
+    await learn("zeros", zeros);
+    for (const value of [zeros, bayes, again, vocabulary, splitter, rules]) value.free();
   },
 };
 

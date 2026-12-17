@@ -7,6 +7,15 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- [examples/live](examples/live/README.md)'s text run ranks by BM25 with `Collection.rank`, the top 10 in one call, and
+  learns with the averaged perceptron beside the perceptron, from Bayes's network and from zeros. At 6,000 documents
+  of 4,096 slots, the averaged perceptron from zeros gets 2,840 of the 3,000 held-out documents right where the
+  perceptron gets 2,717, and the module's memory peaks at 74.8 MB as before.
+
 ## 0.6.17
 
 ### Added
