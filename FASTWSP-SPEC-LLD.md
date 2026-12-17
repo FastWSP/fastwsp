@@ -226,6 +226,11 @@ fastwsp/                               the repository; no Cargo workspace
 │       └── js/
 │           ├── api.js  index.d.ts     the names, placed in their strata and modules, and their types
 │           └── web.js  node.js        the entries: each loads the one WebAssembly module
+├── host/                              the host packages: the part that waits, released on their own line (host-v*)
+│   ├── python/                        `fastwsp-host` for PyPI: `run`, a plan's calls awaited, at most `limit` at once
+│   │   └── src/fastwsp_host/  tests/
+│   └── js/                            `@fastwsp/host` for npm, the same `run`; @fastwsp/fastwsp is its peer
+│       └── index.js  index.d.ts  test/
 ├── examples/                          one folder an example, each standing alone; never published
 │   └── live/                          fastwsp in a browser Worker, its time and memory drawn as it runs
 ├── tests/                             across the libraries, run against the built package (§9.2)
@@ -238,6 +243,7 @@ fastwsp/                               the repository; no Cargo workspace
     ├── notebook.py                    runs the notebook's cells and stores their output; checks it is current
     ├── gate.sh                        the whole local gate
     ├── npm.sh                         builds, packs, checks, tests, times and measures the npm package
+    ├── host.sh                        tests the host packages against the core of the same commit
     ├── platform.sh                    what each wheel platform must pass (§9.3)
     ├── regress.py                     the regression suite, and its comparison with the last release
     ├── stubs.py                       writes the Python package's typing stubs from the binding; checks they are current
@@ -2547,14 +2553,14 @@ Every capability in the index is implemented, every notebook check is green, and
 1. **Gate**, inside each crate. `lib/rust`: fmt, clippy with warnings denied and `cargo test`, both with every feature (clippy also on `seeds.rs`, `identity.rs`, `timing.rs` and `memory.rs` by name, since `--all-targets` leaves out a target `cargo test` skips), then `cargo doc` with warnings denied, so every link in the documentation resolves, then the seed sweep (`seeds.rs`, §9.1), then a publish dry run of the default build. `lib/python`: fmt, clippy with warnings denied. `lib/js`: fmt, clippy for `wasm32-unknown-unknown` with warnings denied.
 2. **Wheels** for seven platforms, each built and proven on its own platform by `platforms.yml`. Each wheel targets the stable ABI of CPython 3.11 (`abi3-py311`, `requires-python >= 3.11`), so one wheel a platform serves every later CPython; 3.11 is the floor because its stable ABI holds the buffer protocol. On Linux x86_64 and arm64, musllinux x86_64 and arm64, Windows x64, and macOS x86_64 and arm64, `tools/platform.sh` runs:
    - `lib/rust`'s tests with the 165 checks, the seed sweep, and the identity run (§9.1);
-   - the wheel, installed into a fresh virtualenv, with `import fastwsp` resolving to it, and **the cross-library tests against it** (§9.2);
+   - the wheel, installed into a fresh virtualenv, with `import fastwsp` resolving to it, and **the cross-library tests against it** (§9.2), then `host/python`'s tests against it (`tools/host.sh`);
    - **the regression suite** against that wheel and against the last release installed from PyPI, each in its own virtualenv, compared, and the names each carries. The last release is the newest tag before the commit that PyPI serves, so a tag whose release is still publishing, or never published, is passed over;
    - **the timing run** (§9.5) in Rust, and in Python against that wheel and against the last release, set side by side in the job's summary;
    - **the memory run** (§9.6) the same way, Rust's figures held to their limits.
 
    A musllinux wheel's Rust half runs as a static musl build on the runner, and its Python half in an Alpine container: the official Python image for Alpine, pinned by its digest and pulled before the build, from Amazon ECR Public or else Docker Hub, which serve it with the same digest. The identity run also runs as `wasm32-wasip1` under Node's WASI, and **the eight identities must be equal**. No identity is typed into the repository: the platforms are checked against each other, and each release against the one before it.
 3. **The sdist**, built by maturin.
-4. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, times it and measures its memory, its figures held to their limits, each beside the last release on npm (`tools/npm.sh`, §9.5, §9.6).
+4. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, and `@fastwsp/host`'s tests beside it (`tools/host.sh`), times it and measures its memory, its figures held to their limits, each beside the last release on npm (`tools/npm.sh`, §9.5, §9.6).
 
 On a push to `main`, each wheel that passed everything on its platform, the sdist and the npm tarball are attested with build provenance by the job that built them, and kept with the run. GitHub's free plan does not attest from a private repository; there the files are kept without.
 
@@ -2563,7 +2569,7 @@ On a push to `main`, each wheel that passed everything on its platform, the sdis
 1. **Gate.** The commit is on `main`, every crate version and the npm package's equal the tag, `CHANGELOG.md` has the version's entry and no Unreleased section, and a `check.yml` run of that commit on `main` passed. A tag on a commit with no passing check run is refused, so a version is tagged once its check is green.
 2. **The files**: that run's seven wheels, sdist and npm tarball, nine files, each of the tag's version and each verified against its attestation, signed by this repository's `platforms.yml` (a wheel) or `check.yml`, from the tagged commit on `main`, on a runner GitHub hosts. The registries receive exactly these bytes.
 3. **Publish**, once the files are verified: to crates.io, PyPI and npm by trusted publishing. PyPI and npm add attestations of their own to the files they receive, and the crate is attested from the bytes crates.io serves. A re-run skips a registry that already serves the version, but attests the crate crates.io serves again, so an attestation that failed after its upload is made good by re-running.
-4. **The GitHub Release**, once all three registries serve the version. Its notes are the commit subjects since the previous tag and the registries' pages, and it carries the wheels, the sdist and the npm tarball. A re-run leaves an existing release as it is.
+4. **The GitHub Release**, once all three registries serve the version. Its notes are the commit subjects since the previous tag, but for commits that touch only `host/`, and the registries' pages, and it carries the wheels, the sdist and the npm tarball. A re-run leaves an existing release as it is.
 
 Run by hand on `main`, the release runs its gate and takes and verifies the files of `main`'s head, and publishes nothing: the dry run of a release before its tag.
 

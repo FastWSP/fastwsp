@@ -1,0 +1,40 @@
+{
+  "name": "@fastwsp/host",
+  "version": "0.1.0",
+  "description": "fastwsp's protocol runs driven asynchronously: every call of a plan answered by an async programmer, at most a limit at once, and the plan judged in its own order.",
+  "keywords": [
+    "fastwsp",
+    "async",
+    "protocol",
+    "weight-space"
+  ],
+  "homepage": "https://fastwsp.com",
+  "bugs": "https://github.com/FastWSP/fastwsp/issues",
+  "license": "Apache-2.0",
+  "author": "Peter Styk (https://styk.tv)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FastWSP/fastwsp.git",
+    "directory": "host/js"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "NOTICE"
+  ],
+  "peerDependencies": {
+    "@fastwsp/fastwsp": ">=0.6.0 <0.7.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

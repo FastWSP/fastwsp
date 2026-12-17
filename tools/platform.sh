@@ -9,7 +9,7 @@
 #
 #   tools/platform.sh python <wheel-dir> <previous-version> <out-dir>
 #       The wheel in <wheel-dir>, installed into a fresh virtualenv, and the cross-library tests in tests/ against
-#       it. Then the regression suite (tools/regress.py) against that wheel and against <previous-version> from
+#       it, and host/python's (tools/host.sh). Then the regression suite (tools/regress.py) against that wheel and against <previous-version> from
 #       PyPI, each in its own virtualenv, compared: the new build must give what the last release gave, except where
 #       tests/regress-declared.txt says why not, and must carry every name the last release carried, except what a
 #       minor release declares removed there. Last, the timing run (tools/timing.py) against both, set side by side
@@ -67,6 +67,9 @@ case "${1:-}" in
 
     step "tests/, against the wheel"
     "$new" -m unittest discover -s tests
+
+    step "host/python, against the wheel"
+    tools/host.sh python "$new"
 
     step "the regression suite, against fastwsp $previous from PyPI"
     "$py" -m venv "$out/old"

@@ -300,8 +300,9 @@ jobs:
         run: npm publish "./dist/fastwsp-fastwsp-$VERSION.tgz" --tag "$NPM_TAG"
 
   # The tag's GitHub Release, made only once all three registries serve the version. Its notes are the commit subjects
-  # since the previous tag, and it carries the wheels, the sdist and the npm tarball: the files the registries
-  # received. A release that already exists for the tag is left as it is, so a re-run changes nothing.
+  # since the previous tag, but for commits that touch only host/ (released on their own line), and it carries the
+  # wheels, the sdist and the npm tarball: the files the registries received. A release that already exists for the
+  # tag is left as it is, so a re-run changes nothing.
   github-release:
     name: GitHub release
     needs: [gate, crates-io, pypi, npm]
@@ -352,7 +353,8 @@ jobs:
             echo
             echo "## Changes${prev:+ since $prev}"
             echo
-            git log --no-merges --format='- %s' "${prev:+$prev..}$GITHUB_SHA" | grep -vxF -- "- $VERSION" || true
+            git log --no-merges --format='- %s' "${prev:+$prev..}$GITHUB_SHA" -- . ':(exclude)host' \
+              | grep -vxF -- "- $VERSION" || true
           } > notes.md
           cat notes.md
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "fastwsp $VERSION" --notes-file notes.md \
