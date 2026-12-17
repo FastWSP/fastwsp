@@ -7,6 +7,29 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `vec::Int8Vectors::from_sparse(dim, rows)` (VEC-INT8): vectors given sparsely, one list a vector of `(index, value)`
+  pairs, the hashing trick's counts as `lex::hashed_counts` gives them. They are the vectors `from_i64` gives for the
+  same values written out, with the same codes, scales and bytes, and only the pairs cross from Python and JavaScript:
+  6,000 documents hashed into 4,096 slots no longer cross as 196 MB of 64-bit numbers ([§6.24 of the
+  design](FASTWSP-SPEC-LLD.md#624-vectors-as-int8-codes-vec-int8)). Python `Int8Vectors.from_sparse`; JavaScript
+  `Int8Vectors.fromSparse`.
+- `examples/live` has a fourth run, text to vectors: a corpus split and stemmed by the splitter and Porter's rules read
+  as values, hashed into int8 vectors that go to OPFS and back, then ranked by their cosine and by BM25 over the
+  corpus's vocabulary, classified by naive Bayes, and learned by the perceptron, each step with its time and the
+  module's memory. Its server serves the text values of `tests/`.
+
+### Fixed
+
+- SHA-256, under every `digest()`, copied the whole message to pad it, and the copy grew by doubling: a digest held up
+  to four times its bytes while it hashed. It now reads whole blocks in place and pads only the tail, so a digest holds
+  nothing beside its bytes, and every digest is the same. In JavaScript, the digest of 6,000 int8 vectors of 4,096
+  dimensions grew the module's memory by 23.5 MB where it grew it by 94, and the live example's text run at that size
+  peaks at 74.8 MB where it peaked at 212.
+
 ## 0.6.12
 
 ### Added

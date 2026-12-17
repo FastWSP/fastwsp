@@ -1673,6 +1673,49 @@ impl JsInt8Vectors {
             .map_err(refused)
     }
 
+    /// The vectors `rows` holds sparsely, one array a vector of `[index, value]` pairs, the
+    /// indices increasing and below `dim` and every value not listed 0: the hashing trick's
+    /// counts as `hashedCounts` gives them. They are the vectors `fromI64` gives for the same
+    /// values written out, and only the pairs cross into the module. Refused with
+    /// `OutsideDomain`: `dim` 0, a pair that is not two numbers, an index that is negative, at or
+    /// past `dim`, or not past the one before it in its row; and with `Overflow` for a value
+    /// outside a 64-bit integer or codes past what memory can hold.
+    #[wasm_bindgen(js_name = fromSparse)]
+    pub fn from_sparse(dim: JsValue, rows: JsValue) -> Out<JsInt8Vectors> {
+        const WHAT: &str = "int8 vectors";
+        let dim: usize = count(&dim)?;
+        let rows = list(&rows, WHAT)?
+            .iter()
+            .enumerate()
+            .map(|(r, row)| {
+                list(row, WHAT)?
+                    .iter()
+                    .map(|pair| {
+                        let items = list(pair, WHAT)?;
+                        let [i, v] = &items[..] else {
+                            return Err(outside(
+                                WHAT,
+                                format!("row {r}: {} is not an [index, value] pair", show(pair)),
+                            ));
+                        };
+                        let i = signed(i)?;
+                        let index = u64::try_from(i).map_err(|_| {
+                            outside(
+                                WHAT,
+                                format!("row {r}: index {i} is not below the dimension {dim}"),
+                            )
+                        })?;
+                        let value = i64::try_from(signed(v)?).map_err(|_| overflow(WHAT))?;
+                        Ok((index, value))
+                    })
+                    .collect::<Out<Vec<_>>>()
+            })
+            .collect::<Out<Vec<_>>>()?;
+        vec::Int8Vectors::from_sparse(dim, &rows)
+            .map(JsInt8Vectors)
+            .map_err(refused)
+    }
+
     /// The dimension of every vector.
     #[wasm_bindgen(getter)]
     pub fn dim(&self) -> usize {

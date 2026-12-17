@@ -312,6 +312,26 @@ class Int8Codes(unittest.TestCase):
         self.assertEqual(ctypes.string_at(address, 4), struct.pack("<4b", *v.codes()))
         self.assertEqual(v.codes(), [127, -127, 32, 127])
 
+    def test_sparse_rows_give_the_vectors_their_values_written_out_give(self):
+        from fastwsp.ground.lex import hashed_counts
+        rows = [hashed_counts(["the", "cat", "sat", "on", "the", "mat"], 16), [], [(0, -(1 << 63)), (5, (1 << 63) - 1)],
+                [(3, 7), (4, 0), (15, -2)]]
+        dense = [0] * (16 * len(rows))
+        for r, row in enumerate(rows):
+            for i, v in row:
+                dense[16 * r + i] = v
+        sparse = Int8Vectors.from_sparse(16, rows)
+        self.assertEqual(sparse, Int8Vectors.from_i64(16, dense))
+        self.assertEqual(sparse.bytes(), Int8Vectors.from_i64(16, dense).bytes())
+        self.assertEqual(len(Int8Vectors.from_sparse(4, [])), 0)
+        for dim, wrong in ((0, []), (3, [[(3, 1)]]), (3, [[(-1, 1)]]), (3, [[(1, 1), (1, 2)]]), (3, [[], [(2, 1), (0, 2)]])):
+            with self.assertRaises(OutsideDomain):
+                Int8Vectors.from_sparse(dim, wrong)
+        with self.assertRaises(Overflow):
+            Int8Vectors.from_sparse(2, [[(0, 1 << 63)]])
+        with self.assertRaises(Overflow):
+            Int8Vectors.from_sparse((1 << 63) + 2, [[]])
+
     def test_what_int8_vectors_refuse(self):
         for dim, values in ((0, []), (2, [1.0, 2.0, 3.0]), (1, [float("nan")]), (1, [float("inf")])):
             with self.assertRaises(OutsideDomain):

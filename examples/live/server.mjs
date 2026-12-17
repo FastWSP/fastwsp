@@ -5,6 +5,7 @@
 //   /                  the page, examples/live/web/
 //   /fastwsp/js/...    lib/js/js/, the package's entries
 //   /fastwsp/pkg/...   lib/js/pkg/, the WebAssembly module and its glue, which tools/npm.sh builds
+//   /texts/...         tests/'s text values, such as the splitter and Porter's rules, which the text run reads
 //
 // It has no dependencies. Every response is cross-origin isolated (COOP and COEP), which lets the page ask the browser
 // for its own memory, and is never cached, so the page always loads the package as last built.
@@ -19,6 +20,7 @@ const port = Number(process.argv[2] || 8795);
 const MOUNTS = [
   ["/fastwsp/js/", path.join(root, "lib/js/js")],
   ["/fastwsp/pkg/", path.join(root, "lib/js/pkg")],
+  ["/texts/", path.join(root, "tests")],
   ["/", path.join(here, "web")],
 ];
 const TYPES = {
@@ -27,6 +29,7 @@ const TYPES = {
   ".css": "text/css; charset=utf-8",
   ".wasm": "application/wasm",
   ".json": "application/json",
+  ".txt": "text/plain; charset=utf-8",
 };
 
 if (!fs.existsSync(path.join(root, "lib/js/pkg/fastwsp_bg.wasm"))) {
@@ -50,7 +53,8 @@ http
     if (name === "/") name = "/index.html";
     const [prefix, dir] = MOUNTS.find(([p]) => name.startsWith(p));
     const file = path.resolve(dir, name.slice(prefix.length));
-    if (!file.startsWith(dir + path.sep) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+    const text = prefix !== "/texts/" || path.extname(file) === ".txt";
+    if (!text || !file.startsWith(dir + path.sep) || !fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
       res.writeHead(404, { "Content-Type": "text/plain" }).end("not found\n");
       return;
     }

@@ -213,6 +213,64 @@ impl Int8Vectors {
         }))
     }
 
+    /// The vectors `rows` holds sparsely, one list a vector of `(index, value)` pairs, the
+    /// indices increasing and below `dim` and every value not listed 0: the hashing trick's
+    /// counts as [`crate::ground::lex::hashed_counts`] gives them, read as they come. They are the
+    /// vectors [`Int8Vectors::from_i64`] gives for the same values written out in full, with the
+    /// same codes, scales and bytes, and nothing is held beside the codes but the pairs. Refused
+    /// with `OutsideDomain`: `dim = 0`, an index at or past `dim`, and an index not past the one
+    /// before it in its row; and with `Overflow` where the codes are more than memory can hold.
+    pub fn from_sparse(dim: usize, rows: &[Vec<(u64, i64)>]) -> Result<Self, Error> {
+        if dim == 0 {
+            return Err(refuse(OP, "a vector has at least one dimension"));
+        }
+        for (r, row) in rows.iter().enumerate() {
+            let mut last: Option<u64> = None;
+            for &(i, _) in row {
+                if usize::try_from(i).map_or(true, |i| i >= dim) {
+                    return Err(refuse(
+                        OP,
+                        format!("row {r}: index {i} is not below the dimension {dim}"),
+                    ));
+                }
+                if let Some(l) = last.filter(|&l| i <= l) {
+                    return Err(refuse(
+                        OP,
+                        format!("row {r}: index {i} does not come after {l}"),
+                    ));
+                }
+                last = Some(i);
+            }
+        }
+        let overflow = || Error::Overflow { operation: OP };
+        let len = rows.len().checked_mul(dim).ok_or_else(overflow)?;
+        let mut codes: Vec<i8> = Vec::new();
+        codes.try_reserve_exact(len).map_err(|_| overflow())?;
+        let mut scales = Vec::new();
+        scales
+            .try_reserve_exact(rows.len())
+            .map_err(|_| overflow())?;
+        for row in rows {
+            let start = codes.len();
+            codes.resize(start + dim, 0);
+            let peak = row
+                .iter()
+                .filter_map(|&(_, v)| Dyadic::of_i64(v).normal())
+                .max_by(|x, y| x.1.cmp(&y.1).then(x.0.cmp(&y.0)));
+            let Some(peak) = peak else {
+                scales.push((0, 0));
+                continue;
+            };
+            let (m, e) = scale_of(peak);
+            for &(i, v) in row {
+                // Checked above: every index is below dim, so it is a usize.
+                codes[start + i as usize] = code_of(Dyadic::of_i64(v), m, e);
+            }
+            scales.push((m, e));
+        }
+        Ok(Self { dim, codes, scales })
+    }
+
     /// The number of vectors.
     pub fn len(&self) -> usize {
         self.scales.len()
@@ -644,6 +702,84 @@ mod tests {
         // Past 2^53 only the integer path is exact, and it holds every i64.
         let big = Int8Vectors::from_i64(2, &[i64::MIN, i64::MAX]).unwrap();
         assert_eq!(big.row(0).unwrap(), &[-127, 127]);
+    }
+
+    #[test]
+    fn sparse_rows_give_the_vectors_their_values_written_out_give() {
+        let mut seed = Seed(70).stream("vector");
+        for _ in 0..500 {
+            let dim = 1 + (seed.next_u64() % 40) as usize;
+            let mut rows: Vec<Vec<(u64, i64)>> = Vec::new();
+            for _ in 0..1 + seed.next_u64() % 5 {
+                let mut row = Vec::new();
+                for i in 0..dim as u64 {
+                    if !seed.next_u64().is_multiple_of(4) {
+                        continue;
+                    }
+                    let v = match seed.next_u64() % 8 {
+                        0 => 0,
+                        1 => i64::MIN,
+                        2 => i64::MAX,
+                        _ => (seed.next_u64() % (1 << 20)) as i64 - (1 << 19),
+                    };
+                    row.push((i, v));
+                }
+                rows.push(row);
+            }
+            let mut dense = vec![0_i64; rows.len() * dim];
+            for (r, row) in rows.iter().enumerate() {
+                for &(i, v) in row {
+                    dense[r * dim + i as usize] = v;
+                }
+            }
+            let sparse = Int8Vectors::from_sparse(dim, &rows).unwrap();
+            assert_eq!(sparse, Int8Vectors::from_i64(dim, &dense).unwrap());
+            assert_eq!(
+                sparse.bytes(),
+                Int8Vectors::from_i64(dim, &dense).unwrap().bytes()
+            );
+        }
+        // The hashing trick's counts go in as they come out.
+        let tokens = ["the", "cat", "sat", "on", "the", "mat", "and", "the", "cat"];
+        let counts = crate::ground::lex::hashed_counts(&tokens, 16, true).unwrap();
+        let mut dense = vec![0_i64; 16];
+        for &(i, c) in &counts {
+            dense[i as usize] = c;
+        }
+        assert_eq!(
+            Int8Vectors::from_sparse(16, &[counts]).unwrap(),
+            Int8Vectors::from_i64(16, &dense).unwrap()
+        );
+        // No rows are no vectors, and an empty row is a vector of zeros.
+        assert!(Int8Vectors::from_sparse(3, &[]).unwrap().is_empty());
+        let zero = Int8Vectors::from_sparse(3, &[vec![], vec![(1, 0)]]).unwrap();
+        assert_eq!(zero, Int8Vectors::from_i64(3, &[0; 6]).unwrap());
+    }
+
+    #[test]
+    fn sparse_rows_out_of_place_or_order_or_memory_are_refused() {
+        let outside = |r: Result<Int8Vectors, Error>| matches!(r, Err(Error::OutsideDomain { .. }));
+        assert!(outside(Int8Vectors::from_sparse(0, &[])));
+        assert!(outside(Int8Vectors::from_sparse(3, &[vec![(3, 1)]])));
+        assert!(outside(Int8Vectors::from_sparse(3, &[vec![(u64::MAX, 1)]])));
+        assert!(outside(Int8Vectors::from_sparse(
+            3,
+            &[vec![(1, 1), (1, 2)]]
+        )));
+        assert!(outside(Int8Vectors::from_sparse(
+            3,
+            &[vec![], vec![(2, 1), (0, 2)]]
+        )));
+        let overflow = |r: Result<Int8Vectors, Error>| matches!(r, Err(Error::Overflow { .. }));
+        // The codes would number past usize, or past what an allocation may hold.
+        assert!(overflow(Int8Vectors::from_sparse(
+            usize::MAX,
+            &[vec![], vec![]]
+        )));
+        assert!(overflow(Int8Vectors::from_sparse(
+            usize::MAX / 2 + 2,
+            &[vec![]]
+        )));
     }
 
     #[test]

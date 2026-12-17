@@ -12,6 +12,7 @@ const RUNS = {
   forward: { title: "Forward passes", unit: "points forwarded" },
   stream: { title: "Fold stream", unit: "points folded" },
   table: { title: "Observed tables", unit: "points tabled" },
+  text: { title: "Text to vectors", unit: "words read" },
 };
 
 let run = null;
@@ -20,12 +21,14 @@ const runs = [];
 function options(name) {
   if (name === "forward") return { passes: Number($("passes").value) };
   if (name === "stream") return { batches: Number($("batches").value), keep: $("keep").value, as: $("as").value };
+  if (name === "text") return { documents: Number($("documents").value), slots: Number($("slots").value) };
   return { max: Number($("max").value) };
 }
 
 function describe(name, o) {
   if (name === "forward") return `${o.passes} passes`;
   if (name === "stream") return `${num(o.batches)} batches, keep ${o.keep}, points as ${o.as}`;
+  if (name === "text") return `${num(o.documents)} documents, ${num(o.slots)} slots`;
   return `up to ${num(o.max)} inputs`;
 }
 
@@ -175,6 +178,10 @@ function rowsOf(r) {
     return [["Points as", "Points seen", "Kept", "Keep", "Writes to OPFS", "Fold's bytes", "Rules", "Read back from OPFS = same fold", "Digest"],
       r.rows.map((w) => [w.as, num(w.seen), num(w.kept), w.keep, num(w.writes), `${num(w.size)} B`, num(w.rules), yes(w.readBack), `${w.digest.slice(0, 16)}…`])];
   }
+  if (r.name === "text") {
+    return [["Step", "What it gave", "Inside fastwsp", "Module memory after"],
+      r.rows.map((w) => [w.step, w.gave, `${w.ms.toFixed(0)} ms`, MB(w.memory)])];
+  }
   return [["Distinct inputs", "Built in", "Memory grew", "Module memory after", "1 B × inputs²"],
     r.rows.map((w) => [num(w.n), `${w.ms.toFixed(0)} ms`, MB(w.grew), MB(w.memory), MB(w.n * w.n)])];
 }
@@ -200,7 +207,8 @@ function draw() {
   $("t-items").textContent = num(items);
   $("t-items-note").textContent = `${RUNS[r.name].unit}${t > 0 ? `, ${num(items / (t / 1000))} a second` : ""}`;
   $("t-opfs").textContent = last ? (last.opfs ? MB(last.opfs) : "0") : "–";
-  $("t-opfs-note").textContent = r.name === "stream" ? "the fold's state, rewritten every 100 batches" : "this run writes nothing";
+  $("t-opfs-note").textContent = r.name === "stream" ? "the fold's state, rewritten every 100 batches"
+    : r.name === "text" ? "the int8 vectors, written once and read back" : "this run writes nothing";
   const h = heap();
   $("t-heap").textContent = h === undefined ? "–" : MB(h);
   $("t-heap-note").textContent = h === undefined ? "Chrome only" : "main thread";
@@ -224,6 +232,10 @@ function draw() {
     chart($("c-result"), "Written to OPFS (KB)", [
       { name: "the fold's bytes, all writes", color: css("--c4"), points: r.samples.map((p) => [s(p.t), p.opfs / 1024]) },
     ], { xUnit: "s" });
+  } else if (r.name === "text") {
+    chart($("c-result"), "Inside fastwsp, a step (ms)", [
+      { name: "time inside fastwsp, step by step", color: css("--c1"), points: r.rows.map((w, i) => [i + 1, w.ms]) },
+    ]);
   } else {
     chart($("c-result"), "Module memory against distinct inputs (MB)", [
       { name: "module memory after", color: css("--c1"), points: r.rows.map((w) => [w.n, mb(w.memory)]) },

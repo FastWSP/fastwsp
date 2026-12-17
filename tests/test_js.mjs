@@ -950,6 +950,17 @@ test("int8 codes of vectors are Python's: the codes, the scales, the bytes and t
     assert.throws(() => Int8Vectors.fromF64(dim, values), refusal("OutsideDomain"));
   }
   assert.throws(() => Int8Vectors.fromI64(1, [2n ** 63n]), refusal("Overflow"));
+  // Sparse rows, as hashedCounts gives them, are the vectors their values written out give, as in Python.
+  const rows = [ground.lex.hashedCounts(["the", "cat", "sat", "on", "the", "mat"], 16), [], [[0, -(2n ** 63n)], [5, 2n ** 63n - 1n]],
+    [[3, 7], [4, 0], [15, -2]]];
+  const dense = new BigInt64Array(16 * rows.length);
+  rows.forEach((row, r) => { for (const [i, v] of row) dense[16 * r + Number(i)] = BigInt(v); });
+  assert.equal(Int8Vectors.fromSparse(16, rows).digest(), Int8Vectors.fromI64(16, dense).digest());
+  assert.equal(Int8Vectors.fromSparse(4, []).length, 0);
+  for (const [dim, wrong] of [[0, []], [3, [[[3, 1]]]], [3, [[[-1, 1]]]], [3, [[[1, 1], [1, 2]]]], [3, [[], [[2, 1], [0, 2]]]], [3, [[[1]]]]]) {
+    assert.throws(() => Int8Vectors.fromSparse(dim, wrong), refusal("OutsideDomain"));
+  }
+  assert.throws(() => Int8Vectors.fromSparse(2, [[[0, 2n ** 63n]]]), refusal("Overflow"));
   assert.throws(() => w.cosine(1, w, 0, 16), refusal("OutsideDomain"));
   assert.throws(() => v.codeDot(0, w, 0), refusal("OutsideDomain"));
   assert.throws(() => Int8Vectors.read(w.bytes().slice(1)), refusal("OutsideDomain"));

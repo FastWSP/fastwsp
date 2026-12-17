@@ -21,6 +21,7 @@
       <option value="forward">Forward passes: exact, float and scaled</option>
       <option value="stream">A fold over a stream, its state to OPFS</option>
       <option value="table">Observed tables, growing</option>
+      <option value="text">Text to vectors, then ranked, classified and learned</option>
     </select>
   </label>
   <label data-for="forward">Passes <input id="passes" type="number" min="1" max="20" value="3"></label>
@@ -31,9 +32,11 @@
   <label data-for="stream">Points as
     <select id="as"><option value="blocks">blocks, read from OPFS</option><option value="lists">lists</option></select>
   </label>
+  <label data-for="text">Documents <input id="documents" type="number" min="30" max="6000" step="30" value="600"></label>
+  <label data-for="text">Slots <input id="slots" type="number" min="16" max="4096" step="16" value="256"></label>
   <label data-for="table">Up to distinct inputs <input id="max" type="number" min="250" max="4096" step="250" value="1500"></label>
   <button id="go" class="primary">Run</button>
-  <button id="all">Run all three</button>
+  <button id="all">Run all four</button>
   <button id="clear">Delete OPFS output</button>
   <span id="status"></span>
 </section>

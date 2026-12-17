@@ -837,6 +837,46 @@ mod tests {
             h(&vec![b'a'; 1_000_000]),
             "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
         );
+        // The 896-bit message of FIPS 180-2's examples: 112 bytes, its padding a block of its own.
+        assert_eq!(
+            h(b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"),
+            "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+        );
+    }
+
+    #[test]
+    fn sha256_pads_every_tail_as_the_whole_message_padded_would() {
+        // The message padded whole, as FIPS 180-4 §5.1.1 writes it, then hashed a block at a time
+        // by the published compression, which the vectors above check.
+        fn padded_whole(bytes: &[u8]) -> Vec<u8> {
+            let mut m = bytes.to_vec();
+            m.push(0x80);
+            while m.len() % 64 != 56 {
+                m.push(0);
+            }
+            m.extend_from_slice(&(bytes.len() as u64 * 8).to_be_bytes());
+            m
+        }
+        let data: Vec<u8> = (0..1_000_u32).map(|i| (i * 7919 % 251) as u8).collect();
+        for n in (0..=300).chain([511, 512, 513, 999, 1000]) {
+            let m = padded_whole(&data[..n]);
+            assert_eq!(m.len() % 64, 0);
+            let mut h: [u32; 8] = [
+                0x6a09_e667,
+                0xbb67_ae85,
+                0x3c6e_f372,
+                0xa54f_f53a,
+                0x510e_527f,
+                0x9b05_688c,
+                0x1f83_d9ab,
+                0x5be0_cd19,
+            ];
+            for block in m.chunks_exact(64) {
+                crate::ground::text::sha256_block(&mut h, block);
+            }
+            let want: Vec<u8> = h.iter().flat_map(|w| w.to_be_bytes()).collect();
+            assert_eq!(sha256(&data[..n]).to_vec(), want, "{n} bytes");
+        }
     }
 
     #[test]

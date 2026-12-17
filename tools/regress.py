@@ -296,6 +296,18 @@ def vec_int8():
             run(lambda: Int8Vectors.from_f64(1, [float("nan")])), run(lambda: v.code_dot(0, w, 0))]
 
 
+@case("ground.vec.Int8Vectors", "ground.lex.hashed_counts", needs=("ground.vec.Int8Vectors.from_sparse",))
+def vec_int8_sparse():
+    from fastwsp.ground.lex import hashed_counts
+    from fastwsp.ground.vec import Int8Vectors
+    rows = [hashed_counts(["the", "cat", "sat", "on", "the", "mat"], 32), [], [(0, -(1 << 63)), (31, (1 << 63) - 1)],
+            [(3, 7), (4, 0), (30, -2)]]
+    v = Int8Vectors.from_sparse(32, rows)
+    return (v.codes(), [v.scale(i) for i in range(len(v))], v.digest(), run(lambda: Int8Vectors.from_sparse(0, [])),
+            run(lambda: Int8Vectors.from_sparse(4, [[(4, 1)]])), run(lambda: Int8Vectors.from_sparse(4, [[(2, 1), (2, 1)]])),
+            run(lambda: Int8Vectors.from_sparse(4, [[(0, 1 << 63)]])))
+
+
 @case("ground.edit.Edit")
 def edit_text():
     from fastwsp.ground.edit import Edit

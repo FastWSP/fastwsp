@@ -2449,6 +2449,44 @@ impl PyInt8Vectors {
             .map_err(refused)
     }
 
+    /// The vectors `rows` holds sparsely, one list a vector of `(index, value)` pairs, the
+    /// indices increasing and below `dim` and every value not listed 0: the hashing trick's
+    /// counts as `hashed_counts` gives them. They are the vectors `from_i64` gives for the same
+    /// values written out, and only the pairs cross. Refused with `OutsideDomain`: `dim` 0, an
+    /// index that is negative, at or past `dim`, or not past the one before it in its row; and
+    /// with `Overflow` for a value outside `int64` or codes past what memory can hold.
+    #[staticmethod]
+    fn from_sparse(dim: Count<usize>, rows: Vec<Vec<(Signed, Signed)>>) -> PyResult<Self> {
+        let rows = rows
+            .into_iter()
+            .enumerate()
+            .map(|(r, row)| {
+                row.into_iter()
+                    .map(|(i, v)| {
+                        let index = u64::try_from(i.0).map_err(|_| {
+                            refused(fastwsp::Error::OutsideDomain {
+                                operation: "int8 vectors",
+                                reason: format!(
+                                    "row {r}: index {} is not below the dimension {}",
+                                    i.0, dim.0
+                                ),
+                            })
+                        })?;
+                        let value = i64::try_from(v.0).map_err(|_| {
+                            refused(fastwsp::Error::Overflow {
+                                operation: "int8 vectors",
+                            })
+                        })?;
+                        Ok((index, value))
+                    })
+                    .collect::<PyResult<Vec<_>>>()
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        vec::Int8Vectors::from_sparse(dim.0, &rows)
+            .map(Self)
+            .map_err(refused)
+    }
+
     /// The dimension of every vector.
     #[getter]
     fn dim(&self) -> usize {
