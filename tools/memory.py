@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
-CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling"]
+CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25"]
 JUDGED = ("rust", "js")
 MORE = 1.5
 
@@ -123,6 +123,19 @@ def case(name):
         tokens = [i * 7919 % 997 if i % 5 else None for i in range(100_000)]
         before = peak_rss()
         tiling = tile(block_scores(tokens, 20, 10, 16), 2, 1, "conservative", 3)  # noqa: F841, held while read
+    elif name == "bm25":
+        try:
+            from fastwsp.measure.rank import Collection
+        except ImportError:
+            return None  # a release from before BM25: no line
+        from fractions import Fraction
+        documents = [[(j * 7919 + i * 104729) % 997 for i in range(100)] for j in range(1000)]
+        before = peak_rss()
+        collection = Collection()
+        for d in documents:
+            collection.add(d)
+        scores = [collection.bm25([1, 17, 300, 512, 996], d, Fraction(6, 5), Fraction(3, 4), 16)  # noqa: F841
+                  for d in documents]
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

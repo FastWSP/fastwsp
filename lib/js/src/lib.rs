@@ -19,7 +19,7 @@ use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
 use fastwsp::make::{build, data, fault, grow};
-use fastwsp::measure::{ledger, oracle, stat};
+use fastwsp::measure::{ledger, oracle, rank, stat};
 use fastwsp::registry;
 use fastwsp::search::{arm, choose, repair};
 use js_sys::{Array, BigInt, Object, Reflect, Uint8Array};
@@ -1504,6 +1504,86 @@ pub fn lex_tile(
     .map_err(refused)
 }
 
+/// What BM25 reads of a collection (RANK-BM25), a fold: `add(document)` counts a document given
+/// as its term indices, `merge(other)` adds another collection's documents; `documents`, `length`
+/// and `containing(term)` are `N`, the summed length `L` and `n`. `bm25(query, document, k1, b,
+/// fracBits)` is the score of a document for a query, both term indices, at `2^fracBits`, as
+/// decimal text: equation 3.15 of Robertson & Zaragoza (2009) with the weight's logarithm in base
+/// 2, each term's weight floored, so it lies within 3 units a query term below the real score.
+/// `k1` and `b` are exact values: whole numbers, `BigInt`s or exact texts.
+#[wasm_bindgen(js_name = Collection)]
+pub struct JsCollection(rank::Collection);
+
+#[wasm_bindgen(js_class = Collection)]
+impl JsCollection {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> JsCollection {
+        JsCollection(rank::Collection::new())
+    }
+
+    /// Adds a document, given as its term indices.
+    pub fn add(&mut self, document: JsValue) -> Out<()> {
+        self.0
+            .add(&indices(&document, "a document")?)
+            .map_err(refused)
+    }
+
+    /// Adds every document of `other`.
+    pub fn merge(&mut self, other: &JsCollection) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// The number of documents, `N`.
+    #[wasm_bindgen(getter)]
+    pub fn documents(&self) -> f64 {
+        self.0.documents() as f64
+    }
+
+    /// The documents' summed length, `L`.
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> f64 {
+        self.0.length() as f64
+    }
+
+    /// The number of distinct terms.
+    #[wasm_bindgen(getter)]
+    pub fn terms(&self) -> f64 {
+        self.0.terms() as f64
+    }
+
+    /// The number of documents that contain `term`, `n`.
+    pub fn containing(&self, term: JsValue) -> Out<f64> {
+        Ok(self.0.containing(count(&term)?) as f64)
+    }
+
+    /// The BM25 score of `document` for `query`, at `2^fracBits`, as decimal text.
+    pub fn bm25(
+        &self,
+        query: JsValue,
+        document: JsValue,
+        k1: JsValue,
+        b: JsValue,
+        frac_bits: JsValue,
+    ) -> Out<String> {
+        self.0
+            .bm25(
+                &indices(&query, "a query")?,
+                &indices(&document, "a document")?,
+                exact(&k1)?,
+                exact(&b)?,
+                count(&frac_bits)?,
+            )
+            .map(|s| s.to_string())
+            .map_err(refused)
+    }
+
+    /// Whether `other` holds the same counts.
+    pub fn equals(&self, other: &JsCollection) -> bool {
+        self.0 == other.0
+    }
+}
+
 /// TextTiling's boundaries from gap scores: `smoothed` and `depths` (exact texts, one a gap) and
 /// `boundaries` (the gaps that are boundaries, in increasing order).
 #[wasm_bindgen(js_name = Tiling)]
@@ -1945,9 +2025,18 @@ pub fn count_rounding_shift(x: JsValue, decimals: JsValue) -> Out<JsValue> {
 
 // law.sym
 
-/// Indices given as an array of whole numbers of at least 0.
+/// Indices given as an array of whole numbers of at least 0, read in place into a list of the
+/// array's length.
 fn indices(v: &JsValue, what: &'static str) -> Out<Vec<usize>> {
-    list(v, what)?.iter().map(count).collect()
+    if !Array::is_array(v) {
+        return Err(outside(what, format!("{} is not an array", show(v))));
+    }
+    let array = v.unchecked_ref::<Array>();
+    let mut out = Vec::with_capacity(array.length() as usize);
+    for i in 0..array.length() {
+        out.push(count(&array.get(i))?);
+    }
+    Ok(out)
 }
 
 /// A copy drawn from the network's symmetries, from the stream `sym.copy` of `seed`: each hidden

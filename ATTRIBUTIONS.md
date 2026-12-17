@@ -154,6 +154,11 @@ In order of publication. The notebook cites each one in the section that uses it
   average smoothing, and the cutoffs s̄ − σ and s̄ − σ/2. Credited in `LEX-TEXTTILING` and `LEX-TEXTTILING-DEPTH`, each
   extended: the cosine is exact in fixed point, and the cutoff is decided by comparing squares or given as a fixed
   depth, on any exact gap scores.
+- Robertson, S., & Zaragoza, H. (2009). [The Probabilistic Relevance Framework: BM25 and
+  Beyond](https://doi.org/10.1561/1500000019). Foundations and Trends in Information Retrieval, 3(4), 333–389. BM25:
+  the weight with no relevance information (eq. 3.3) and the saturated, length-normalised term frequency (eq. 3.12–3.15),
+  summed over the query's terms. Credited in `RANK-BM25`, extended: the logarithm is in base 2 and each term's weight
+  floored at 2^f, so a score lies within 3 units a query term below the real one; the collection is a fold.
 - Rüger, S. M., & Ossen, A. (1997). [The metric structure of weight space](https://doi.org/10.1023/A:1009657318698).
   Neural Processing Letters, 5(2). Representatives in a fundamental domain. Credited in `SYM-CANONICAL`.
 - Wang, S., & Sun, X. (2005). [Generalization of hinging hyperplanes](https://doi.org/10.1109/TIT.2005.859246). IEEE

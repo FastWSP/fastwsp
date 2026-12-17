@@ -17,8 +17,9 @@
 //! `table-1000`, an observed table of that many distinct inputs over a 64 × 64 domain; `tiling`,
 //! TextTiling over 100,000 tokens of 997 terms, every fifth one left out: the block scores of
 //! sequences of 20 tokens in blocks of 10, then the depth stage, smoothed once over a width of 2
-//! with the conservative cutoff, boundaries 3 apart. Inputs are made before a case's count begins,
-//! as Python and JavaScript make theirs in their own heaps.
+//! with the conservative cutoff, boundaries 3 apart; `bm25`, a BM25 collection of 1,000 documents
+//! of 100 tokens over 997 terms, then each document scored for a query of five terms. Inputs are
+//! made before a case's count begins, as Python and JavaScript make theirs in their own heaps.
 //!
 //! The bytes are counted by this binary's own global allocator, which counts each allocation and
 //! passes it to the system's: they are the core's own, and the same on every 64-bit platform, so
@@ -38,6 +39,7 @@ use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
 use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::data::{from_points, from_rule, ObservedFold, Points};
+use fastwsp::measure::rank::Collection;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -197,4 +199,29 @@ fn main() {
     });
     print("tiling", (peak, held));
     drop(tiling);
+
+    let documents: Vec<Vec<usize>> = (0..1_000_usize)
+        .map(|j| (0..100).map(|i| (j * 7919 + i * 104_729) % 997).collect())
+        .collect();
+    let (k1, b) = (
+        Rational::new(6, 5).expect("k1"),
+        Rational::new(3, 4).expect("b"),
+    );
+    let (peak, held, ranked) = measure(|| {
+        let mut collection = Collection::new();
+        for d in &documents {
+            collection.add(d).expect("a document");
+        }
+        let scores: Vec<i128> = documents
+            .iter()
+            .map(|d| {
+                collection
+                    .bm25(&[1, 17, 300, 512, 996], d, k1, b, 16)
+                    .expect("a score")
+            })
+            .collect();
+        (collection, scores)
+    });
+    print("bm25", (peak, held));
+    drop(ranked);
 }

@@ -28,14 +28,14 @@
 
   **ground → law → make → know → measure → search → host**
 
-  The 28 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **112 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 84 are exact, 12 certified, 5 bounded, 5 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 36 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 30 extend one with the departure named, and 72 are fastwsp's own (§7.4).
+  The 29 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
+- **113 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 84 are exact, 12 certified, 6 bounded, 5 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 37 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 31 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **87.2**.
-  - The bands are **Law 67 · Proof 24 · Bound 10 · Trial 5 · Frontier 6**.
+  - The mean is **87.1**.
+  - The bands are **Law 67 · Proof 24 · Bound 11 · Trial 5 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 71.5 and the host stratum 49.4. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -135,7 +135,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 92.1 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
-| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `ledger` | 16 | 92.8 |
+| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 17 | 91.9 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 71.5 |
 | 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 49.4 |
 
@@ -150,7 +150,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
   - the oracle needs the datasets' three parts (measure after make);
   - an arm needs the oracle (search after measure);
   - a protocol needs arms (host last).
-- **It concentrates what is undetermined.** All 21 capabilities scoring below 80 are in ground (2), law (1), make (2), know (2), measure (2), search (6) and host (6). Everything a programmer would have to decide sits in the last stratum.
+- **It concentrates what is undetermined.** All 22 capabilities scoring below 80 are in ground (2), law (1), make (2), know (2), measure (3), search (6) and host (6). Everything a programmer would have to decide sits in the last stratum.
 
 **Why `table` is in law.** "The same function on a domain" and "the score on a table" are the definitions every later stratum is judged by (P1, P3; NB §14.3). They need nothing but a forward pass.
 
@@ -196,7 +196,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   │   │   ├── law/      mod.rs  count.rs  sym.rs  table.rs
 │   │   │   ├── make/     mod.rs  build.rs  grow.rs  data.rs  fault.rs
 │   │   │   ├── know/     mod.rs  bound.rs  read.rs  shrink.rs
-│   │   │   ├── measure/  mod.rs  oracle.rs  stat.rs  ledger.rs
+│   │   │   ├── measure/  mod.rs  oracle.rs  stat.rs  rank.rs  ledger.rs
 │   │   │   ├── search/   mod.rs  arm.rs  repair.rs  choose.rs
 │   │   │   └── host/     mod.rs  task.rs  protocol.rs  socket.rs
 │   │   └── tests/
@@ -306,7 +306,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 |---|---|---|--:|
 | **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 67 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 24 |
-| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 10 |
+| **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 11 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 5 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
 
@@ -363,17 +363,17 @@ Every capability was scored a second time, independently of the first, before 1.
 
 It was not given this document, the notebook, the index, the READMEs or the bindings, and it was told to run nothing. It gave each component one value and a reason citing the code; the data file carries each reason.
 
-**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7) was scored so by an agent of its own.
+**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8) was scored so by an agent of its own.
 
 **What it could see besides.** Each agent's context held the five most recent commit subjects of the repository. One of them, the subject of the 0.5.0 change that re-scored fourteen capabilities, says in words how that change read them. Those fourteen are marked `exposed` in the data file, and the agreement below is given with and without them.
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 100 | 89 | 82 | 79 | 52 |
-| The final score agrees with the first | 106 | 96 | 87 | 74 | 57 |
-| The final score agrees with the second | 106 | 103 | 100 | 99 | 77 |
+| The second agrees with the first | 101 | 90 | 83 | 80 | 53 |
+| The final score agrees with the first | 107 | 97 | 88 | 75 | 58 |
+| The final score agrees with the second | 107 | 104 | 101 | 100 | 78 |
 
-The mean CDS is 89.2 by the first scoring, 85.6 by the second and 87.2 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 98, for 44.
+The mean CDS is 89.1 by the first scoring, 85.6 by the second and 87.1 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 99, for 45.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
@@ -572,7 +572,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | SHRINK-UNHEARD-INPUT | remove an input nobody listens to | `shrink::drop_unheard_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 
 === §5.5 measure
-### 5.5 measure: 16 capabilities, mean CDS 92.8
+### 5.5 measure: 17 capabilities, mean CDS 91.9
 
 | Code | Capability | Rust entry (`fastwsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -590,6 +590,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule`, `stat::judge` | E | 40·25·20·10 | **95** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | STAT-SELECTIVE | coverage and risk of a classifier that may abstain | `stat::selective`, `stat::Selective`, `stat::SelectiveFold`, `stat::selective_paired`, `stat::SelectivePairedFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1970; El-Yaniv & Wiener 2010 |
 | STAT-SELECTIVE-LEAN | the lean of a classifier that may abstain, and answers that never came | `stat::selective_lean`, `stat::SelectiveLean`, `stat::SelectiveLeanFold`, `stat::selective_lean_paired`, `stat::SelectiveLeanPaired`, `stat::Reply`, `stat::reply` | E | 40·25·20·10 | **95** | ext of §8.1 | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
+| RANK-BM25 | BM25 relevance in fixed point, from a collection folded by its counts | `rank::Collection` | B | 24·25·20·10 | **79** | ext of §4.1 | Robertson & Zaragoza 2009 |
 | LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append`, `ledger::Chain`, `ledger::Record`, `ledger::sha256`, `ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
 | LEDGER-REPLAY | replay to identical bytes | `ledger::replay`, `ledger::Session` | E | 40·25·20·10 | **95** | §15.2 |  |
 
@@ -625,7 +626,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 112 capabilities, ordered by CDS.
+These are the same 113 capabilities, ordered by CDS.
 
 - **Law (67)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
@@ -638,8 +639,8 @@ These are the same 112 capabilities, ordered by CDS.
   - **84:** TABLE-KEEP, GROW-DEEPER-TANH
   - **83:** TABLE-EXHAUSTIVE, TABLE-SUPPORT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, BOUND-BRANCH-AND-BOUND, READ-GRADE
   - **82:** BOUND-LINEAR-RELAXATION
-- **Bound (10)**
-  - **79:** NUM-LOG2-FIXED, BUILD-SOFT-STEP
+- **Bound (11)**
+  - **79:** NUM-LOG2-FIXED, BUILD-SOFT-STEP, RANK-BM25
   - **78:** READ-STRUCTURE
   - **76:** TABLE-SAME-FUNCTION
   - **71:** DATA-EVERY-DRAW
@@ -1478,7 +1479,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 36 of 36 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
-| **measure** | 41 of 41 | `oracle` `stat` `ledger` |
+| **measure** | 42 of 42 | `oracle` `stat` `rank` `ledger` |
 | **search** | 11 of 11 | `arm` `repair` `choose` |
 | **host** | 11 of 11 | `task` `protocol` `socket` |
 
@@ -2321,6 +2322,34 @@ Hearst's parameters (`w`, `k`, the smoothing, the cutoff, the spacing) are argum
 
 **Across the bindings.** Python's `fastwsp.ground.lex.block_scores` takes a list of ints and `None` and gives ints, and `tile(scores, width, rounds, cutoff, min_apart)` takes ints or `Fraction`s with `cutoff` `"liberal"`, `"conservative"` or an exact depth (an int or a `Fraction`; a float is refused), and gives a `Tiling` whose `smoothed` and `depths` are `Fraction`s. JavaScript's `ground.lex.blockScores` takes an array of numbers and `null` and gives decimal texts. `ground.lex.tile` takes whole numbers, `BigInt`s or exact texts, its `cutoff` `"liberal"`, `"conservative"` or an exact depth in any of those forms, and gives a `Tiling` of exact texts and its boundaries. It reads the tokens in place into a list of their number, so a text's tokens take 8 bytes each in the page's memory and no more.
 
+### 6.26 Documents ranked by BM25 (RANK-BM25)
+
+BM25 scores a document's relevance to a query from term counts. fastwsp takes it as [Robertson & Zaragoza (2009)](https://doi.org/10.1561/1500000019) give it: their equation 3.15, with the weight of equation 3.3, which is the weight when there is no relevance information.
+
+**The collection is a fold.** `rank::Collection` keeps what BM25 reads of a collection and nothing else: the number of documents `N`, their summed length `L`, and for each term the number of documents `n` that contain it.
+- A document is the indices of its terms, each once for each time it occurs. Which words are terms and which stop words are left out is the caller's, through `ground::lex` or any other means (R18).
+- `add(document)` counts one document, and `merge(other)` adds another collection's documents. The empty collection is merge's identity, merging commutes and associates, and adding a document is merging a collection of that one document. So any order of the same documents gives the same collection.
+- Its memory is in the distinct terms: each document's terms are counted once by a set built one insertion at a time.
+
+**The score.** `Collection::bm25(query, document, k1, b, frac_bits)` sums, over the query's terms, the weight of each term the document holds `tf > 0` times:
+
+```text
+w = log((N − n + 0.5)/(n + 0.5)) · tf / (k1·((1 − b) + b·dl/avdl) + tf),   avdl = L/N
+```
+
+- A term repeated in the query counts again, as the paper's §3.5.1 says the original's query-frequency factor came to. A query term the document lacks adds nothing. The document need not be in the collection.
+- The equation is the paper's as printed. It has no `(k1 + 1)` factor, which §3.5.1 notes changes no ranking, and its weight is negative for a term in more than half the collection. The paper names no base of logarithm and no remedy for the negative weight, and fastwsp adds none: a caller who wants another weight has the counts.
+- `k1` and `b` are exact numbers with no default. The paper gives no rule for them; it reports 0.5 < b < 0.8 and 1.2 < k1 < 2 as reasonably good in many circumstances.
+
+**In fixed point, and what that keeps.** The logarithm is in base 2, by `log2_fixed` (§6.23), and each term's weight is taken at `2^f` and floored: with `r = log2_fixed((2N − 2n + 1)/(2n + 1), f)` and `B = (1 − b) + b·dl·N/L`, a term adds `⌊r · tf / (k1·B + tf)⌋`. So a score is a whole number, the same on every platform. Where `b = 0` the length does not enter, and where `k1 = 0` the factor is 1.
+- `log2_fixed` lies within 2 units below `log₂(x)·2^f`, and the factor after it lies in `(0, 1]`. So each term's floored weight lies within 3 units below its real weight at `2^f`, and a score `S` within `3q` below the real score `R`, for a query of `q ≥ 1` terms: `R − 3q < S ≤ R`. An empty query scores 0.
+- Where two documents' scores for one query differ by at least `3q`, their real scores are ordered the same way. That holds in any base, since a change of base scales every score alike. Equal or nearer scores leave the real order undecided.
+- `tests/test_measure.py` checks every score against this definition, computed with `Fraction` from the library's own `log2_fixed`, and against the real score with its logarithms taken to sixty digits.
+
+**Refusals.** `OutsideDomain` for an empty collection, `k1 < 0`, `b` outside `[0, 1]`, `frac_bits` past 48 (`log2_fixed`'s limit), and a collection of length 0 when the document holds a query term and `k1·b > 0`, where the average length 0 leaves `B` undefined. `Overflow` where a product leaves `i128`. A weight's numerator is `r·tf` times the denominators of `k1`, `b` and `L`, so `k1` and `b` of small denominators, such as 6/5 and 3/4, leave room for collections of billions of tokens. A `k1` or `b` read from a double carries a denominator of `2^52` and may not.
+
+**Across the bindings.** Python's `fastwsp.measure.rank.Collection` takes lists of ints and gives the score as an int, with `k1` and `b` ints or `Fraction`s; it is equal to another collection of the same counts. JavaScript's `measure.rank.Collection` takes arrays of whole numbers, read in place, and gives the score as decimal text, with `k1` and `b` exact values; `equals` compares two collections.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2356,7 +2385,7 @@ Hearst's parameters (`w`, `k`, the smoothing, the cutoff, the spacing) are argum
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Thirty-four extensions
+### 7.2 Thirty-five extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
@@ -2391,6 +2420,7 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | LEX-TEXTTILING | TextTiling's block scores, in fixed point | NB §11.3, as NUM-COS-FIXED: the cosine of two blocks' term counts, given exactly by integers, so the same text scores the same on every platform |
 | LEX-TEXTTILING-DEPTH | TextTiling's depths and boundaries, on any exact gap scores | NB §11.3 and §4.1: exact numbers in, exact decisions out; the standard deviation's cutoff is decided by comparing squares, so no square root is taken |
 | VEC-INT8 | Vectors as int8 codes, with an exact similarity and its bound | NB §11.3, as NUM-COS-FIXED: vectors that arrive as data become whole numbers whose products are the same on every platform, and the bound says where their ranking is the vectors' own |
+| RANK-BM25 | BM25 relevance in fixed point, from a collection folded by its counts | NB §11.3 and §8.1: a logarithm in integers gives every platform the same score, and a stated bound says where a ranking is the real one; the collection is a fold, as §6.20's tables are |
 
 ### 7.3 What fastwsp deliberately leaves out
 
@@ -2452,6 +2482,7 @@ The method's name is the one its source gives it, or, where the source names non
 | STAT-OPTIMIZERS-CURSE | the optimizer's curse | extended | measured, not corrected: simulated from the seed for k candidates of equal quality, with the bound sqrt(2 ln k) SE | Smith & Winkler 2006 |
 | STAT-SELECTIVE | coverage and risk | extended | two classifiers compared item by item, right beating asked and asked beating wrong, under the paired standard error | Chow 1970; El-Yaniv & Wiener 2010 |
 | STAT-SELECTIVE-LEAN | coverage and risk, with the class each rejection turned down | extended | a fourth case, nothing: an answer that never came, which neither source has | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
+| RANK-BM25 | BM25 with the weight of no relevance information | extended | eq. 3.15 as printed, without (k1 + 1), summed over the query's terms, a repeated one again; the logarithm is in base 2 by log2_fixed and each term's weight floored at 2^f, so a score lies within 3 units a query term below the real one and a lead of that much orders the real scores in any base; a term the document lacks adds 0; a collection of no terms is refused where k1·b > 0; the collection is a fold of its counts | Robertson & Zaragoza 2009 |
 | LEDGER-HASH-CHAIN | the linking scheme | extended | no time-stamping service and no signature: each record of an append-only ledger carries the hash of the one before | Haber & Stornetta 1991 |
 | ARM-RANDOM-SEARCH | random search | as published |  | Anderson 1953; Brooks 1958 |
 
@@ -2527,7 +2558,7 @@ Every capability in the index is implemented, every notebook check is green, and
   - Shrinking: each shrink undoes its growth move exactly, and a dead unit goes on its box only.
   - Readers: the position reader reads the compiler's layout only; the structure reader reads through a permutation and a positive rescaling; a rule list reads, decides, normalizes and is built from rules or a lookup, with a bad input named.
   - The general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float. The smallest reading of D5 at weight 1 is exact at size 3 and grades (1, 3); at cap 2 it is unresolved, with D5's own rule as the best. Weights 0 and 10 are refused, as is a cap or weight that is not a count.
-- `test_measure.py`: the aim shares the host's budget; the exact re-score is the share decided right; each standard error, offer, width, depth and pick at random equals its formula computed with `Fraction`, and the paired variance of NB §8.1 is 1127/2097152; the false gain of the best of k is pinned, and its bound is √(2 ln k)·SE; the gains of one run and of two.
+- `test_measure.py`: the aim shares the host's budget; the exact re-score is the share decided right; each standard error, offer, width, depth and pick at random equals its formula computed with `Fraction`, and the paired variance of NB §8.1 is 1127/2097152; the false gain of the best of k is pinned, and its bound is √(2 ln k)·SE; the gains of one run and of two; BM25's collection is a fold in any order and split, and every score is its definition computed with `Fraction` and within 3 units a query term below the real score, its logarithms to sixty digits.
 - `test_search.py`: the candidate best on the select part is kept, a tie going to the lowest index; a candidate that does not read is never kept, nothing is spent, and no candidates is refused. The trained arm reports its pinned score, spends no call, and refuses 0 labels. The reference and the placebo spend no call; random search spends its budget and keeps its best; each run is as pinned. A visible fault is repaired by structure, an invisible one by the first transposition that meets the specification, and the reference's own reading needs no renaming.
 - `test_host.py`: every session is driven through a test driver that hands each view to a Python function.
   - Tasks: each of the six views has its digest, its fields in order and what to find, and a write view names each input and class its rule uses. Each kind scores its answers as pinned. A bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised.
@@ -2626,7 +2657,7 @@ The timing run times one fixed workload the same way in each library, so that ea
 ### 9.6 The memory run
 
 The memory run measures what a fixed set of cases takes in memory, the same way in each library, so that each release shows whether fastwsp got bigger, and what costs memory is on record. It is `lib/rust/tests/memory.rs` in Rust, `tools/memory.py` in Python and `tools/memory.mjs` in JavaScript.
-- **The cases.** `load`, the package loaded, in Python and JavaScript; `forward`, the timing run's five networks through every exact, float and scaled pass over its 1,000 points; `stream`, an observed fold of table D5 under seed 20261204, its 512 points added 1,000 times; `stream-block`, the same with the points given as two blocks (§6.21); `result`, the first fold's result read, which compiles its majority lookup into a network; `table-250` and `table-1000`, an observed table of one point for each of that many distinct inputs of a 64 × 64 domain; `tiling`, TextTiling over 100,000 tokens of 997 terms, every fifth left out: the block scores of sequences of 20 tokens in blocks of 10, then the depth stage, smoothed once over a width of 2 with the conservative cutoff, boundaries 3 apart (§6.25). Each case's inputs are made before it begins. A package without what a case uses, such as a release from before blocks, gives no line for it.
+- **The cases.** `load`, the package loaded, in Python and JavaScript; `forward`, the timing run's five networks through every exact, float and scaled pass over its 1,000 points; `stream`, an observed fold of table D5 under seed 20261204, its 512 points added 1,000 times; `stream-block`, the same with the points given as two blocks (§6.21); `result`, the first fold's result read, which compiles its majority lookup into a network; `table-250` and `table-1000`, an observed table of one point for each of that many distinct inputs of a 64 × 64 domain; `tiling`, TextTiling over 100,000 tokens of 997 terms, every fifth left out: the block scores of sequences of 20 tokens in blocks of 10, then the depth stage, smoothed once over a width of 2 with the conservative cutoff, boundaries 3 apart (§6.25); `bm25`, a BM25 collection of 1,000 documents of 100 tokens over 997 terms, then each document scored for a query of five terms (§6.26). Each case's inputs are made before it begins. A package without what a case uses, such as a release from before blocks, gives no line for it.
 - **A line a case**: `memory <library> <version> <case> peak <bytes>`, and in Rust `held <bytes>` after it. Each library gives what it can measure exactly:
   - **Rust** counts the bytes the core allocates, with the test's own global allocator, which passes every call on to the system's. `peak` is the most allocated at once during the case, above what was allocated before it, and `held` what its result still holds. Both are the same on every 64-bit platform.
   - **JavaScript** gives the growth of the WebAssembly module's memory over the case, each case in a fresh Worker. That memory grows by 64 KiB pages and never shrinks, so its growth is what a browser tab keeps until the Worker ends. It is the same on every machine.

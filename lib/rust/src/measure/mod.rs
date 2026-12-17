@@ -4,4 +4,5 @@
 
 pub mod ledger;
 pub mod oracle;
+pub mod rank;
 pub mod stat;

@@ -852,6 +852,32 @@ test("TextTiling's block scores and depth stage are Python's, a text of two subj
   assert.deepEqual(tiling.boundaries, [0, 4]);
 });
 
+test("BM25 over a collection folded by its counts is Python's, as decimal text", () => {
+  const { Collection } = measure.rank;
+  const docs = [[0, 1, 2, 0], [1, 3, 4], [0, 4, 4, 4, 2], [5], [1, 2, 3, 6, 6]];
+  const c = new Collection();
+  for (const d of docs) c.add(d);
+  assert.deepEqual([c.documents, c.length, c.terms, [0, 1, 2, 3, 4, 5, 6, 7].map((t) => c.containing(t))],
+    [5, 18, 7, [2, 3, 3, 2, 2, 1, 1, 0]]);
+  assert.deepEqual(docs.map((d) => c.bm25([0, 4, 6], d, "6/5", "3/4", 16)), ["19280", "15518", "33449", "0", "58519"]);
+  assert.deepEqual(docs.map((d) => c.bm25([0, 4, 6], d, 2n, "1/2", 24)),
+    ["3961999", "2874391", "6937014", "0", "12117535"]);
+  assert.equal(c.bm25([1, 1, 2], docs[4], 0, 1, 16), "-95439");
+  assert.equal(c.bm25([0, 4, 6], [0, 4, 6, 9], "6/5", "3/4", 16), "72823");
+  // Any split of the same documents, merged, is the same collection.
+  const [left, right] = [new Collection(), new Collection()];
+  for (const d of docs.slice(0, 2)) left.add(d);
+  for (const d of docs.slice(2)) right.add(d);
+  right.merge(left);
+  assert.ok(right.equals(c));
+  for (const [k1, b, f] of [["-1/2", "3/4", 16], [1, "5/4", 16], [1, 0, 49]]) {
+    assert.throws(() => c.bm25([0], [0], k1, b, f), refusal("OutsideDomain"));
+  }
+  assert.throws(() => new Collection().bm25([0], [0], 1, 0, 16), refusal("OutsideDomain"));
+  assert.throws(() => c.bm25([0], [0], 1.2, "3/4", 16), refusal("InexactRefused"));
+  assert.throws(() => c.add([0, -1]), refusal("OutsideDomain"));
+});
+
 test("a logarithm and a cosine in fixed point are Python's, as decimal text", () => {
   const { Rational, cosFixed, log2Fixed } = ground.num;
   assert.equal(log2Fixed("3/2", 16), "38336");
@@ -1432,8 +1458,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 112);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9762);
+  assert.equal(caps.length, 113);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9841);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",

@@ -7,6 +7,20 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `measure::rank::Collection` (RANK-BM25): BM25 after Robertson & Zaragoza (2009), their equation 3.15 with the
+  weight of equation 3.3, summed over a query's terms. The collection is a fold of its counts (documents, summed
+  length, and the documents holding each term), added to and merged in any order. `bm25(query, document, k1, b,
+  frac_bits)` takes the logarithm in base 2 by `log2_fixed` and floors each term's weight at `2^f`, so a score is the
+  same on every platform and lies within 3 units a query term below the real one: a lead of that much orders the
+  real scores ([§6.26 of the design](FASTWSP-SPEC-LLD.md#626-documents-ranked-by-bm25-rank-bm25)).
+- Python `fastwsp.measure.rank.Collection`; JavaScript `measure.rank.Collection`, which reads its arrays in place.
+- The memory run has a case `bm25`: a collection of 1,000 documents of 100 tokens, each scored for a query of five
+  terms, held to 51 KiB in Rust and a page in JavaScript.
+
 ## 0.6.7
 
 ### Added

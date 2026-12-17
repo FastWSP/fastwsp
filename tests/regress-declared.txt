@@ -1,4 +1,5 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities LEX-TEXTTILING and LEX-TEXTTILING-DEPTH are added after LEX-HASHING: TextTiling's block scores and its depth stage (LLD §6.25)
-registry_records the registry holds 112 capabilities, with LEX-TEXTTILING and LEX-TEXTTILING-DEPTH
+registry_capabilities RANK-BM25 is added after STAT-SELECTIVE-LEAN: BM25 over a collection folded by its counts (LLD §6.26)
+registry_records the registry holds 113 capabilities, with RANK-BM25
+registry_strata_bands_and_checks the measure stratum gains the module rank

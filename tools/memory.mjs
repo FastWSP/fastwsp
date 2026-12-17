@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
-const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling"];
+const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25"];
 
 if (isMainThread) {
   for (const name of CASES) {
@@ -89,6 +89,17 @@ if (isMainThread) {
       held = ground.lex.tile(ground.lex.blockScores(tokens, 20, 10, 16), 2, 1, "conservative", 3);
     } else {
       line = false; // a release from before TextTiling
+    }
+  } else if (name === "bm25") {
+    if (fastwsp.measure.rank?.Collection) {
+      const documents = Array.from({ length: 1000 }, (_, j) =>
+        Array.from({ length: 100 }, (_, i) => (j * 7919 + i * 104729) % 997));
+      before = memory();
+      held = new fastwsp.measure.rank.Collection();
+      for (const d of documents) held.add(d);
+      held.scores = documents.map((d) => held.bm25([1, 17, 300, 512, 996], d, "6/5", "3/4", 16));
+    } else {
+      line = false; // a release from before BM25
     }
   }
   parentPort.postMessage(line ? `memory js ${version} ${name} peak ${memory() - before}` : "");

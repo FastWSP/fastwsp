@@ -692,6 +692,28 @@ def arm_floors():
     return isinstance(a, Run), show(a), show(b), isinstance(gains(a), Gains), show(gains(a))
 
 
+@case("measure.rank.Collection")
+def rank_bm25():
+    from fastwsp.measure.rank import Collection
+    docs = [[0, 1, 2, 0], [1, 3, 4], [0, 4, 4, 4, 2], [5], [1, 2, 3, 6, 6], [], [6, 0, 0, 0, 1]]
+    c = Collection()
+    for d in docs:
+        c.add(d)
+    half = Collection()
+    for d in docs[3:]:
+        half.add(d)
+    rest = Collection()
+    for d in docs[:3]:
+        rest.add(d)
+    half.merge(rest)
+    scores = [[c.bm25(q, d, k1, b, f) for d in docs]
+              for q, k1, b, f in [([0, 4, 6], F(6, 5), F(3, 4), 16), ([1, 1, 2, 7], 2, F(1, 2), 24), ([5, 6], 0, 1, 8),
+                                  ([0], F(3, 2), 0, 0)]]
+    return [repr(c), [c.containing(t) for t in range(9)], half == c, scores, run(lambda: Collection().bm25([0], [0], 1, 0, 16)),
+            run(lambda: c.bm25([0], [0], -1, 0, 16)), run(lambda: c.bm25([0], [0], 1, 2, 16)),
+            run(lambda: c.bm25([0], [0], 1, 0, 49))]
+
+
 @case("measure.stat.se", "measure.stat.se_variance", "measure.stat.se_paired", "measure.stat.se_paired_variance")
 def stat_errors():
     from fastwsp.measure.stat import se, se_paired, se_paired_variance, se_variance

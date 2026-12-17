@@ -227,6 +227,10 @@ export declare namespace measure {
     type Ticket = m.Ticket;
     const rescoreExact: typeof m.oracle_rescore_exact;
   }
+  namespace rank {
+    const Collection: typeof m.Collection;
+    type Collection = m.Collection;
+  }
   namespace stat {
     const Evidence: typeof m.Evidence;
     type Evidence = m.Evidence;

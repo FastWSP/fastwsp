@@ -11,7 +11,7 @@ use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
 use fastwsp::make::{build, data, fault, grow};
-use fastwsp::measure::{ledger, oracle, stat};
+use fastwsp::measure::{ledger, oracle, rank, stat};
 use fastwsp::registry;
 use fastwsp::search::{arm, choose, repair};
 use pyo3::basic::CompareOp;
@@ -2168,6 +2168,91 @@ fn lex_tile(
     lex::tile(&scores, width.0, rounds.0, cutoff_of(cutoff)?, min_apart.0)
         .map(PyTiling)
         .map_err(refused)
+}
+
+/// What BM25 reads of a collection (RANK-BM25), a fold: `add(document)` counts a document given as
+/// its term indices (ints), `merge(other)` adds another collection's documents; `documents`,
+/// `length` and `containing(term)` are `N`, the summed length `L` and `n`. `bm25(query, document,
+/// k1, b, frac_bits)` is the score of a document for a query, both term indices, at
+/// `2^frac_bits`, an int: equation 3.15 of Robertson & Zaragoza (2009) with the weight's
+/// logarithm in base 2, each term's weight floored, so it lies within 3 units a query term below
+/// the real score. `k1` and `b` are ints or Fractions.
+#[pyclass(frozen, module = "fastwsp.measure.rank", name = "Collection")]
+struct PyCollection(std::sync::Mutex<rank::Collection>);
+
+#[pymethods]
+impl PyCollection {
+    #[new]
+    fn new() -> Self {
+        Self(std::sync::Mutex::new(rank::Collection::new()))
+    }
+
+    /// Adds a document, given as its term indices.
+    fn add(&self, document: Vec<Count<usize>>) -> PyResult<()> {
+        let document: Vec<usize> = document.into_iter().map(|t| t.0).collect();
+        let added = locked(&self.0).add(&document);
+        added.map_err(refused)
+    }
+
+    /// Adds every document of `other`.
+    fn merge(&self, other: &PyCollection) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// The number of documents, `N`.
+    #[getter]
+    fn documents(&self) -> u64 {
+        locked(&self.0).documents()
+    }
+
+    /// The documents' summed length, `L`.
+    #[getter]
+    fn length(&self) -> u64 {
+        locked(&self.0).length()
+    }
+
+    /// The number of distinct terms.
+    #[getter]
+    fn terms(&self) -> usize {
+        locked(&self.0).terms()
+    }
+
+    /// The number of documents that contain `term`, `n`.
+    fn containing(&self, term: Count<usize>) -> u64 {
+        locked(&self.0).containing(term.0)
+    }
+
+    /// The BM25 score of `document` for `query`, at `2^frac_bits`.
+    fn bm25(
+        &self,
+        query: Vec<Count<usize>>,
+        document: Vec<Count<usize>>,
+        k1: Exact,
+        b: Exact,
+        frac_bits: Count<u32>,
+    ) -> PyResult<i128> {
+        let query: Vec<usize> = query.into_iter().map(|t| t.0).collect();
+        let document: Vec<usize> = document.into_iter().map(|t| t.0).collect();
+        let scored = locked(&self.0).bm25(&query, &document, k1.0, b.0, frac_bits.0);
+        scored.map_err(refused)
+    }
+
+    fn __eq__(&self, other: &PyCollection) -> bool {
+        let theirs = locked(&other.0).clone();
+        *locked(&self.0) == theirs
+    }
+
+    fn __repr__(&self) -> String {
+        let c = locked(&self.0);
+        format!(
+            "Collection(documents={}, length={}, terms={})",
+            c.documents(),
+            c.length(),
+            c.terms()
+        )
+    }
 }
 
 /// TextTiling's boundaries from gap scores: `smoothed` and `depths` (lists of Fraction, one a
@@ -6487,6 +6572,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lex_tile, m)?)?;
     m.add("lex_Tiling", py.get_type::<PyTiling>())?;
     m.add("vec_Int8Vectors", py.get_type::<PyInt8Vectors>())?;
+    m.add("rank_Collection", py.get_type::<PyCollection>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide, m)?)?;
