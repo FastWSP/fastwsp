@@ -1,5 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
 registry_capabilities NUM-LOG2-FIXED and NUM-COS-FIXED are added after NUM-FLOAT: a binary logarithm and a cosine in fixed point, by integers alone (LLD §6.23)
-registry_strata_bands_and_checks the ground stratum's capabilities and bands count the two
 registry_records the registry holds 109 capabilities, with NUM-LOG2-FIXED and NUM-COS-FIXED
