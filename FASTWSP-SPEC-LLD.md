@@ -29,14 +29,14 @@
   **ground → law → make → know → measure → search → host**
 
   The 29 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **114 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 84 are exact, 12 certified, 7 bounded, 5 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 38 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 32 extend one with the departure named, and 72 are fastwsp's own (§7.4).
+- **116 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 86 are exact, 12 certified, 7 bounded, 5 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 40 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 34 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **87.0**.
-  - The bands are **Law 67 · Proof 24 · Bound 12 · Trial 5 · Frontier 6**.
-  - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 71.5 and the host stratum 49.4. Every other stratum averages 87 or more.
+  - The mean is **87.1**.
+  - The bands are **Law 67 · Proof 26 · Bound 12 · Trial 5 · Frontier 6**.
+  - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 74.6 and the host stratum 49.4. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
 - **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries every name of the Python package (§6.10). What remains before 1.0.0 is set out in §8.
@@ -136,7 +136,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 25 | 91.6 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
 | 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 17 | 91.9 |
-| 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 10 | 71.5 |
+| 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 12 | 74.6 |
 | 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 49.4 |
 
 **Why this order.**
@@ -305,7 +305,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
 | **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 67 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 24 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 26 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 12 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 5 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
@@ -363,17 +363,17 @@ Every capability was scored a second time, independently of the first, before 1.
 
 It was not given this document, the notebook, the index, the READMEs or the bindings, and it was told to run nothing. It gave each component one value and a reason citing the code; the data file carries each reason.
 
-**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8, DATA-NAIVE-BAYES in 0.6.9) was scored so by an agent of its own.
+**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8, DATA-NAIVE-BAYES in 0.6.9, REPAIR-PERCEPTRON and REPAIR-WINNOW in 0.6.10) was scored so by an agent of its own.
 
 **What it could see besides.** Each agent's context held the five most recent commit subjects of the repository. One of them, the subject of the 0.5.0 change that re-scored fourteen capabilities, says in words how that change read them. Those fourteen are marked `exposed` in the data file, and the agreement below is given with and without them.
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 102 | 91 | 84 | 80 | 53 |
-| The final score agrees with the first | 108 | 98 | 89 | 76 | 59 |
-| The final score agrees with the second | 108 | 105 | 102 | 100 | 78 |
+| The second agrees with the first | 104 | 93 | 86 | 82 | 55 |
+| The final score agrees with the first | 110 | 100 | 91 | 78 | 61 |
+| The final score agrees with the second | 110 | 107 | 104 | 102 | 80 |
 
-The mean CDS is 89.0 by the first scoring, 85.5 by the second and 87.0 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 100, for 45.
+The mean CDS is 89.0 by the first scoring, 85.6 by the second and 87.1 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 102, for 47.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
@@ -597,7 +597,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | LEDGER-REPLAY | replay to identical bytes | `ledger::replay`, `ledger::Session` | E | 40·25·20·10 | **95** | §15.2 |  |
 
 === §5.6 search
-### 5.6 search: 10 capabilities, mean CDS 71.5
+### 5.6 search: 12 capabilities, mean CDS 74.6
 
 | Code | Capability | Rust entry (`fastwsp::search::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -610,6 +610,8 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | REPAIR-VISIBLE | visible faults by structure | `repair::visible` | C | 32·18·8·5 | **63** | ext of P2 |  |
 | REPAIR-INVISIBLE | invisible faults by class enumeration | `repair::invisible`, `repair::invisible_candidates` | C | 32·18·8·10 | **68** | ext of P2, §12 |  |
 | REPAIR-BY-READING | repair guided by a reading | `repair::from_reading` | C | 32·18·8·5 | **63** | ext of §15.1 |  |
+| REPAIR-PERCEPTRON | the perceptron, as edits from any one-layer linear network | `repair::perceptron`, `repair::Learned`, `repair::Mistake` | E | 40·25·15·10 | **90** | ext of §12 | Collins 2002 |
+| REPAIR-WINNOW | Winnow, its weights exact, as a two-output network | `repair::winnow`, `repair::Winnow` | E | 40·25·15·10 | **90** | ext of §12 | Littlestone 1988 |
 | CHOOSE-BEST-OF-K | choose among k candidates | `choose::pick` | E | 40·25·20·10 | **95** | P6, §8.3 |  |
 
 === §5.7 host
@@ -628,14 +630,14 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 114 capabilities, ordered by CDS.
+These are the same 116 capabilities, ordered by CDS.
 
 - **Law (67)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
   - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
-- **Proof (24)**
+- **Proof (26)**
   - **92:** COUNT-ROUNDING
-  - **90:** LEX-PORTER, COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES
+  - **90:** LEX-PORTER, COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES, REPAIR-PERCEPTRON, REPAIR-WINNOW
   - **87:** NUM-INTERVAL, VEC-INT8, BOUND-INTERVAL, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, SHRINK-DEAD
   - **85:** READ-POSITION
   - **84:** TABLE-KEEP, GROW-DEEPER-TANH
@@ -1482,7 +1484,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 | **make** | 37 of 37 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
 | **measure** | 42 of 42 | `oracle` `stat` `rank` `ledger` |
-| **search** | 11 of 11 | `arm` `repair` `choose` |
+| **search** | 14 of 14 | `arm` `repair` `choose` |
 | **host** | 11 of 11 | `task` `protocol` `socket` |
 
 `make.data.fromRule` takes a table's name, D1 to D8; a rule list of one's own is reached from Rust or Python. `ground.num.Rational` is the crate's exact number as a class: its arithmetic is checked, as in Rust, its numerator and denominator are decimal texts, `round()` gives the integer as its decimal text where Python gives an `int`, and wherever an exact number goes in, a `Rational` may be given. `ground.num.Interval` is a closed interval of floats, as Python's. `measure.stat.selective` gives its counts as a plain object, which its tests hold, so `Selective` comes as a type, the record it is, as Rust's `Selective` is a struct. The core compiles unchanged to WebAssembly, the trained arm included. `registry` is the crate's index, as Python's `fastwsp.registry` is: `capabilities()`, `strata()`, `bands()` and `conformance()` give frozen records, typed `Capability`, `Stratum`, `Band` and `CheckGroup`, whose fields are Python's, a capability's `entry` an array of its paths.
@@ -2387,6 +2389,31 @@ A token outside the vocabulary adds nothing to any score.
 
 **Across the bindings.** Python's `fastwsp.make.data.NaiveBayesFold` takes lists of ints and gives the scores as ints and the network as a `Network`; it is equal to another fold of the same counts. JavaScript's `make.data.NaiveBayesFold` takes arrays of whole numbers, read in place, and gives the scores as decimal text and the network as a `Network`; `equals` compares two folds.
 
+### 6.28 Learning one mistake at a time (REPAIR-PERCEPTRON, REPAIR-WINNOW)
+
+The repairs of §6.8 read the network and the specification. Two more learn from labelled points instead, one mistake at a time, and give what they learned as an edit (§6.2): the network they end on, the edit from where they began, and every mistake in the order made, in a `repair::Learned`. A mistake, `repair::Mistake`, is the pass, the point's index and the class chosen. Each takes the points in order, pass after pass, and stops after a pass with no mistake, since the passes after it would change nothing; `converged` says it stopped so. Otherwise it stops after `passes`. Every mistake is kept, so a run that does not converge holds up to `passes × points` of them.
+
+**The perceptron.** `repair::perceptron(start, points, passes)` is the perceptron of [Collins (2002)](https://aclanthology.org/W02-1001/), his Figure 2, with one feature block a class: a point's features for class `c` are its `x` and a constant 1 placed in class `c`'s row, so a class's score is its row of `W` times `x` plus its bias, summed as `forward` sums (§6.2): the products in order, then the bias. The choice is the largest score, a tie going to the lowest class, as `decide` chooses. So where `decide` gives a choice at a point, the perceptron's is the same. Collins leaves a tie open; here a tie that misses the point's class is a mistake. At a point of class `y` where the choice is `z ≠ y`:
+
+```text
+W[y] += x,  b[y] += 1,  W[z] −= x,  b[z] −= 1
+```
+
+- Collins starts from 0 and runs a fixed number of passes. `start` is any network of one linear layer, so the perceptron is a repair: from the network naive Bayes compiles (§6.27), the edit says what the mistakes changed, and `tests/test_search.py` repairs one that misclassifies a document it was counted from.
+- His Theorem 1 bounds the mistakes from 0: where some `U` of norm 1 scores every point's class above every other by at least `δ`, and `R` bounds the norm of every feature difference, at most `R²/δ²` mistakes are made, however many passes are run. It is a theorem over the reals; the weights here are exact fractions, the same values, so it holds wherever no step overflows. The crate's tests check it on separable points of known `U`, with one pass more than the bound allows mistakes, so the run must converge.
+
+**Winnow.** `repair::winnow(points, alpha, theta, variant, passes)` is the algorithm of [Littlestone (1988)](https://doi.org/10.1007/BF00116827), his Algorithms 3 and 4, on points whose values and class are 0 or 1. The paper learns online, from each example as it comes; here the points are taken in passes, as the perceptron's are. Every weight starts at 1, and the choice is 1 where `s = Σ w_i x_i > θ`. The paper leaves `s = θ` open, as "not critical" to its results, and its proofs promote only where `s ≤ θ`, so a tie chooses 0. On a mistake only the weights of the inputs of 1 change:
+- on a point of class 1, promotion: each is multiplied by `α`;
+- on a point of class 0, `Winnow::Eliminate` (WINNOW1) sets each to 0, for good, and `Winnow::Demote` (WINNOW2) divides each by `α`.
+
+The weights are exact, powers of `α` or 0. The network is one linear layer of two outputs, `[0, s − θ]`: row 0 all zero with bias 0, and row 1 the weights with bias `−θ`. Winnow computes `s + (−θ)` as `forward` does, so `decide`, a tie going to class 0, makes Winnow's choice at every input where that sum stays within `i128`, and refuses with `Overflow` elsewhere. The edit runs from the network of weights all 1. `θ` is any exact number, and the paper's bounds hold where their conditions do. They are stated in the docs and checked by the crate's tests:
+- its Theorem 7, for a target `x_{i1} ∨ … ∨ x_{ik}`: WINNOW1 with `α > 1` and `θ ≥ 1/α` makes at most `αk(log_α θ + 1) + n/θ` mistakes;
+- its Theorem 9, for a target with `μ_i ≥ 0` such that `Σ μ_i x_i ≥ 1` where it is 1 and `≤ 1 − δ` where it is 0, `0 < δ ≤ 1`: WINNOW2 with `α = 1 + δ/2` and `θ ≥ 1` makes at most `(8/δ²)(n/θ) + (5/δ + 14 ln θ / δ²) Σ μ_i`.
+
+**Refusals.** `OutsideDomain` for no points or no passes, points of different lengths or of none, and a class outside the network's outputs. The perceptron also refuses a `start` that is not one linear layer. Winnow also refuses `α ≤ 1` and a value or a class other than 0 or 1. `Overflow` where any step leaves `i128`: a product, a score, a weight or a bias, and Winnow's `−θ` and `s + (−θ)`; repeated demotions by an `α` that is not whole reach it soonest.
+
+**Across the bindings.** Python's `fastwsp.search.repair.perceptron` and `winnow` take points as `(x, class)` pairs and Winnow's variant as `"eliminate"` or `"demote"`. They give a `Learned` whose `mistakes` are `(pass, point, chosen)` triples. JavaScript's `search.repair.perceptron` and `winnow` take `[x, class]` pairs and give a `Learned` whose `mistakes` are `[pass, point, chosen]` arrays. `tests/test_search.py` replays every run with `Fraction` and finds the same mistakes and the same weights, and `tests/test_js.mjs` pins Python's.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2422,7 +2449,7 @@ A token outside the vocabulary adds nothing to any score.
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Thirty-six extensions
+### 7.2 Thirty-eight extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
@@ -2459,6 +2486,8 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | VEC-INT8 | Vectors as int8 codes, with an exact similarity and its bound | NB §11.3, as NUM-COS-FIXED: vectors that arrive as data become whole numbers whose products are the same on every platform, and the bound says where their ranking is the vectors' own |
 | RANK-BM25 | BM25 relevance in fixed point, from a collection folded by its counts | NB §11.3 and §8.1: a logarithm in integers gives every platform the same score, and a stated bound says where a ranking is the real one; the collection is a fold, as §6.20's tables are |
 | DATA-NAIVE-BAYES | Multinomial naive Bayes, counted, then compiled to a network | DATA-COUNT-THEN-COMPILE: a model taught by counting and compiled into NB §1.1's network, so `decide` is its choice; NB §11.3 and §8.1, as RANK-BM25: a logarithm in integers gives every platform the same scores, and a stated lead decides the real posterior |
+| REPAIR-PERCEPTRON | The perceptron, as edits from any one-layer linear network | REPAIR-VISIBLE's arms and NB §1.1's network: each mistake is an edit of NB §2's grammar, so learning from labelled points is a repair, and a network compiled by counting, such as DATA-NAIVE-BAYES's, can be repaired where it errs |
+| REPAIR-WINNOW | Winnow, its weights exact, as a two-output network | REPAIR-PERCEPTRON's learning by mistakes, with multiplicative updates: its weights are exact powers of `α`, so NB §1.1's `decide` makes its choice at every input, a tie included |
 
 ### 7.3 What fastwsp deliberately leaves out
 
@@ -2524,6 +2553,8 @@ The method's name is the one its source gives it, or, where the source names non
 | RANK-BM25 | BM25 with the weight of no relevance information | extended | eq. 3.15 as printed, without (k1 + 1), summed over the query's terms, a repeated one again; the logarithm is in base 2 by log2_fixed and each term's weight floored at 2^f, so a score lies within 3 units a query term below the real one and a lead of that much orders the real scores in any base; a term the document lacks adds 0; a collection of no terms is refused where k1·b > 0; the collection is a fold of its counts | Robertson & Zaragoza 2009 |
 | LEDGER-HASH-CHAIN | the linking scheme | extended | no time-stamping service and no signature: each record of an append-only ledger carries the hash of the one before | Haber & Stornetta 1991 |
 | ARM-RANDOM-SEARCH | random search | as published |  | Anderson 1953; Brooks 1958 |
+| REPAIR-PERCEPTRON | the perceptron variant of Figure 2 | extended | on one linear layer, each class's row and bias its features, from any start where the paper starts from 0, so it repairs a network such as naive Bayes's; a tie, which the paper leaves open, goes to the lowest class, as decide's, and counts as a mistake; the weights exact rationals, Overflow past i128; a pass with no mistake ends the run where the paper runs a fixed number; no points or no passes refused; gives the edit from the start and every mistake | Collins 2002 |
+| REPAIR-WINNOW | WINNOW1 and WINNOW2 | extended | the weights exact rationals, Overflow past i128; a sum equal to θ, which the paper leaves open, chooses 0, as its proofs take it; θ any exact number, the bounds holding where their conditions do; the points taken in passes where the paper learns online, a pass with no mistake ending the run; compiled into one linear layer of two outputs [0, s − θ], read by decide; gives the edit from the weights all 1 and every mistake | Littlestone 1988 |
 
 ---
 
@@ -2598,7 +2629,7 @@ Every capability in the index is implemented, every notebook check is green, and
   - Readers: the position reader reads the compiler's layout only; the structure reader reads through a permutation and a positive rescaling; a rule list reads, decides, normalizes and is built from rules or a lookup, with a bad input named.
   - The general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float. The smallest reading of D5 at weight 1 is exact at size 3 and grades (1, 3); at cap 2 it is unresolved, with D5's own rule as the best. Weights 0 and 10 are refused, as is a cap or weight that is not a count.
 - `test_measure.py`: the aim shares the host's budget; the exact re-score is the share decided right; each standard error, offer, width, depth and pick at random equals its formula computed with `Fraction`, and the paired variance of NB §8.1 is 1127/2097152; the false gain of the best of k is pinned, and its bound is √(2 ln k)·SE; the gains of one run and of two; BM25's collection is a fold in any order and split, and every score is its definition computed with `Fraction` and within 3 units a query term below the real score, its logarithms to sixty digits.
-- `test_search.py`: the candidate best on the select part is kept, a tie going to the lowest index; a candidate that does not read is never kept, nothing is spent, and no candidates is refused. The trained arm reports its pinned score, spends no call, and refuses 0 labels. The reference and the placebo spend no call; random search spends its budget and keeps its best; each run is as pinned. A visible fault is repaired by structure, an invisible one by the first transposition that meets the specification, and the reference's own reading needs no renaming.
+- `test_search.py`: the candidate best on the select part is kept, a tie going to the lowest index; a candidate that does not read is never kept, nothing is spent, and no candidates is refused. The trained arm reports its pinned score, spends no call, and refuses 0 labels. The reference and the placebo spend no call; random search spends its budget and keeps its best; each run is as pinned. A visible fault is repaired by structure, an invisible one by the first transposition that meets the specification, and the reference's own reading needs no renaming. The perceptron and Winnow make the mistakes, and end on the weights, that a plain re-implementation with `Fraction` makes and ends on, over random points and starts; their edits carry the start to the end; the perceptron repairs a naive Bayes network that misclassifies a document it was counted from; and each refuses what §6.28 says.
 - `test_host.py`: every session is driven through a test driver that hands each view to a Python function.
   - Tasks: each of the six views has its digest, its fields in order and what to find, and a write view names each input and class its rule uses. Each kind scores its answers as pinned. A bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised.
   - The protocol: the order balances an alternating server; each call and judgement is recorded; a programmer that raises gives nothing; a replay names its first difference; a kept record reads back from its bytes and replays, and bytes that do not write back are refused; a refused run calls no one.

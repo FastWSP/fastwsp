@@ -1234,6 +1234,35 @@ test("a pick costs no call, and a repair finds what Python finds", () => {
   assert.throws(() => search.repair.visible(bias, "not a rule", table.domain), refusal("GrammarError"));
 });
 
+test("the perceptron repairs naive Bayes's network, and Winnow learns a disjunction, as Python does", () => {
+  const { Learned, perceptron, winnow } = search.repair;
+  const docs = [[[3, 5, 4], 0], [[3, 0, 5, 2], 0], [[1, 0, 5, 0, 1], 1], [[1, 4, 3, 0], 2], [[4, 2], 2],
+    [[2, 2, 2, 5, 1], 2], [[3, 1, 5, 0], 2], [[1, 0, 4], 1]];
+  const fold = new make.data.NaiveBayesFold(6, 3);
+  for (const [doc, cls] of docs) fold.add(doc, cls);
+  const start = fold.network(8);
+  const points = docs.map(([doc, cls]) => [[0, 1, 2, 3, 4, 5].map((t) => doc.filter((d) => d === t).length), cls]);
+  const learned = perceptron(start, points, 50);
+  assert.ok(learned instanceof Learned);
+  assert.deepEqual([learned.mistakes, learned.passes, learned.converged],
+    [[[0, 1, 2], [1, 1, 2], [2, 1, 2], [3, 1, 2]], 5, true]);
+  assert.equal(String(learned.edit), "L1.W[0, 0] = -688\nL1.W[0, 2] = -688\nL1.W[0, 3] = -538\nL1.W[0, 5] = -538\n" +
+    "L1.W[2, 0] = -723\nL1.W[2, 2] = -535\nL1.W[2, 3] = -723\nL1.W[2, 5] = -723\nL1.b[0] = -508\nL1.b[2] = -260");
+  assert.equal(String(ground.edit.apply(start, learned.edit)), String(learned.network));
+  assert.deepEqual(points.map(([x]) => ground.net.decide(learned.network, x)), points.map(([, y]) => y));
+  const disjunction = [[[1, 1, 1], 1], [[1, 0, 0], 1], [[0, 0, 1], 0], [[0, 1, 0], 1], [[1, 0, 1], 1], [[0, 1, 1], 1]];
+  for (const variant of ["eliminate", "demote"]) {
+    const w = winnow(disjunction, 2, "2", variant, 5);
+    assert.deepEqual([w.mistakes, w.passes, w.converged, String(w.edit)],
+      [[[0, 1, 0], [0, 3, 0], [1, 1, 0], [1, 3, 0]], 3, true, "L1.W[1, 0] = 4\nL1.W[1, 1] = 4"]);
+  }
+  assert.equal(String(winnow([[[1, 1, 0], 0]], 2, 1, "demote", 1).edit), "L1.W[1, 0] = 1/2\nL1.W[1, 1] = 1/2");
+  assert.throws(() => winnow(disjunction, 1, 2, "demote", 5), refusal("OutsideDomain"));
+  assert.throws(() => winnow(disjunction, 2, 2, "halve", 5), refusal("OutsideDomain"));
+  assert.throws(() => winnow([[[1], 0]], "7/5", -1, "demote", 1000), refusal("Overflow"));
+  assert.throws(() => perceptron(start, [[[1, 2], 0]], 5), refusal("OutsideDomain"));
+});
+
 test("a ledger chains its records, and a session's ledger replays to the byte", () => {
   const { Ledger, Session, firstBreak, replay, sha256 } = measure.ledger;
   const bytes = (t) => new TextEncoder().encode(t);
@@ -1487,8 +1516,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 114);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9920);
+  assert.equal(caps.length, 116);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10100);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",

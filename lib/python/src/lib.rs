@@ -6186,6 +6186,101 @@ fn repair_from_reading<'py>(
     repaired(py, r)
 }
 
+/// What a learning repair gives: `network`, the network learned; `edit`, the `Edit` from where
+/// it began; `mistakes`, each `(pass, point, chosen)` in the order made; `passes`, the passes run;
+/// and `converged`, whether the last made no mistake.
+#[pyclass(frozen, eq, module = "fastwsp.search.repair", name = "Learned")]
+#[derive(PartialEq)]
+struct PyLearned(repair::Learned);
+
+#[pymethods]
+impl PyLearned {
+    /// The network learned.
+    #[getter]
+    fn network(&self) -> PyNetwork {
+        PyNetwork(self.0.network.clone())
+    }
+
+    /// The edit from the starting network to `network`.
+    #[getter]
+    fn edit(&self) -> PyEdit {
+        PyEdit(self.0.edit.clone())
+    }
+
+    /// Every mistake as `(pass, point, chosen)`, in the order made.
+    #[getter]
+    fn mistakes(&self) -> Vec<(usize, usize, usize)> {
+        self.0
+            .mistakes
+            .iter()
+            .map(|m| (m.pass, m.point, m.chosen))
+            .collect()
+    }
+
+    /// The passes over the points that were run.
+    #[getter]
+    fn passes(&self) -> usize {
+        self.0.passes
+    }
+
+    /// Whether the last pass made no mistake.
+    #[getter]
+    fn converged(&self) -> bool {
+        self.0.converged
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Learned(mistakes={}, passes={}, converged={}, edit={} statements)",
+            self.0.mistakes.len(),
+            self.0.passes,
+            if self.0.converged { "True" } else { "False" },
+            self.0.edit.len()
+        )
+    }
+}
+
+/// The perceptron (Collins 2002, Figure 2) on `start`, one linear layer, over the labelled
+/// `points` (each `(x, class)`), at most `passes` passes: at a mistake, the choice a tie to the
+/// lowest class, `x` and 1 move from the chosen class's row and bias to the point's own.
+#[pyfunction]
+fn repair_perceptron(
+    start: &PyNetwork,
+    points: Vec<(Vec<Exact>, Count<usize>)>,
+    passes: Count<usize>,
+) -> PyResult<PyLearned> {
+    repair::perceptron(&start.0, &labelled(points), passes.0)
+        .map(PyLearned)
+        .map_err(refused)
+}
+
+/// Winnow (Littlestone 1988) over `points` of 0 and 1 with a class 0 or 1, the weights all 1 at
+/// first, choosing 1 where the sum passes `theta`: `variant` `"eliminate"` (WINNOW1) or `"demote"`
+/// (WINNOW2), the weights multiplied or divided by `alpha`, at most `passes` passes. The network
+/// is `[0, s − theta]`, read by `decide`.
+#[pyfunction]
+fn repair_winnow(
+    points: Vec<(Vec<Exact>, Count<usize>)>,
+    alpha: Exact,
+    theta: Exact,
+    variant: &str,
+    passes: Count<usize>,
+) -> PyResult<PyLearned> {
+    let variant = match variant {
+        "eliminate" => repair::Winnow::Eliminate,
+        "demote" => repair::Winnow::Demote,
+        other => {
+            return Err(refused(fastwsp::Error::OutsideDomain {
+                operation: "Winnow",
+                reason: format!("{other:?} is not a variant: eliminate or demote"),
+            }))
+        }
+    };
+    repair::winnow(&labelled(points), alpha.0, theta.0, variant, passes.0)
+        .map(PyLearned)
+        .map_err(refused)
+}
+
 /// SHA-256 of `data`, in lowercase hex: the hash the ledger chains with, implemented in the crate.
 #[pyfunction]
 fn ledger_sha256(data: &[u8]) -> String {
@@ -6657,6 +6752,9 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(repair_invisible, m)?)?;
     m.add_function(wrap_pyfunction!(repair_invisible_candidates, m)?)?;
     m.add_function(wrap_pyfunction!(repair_from_reading, m)?)?;
+    m.add_function(wrap_pyfunction!(repair_perceptron, m)?)?;
+    m.add_function(wrap_pyfunction!(repair_winnow, m)?)?;
+    m.add("repair_Learned", py.get_type::<PyLearned>())?;
     m.add_function(wrap_pyfunction!(ledger_sha256, m)?)?;
     m.add_function(wrap_pyfunction!(ledger_replay, m)?)?;
     m.add_function(wrap_pyfunction!(ledger_first_break, m)?)?;

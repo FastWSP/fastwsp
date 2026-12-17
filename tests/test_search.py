@@ -8,7 +8,12 @@ in either mode.
 The arms run their whole loop on the host: the reference and the placebo spend no call, random search spends the
 budget, and each run is the one the npm package's tests pin. The repairs find the output bias by structure, and the
 structure reader's reading of the reference is already the specification.
+
+The perceptron and Winnow learn from labelled points, one mistake at a time: each run is replayed by a plain
+re-implementation with Fraction, which must make the same mistakes and end on the same weights, and the edit carries
+the start to the end. The perceptron repairs the network naive Bayes compiles.
 """
+import random
 import unittest
 from fractions import Fraction as F
 
@@ -19,7 +24,11 @@ from fastwsp.make.fault import plant
 from fastwsp.measure.oracle import Budget, Host
 from fastwsp.know.read import RuleList
 from fastwsp.search.arm import placebo, random_search, reference, trained
-from fastwsp.search.repair import from_reading, invisible, invisible_candidates, visible
+from fastwsp.ground.edit import apply
+from fastwsp.ground.net import decide
+from fastwsp.make.data import NaiveBayesFold
+from fastwsp.search.repair import (Learned, from_reading, invisible, invisible_candidates, perceptron, visible,
+                                   winnow)
 from fastwsp.search.choose import pick
 
 
@@ -113,6 +122,134 @@ class Repairs(unittest.TestCase):
 
     def test_the_reading_of_a_network_that_meets_its_specification_needs_no_renaming(self):
         self.assertEqual(from_reading(self.ref, self.spec, self.table.domain), (self.ref, None))
+
+
+
+def replay_perceptron(w, b, points, passes):
+    """Collins (2002), Figure 2, with Fraction: the mistakes as (pass, point, chosen), and the weights."""
+    w, b = [row[:] for row in w], b[:]
+    mistakes = []
+    for t in range(passes):
+        before = len(mistakes)
+        for i, (x, y) in enumerate(points):
+            scores = [sum(F(a) * F(v) for a, v in zip(row, x)) + bias for row, bias in zip(w, b)]
+            z = scores.index(max(scores))  # the first of the largest
+            if z != y:
+                w[y] = [a + F(v) for a, v in zip(w[y], x)]
+                w[z] = [a - F(v) for a, v in zip(w[z], x)]
+                b[y] += 1
+                b[z] -= 1
+                mistakes.append((t, i, z))
+        if len(mistakes) == before:
+            return w, b, mistakes, t + 1, True
+    return w, b, mistakes, passes, False
+
+
+def replay_winnow(points, alpha, theta, demote, passes):
+    """Littlestone (1988), Algorithms 3 and 4, with Fraction."""
+    w = [F(1)] * len(points[0][0])
+    mistakes = []
+    for t in range(passes):
+        before = len(mistakes)
+        for i, (x, y) in enumerate(points):
+            z = int(sum(wi for wi, xi in zip(w, x) if xi) > theta)
+            if z != y:
+                w = [(wi * alpha if y else (wi / alpha if demote else F(0))) if xi else wi for wi, xi in zip(w, x)]
+                mistakes.append((t, i, z))
+        if len(mistakes) == before:
+            return w, mistakes, t + 1, True
+    return w, mistakes, passes, False
+
+
+def rows(net):
+    """A one-layer network's weights as rows of Fraction, and its biases."""
+    out = []
+    for line in render(net).splitlines():
+        if line.startswith("L1.W"):
+            values = [F(v) for v in line.split("= [")[1].rstrip("]").split(", ")]
+        elif line.startswith("L1.b"):
+            b = [F(v) for v in line.split("= [")[1].rstrip("]").split(", ")]
+    width = len(values) // len(b)
+    return [values[r * width:(r + 1) * width] for r in range(len(b))], b
+
+
+class Learning(unittest.TestCase):
+    """REPAIR-PERCEPTRON (Collins 2002, Figure 2) and REPAIR-WINNOW (Littlestone 1988, WINNOW1 and WINNOW2)."""
+
+    def test_the_perceptron_is_figure_2_from_any_start_and_its_edit_replays(self):
+        rng = random.Random(20261223)
+        for _ in range(60):
+            d, c = rng.randint(1, 4), rng.randint(2, 4)
+            points = [([rng.randint(-3, 3) for _ in range(d)], rng.randrange(c)) for _ in range(rng.randint(1, 12))]
+            w0 = [[F(rng.randint(-2, 2), rng.randint(1, 3)) for _ in range(d)] for _ in range(c)]
+            b0 = [F(rng.randint(-2, 2)) for _ in range(c)]
+            text = f"arch {d}-{c} linear\nL1.W[:, :] = [{', '.join(str(v) for row in w0 for v in row)}]\n" \
+                   f"L1.b[:] = [{', '.join(str(v) for v in b0)}]"
+            start = fastwsp.ground.text.parse(text)
+            passes = rng.randint(1, 6)
+            got = perceptron(start, points, passes)
+            w, b, mistakes, run, converged = replay_perceptron(w0, b0, points, passes)
+            self.assertIsInstance(got, Learned)
+            self.assertEqual((got.mistakes, got.passes, got.converged), (mistakes, run, converged))
+            self.assertEqual(rows(got.network), (w, b))
+            self.assertEqual(apply(start, got.edit), got.network)
+
+    def test_the_perceptron_repairs_naive_bayes(self):
+        docs = [([3, 5, 4], 0), ([3, 0, 5, 2], 0), ([1, 0, 5, 0, 1], 1), ([1, 4, 3, 0], 2), ([4, 2], 2),
+                ([2, 2, 2, 5, 1], 2), ([3, 1, 5, 0], 2), ([1, 0, 4], 1)]
+        fold = NaiveBayesFold(6, 3)
+        for doc, cls in docs:
+            fold.add(doc, cls)
+        start = fold.network(8)
+        points = [([doc.count(t) for t in range(6)], cls) for doc, cls in docs]
+        self.assertEqual([i for i, (x, y) in enumerate(points) if decide(start, x) != y], [1])
+        learned = perceptron(start, points, 50)
+        self.assertEqual((learned.mistakes, learned.passes, learned.converged),
+                         ([(0, 1, 2), (1, 1, 2), (2, 1, 2), (3, 1, 2)], 5, True))
+        self.assertEqual([decide(learned.network, x) for x, _ in points], [y for _, y in points])
+        self.assertEqual(apply(start, learned.edit), learned.network)
+        w0, b0 = rows(start)
+        self.assertEqual(rows(learned.network), replay_perceptron(w0, b0, points, 50)[:2])
+
+    def test_winnow_is_littlestones_and_its_network_decides_as_it_does(self):
+        rng = random.Random(20261224)
+        for _ in range(60):
+            n = rng.randint(1, 6)
+            points = [([rng.randint(0, 1) for _ in range(n)], rng.randint(0, 1)) for _ in range(rng.randint(1, 16))]
+            alpha = rng.choice([F(2), F(3, 2), F(5, 4), F(3)])
+            theta = rng.choice([F(n), F(n, 2), F(1), F(1, 3)])
+            for variant in ("eliminate", "demote"):
+                passes = rng.randint(1, 5)
+                got = winnow(points, alpha, theta, variant, passes)
+                w, mistakes, run, converged = replay_winnow(points, alpha, theta, variant == "demote", passes)
+                self.assertEqual((got.mistakes, got.passes, got.converged), (mistakes, run, converged))
+                self.assertEqual(rows(got.network), ([[F(0)] * n, w], [F(0), -theta]))
+                for x, _ in points:
+                    self.assertEqual(decide(got.network, x), int(sum(wi for wi, xi in zip(w, x) if xi) > theta))
+
+    def test_pins(self):
+        learned = perceptron(fastwsp.ground.text.parse("arch 1-2 linear"), [([1], 1), ([-1], 0)], 10)
+        self.assertEqual((learned.mistakes, learned.passes, learned.converged), ([(0, 0, 0)], 2, True))
+        self.assertEqual(str(learned.edit), "L1.W[0, 0] = -1\nL1.W[1, 0] = 1\nL1.b[0] = -1\nL1.b[1] = 1")
+        points = [([1, 1, 1], 1), ([1, 0, 0], 1), ([0, 0, 1], 0), ([0, 1, 0], 1), ([1, 0, 1], 1), ([0, 1, 1], 1)]
+        w1 = winnow(points, 2, 2, "eliminate", 5)
+        self.assertEqual(w1.mistakes, [(0, 1, 0), (0, 3, 0), (1, 1, 0), (1, 3, 0)])
+        self.assertEqual(str(w1.edit), "L1.W[1, 0] = 4\nL1.W[1, 1] = 4")
+        self.assertEqual(str(winnow([([1, 1, 0], 0)], 2, 1, "demote", 1).edit), "L1.W[1, 0] = 1/2\nL1.W[1, 1] = 1/2")
+
+    def test_refusals(self):
+        start = fastwsp.ground.text.parse("arch 1-2 linear")
+        for args in [([], 1), ([([1], 1)], 0), ([([1, 2], 1)], 1), ([([1], 2)], 1)]:
+            with self.assertRaises(fastwsp.OutsideDomain):
+                perceptron(start, *args)
+        with self.assertRaises(fastwsp.OutsideDomain):
+            perceptron(fastwsp.ground.text.parse("arch 1-2-2 relu linear"), [([1], 1)], 1)
+        for points, alpha, variant in [([([1], 1)], 1, "demote"), ([([2], 1)], 2, "demote"), ([([1], 2)], 2, "demote"),
+                                       ([([1], 1)], 2, "halve"), ([], 2, "demote")]:
+            with self.assertRaises(fastwsp.OutsideDomain):
+                winnow(points, alpha, 1, variant, 1)
+        with self.assertRaises(fastwsp.Overflow):
+            winnow([([1], 0)], F(7, 5), -1, "demote", 1000)
 
 
 if __name__ == "__main__":

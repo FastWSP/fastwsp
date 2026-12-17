@@ -291,7 +291,11 @@ export declare namespace search {
     const fromReading: typeof m.repair_from_reading;
     const invisible: typeof m.repair_invisible;
     const invisibleCandidates: typeof m.repair_invisible_candidates;
+    const Learned: typeof m.Learned;
+    type Learned = m.Learned;
+    const perceptron: typeof m.repair_perceptron;
     const visible: typeof m.repair_visible;
+    const winnow: typeof m.repair_winnow;
   }
 }
 

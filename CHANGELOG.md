@@ -7,6 +7,22 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `search::repair::perceptron` (REPAIR-PERCEPTRON): the perceptron of Collins (2002), his Figure 2, with one row and
+  one bias a class, from any one-layer linear network: each mistake adds the point to its class's row and takes it
+  from the chosen one's, and a pass with no mistake ends the run. So it repairs a network, such as the one naive Bayes
+  compiles, and gives a `repair::Learned`: the network it ends on, the edit from the start, and every mistake as a
+  `repair::Mistake`.
+- `search::repair::winnow` (REPAIR-WINNOW): WINNOW1 and WINNOW2 of Littlestone (1988), `repair::Winnow::Eliminate`
+  and `Demote`, on inputs and classes of 0 and 1, the weights exact, a sum equal to θ choosing 0, given as a
+  two-output network that `decide` reads as Winnow chooses ([§6.28 of the
+  design](FASTWSP-SPEC-LLD.md#628-learning-one-mistake-at-a-time-repair-perceptron-repair-winnow)).
+- Python `fastwsp.search.repair.perceptron`, `winnow` and `Learned`; JavaScript `search.repair.perceptron`, `winnow`
+  and `Learned`.
+
 ## 0.6.9
 
 ### Added

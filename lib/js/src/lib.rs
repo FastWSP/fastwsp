@@ -6236,3 +6236,84 @@ pub fn repair_from_reading(net: &JsNetwork, spec: JsValue, domain: JsValue) -> O
     let r = repair::from_reading(&net.0, &spec, &self::domain(&domain)?).map_err(refused)?;
     Ok(repaired(r))
 }
+
+/// What a learner learned: `network`, the network it ends on; `edit`, the edit from the start to
+/// it; `mistakes`, each `[pass, point, chosen]` in order; `passes`, the passes it made; and
+/// `converged`, whether its last pass made no mistake.
+#[wasm_bindgen(js_name = Learned)]
+pub struct JsLearned(repair::Learned);
+
+#[wasm_bindgen(js_class = Learned)]
+impl JsLearned {
+    #[wasm_bindgen(getter)]
+    pub fn network(&self) -> JsNetwork {
+        JsNetwork(self.0.network.clone())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn edit(&self) -> JsEdit {
+        JsEdit(self.0.edit.clone())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn mistakes(&self) -> Array {
+        self.0
+            .mistakes
+            .iter()
+            .map(|m| tuple(&[n(m.pass), n(m.point), n(m.chosen)]))
+            .collect()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn passes(&self) -> usize {
+        self.0.passes
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn converged(&self) -> bool {
+        self.0.converged
+    }
+}
+
+/// The perceptron (Collins 2002, Figure 2) from any one-layer linear network: `points` are
+/// `[x, class]`, and each mistake adds the point to its class's row and subtracts it from the
+/// chosen one's, with 1 to and from their biases, for at most `passes` passes.
+#[wasm_bindgen]
+pub fn repair_perceptron(start: &JsNetwork, points: JsValue, passes: JsValue) -> Out<JsLearned> {
+    let points = labelled(&points, "the perceptron")?;
+    repair::perceptron(&start.0, &points, count(&passes)?)
+        .map(JsLearned)
+        .map_err(refused)
+}
+
+/// Winnow (Littlestone 1988) over inputs of 0 and 1 and two classes: `variant` is
+/// `"eliminate"` (WINNOW1) or `"demote"` (WINNOW2), its weights exact, as a two-output network.
+#[wasm_bindgen]
+pub fn repair_winnow(
+    points: JsValue,
+    alpha: JsValue,
+    theta: JsValue,
+    variant: &str,
+    passes: JsValue,
+) -> Out<JsLearned> {
+    let points = labelled(&points, "Winnow")?;
+    let variant = match variant {
+        "eliminate" => repair::Winnow::Eliminate,
+        "demote" => repair::Winnow::Demote,
+        _ => {
+            return Err(outside(
+                "Winnow",
+                format!("the variant {variant:?} is neither \"eliminate\" nor \"demote\""),
+            ))
+        }
+    };
+    repair::winnow(
+        &points,
+        exact(&alpha)?,
+        exact(&theta)?,
+        variant,
+        count(&passes)?,
+    )
+    .map(JsLearned)
+    .map_err(refused)
+}

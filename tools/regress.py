@@ -900,6 +900,26 @@ def repairs():
             show(invisible_candidates(swapped)), show(from_reading(swapped, spec(), dom)))
 
 
+@case("search.repair.perceptron", "search.repair.winnow", "search.repair.Learned")
+def learning_repairs():
+    from fastwsp.make.data import NaiveBayesFold
+    from fastwsp.ground.text import parse
+    from fastwsp.search.repair import perceptron, winnow
+    docs = [([3, 5, 4], 0), ([3, 0, 5, 2], 0), ([1, 0, 5, 0, 1], 1), ([1, 4, 3, 0], 2), ([4, 2], 2),
+            ([2, 2, 2, 5, 1], 2), ([3, 1, 5, 0], 2), ([1, 0, 4], 1)]
+    f = NaiveBayesFold(6, 3)
+    for d, c in docs:
+        f.add(d, c)
+    points = [([d.count(t) for t in range(6)], c) for d, c in docs]
+    disjunction = [([1, 1, 1], 1), ([1, 0, 0], 1), ([0, 0, 1], 0), ([0, 1, 0], 1), ([1, 0, 1], 1), ([0, 1, 1], 1)]
+    noisy = disjunction + [([1, 0, 0], 0), ([1, 1, 0], 0)]
+    return [run(lambda: perceptron(f.network(8), points, 50)), run(lambda: perceptron(hot(), [([0, 0, 0], 0)], 1)),
+            run(lambda: perceptron(parse("arch 2-2 linear"), [([1, 2], 1), ([-1, 0], 0), ([2, -3], 1)], 3)),
+            [run(lambda: winnow(pts, a, t, v, 4)) for pts in (disjunction, noisy) for a, t in ((2, 2), (F(3, 2), 1))
+             for v in ("eliminate", "demote")],
+            run(lambda: winnow(disjunction, 1, 2, "demote", 4)), run(lambda: winnow([([1], 0)], F(7, 5), -1, "demote", 1000))]
+
+
 # host
 
 @functools.lru_cache(None)

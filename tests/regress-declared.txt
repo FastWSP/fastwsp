@@ -1,4 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities DATA-NAIVE-BAYES is added after DATA-TABLE-BYTES: multinomial naive Bayes counted as a fold and compiled to a network (LLD §6.27)
-registry_records the registry holds 114 capabilities, with DATA-NAIVE-BAYES
+registry_capabilities REPAIR-PERCEPTRON and REPAIR-WINNOW are added after REPAIR-BY-READING: the perceptron from any one-layer network, and Winnow as a two-output network (LLD §6.28)
+registry_records the registry holds 116 capabilities, with REPAIR-PERCEPTRON and REPAIR-WINNOW
