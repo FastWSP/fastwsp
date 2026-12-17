@@ -792,7 +792,7 @@ pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
         0x5be0_cd19,
     ];
     let whole = bytes.len() - bytes.len() % 64;
-    for block in bytes[..whole].chunks_exact(64) {
+    for block in bytes[..whole].as_chunks::<64>().0 {
         sha256_block(&mut h, block);
     }
     // The tail, then 0x80, zeros to 56 bytes past a block's start, and the length in bits.
@@ -803,7 +803,7 @@ pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
     let end = if tail.len() < 56 { 64 } else { 128 };
     let bits = (bytes.len() as u64).wrapping_mul(8);
     last[end - 8..end].copy_from_slice(&bits.to_be_bytes());
-    for block in last[..end].chunks_exact(64) {
+    for block in last[..end].as_chunks::<64>().0 {
         sha256_block(&mut h, block);
     }
     let mut out = [0u8; 32];
@@ -816,8 +816,8 @@ pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
 /// One 64-byte block of SHA-256 into the state `h`.
 pub(crate) fn sha256_block(h: &mut [u32; 8], block: &[u8]) {
     let mut w = [0u32; 64];
-    for (i, word) in block.chunks_exact(4).enumerate() {
-        w[i] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+    for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
+        w[i] = u32::from_be_bytes(*word);
     }
     for i in 16..64 {
         let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);

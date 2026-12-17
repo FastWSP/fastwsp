@@ -871,7 +871,7 @@ mod tests {
                 0x1f83_d9ab,
                 0x5be0_cd19,
             ];
-            for block in m.chunks_exact(64) {
+            for block in m.as_chunks::<64>().0 {
                 crate::ground::text::sha256_block(&mut h, block);
             }
             let want: Vec<u8> = h.iter().flat_map(|w| w.to_be_bytes()).collect();
