@@ -26,7 +26,7 @@
 //! point, by [`crate::ground::num::cos_fixed`].
 
 use crate::ground::num::{cos_fixed, Rational};
-use crate::ground::text::{hex, sha256};
+use crate::ground::text::{hex, Sha256};
 use crate::Error;
 
 const OP: &str = "int8 vectors";
@@ -391,18 +391,31 @@ impl Int8Vectors {
     pub fn bytes(&self) -> Vec<u8> {
         let head = header(self.len(), self.dim);
         let mut out = Vec::with_capacity(head.len() + 8 * self.len() + self.codes.len());
-        out.extend_from_slice(head.as_bytes());
-        for &(m, e) in &self.scales {
-            out.extend_from_slice(&m.to_le_bytes());
-            out.extend_from_slice(&e.to_le_bytes());
-        }
-        out.extend(self.codes.iter().map(|&q| q.to_le_bytes()[0]));
+        self.write(&mut |b| out.extend_from_slice(b));
         out
+    }
+
+    /// The bytes, a piece at a time, so a digest hashes them as they are written.
+    fn write(&self, put: &mut impl FnMut(&[u8])) {
+        put(header(self.len(), self.dim).as_bytes());
+        for &(m, e) in &self.scales {
+            put(&m.to_le_bytes());
+            put(&e.to_le_bytes());
+        }
+        let mut buffer = [0u8; 4096];
+        for chunk in self.codes.chunks(buffer.len()) {
+            for (b, &q) in buffer.iter_mut().zip(chunk) {
+                *b = q.to_le_bytes()[0];
+            }
+            put(&buffer[..chunk.len()]);
+        }
     }
 
     /// The SHA-256 of the bytes, in lowercase hex.
     pub fn digest(&self) -> String {
-        hex(&sha256(&self.bytes()))
+        let mut hasher = Sha256::new();
+        self.write(&mut |b| hasher.update(b));
+        hex(&hasher.finish())
     }
 
     /// The vectors whose bytes these are. Refused with `OutsideDomain`: a header that is not
@@ -780,6 +793,17 @@ mod tests {
             usize::MAX / 2 + 2,
             &[vec![]]
         )));
+    }
+
+    #[test]
+    fn the_digest_is_the_sha256_of_the_bytes_at_every_size() {
+        for (dim, rows) in [(1, 0), (3, 1), (4096, 1), (4097, 2), (100, 123)] {
+            let values: Vec<i64> = (0..dim * rows)
+                .map(|i| (i as i64 * 7919) % 1001 - 500)
+                .collect();
+            let v = Int8Vectors::from_i64(dim, &values).unwrap();
+            assert_eq!(v.digest(), hex(&crate::ground::text::sha256(&v.bytes())));
+        }
     }
 
     #[test]

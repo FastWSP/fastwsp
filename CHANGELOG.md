@@ -7,6 +7,15 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Fixed
+
+- `Int8Vectors::digest` and `Block::digest` hash their bytes as they write them, a block of 4 KiB at a time, where
+  they wrote the bytes out whole and hashed that copy. A digest of the bulk values now holds nothing beside them: in
+  JavaScript, the digest of 6,000 int8 vectors of 4,096 dimensions grew the module's memory by 23.5 MB and now leaves
+  it as it was. Every digest is the same.
+
 ## 0.6.13
 
 ### Added

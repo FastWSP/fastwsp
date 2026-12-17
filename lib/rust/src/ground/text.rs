@@ -781,36 +781,80 @@ const K: [u32; 64] = [
 /// where they lie, and only its tail and the padding, at most two blocks, are written out, so a
 /// digest holds nothing beside the bytes it is given.
 pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
-    let mut h: [u32; 8] = [
-        0x6a09_e667,
-        0xbb67_ae85,
-        0x3c6e_f372,
-        0xa54f_f53a,
-        0x510e_527f,
-        0x9b05_688c,
-        0x1f83_d9ab,
-        0x5be0_cd19,
-    ];
-    let whole = bytes.len() - bytes.len() % 64;
-    for block in bytes[..whole].as_chunks::<64>().0 {
-        sha256_block(&mut h, block);
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finish()
+}
+
+/// SHA-256 fed in pieces: the digest of the pieces one after another, as [`sha256`] gives it,
+/// with nothing held but one block. A value can hash its bytes as it writes them, never holding
+/// them whole.
+pub(crate) struct Sha256 {
+    h: [u32; 8],
+    block: [u8; 64],
+    filled: usize,
+    len: u64,
+}
+
+impl Sha256 {
+    pub(crate) const fn new() -> Self {
+        Self {
+            h: [
+                0x6a09_e667,
+                0xbb67_ae85,
+                0x3c6e_f372,
+                0xa54f_f53a,
+                0x510e_527f,
+                0x9b05_688c,
+                0x1f83_d9ab,
+                0x5be0_cd19,
+            ],
+            block: [0; 64],
+            filled: 0,
+            len: 0,
+        }
     }
-    // The tail, then 0x80, zeros to 56 bytes past a block's start, and the length in bits.
-    let tail = &bytes[whole..];
-    let mut last = [0u8; 128];
-    last[..tail.len()].copy_from_slice(tail);
-    last[tail.len()] = 0x80;
-    let end = if tail.len() < 56 { 64 } else { 128 };
-    let bits = (bytes.len() as u64).wrapping_mul(8);
-    last[end - 8..end].copy_from_slice(&bits.to_be_bytes());
-    for block in last[..end].as_chunks::<64>().0 {
-        sha256_block(&mut h, block);
+
+    /// The next bytes of the message.
+    pub(crate) fn update(&mut self, mut bytes: &[u8]) {
+        self.len = self.len.wrapping_add(bytes.len() as u64);
+        if self.filled > 0 {
+            let take = (64 - self.filled).min(bytes.len());
+            self.block[self.filled..self.filled + take].copy_from_slice(&bytes[..take]);
+            self.filled += take;
+            bytes = &bytes[take..];
+            if self.filled < 64 {
+                return;
+            }
+            sha256_block(&mut self.h, &self.block);
+            self.filled = 0;
+        }
+        let whole = bytes.len() - bytes.len() % 64;
+        for block in bytes[..whole].as_chunks::<64>().0 {
+            sha256_block(&mut self.h, block);
+        }
+        let rest = &bytes[whole..];
+        self.block[..rest.len()].copy_from_slice(rest);
+        self.filled = rest.len();
     }
-    let mut out = [0u8; 32];
-    for (i, word) in h.iter().enumerate() {
-        out[4 * i..4 * i + 4].copy_from_slice(&word.to_be_bytes());
+
+    /// The digest: the tail, then 0x80, zeros to 56 bytes past a block's start, and the
+    /// length in bits.
+    pub(crate) fn finish(mut self) -> [u8; 32] {
+        let mut last = [0u8; 128];
+        last[..self.filled].copy_from_slice(&self.block[..self.filled]);
+        last[self.filled] = 0x80;
+        let end = if self.filled < 56 { 64 } else { 128 };
+        last[end - 8..end].copy_from_slice(&self.len.wrapping_mul(8).to_be_bytes());
+        for block in last[..end].as_chunks::<64>().0 {
+            sha256_block(&mut self.h, block);
+        }
+        let mut out = [0u8; 32];
+        for (i, word) in self.h.iter().enumerate() {
+            out[4 * i..4 * i + 4].copy_from_slice(&word.to_be_bytes());
+        }
+        out
     }
-    out
 }
 
 /// One 64-byte block of SHA-256 into the state `h`.

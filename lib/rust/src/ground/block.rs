@@ -17,7 +17,7 @@
 
 use crate::error::amount;
 use crate::ground::num::Rational;
-use crate::ground::text::{hex, sha256};
+use crate::ground::text::{hex, Sha256};
 use crate::Error;
 
 const OP: &str = "a block";
@@ -373,6 +373,14 @@ impl Block {
     /// joined by `x`, padded with spaces so that the line and its line feed fill a multiple of 8
     /// bytes; then the numerators, little-endian, which so begin on an 8-byte boundary.
     pub fn bytes(&self) -> Vec<u8> {
+        let head = self.head();
+        let mut out = Vec::with_capacity(head.len() + self.len() * self.kind().width());
+        self.write(&head, &mut |b| out.extend_from_slice(b));
+        out
+    }
+
+    /// The header line, padded so that it and its line feed fill a multiple of 8 bytes.
+    fn head(&self) -> String {
         let mut head = format!(
             "block {} {} {}",
             self.kind().name(),
@@ -383,22 +391,34 @@ impl Block {
             head.push(' ');
         }
         head.push('\n');
-        let mut out = Vec::with_capacity(head.len() + self.len() * self.kind().width());
-        out.extend_from_slice(head.as_bytes());
+        head
+    }
+
+    /// The bytes after `head`, a piece at a time, so a digest hashes them as they are written.
+    fn write(&self, head: &str, put: &mut impl FnMut(&[u8])) {
+        put(head.as_bytes());
+        let mut buffer = [0u8; 4096];
+        let mut filled = 0;
+        let mut push = |b: &[u8], put: &mut dyn FnMut(&[u8])| {
+            if filled + b.len() > buffer.len() {
+                put(&buffer[..filled]);
+                filled = 0;
+            }
+            buffer[filled..filled + b.len()].copy_from_slice(b);
+            filled += b.len();
+        };
         match &self.numerators {
-            Numerators::I32(v) => v
-                .iter()
-                .for_each(|n| out.extend_from_slice(&n.to_le_bytes())),
-            Numerators::I64(v) => v
-                .iter()
-                .for_each(|n| out.extend_from_slice(&n.to_le_bytes())),
+            Numerators::I32(v) => v.iter().for_each(|n| push(&n.to_le_bytes(), put)),
+            Numerators::I64(v) => v.iter().for_each(|n| push(&n.to_le_bytes(), put)),
         }
-        out
+        put(&buffer[..filled]);
     }
 
     /// The SHA-256 of the bytes, in lowercase hex.
     pub fn digest(&self) -> String {
-        hex(&sha256(&self.bytes()))
+        let mut hasher = Sha256::new();
+        self.write(&self.head(), &mut |b| hasher.update(b));
+        hex(&hasher.finish())
     }
 
     /// The block whose bytes these are. Refused with `OutsideDomain`: a header that is not
@@ -512,6 +532,19 @@ mod tests {
 
     fn q(n: i128, d: i128) -> Rational {
         Rational::new(n, d).unwrap()
+    }
+
+    #[test]
+    fn the_digest_is_the_sha256_of_the_bytes_at_every_size() {
+        for n in [0_usize, 1, 1023, 1024, 1025, 3000] {
+            let small =
+                Block::from_i32(&[n], (0..n as i32).map(|i| i * 7 - 50).collect(), 1).unwrap();
+            let wide =
+                Block::from_i64(&[n], (0..n as i64).map(|i| (i << 33) - 9).collect(), 7).unwrap();
+            for b in [small, wide] {
+                assert_eq!(b.digest(), hex(&crate::ground::text::sha256(&b.bytes())));
+            }
+        }
     }
 
     #[test]

@@ -845,6 +845,25 @@ mod tests {
     }
 
     #[test]
+    fn sha256_fed_in_any_pieces_is_the_digest_of_the_whole() {
+        let data: Vec<u8> = (0..700_u32).map(|i| (i * 104_729 % 253) as u8).collect();
+        for n in [0, 1, 55, 56, 63, 64, 65, 127, 128, 129, 700] {
+            for cut in [1, 3, 63, 64, 65, 200] {
+                let mut hasher = crate::ground::text::Sha256::new();
+                for piece in data[..n].chunks(cut) {
+                    hasher.update(piece);
+                    hasher.update(&[]);
+                }
+                assert_eq!(
+                    hasher.finish(),
+                    sha256(&data[..n]),
+                    "{n} bytes in pieces of {cut}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn sha256_pads_every_tail_as_the_whole_message_padded_would() {
         // The message padded whole, as FIPS 180-4 §5.1.1 writes it, then hashed a block at a time
         // by the published compression, which the vectors above check.
