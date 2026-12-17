@@ -1,7 +1,7 @@
 """The ground stratum from Python: an interval of doubles that holds its exact value, the bound on float mode's error,
 a seed's stream, an edit as a difference and as a projection, the validity gates and the spot check, a block of exact
 numbers in its canonical form, read in place, a binary logarithm and a cosine in fixed point checked exactly against
-their definitions with Fractions, and a network scaled to whole weights, exact in floats under its bound: at every point of D1 to D8 under seeds 0 to 99, and of the
+their definitions with Fractions, int8 codes of vectors with their scales, similarity and bound checked the same way, and a network scaled to whole weights, exact in floats under its bound: at every point of D1 to D8 under seeds 0 to 99, and of the
 timing run's five networks (tools/timing.py).
 
 The vectors are D5's reference and its hot unit (unit 3). Each value is the one the npm package's tests pin, so the
@@ -9,6 +9,7 @@ three languages are held to the same answers.
 """
 import ctypes
 import hashlib
+import math
 import struct
 import sys
 import unittest
@@ -25,6 +26,7 @@ from fastwsp.ground.net import Network, Scaled, forward, scaled
 from fastwsp.ground.num import Interval, cos_fixed, float_error, log2_fixed
 from fastwsp.ground.seed import Seed
 from fastwsp.ground.text import parse, render
+from fastwsp.ground.vec import Int8Vectors
 from fastwsp.make.data import from_rule
 from fastwsp.make.fault import plant
 
@@ -223,6 +225,110 @@ class FixedPoint(unittest.TestCase):
             cos_fixed(2 ** 127, 1, 1, 16)
         with self.assertRaises(OutsideDomain):
             cos_fixed(True, 1, 1, 16)
+
+
+def _double(bits):
+    """The double with these 64 bits, its exponent field kept below 0x7ff so that it is finite."""
+    bits &= ~(1 << 62) if (bits >> 52) & 0x7FF == 0x7FF else (1 << 64) - 1
+    return struct.unpack("<d", struct.pack("<Q", bits))[0]
+
+
+class Int8Codes(unittest.TestCase):
+    """VEC-INT8, checked exactly with Fractions: the scale is the least m 2^e (2^23 <= m < 2^24) with 127 m 2^e >= the
+    peak, each code is the value over the scale rounded half to even (Python's round of a Fraction), and the
+    similarity lies within the bound of the dot product of the floats read."""
+
+    def drawn(self, k, d, spread):
+        seed = Seed(20261218)
+        out = []
+        for i in range(d):
+            x = _double(seed.draw("check.int8.bits", d * k + i))
+            mantissa, exponent = math.frexp(x)
+            out.append(math.ldexp(mantissa, exponent % spread - spread // 2) if x else x)
+        return out
+
+    def test_the_scale_is_the_least_that_holds_the_peak_and_each_code_rounds_half_to_even(self):
+        for k in range(300):
+            d = 1 + k % 9
+            values = self.drawn(k, d, 2000 if k % 3 == 0 else 40)
+            v = Int8Vectors.from_f64(d, values)
+            m, e = v.scale(0)
+            peak = max(abs(F(x)) for x in values)
+            if peak == 0:
+                self.assertEqual((m, e, v.row(0)), (0, 0, [0] * d))
+                continue
+            s = F(m) * F(2) ** e
+            self.assertTrue(1 << 23 <= m < 1 << 24)
+            below = F(m - 1) * F(2) ** e if m > 1 << 23 else F((1 << 24) - 1) * F(2) ** (e - 1)
+            self.assertTrue(127 * s >= peak > 127 * below, (values, m, e))
+            self.assertEqual(v.row(0), [round(F(x) / s) for x in values])
+            self.assertEqual(max(abs(q) for q in v.row(0)), 127)
+
+    def test_the_similarity_lies_within_the_bound_and_the_cosine_is_cos_fixed_of_the_codes(self):
+        held = 0
+        for k in range(300):
+            d = 1 + k % 17
+            x, y = self.drawn(2 * k, d, 30), self.drawn(2 * k + 1, d, 30)
+            v = Int8Vectors.from_f64(d, x + y)
+            dot = sum(F(a) * F(b) for a, b in zip(x, y))
+            similarity, bound = v.similarity(0, v, 1), v.bound(0, v, 1)
+            self.assertTrue(abs(dot - similarity) <= bound, (x, y))
+            (ma, ea), (mb, eb) = v.scale(0), v.scale(1)
+            qa, qb = v.row(0), v.row(1)
+            code_dot = sum(a * b for a, b in zip(qa, qb))
+            self.assertEqual(v.code_dot(0, v, 1), code_dot)
+            self.assertEqual(similarity, F(ma * mb * code_dot) * F(2) ** (ea + eb))
+            self.assertEqual(bound, F(ma * mb) * F(2) ** (ea + eb) * (2 * sum(map(abs, qa)) + 2 * sum(map(abs, qb)) + d) / 4)
+            if any(qa) and any(qb):
+                self.assertEqual(v.cosine(0, v, 1, 30), cos_fixed(code_dot, sum(q * q for q in qa), sum(q * q for q in qb), 30))
+            held += 1
+        self.assertEqual(held, 300)
+
+    def test_whole_numbers_read_as_floats_or_integers_give_the_same_codes(self):
+        seed = Seed(20261218)
+        ints = [seed.draw("check.int8.int", i) % (1 << 52) - (1 << 51) for i in range(64)]
+        self.assertEqual(Int8Vectors.from_i64(8, ints), Int8Vectors.from_f64(8, [float(n) for n in ints]))
+        self.assertEqual(Int8Vectors.from_i64(8, array("q", ints)), Int8Vectors.from_f64(8, array("d", map(float, ints))))
+        self.assertEqual(Int8Vectors.from_i64(2, [-(1 << 63), (1 << 63) - 1]).row(0), [-127, 127])
+
+    def test_the_bytes_are_a_padded_header_the_scales_then_the_codes(self):
+        v = Int8Vectors.from_f64(3, [127.0, 2.5, 3.5, 0.0, 0.0, 0.0])
+        self.assertEqual((len(v), v.dim, v.row(0), v.scale(0), v.scale(1)), (2, 3, [127, 2, 4], (1 << 23, -23), (0, 0)))
+        data = v.bytes()
+        self.assertEqual(data, b"int8 2 3       \n" + struct.pack("<Ii", 1 << 23, -23) + struct.pack("<Ii", 0, 0)
+                         + struct.pack("<6b", 127, 2, 4, 0, 0, 0))
+        self.assertEqual((Int8Vectors.read(data), v.digest()), (v, hashlib.sha256(data).hexdigest()))
+        self.assertEqual(hash(Int8Vectors.read(data)), hash(v))
+        for wrong in (data[:-1], data.replace(b"int8 2 3", b"int8 2 4"), data[:16] + struct.pack("<Ii", 1, -23) + data[24:],
+                      data[:40] + struct.pack("<b", -128) + data[41:], data[:40] + struct.pack("<b", 126) + data[41:]):
+            with self.assertRaises(OutsideDomain):
+                Int8Vectors.read(wrong)
+
+    def test_numpy_reads_the_codes_in_place(self):
+        v = Int8Vectors.from_f64(2, [1.0, -1.0, 0.5, 2.0])
+        face = v.__array_interface__
+        address, read_only = face["data"]
+        self.assertEqual((face["version"], face["shape"], face["typestr"], read_only), (3, (2, 2), "|i1", True))
+        self.assertEqual(ctypes.string_at(address, 4), struct.pack("<4b", *v.codes()))
+        self.assertEqual(v.codes(), [127, -127, 32, 127])
+
+    def test_what_int8_vectors_refuse(self):
+        for dim, values in ((0, []), (2, [1.0, 2.0, 3.0]), (1, [float("nan")]), (1, [float("inf")])):
+            with self.assertRaises(OutsideDomain):
+                Int8Vectors.from_f64(dim, values)
+        with self.assertRaises(Overflow):
+            Int8Vectors.from_i64(1, [1 << 63])
+        v, w = Int8Vectors.from_f64(2, [1.0, 2.0]), Int8Vectors.from_f64(3, [1.0, 2.0, 3.0])
+        for call in (lambda: v.code_dot(0, w, 0), lambda: v.row(1), lambda: v.scale(1), lambda: v.cosine(0, v, 1, 16)):
+            with self.assertRaises(OutsideDomain):
+                call()
+        zeros = Int8Vectors.from_f64(2, [0.0, -0.0])
+        with self.assertRaises(OutsideDomain):
+            zeros.cosine(0, v, 0, 16)
+        self.assertEqual((zeros.similarity(0, v, 0), zeros.bound(0, v, 0)), (0, 0))
+        tiny = Int8Vectors.from_f64(1, [1e-30])
+        with self.assertRaises(Overflow):
+            tiny.similarity(0, tiny, 0)
 
 
 class ScaledNetwork(unittest.TestCase):

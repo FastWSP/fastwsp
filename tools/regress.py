@@ -268,6 +268,20 @@ def lex_hashing():
             run(lambda: Vocabulary(["cat", "cat"])), run(lambda: Vocabulary.read("vocabulary\n"))]
 
 
+@case("ground.vec.Int8Vectors")
+def vec_int8():
+    from fastwsp.ground.vec import Int8Vectors
+    v = Int8Vectors.from_f64(3, [1.0, 2.0, 3.0, 100.0, 200.0, 300.0, -3.0, 0.5, 0.0, 0.0, -0.0, 0.0, 127.0, 2.5, 3.5,
+                                 1e-300, 2.0 ** -1074, -3 * 2.0 ** -1074])
+    w = Int8Vectors.from_i64(2, [5, -7, -(1 << 63), (1 << 63) - 1, 127 * (1 << 24) - 1, 0])
+    pairs = [(0, 1), (0, 2), (2, 2), (1, 4)]
+    return [v.codes(), [v.scale(i) for i in range(len(v))], w.codes(), [w.scale(i) for i in range(len(w))],
+            [(v.code_dot(i, v, j), v.cosine(i, v, j, 16), v.similarity(i, v, j), v.bound(i, v, j)) for i, j in pairs],
+            v.digest(), w.digest(), Int8Vectors.read(v.bytes()) == v, run(lambda: v.cosine(3, v, 0, 16)),
+            run(lambda: v.similarity(5, v, 5)), run(lambda: Int8Vectors.from_f64(2, [1.0])),
+            run(lambda: Int8Vectors.from_f64(1, [float("nan")])), run(lambda: v.code_dot(0, w, 0))]
+
+
 @case("ground.edit.Edit")
 def edit_text():
     from fastwsp.ground.edit import Edit

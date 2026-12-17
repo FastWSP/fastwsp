@@ -14,7 +14,7 @@
 //! as a `BigInt`, a `u128` or an `i128` as its decimal text, which a `u128` going in may also be;
 //! counts and indices as numbers.
 
-use fastwsp::ground::{block, edit, gate, lex, net, num, seed, text};
+use fastwsp::ground::{block, edit, gate, lex, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -1431,6 +1431,165 @@ pub fn lex_hashed_counts(tokens: JsValue, slots: JsValue, signed: Option<bool>) 
 #[wasm_bindgen]
 pub fn lex_fnv1a64(data: &[u8]) -> u64 {
     lex::fnv1a64(data)
+}
+
+// ground.vec
+
+/// Floats given as a `Float64Array` or a `Float32Array` (each value widened exactly), copied once
+/// into the module's memory, or as an array of numbers.
+fn floats_of(v: &JsValue) -> Out<Vec<f64>> {
+    if let Some(t) = v.dyn_ref::<js_sys::Float64Array>() {
+        return Ok(t.to_vec());
+    }
+    if let Some(t) = v.dyn_ref::<js_sys::Float32Array>() {
+        return Ok(t.to_vec().into_iter().map(f64::from).collect());
+    }
+    list(v, "int8 vectors")?
+        .iter()
+        .map(|x| {
+            x.as_f64()
+                .ok_or_else(|| outside("int8 vectors", format!("{} is not a number", show(x))))
+        })
+        .collect()
+}
+
+/// Vectors of one dimension as int8 codes, each with one dyadic scale (VEC-INT8): the scale of a
+/// vector is `m·2^e`, `m` a 24-bit whole number, the least with `127·m·2^e` at least the vector's
+/// largest magnitude, and each value is coded as itself over the scale, rounded to nearest, ties
+/// to even. `Int8Vectors.fromF64(dim, values)` reads floats exactly, as a `Float64Array`, a
+/// `Float32Array` or an array of numbers; `Int8Vectors.fromI64(dim, values)` reads whole numbers
+/// exactly, as a `BigInt64Array` or an array of safe integers or `BigInt`s. `codes()` copies the
+/// codes out as an `Int8Array`. `bytes()`, `digest()` and `Int8Vectors.read(data)` write it, name
+/// it and read it back.
+#[wasm_bindgen(js_name = Int8Vectors)]
+pub struct JsInt8Vectors(vec::Int8Vectors);
+
+#[wasm_bindgen(js_class = Int8Vectors)]
+impl JsInt8Vectors {
+    /// The vectors `values` holds, `dim` floats each, row-major, each read exactly. Refused with
+    /// `OutsideDomain`: `dim` 0, a number of values that is not a multiple of `dim`, and a value
+    /// that is not finite.
+    #[wasm_bindgen(js_name = fromF64)]
+    pub fn from_f64(dim: JsValue, values: JsValue) -> Out<JsInt8Vectors> {
+        vec::Int8Vectors::from_f64(count(&dim)?, &floats_of(&values)?)
+            .map(JsInt8Vectors)
+            .map_err(refused)
+    }
+
+    /// The vectors `values` holds, `dim` whole numbers each, row-major, read exactly: counts, as
+    /// the hashing trick and a vocabulary give them. Refused with `OutsideDomain` as `fromF64` is,
+    /// and with `Overflow` for a number outside a 64-bit integer.
+    #[wasm_bindgen(js_name = fromI64)]
+    pub fn from_i64(dim: JsValue, values: JsValue) -> Out<JsInt8Vectors> {
+        let typed = values
+            .dyn_ref::<js_sys::BigInt64Array>()
+            .map(js_sys::BigInt64Array::to_vec);
+        let values: Vec<i64> = match typed {
+            Some(copied) => copied,
+            None => list(&values, "int8 vectors")?
+                .iter()
+                .map(|x| i64::try_from(signed(x)?).map_err(|_| overflow("int8 vectors")))
+                .collect::<Out<_>>()?,
+        };
+        vec::Int8Vectors::from_i64(count(&dim)?, &values)
+            .map(JsInt8Vectors)
+            .map_err(refused)
+    }
+
+    /// The dimension of every vector.
+    #[wasm_bindgen(getter)]
+    pub fn dim(&self) -> usize {
+        self.0.dim()
+    }
+
+    /// The number of vectors.
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Every code, `length · dim` of them, row-major, copied out as an `Int8Array`.
+    pub fn codes(&self) -> js_sys::Int8Array {
+        js_sys::Int8Array::from(self.0.codes())
+    }
+
+    /// The codes of vector `i`, an `Int8Array`. Refused with `OutsideDomain` when there is no
+    /// vector `i`.
+    pub fn row(&self, i: JsValue) -> Out<js_sys::Int8Array> {
+        self.0
+            .row(count(&i)?)
+            .map(js_sys::Int8Array::from)
+            .map_err(refused)
+    }
+
+    /// The scale of vector `i` as `[m, e]`, for `m·2^e`; `[0, 0]` for a vector of zeros.
+    pub fn scale(&self, i: JsValue) -> Out<JsValue> {
+        let (m, e) = self.0.scale(count(&i)?).map_err(refused)?;
+        Ok(frozen([JsValue::from(m), JsValue::from(e)]))
+    }
+
+    /// The dot product of the codes of vector `i` and of `other`'s vector `j`, exact, a `BigInt`.
+    /// Refused with `OutsideDomain`: dimensions that differ, and a vector that is not there.
+    #[wasm_bindgen(js_name = codeDot)]
+    pub fn code_dot(&self, i: JsValue, other: &JsInt8Vectors, j: JsValue) -> Out<i64> {
+        self.0
+            .code_dot(count(&i)?, &other.0, count(&j)?)
+            .map_err(refused)
+    }
+
+    /// The cosine of the codes of vector `i` and of `other`'s vector `j` in fixed point with
+    /// `fracBits` binary places, as decimal text: exactly `cosFixed` of their dot product and
+    /// squared norms (the scales cancel). Refused as `codeDot` is, and for a vector of zeros.
+    pub fn cosine(
+        &self,
+        i: JsValue,
+        other: &JsInt8Vectors,
+        j: JsValue,
+        frac_bits: JsValue,
+    ) -> Out<String> {
+        self.0
+            .cosine(count(&i)?, &other.0, count(&j)?, count(&frac_bits)?)
+            .map(|c| c.to_string())
+            .map_err(refused)
+    }
+
+    /// The dot product of the values the codes stand for, `s_i·s_j·(q_i · q_j)`, as exact text.
+    /// Refused as `codeDot` is, and with `Overflow` when it is not a ratio of two 128-bit
+    /// integers.
+    pub fn similarity(&self, i: JsValue, other: &JsInt8Vectors, j: JsValue) -> Out<JsValue> {
+        self.0
+            .similarity(count(&i)?, &other.0, count(&j)?)
+            .map(|r| exact_out(&r))
+            .map_err(refused)
+    }
+
+    /// How far the similarity may lie from the dot product of the vectors that were read,
+    /// `s_i·s_j·(2‖q_i‖₁ + 2‖q_j‖₁ + dim)/4`, as exact text. Refused as `similarity` is.
+    pub fn bound(&self, i: JsValue, other: &JsInt8Vectors, j: JsValue) -> Out<JsValue> {
+        self.0
+            .bound(count(&i)?, &other.0, count(&j)?)
+            .map(|r| exact_out(&r))
+            .map_err(refused)
+    }
+
+    /// The bytes: a line `int8 <length> <dim>`, padded with spaces to a multiple of 8 bytes, then
+    /// each scale (`m` a `u32`, `e` an `i32`, little-endian), then the codes, a byte each.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// The vectors whose bytes these are. Refused with `OutsideDomain`: bytes `bytes()` would not
+    /// write, a vector out of its canonical form among them.
+    pub fn read(data: &[u8]) -> Out<JsInt8Vectors> {
+        vec::Int8Vectors::read(data)
+            .map(JsInt8Vectors)
+            .map_err(refused)
+    }
 }
 
 // ground.gate

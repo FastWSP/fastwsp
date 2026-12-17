@@ -7,6 +7,19 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::vec::Int8Vectors` (VEC-INT8): vectors of one dimension as int8 codes, each vector with one dyadic scale,
+  the least `m·2^e` (`m` of 24 bits) whose 127 times holds the vector's peak, each value coded to nearest, ties to even;
+  read from doubles or whole numbers exactly. Between two vectors: the dot product of the codes, their cosine by
+  `cos_fixed`, and the similarity `s_i·s_j·(q_i · q_j)` with its bound `s_i·s_j·(2‖q_i‖₁ + 2‖q_j‖₁ + d)/4`, both exact,
+  so the dot product of the vectors read lies within the bound of the similarity. Bytes, digest and `read`, in one
+  canonical form ([§6.24 of the design](FASTWSP-SPEC-LLD.md#624-vectors-as-int8-codes-vec-int8)).
+- Python `fastwsp.ground.vec.Int8Vectors`, with numpy reading the codes in place; JavaScript `ground.vec.Int8Vectors`,
+  reading a `Float64Array`, a `Float32Array`, a `BigInt64Array` or an array.
+
 ## 0.6.5
 
 ### Added

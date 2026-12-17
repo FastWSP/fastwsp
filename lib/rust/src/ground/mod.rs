@@ -10,3 +10,4 @@ pub mod net;
 pub mod num;
 pub mod seed;
 pub mod text;
+pub mod vec;

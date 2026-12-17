@@ -28,14 +28,14 @@
 
   **ground → law → make → know → measure → search → host**
 
-  The 27 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **109 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 82 are exact, 11 certified, 5 bounded, 5 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 33 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 27 extend one with the departure named, and 72 are fastwsp's own (§7.4).
+  The 28 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
+- **110 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 82 are exact, 12 certified, 5 bounded, 5 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 34 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 28 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
   - The mean is **87.0**.
-  - The bands are **Law 65 · Proof 23 · Bound 10 · Trial 5 · Frontier 6**.
+  - The bands are **Law 65 · Proof 24 · Bound 10 · Trial 5 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 71.5 and the host stratum 49.4. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -131,7 +131,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` | 21 | 94.7 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` | 22 | 94.4 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 24 | 92.1 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
@@ -192,7 +192,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   │   │   ├── lib.rs                 #![forbid(unsafe_code)]; pub mod error, registry and the seven strata
 │   │   │   ├── error.rs               one enum, one variant per kind of refusal
 │   │   │   ├── registry.rs            CAPABILITIES, CONFORMANCE; Stratum, Guarantee, Check, Cost, Scope, Band, Status
-│   │   │   ├── ground/   mod.rs  num.rs  seed.rs  net.rs  text.rs  edit.rs  gate.rs  block.rs  lex.rs
+│   │   │   ├── ground/   mod.rs  num.rs  seed.rs  net.rs  text.rs  edit.rs  gate.rs  block.rs  lex.rs  vec.rs
 │   │   │   ├── law/      mod.rs  count.rs  sym.rs  table.rs
 │   │   │   ├── make/     mod.rs  build.rs  grow.rs  data.rs  fault.rs
 │   │   │   ├── know/     mod.rs  bound.rs  read.rs  shrink.rs
@@ -217,7 +217,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   │       ├── __init__.py            __version__, capabilities, Refused and one subclass per Error variant
 │   │       ├── registry.py            capabilities, strata, bands, conformance, and their records' classes
 │   │       ├── __init__.pyi  registry.pyi  …  a stub beside every module, and py.typed (tools/stubs.py)
-│   │       ├── ground/__init__.py  ground/num.py … ground/lex.py
+│   │       ├── ground/__init__.py  ground/num.py … ground/lex.py  ground/vec.py
 │   │       ├── …
 │   │       └── host/socket.py         re-export lines only (L1)
 │   └── js/                            crate `fastwsp-js` (publish = false), built into the npm package `@fastwsp/fastwsp`
@@ -299,7 +299,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
 | **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 65 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 23 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 24 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 10 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 5 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
@@ -363,11 +363,11 @@ It was not given this document, the notebook, the index, the READMEs or the bind
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 97 | 86 | 80 | 77 | 50 |
-| The final score agrees with the first | 103 | 93 | 85 | 72 | 55 |
-| The final score agrees with the second | 103 | 100 | 97 | 96 | 74 |
+| The second agrees with the first | 98 | 87 | 81 | 78 | 51 |
+| The final score agrees with the first | 104 | 94 | 86 | 73 | 56 |
+| The final score agrees with the second | 104 | 101 | 98 | 97 | 75 |
 
-The mean CDS is 89.1 by the first scoring, 85.5 by the second and 87.0 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 95, for 42.
+The mean CDS is 89.0 by the first scoring, 85.5 by the second and 87.0 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 96, for 43.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
@@ -462,7 +462,7 @@ The published method each capability computes, and how it relates to it, is §7.
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-### 5.1 ground: 21 capabilities, mean CDS 94.7
+### 5.1 ground: 22 capabilities, mean CDS 94.4
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -487,6 +487,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | LEX-SPLIT | sentences and words by fixed rules over delivered lists | `lex::Splitter`, `lex::Pieces` | E | 40·25·20·15 | **100** | ext of §4.1 |  |
 | LEX-PORTER | suffix stripping by rules in Porter's notation | `lex::SuffixRules`, `lex::TermMap` | E | 40·25·15·10 | **90** | ext of §4.1 | Lovins 1968; Porter 1980 |
 | LEX-HASHING | the hashing trick, on FNV-1a | `lex::hashed_counts`, `lex::fnv1a64`, `lex::Vocabulary` | E | 40·25·20·15 | **100** | ext of §4.1 | Fowler, Noll & Vo 1991; Weinberger et al. 2009 |
+| VEC-INT8 | int8 codes of vectors, with an exact similarity and a certified bound | `vec::Int8Vectors` | C | 32·25·20·10 | **87** | ext of §4.1 | Dettmers et al. 2022 |
 
 ### 5.2 law: 15 capabilities, mean CDS 92.2
 
@@ -615,15 +616,15 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 109 capabilities, ordered by CDS.
+These are the same 110 capabilities, ordered by CDS.
 
 - **Law (65)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
   - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
-- **Proof (23)**
+- **Proof (24)**
   - **92:** COUNT-ROUNDING
   - **90:** LEX-PORTER, COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES
-  - **87:** NUM-INTERVAL, BOUND-INTERVAL, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, SHRINK-DEAD
+  - **87:** NUM-INTERVAL, VEC-INT8, BOUND-INTERVAL, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, SHRINK-DEAD
   - **85:** READ-POSITION
   - **84:** TABLE-KEEP, GROW-DEEPER-TANH
   - **83:** TABLE-EXHAUSTIVE, TABLE-SUPPORT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, BOUND-BRANCH-AND-BOUND, READ-GRADE
@@ -1464,7 +1465,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
-| **ground** | 31 of 31 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` |
+| **ground** | 32 of 32 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` |
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 36 of 36 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
@@ -2267,6 +2268,27 @@ A logarithm or a square root in floats may differ in its last bits from one plat
 
 **Across the bindings.** Python's `log2_fixed` and `cos_fixed` take an exact number and whole numbers and give an `int`; JavaScript's `log2Fixed` and `cosFixed` give the whole number as its decimal text, as every 128-bit integer crosses. Neither has a default number of places: the caller names it.
 
+### 6.24 Vectors as int8 codes (VEC-INT8)
+
+Vectors arrive as data: an encoder's output, or counts from the hashing trick. fastwsp computes no vector of its own and calls no model. `vec::Int8Vectors` holds many vectors of one dimension as int8 codes, each vector with one scale, after the absmax scheme of [Dettmers et al. (2022)](https://arxiv.org/abs/2208.07339). The scale is a dyadic number, so the codes are exact and the same on every platform.
+
+**Reading.** `from_f64(dim, values)` reads each finite double exactly, as the dyadic number it is. `from_i64(dim, values)` reads whole numbers exactly, at any size, which a double could not. Values are row-major, `dim` to a vector.
+- A vector's scale is `s = m·2^e`, with `2^23 ≤ m < 2^24`: the least such number with `127·s` at least the vector's peak, its largest magnitude. A vector of zeros has codes 0 and the scale `(0, 0)`.
+- Each value `x` is coded as `x / s`, rounded to the nearest whole number, ties to even. So every code lies in `[−127, 127]`, the peak codes to `±127`, and every value lies within `s/2` of its code's value.
+- `dim = 0`, a number of values that is not a multiple of `dim`, and a value that is not finite are refused with `OutsideDomain`.
+
+**What the codes give.** Each is between vector `i` of one set and vector `j` of another (or the same) set of one dimension:
+- `code_dot` is the dot product of the codes, exact.
+- `cosine(…, frac_bits)` is `cos_fixed` of the codes' dot product and squared norms (§6.23), in which the scales cancel. A vector of zeros has no direction and is refused.
+- `similarity` is `s_i·s_j·(q_i · q_j)`, the dot product of the codes' values, as an exact number.
+- `bound` is `s_i·s_j·(2‖q_i‖₁ + 2‖q_j‖₁ + d)/4`, also exact. For the vectors `x`, `y` that were read, `|x · y − similarity| ≤ bound`: each product `x_k·y_k` differs from its codes' by at most `|q_ik|·s_i·s_j/2 + |q_jk|·s_i·s_j/2 + s_i·s_j/4`.
+- So a ranking holds where the bounds separate it. If `similarity(a, b) − bound(a, b) > similarity(a, c) + bound(a, c)`, then `a · b > a · c` for the vectors read.
+- `similarity` and `bound` are refused with `Overflow` when the product of the two scales needs a denominator past 128 bits. For two vectors with the same peak, measured at 384 dimensions, peaks from 10^−10 to 10^18 hold.
+
+**Bytes.** The bytes are a text line `int8 <len> <dim>`, padded with spaces so that the line and its line feed fill a multiple of 8 bytes. Then come each vector's scale, `m` as a `u32` and `e` as an `i32`, little-endian, and then the codes, one byte each. `read` takes back only that canonical form: a code of −128, a non-zero vector with no code of ±127 or a mantissa outside `[2^23, 2^24)`, and zeros with a scale are refused. Equal vectors give equal bytes and digests. The codes are not a kind of block (§6.21): a block's kind is the narrowest that holds its numerators, and an `i8` kind would change existing blocks' bytes.
+
+**Across the bindings.** Python's `fastwsp.ground.vec.Int8Vectors` reads a buffer of doubles or of `int64`, or a list. numpy reads the codes in place, read-only, through `__array_interface__`, with the shape `(len, dim)`. JavaScript's `ground.vec.Int8Vectors` reads a `Float64Array`, a `Float32Array` (each value widened exactly), a `BigInt64Array` or an array, and copies the codes out as an `Int8Array`. `similarity` and `bound` are exact numbers, as every exact output is (a `Fraction`; exact text), and the cosine is a whole number (an `int`; decimal text).
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2302,7 +2324,7 @@ A logarithm or a square root in floats may differ in its last bits from one plat
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Thirty-one extensions
+### 7.2 Thirty-two extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
@@ -2334,6 +2356,7 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | LEX-SPLIT | Sentences and words by fixed rules over delivered lists | NB §4.1's table, whose points come in as data: a text comes in as data too, and is cut by rules over lists the caller hands in, so the same text and lists always give the same pieces |
 | LEX-PORTER | Suffix stripping by rules in Porter's notation | NB §4.1, as LEX-SPLIT: a word's stem is computed by rules handed in as a value, read strictly and named by its digest |
 | LEX-HASHING | The hashing trick, and counts over a delivered vocabulary | NB §4.1, as LEX-SPLIT: tokens become exact counts, a table's input; the hash is the FNV-1a that SEED-STREAMS keys its streams with |
+| VEC-INT8 | Vectors as int8 codes, with an exact similarity and its bound | NB §11.3, as NUM-COS-FIXED: vectors that arrive as data become whole numbers whose products are the same on every platform, and the bound says where their ranking is the vectors' own |
 
 ### 7.3 What fastwsp deliberately leaves out
 
@@ -2367,6 +2390,7 @@ The method's name is the one its source gives it, or, where the source names non
 | EDIT-PROJECT | a direction removed from a matrix's columns | extended | computed exactly as d d^T / (d^T d), so d need not have length 1 | Takehi, Teoh, Zhang & Khattab 2026 |
 | LEX-PORTER | the Porter stemmer | extended | the suffix rules, their alphabet and the shortest word stemmed are a value the caller hands in, in Porter's notation; his English rules of 1980 are one such value | Lovins 1968; Porter 1980 |
 | LEX-HASHING | feature hashing | extended | one 64-bit FNV-1a hash gives both the slot and the sign, where Weinberger and others use two | Fowler, Noll & Vo 1991; Weinberger et al. 2009 |
+| VEC-INT8 | absmax quantization into [-127, 127], a scale a vector | extended | the scale is the least 24-bit dyadic number that holds the peak, so the codes, the similarity and its bound are exact numbers, the same on every platform | Dettmers et al. 2022 |
 | COUNT-SIGNATURE | the share of exact zeros and the number of distinct values | as published |  | Lindholz et al. 2026 |
 | SYM-PERMUTE | the permutation of a hidden layer's units | as published |  | Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993 |
 | SYM-RESCALE | the positive rescaling of a ReLU unit | as published |  | Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017 |
@@ -2459,7 +2483,7 @@ Every capability in the index is implemented, every notebook check is green, and
 - `test_notebook.py`: the notebook's stored outputs are what a fresh run prints, and it holds each group's checks in the registry's number. Each check imports only the entries of the capabilities it names, from their own modules. Each group is ported to Rust in `lib/rust/tests/<group>.rs`, with one test for each of its checks, in order, under a doc comment that states the check's claim word for word, and no two ported checks share a name.
 
 **The strata, through Python.**
-- `test_ground.py`: an interval of doubles holds its exact value; the float error bound is 0 where every value is a double, and refuses tanh; a seed's stream draws the same every time; an edit is the difference and applies whole; a projection removes a direction exactly; the gates name what fails; the spot check names each case got wrong; a network scaled to whole weights gives $C$ times the outputs, and floats the exact ones, at every point of D1 to D8 under seeds 0 … 99 and of the timing run's five networks, and its bound refuses the float path where a double could round.
+- `test_ground.py`: an interval of doubles holds its exact value; the float error bound is 0 where every value is a double, and refuses tanh; a seed's stream draws the same every time; an edit is the difference and applies whole; a projection removes a direction exactly; the gates name what fails; the spot check names each case got wrong; a network scaled to whole weights gives $C$ times the outputs, and floats the exact ones, at every point of D1 to D8 under seeds 0 … 99 and of the timing run's five networks, and its bound refuses the float path where a double could round. int8 codes are checked against their definition with Fractions at every exponent a double has: the least scale that holds the peak, each code rounded half to even, and the similarity within its bound of the exact dot product.
 - `test_law.py`: the parameter count is the weights and biases, past 64 bits too; an edit's size and share, the signature, the compiled size and the rounding shift; a symmetric copy, a permutation and a positive rescaling keep the function, with the digests the npm package pins, and a move that would change a relu function is refused; a table lists every point, the majority floor is the commonest label's share, and two networks are the same function only where every output agrees.
 - `test_make.py`: a recipe has one canonical text, and a name outside the set or a malformed text is refused with its kind. The leaves build their functions' networks, D5's reference weight for weight, and a composition computes what it claims. Each construction computes its truth table, step, priority, curve or rule list at every input it is shown, with the texts the npm package pins. A near-identity layer keeps every decision of D5 in float mode; every draw of D2 is checked; a fault is invisible exactly when it moves the same numbers.
 - `test_know.py`:

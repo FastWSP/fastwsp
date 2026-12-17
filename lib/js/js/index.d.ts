@@ -78,6 +78,10 @@ export declare namespace ground {
     const parse: typeof m.text_parse;
     const render: typeof m.text_render;
   }
+  namespace vec {
+    const Int8Vectors: typeof m.Int8Vectors;
+    type Int8Vectors = m.Int8Vectors;
+  }
 }
 
 export declare namespace law {

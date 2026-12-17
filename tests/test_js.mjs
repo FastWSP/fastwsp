@@ -823,6 +823,39 @@ test("a logarithm and a cosine in fixed point are Python's, as decimal text", ()
   assert.throws(() => cosFixed(big, big, big, 16), refusal("Overflow"));
 });
 
+test("int8 codes of vectors are Python's: the codes, the scales, the bytes and the exact similarity", () => {
+  const { Int8Vectors } = ground.vec;
+  const v = Int8Vectors.fromF64(3, new Float64Array([1, 2, 3, 100, 200, 300, -3, 0.5, 0]));
+  assert.deepEqual([v.length, v.dim, [...v.row(0)], v.scale(0)], [3, 3, [42, 85, 127], [12681991, -29]]);
+  assert.deepEqual([...v.row(1)], [...v.row(0)]);
+  assert.equal(v.cosine(0, v, 1, 16), "65536");
+  assert.deepEqual([v.codeDot(0, v, 2), v.cosine(0, v, 2, 16)], [-3549n, "-11400"]);
+  assert.equal(v.similarity(0, v, 2), "-570795946924763469/288230376151711744");
+  assert.equal(v.bound(0, v, 2), "129792146849333367/1152921504606846976");
+  assert.equal(v.digest(), "553f9247205e872f704ebdc17f2273256ae5b22afa6ba8169996e47766edb49c");
+  // An array of numbers and a Float32Array read the same values; counts read as whole numbers.
+  assert.equal(Int8Vectors.fromF64(3, [1, 2, 3, 100, 200, 300, -3, 0.5, 0]).digest(), v.digest());
+  const f = Int8Vectors.fromF64(2, new Float32Array([0.1, -0.2]));
+  assert.deepEqual([[...f.row(0)], f.scale(0)], [[63, -127], [13527457, -33]]);
+  const w = Int8Vectors.fromI64(2, new BigInt64Array([5n, -7n, 0n, 0n]));
+  assert.deepEqual([[...w.codes()], w.scale(1)], [[91, -127, 0, 0], [0, 0]]);
+  assert.deepEqual([...w.bytes()], [105, 110, 116, 56, 32, 50, 32, 50, 32, 32, 32, 32, 32, 32, 32, 10, 136, 195, 225, 0,
+    228, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 91, 129, 0, 0]);
+  assert.equal(w.digest(), "af2b2a5377282153f8d587759415e07fdf321a858b9b3f1a37d38348d19f710a");
+  assert.equal(Int8Vectors.read(w.bytes()).digest(), w.digest());
+  assert.equal(Int8Vectors.fromI64(2, [5, -7n, 0, 0]).digest(), w.digest());
+  assert.deepEqual([...Int8Vectors.fromI64(2, [-(2n ** 63n), 2n ** 63n - 1n]).row(0)], [-127, 127]);
+  for (const [dim, values] of [[0, []], [2, [1, 2, 3]], [1, [NaN]], [1, [Infinity]], [1, ["1"]]]) {
+    assert.throws(() => Int8Vectors.fromF64(dim, values), refusal("OutsideDomain"));
+  }
+  assert.throws(() => Int8Vectors.fromI64(1, [2n ** 63n]), refusal("Overflow"));
+  assert.throws(() => w.cosine(1, w, 0, 16), refusal("OutsideDomain"));
+  assert.throws(() => v.codeDot(0, w, 0), refusal("OutsideDomain"));
+  assert.throws(() => Int8Vectors.read(w.bytes().slice(1)), refusal("OutsideDomain"));
+  const tiny = Int8Vectors.fromF64(1, [1e-30]);
+  assert.throws(() => tiny.similarity(0, tiny, 0), refusal("Overflow"));
+});
+
 test("each count kept as a list has a fold beside it, with the bytes Python writes", () => {
   const { AgreementFold, SupportFold } = law.table;
   const { Lookup, ObservedFold } = make.data;
@@ -1353,8 +1386,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 109);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9485);
+  assert.equal(caps.length, 110);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 9572);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -1373,7 +1406,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
   const strata = registry.strata();
   assert.deepEqual(strata.map((s) => [s.name, s.rank]),
     [["ground", 1], ["law", 2], ["make", 3], ["know", 4], ["measure", 5], ["search", 6], ["host", 7]]);
-  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex"],
+  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex", "vec"],
     question: "What is a number, a network, a text and an edit, and is a given value admissible?" });
   for (const c of caps) assert.ok(strata.find((s) => s.name === c.stratum).modules.includes(c.module), c.code);
   assert.deepEqual(registry.bands(), [{ name: "Law", low: 95 }, { name: "Proof", low: 80 }, { name: "Bound", low: 60 },

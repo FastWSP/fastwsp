@@ -82,7 +82,9 @@ impl Stratum {
     /// Its modules. A module name is unique across all strata.
     pub const fn modules(self) -> &'static [&'static str] {
         match self {
-            Self::Ground => &["num", "seed", "net", "text", "edit", "gate", "block", "lex"],
+            Self::Ground => &[
+                "num", "seed", "net", "text", "edit", "gate", "block", "lex", "vec",
+            ],
             Self::Law => &["count", "sym", "table"],
             Self::Make => &["build", "grow", "data", "fault"],
             Self::Know => &["bound", "read", "shrink"],
@@ -556,6 +558,7 @@ pub static CAPABILITIES: &[Capability] = {
         implemented("LEX-SPLIT", Ground, "sentences and words by fixed rules over delivered lists", G::Exact, K::Independent, C::Linear, S::Core, "ext 4.1", &["lex::Splitter", "lex::Pieces"], ""),
         implemented("LEX-PORTER", Ground, "suffix stripping by rules in Porter's notation", G::Exact, K::Independent, C::Polynomial, S::Subclass, "ext 4.1", &["lex::SuffixRules", "lex::TermMap"], "Lovins 1968; Porter 1980").extended("the Porter stemmer", "the suffix rules, their alphabet and the shortest word stemmed are a value the caller hands in, in Porter's notation; his English rules of 1980 are one such value"),
         implemented("LEX-HASHING", Ground, "the hashing trick, on FNV-1a", G::Exact, K::Independent, C::Linear, S::Core, "ext 4.1", &["lex::hashed_counts", "lex::fnv1a64", "lex::Vocabulary"], "Fowler, Noll & Vo 1991; Weinberger et al. 2009").extended("feature hashing", "one 64-bit FNV-1a hash gives both the slot and the sign, where Weinberger and others use two"),
+        implemented("VEC-INT8", Ground, "int8 codes of vectors, with an exact similarity and a certified bound", G::Certified, K::Independent, C::Linear, S::Subclass, "ext 4.1", &["vec::Int8Vectors"], "Dettmers et al. 2022").extended("absmax quantization into [-127, 127], a scale a vector", "the scale is the least 24-bit dyadic number that holds the peak, so the codes, the similarity and its bound are exact numbers, the same on every platform"),
         // law
         implemented("COUNT-PARAMS", Law, "parameter-count law", G::Exact, K::Independent, C::Linear, S::Core, "1.2", &["count::params"], ""),
         implemented("COUNT-EDIT", Law, "edit size and share", G::Exact, K::Independent, C::Linear, S::Core, "1.4", &["count::edit_size", "count::edit_share"], ""),

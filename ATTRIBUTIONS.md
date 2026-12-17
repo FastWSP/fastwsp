@@ -205,6 +205,10 @@ In order of publication. The notebook cites each one in the section that uses it
 - Tjeng, V., Xiao, K., & Tedrake, R. (2019). [Evaluating Robustness of Neural Networks with Mixed Integer
   Programming](https://arxiv.org/abs/1711.07356). ICLR 2019. The terms stably active, stably inactive and unstable.
   Credited in `BOUND-UNIT-STATUS`.
+- Dettmers, T., Lewis, M., Belkada, Y., & Zettlemoyer, L. (2022). [LLM.int8(): 8-bit Matrix Multiplication for
+  Transformers at Scale](https://arxiv.org/abs/2208.07339). NeurIPS 2022. Absmax quantization into [−127, 127], with a
+  scale for each vector. Credited in `VEC-INT8`, extended: the scale is the least 24-bit dyadic number that holds the
+  vector's peak, so the codes, the similarity of two vectors and its bound are exact numbers.
 
 ## Articles & Inspiration
 

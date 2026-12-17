@@ -6,7 +6,7 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
-use fastwsp::ground::{block, edit, gate, lex, net, num, seed, text};
+use fastwsp::ground::{block, edit, gate, lex, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -2118,6 +2118,169 @@ fn lex_hashed_counts(
 #[pyfunction]
 fn lex_fnv1a64(data: &[u8]) -> u64 {
     lex::fnv1a64(data)
+}
+
+/// Vectors of one dimension as int8 codes, each with one dyadic scale (VEC-INT8): the scale of a
+/// vector is `m·2^e`, `m` a 24-bit whole number, the least with `127·m·2^e` at least the vector's
+/// largest magnitude, and each value is coded as itself over the scale, rounded to nearest, ties
+/// to even. `Int8Vectors.from_f64(dim, values)` reads floats exactly, as a buffer of doubles (an
+/// `array.array('d')` or a numpy float64 array, copied once) or a list; `from_i64(dim, values)`
+/// reads whole numbers exactly, as a buffer of `int64` or a list of ints. numpy reads the codes in
+/// place, read-only, through `__array_interface__`: `numpy.asarray(vectors)` copies nothing and
+/// has the shape `(len, dim)`. `bytes()`, `digest()` and `Int8Vectors.read(data)` write it, name
+/// it and read it back.
+#[pyclass(frozen, eq, hash, module = "fastwsp.ground.vec", name = "Int8Vectors")]
+#[derive(PartialEq, Eq, Hash)]
+struct PyInt8Vectors(vec::Int8Vectors);
+
+#[pymethods]
+impl PyInt8Vectors {
+    /// The vectors `values` holds, `dim` floats each, row-major, each read exactly. Refused with
+    /// `OutsideDomain`: `dim` 0, a number of values that is not a multiple of `dim`, and a value
+    /// that is not finite.
+    #[staticmethod]
+    fn from_f64(dim: Count<usize>, values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let values: Vec<f64> = match pyo3::buffer::PyBuffer::<f64>::get(values) {
+            Ok(buffer) => buffer.to_vec(values.py())?,
+            Err(_) => values.extract()?,
+        };
+        vec::Int8Vectors::from_f64(dim.0, &values)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The vectors `values` holds, `dim` whole numbers each, row-major, read exactly: counts, as
+    /// the hashing trick and a vocabulary give them. Refused with `OutsideDomain` as `from_f64`
+    /// is, and with `Overflow` for a number outside `int64`.
+    #[staticmethod]
+    fn from_i64(dim: Count<usize>, values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let values: Vec<i64> = match pyo3::buffer::PyBuffer::<i64>::get(values) {
+            Ok(buffer) => buffer.to_vec(values.py())?,
+            Err(_) => {
+                let items: Vec<Signed> = values.extract()?;
+                items
+                    .into_iter()
+                    .map(|n| {
+                        i64::try_from(n.0).map_err(|_| {
+                            refused(fastwsp::Error::Overflow {
+                                operation: "int8 vectors",
+                            })
+                        })
+                    })
+                    .collect::<PyResult<_>>()?
+            }
+        };
+        vec::Int8Vectors::from_i64(dim.0, &values)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The dimension of every vector.
+    #[getter]
+    fn dim(&self) -> usize {
+        self.0.dim()
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Every code, `len · dim` of them, row-major.
+    fn codes(&self) -> Vec<i8> {
+        self.0.codes().to_vec()
+    }
+
+    /// The codes of vector `i`. Refused with `OutsideDomain` when there is no vector `i`.
+    fn row(&self, i: Count<usize>) -> PyResult<Vec<i8>> {
+        self.0.row(i.0).map(<[i8]>::to_vec).map_err(refused)
+    }
+
+    /// The scale of vector `i` as `(m, e)`, for `m·2^e`; `(0, 0)` for a vector of zeros.
+    fn scale(&self, i: Count<usize>) -> PyResult<(u32, i32)> {
+        self.0.scale(i.0).map_err(refused)
+    }
+
+    /// The dot product of the codes of vector `i` and of `other`'s vector `j`, exact. Refused
+    /// with `OutsideDomain`: dimensions that differ, and a vector that is not there.
+    fn code_dot(&self, i: Count<usize>, other: &Self, j: Count<usize>) -> PyResult<i64> {
+        self.0.code_dot(i.0, &other.0, j.0).map_err(refused)
+    }
+
+    /// The cosine of the codes of vector `i` and of `other`'s vector `j` in fixed point with
+    /// `frac_bits` binary places, exactly `cos_fixed` of their dot product and squared norms (the
+    /// scales cancel). Refused as `code_dot` is, and for a vector of zeros.
+    fn cosine(
+        &self,
+        i: Count<usize>,
+        other: &Self,
+        j: Count<usize>,
+        frac_bits: Count<u32>,
+    ) -> PyResult<i128> {
+        self.0
+            .cosine(i.0, &other.0, j.0, frac_bits.0)
+            .map_err(refused)
+    }
+
+    /// The dot product of the values the codes stand for, `s_i·s_j·(q_i · q_j)`, a `Fraction`.
+    /// Refused as `code_dot` is, and with `Overflow` when it is not a ratio of two 128-bit
+    /// integers.
+    fn similarity<'py>(
+        &self,
+        py: Python<'py>,
+        i: Count<usize>,
+        other: &Self,
+        j: Count<usize>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let r = self.0.similarity(i.0, &other.0, j.0).map_err(refused)?;
+        fraction(py, &r)
+    }
+
+    /// How far the similarity may lie from the dot product of the vectors that were read,
+    /// `s_i·s_j·(2‖q_i‖₁ + 2‖q_j‖₁ + dim)/4`, a `Fraction`. Refused as `similarity` is.
+    fn bound<'py>(
+        &self,
+        py: Python<'py>,
+        i: Count<usize>,
+        other: &Self,
+        j: Count<usize>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let r = self.0.bound(i.0, &other.0, j.0).map_err(refused)?;
+        fraction(py, &r)
+    }
+
+    /// numpy's array interface: the codes in place, read-only, shape `(len, dim)`. The vectors
+    /// are immutable and numpy holds them while the array lives.
+    #[getter]
+    fn __array_interface__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let d = PyDict::new(py);
+        d.set_item("version", 3)?;
+        d.set_item("shape", (self.0.len(), self.0.dim()))?;
+        d.set_item("typestr", "|i1")?;
+        d.set_item("data", (self.0.codes().as_ptr().addr(), true))?;
+        Ok(d)
+    }
+
+    /// The bytes: a line `int8 <len> <dim>`, padded with spaces to a multiple of 8 bytes, then
+    /// each scale (`m` a `u32`, `e` an `i32`, little-endian), then the codes, a byte each.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// The vectors whose bytes these are. Refused with `OutsideDomain`: bytes `bytes()` would not
+    /// write, a vector out of its canonical form among them.
+    #[staticmethod]
+    fn read(data: &[u8]) -> PyResult<Self> {
+        vec::Int8Vectors::read(data).map(Self).map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Int8Vectors(len={}, dim={})", self.0.len(), self.0.dim())
+    }
 }
 
 /// An interval `[lo, hi]` of doubles holding a true value. Interval mode rounds every `+` and `×`
@@ -6235,6 +6398,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("lex_Vocabulary", py.get_type::<PyVocabulary>())?;
     m.add_function(wrap_pyfunction!(lex_hashed_counts, m)?)?;
     m.add_function(wrap_pyfunction!(lex_fnv1a64, m)?)?;
+    m.add("vec_Int8Vectors", py.get_type::<PyInt8Vectors>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide, m)?)?;
