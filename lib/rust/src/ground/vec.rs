@@ -400,7 +400,9 @@ impl Int8Vectors {
             ));
         }
         let scales: Vec<(u32, i32)> = bytes[start..start + 8 * len]
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|c| {
                 (
                     u32::from_le_bytes([c[0], c[1], c[2], c[3]]),
