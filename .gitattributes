@@ -1,0 +1,3 @@
+# The text values of tests/ are read as bytes and named by their digests, and a value's lines end with a line feed
+# alone: check them out with line feeds on every platform.
+tests/*.txt text eol=lf
