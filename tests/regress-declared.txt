@@ -1,4 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities REPAIR-PERCEPTRON and REPAIR-WINNOW are added after REPAIR-BY-READING: the perceptron from any one-layer network, and Winnow as a two-output network (LLD §6.28)
-registry_records the registry holds 116 capabilities, with REPAIR-PERCEPTRON and REPAIR-WINNOW
+registry_capabilities STAT-TWO-WAY-ANOVA and STAT-PERMUTATION-TEST are added after STAT-SELECTIVE-LEAN: the two-way analysis of variance, exact, and the permutation test within blocks (LLD §6.29)
+registry_records the registry holds 118 capabilities, with STAT-TWO-WAY-ANOVA and STAT-PERMUTATION-TEST

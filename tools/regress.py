@@ -794,6 +794,26 @@ def stat_selective_lean():
             show(selective_lean_paired(replies, list(reversed(replies)), key, "right-or-not")))
 
 
+@case("measure.stat.two_way", "measure.stat.TwoWay", "measure.stat.TwoWayFold", "measure.stat.Permutations",
+      "measure.stat.PValue")
+def stat_two_way_and_permutations():
+    from fastwsp.measure.stat import Permutations, TwoWayFold, two_way
+    table = [[3, 1, 4], [1, 5, 9], [2, 6, 5], [F(-7, 2), F(1, 3), 0]]
+    fold = TwoWayFold(3)
+    for row in reversed(table):
+        fold.add_row(row)
+    exhaustive, drawn = Permutations([3, 2], 100, 7, "regress"), Permutations([4, 3], 9, 1925, "regress")
+    deal = [exhaustive.arrangement(k) for k in range(exhaustive.count)] + [drawn.arrangement(k) for k in range(9)]
+    statistic = [sum(i * u for i, u in enumerate(a)) for a in deal]
+    return (show(two_way(table)), show(fold.result()), fold.column_sums, fold.rows,
+            run(lambda: two_way([[1, 2]])), run(lambda: fold.add_row([1])), show(two_way([[1, 1], [1, 1]])),
+            deal, exhaustive.total, drawn.total, exhaustive.exhaustive, drawn.exhaustive,
+            show(exhaustive.p_value(sum(i * i for i in range(5)), statistic[:exhaustive.count])),
+            show(drawn.p_value(sum(i * i for i in range(7)), statistic[exhaustive.count:])),
+            run(lambda: Permutations([], 1, 0, "x")), run(lambda: exhaustive.arrangement(exhaustive.count)),
+            run(lambda: drawn.p_value(0, [1])))
+
+
 @case("measure.stat.SelectiveFold", "measure.stat.SelectivePairedFold", "measure.stat.SelectiveLeanFold",
       "measure.stat.Reply", needs=("measure.stat.SelectiveLeanFold.bytes",))
 def stat_folds():

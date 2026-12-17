@@ -76,7 +76,7 @@ class SecondScoring(unittest.TestCase):
         rows = self.tool.second_scoring(self.ix)
         self.assertEqual([r["code"] for r in rows], [c.code for c in registry.capabilities()])
         ruled = [r["code"] for r in rows if any(r["settled_" + c] for c in "GKCS")]
-        self.assertEqual(len(ruled), 67)
+        self.assertEqual(len(ruled), 68)
         self.assertEqual(sum(r["exposed"] == "yes" for r in rows), 14)
 
     def test_a_disagreement_without_its_ruling_is_refused(self):

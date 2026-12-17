@@ -1,13 +1,17 @@
 """The measure stratum from Python: the aim a programmer is handed, the exact re-score, and the statistics of a
-comparison: standard errors, the false gain of choosing the best, width against depth, the gains of a run, and BM25.
+comparison: standard errors, the false gain of choosing the best, width against depth, the gains of a run, BM25,
+Fisher's two-way analysis of variance and the permutation test.
 
 Each closed form is checked against its formula computed here with `Fraction`, and each value is the one the npm
 package's tests pin, so the three languages are held to the same answers. The vectors are D5's reference, its hot unit
-(unit 3) and its output bias (row 0), on the split drawn with seed 20261204.
+(unit 3) and its output bias (row 0), on the split drawn with seed 20261204. The two-way analysis is held to Fisher's
+own Table 45 from his Table 44, which tests/stat-fisher-1925-table-44.txt holds for all three languages.
 """
+import itertools
 import math
 import random
 import unittest
+from pathlib import Path
 from decimal import Decimal, localcontext
 from fractions import Fraction as F
 
@@ -18,11 +22,17 @@ from fastwsp.make.data import from_rule, split
 from fastwsp.make.fault import plant
 from fastwsp.measure.oracle import Aim, Budget, Host, rescore_exact
 from fastwsp.measure.rank import Collection
-from fastwsp.measure.stat import (Gains, depth, gains, offer, random_pick, random_pick_cases, se, se_paired,
-                                  se_paired_variance, se_variance, selection_gain, width)
+from fastwsp.measure.stat import (Gains, Permutations, PValue, TwoWay, TwoWayFold, depth, gains, offer, random_pick,
+                                  random_pick_cases, se, se_paired, se_paired_variance, se_variance, selection_gain,
+                                  two_way, width)
 from fastwsp.search.arm import no_edit, reference
 
 SEED = 20261204
+HERE = Path(__file__).parent
+PERMUTATION_PIN = [4, 10, 0, 1, 11, 7, 3, 9, 2, 8, 6, 5]  # arrangement 0 of seed 1925, "stat.fisher": the first hour
+TABLE_44 = [[int(v) for v in line.split()]
+            for line in (HERE / "stat-fisher-1925-table-44.txt").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.startswith("#")]
 
 
 class Oracle(unittest.TestCase):
@@ -203,6 +213,203 @@ class BM25(unittest.TestCase):
             c.bm25([0], [0], 1.2, F(3, 4), 16)
         self.assertEqual(repr(c), "Collection(documents=5, length=18, terms=7)")
 
+
+
+def anova(table):
+    """Fisher's partition from the means, with Fraction: rows, columns, remainder and total."""
+    r, c = len(table), len(table[0])
+    grand = sum(F(v) for row in table for v in row) / (r * c)
+    rows = c * sum((sum(F(v) for v in row) / c - grand) ** 2 for row in table)
+    cols = r * sum((sum(F(row[j]) for row in table) / r - grand) ** 2 for j in range(c))
+    total = sum((F(v) - grand) ** 2 for row in table for v in row)
+    return rows, cols, total - rows - cols, total
+
+
+class TwoWayAnalysis(unittest.TestCase):
+    """STAT-TWO-WAY-ANOVA: Fisher (1925, §42)."""
+
+    def test_fisher_table_45(self):
+        t = two_way(TABLE_44)
+        self.assertIsInstance(t, TwoWay)
+        self.assertEqual((t.rows, t.columns), (24, 12))
+        self.assertEqual((t.df_columns, t.df_rows, t.df_remainder, t.df_total), (11, 23, 253, 287))
+        # As Fisher prints them: 6,568.58, 1,539.33, 3,819.58, 11,927.50; 597.144, 66.928, 15.097.
+        self.assertEqual([round(float(v), 2) for v in (t.ss_columns, t.ss_rows, t.ss_remainder, t.ss_total)],
+                         [6568.58, 1539.33, 3819.58, 11927.50])
+        self.assertEqual([round(float(v), 3) for v in (t.ms_columns, t.ms_rows, t.ms_remainder)],
+                         [597.144, 66.928, 15.097])
+        self.assertEqual((t.ss_columns, t.ss_rows, t.ss_remainder, t.ss_total),
+                         (F(78823, 12), F(4618, 3), F(45835, 12), F(23855, 2)))
+        self.assertEqual((t.f_columns, t.f_rows), (F(1812929, 45835), F(203192, 45835)))
+
+    def test_every_table_against_the_means(self):
+        rng = random.Random(20261217)
+        for _ in range(200):
+            r, c = rng.randint(2, 7), rng.randint(2, 7)
+            table = [[F(rng.randint(-30, 30), rng.randint(1, 4)) for _ in range(c)] for _ in range(r)]
+            t = two_way(table)
+            rows, cols, rem, total = anova(table)
+            self.assertEqual((t.ss_rows, t.ss_columns, t.ss_remainder, t.ss_total), (rows, cols, rem, total))
+            self.assertEqual((t.df_rows, t.df_columns, t.df_remainder, t.df_total), (r - 1, c - 1, (r - 1) * (c - 1), r * c - 1))
+            self.assertEqual((t.ms_rows, t.ms_columns, t.ms_remainder), (rows / (r - 1), cols / (c - 1), rem / ((r - 1) * (c - 1))))
+            want = (None, None) if rem == 0 else (t.ms_rows / t.ms_remainder, t.ms_columns / t.ms_remainder)
+            self.assertEqual((t.f_rows, t.f_columns), want)
+            # The fold: rows in any order, split anywhere and merged, gives the same table.
+            cut = rng.randint(0, r)
+            a, b = TwoWayFold(c), TwoWayFold(c)
+            for row in table[:cut]:
+                a.add_row(row)
+            for row in reversed(table[cut:]):
+                b.add_row(row)
+            b.merge(a)
+            self.assertEqual(b.result(), t)
+            self.assertEqual(b.column_sums, [sum(row[j] for row in table) for j in range(c)])
+        additive = two_way([[1, 2, 3], [11, 12, 13]])
+        self.assertEqual((additive.ss_remainder, additive.f_rows, additive.f_columns), (0, None, None))
+
+    def test_refusals(self):
+        for table in ([], [[1, 2]], [[1], [2]], [[1, 2], [3]]):
+            with self.assertRaises(OutsideDomain):
+                two_way(table)
+        with self.assertRaises(OutsideDomain):
+            TwoWayFold(0)
+        f = TwoWayFold(2)
+        f.add_row([1, 2])
+        before = TwoWayFold(2)
+        before.add_row([1, 2])
+        with self.assertRaises(OutsideDomain):
+            f.add_row([1, 2, 3])
+        with self.assertRaises(OutsideDomain):
+            f.merge(TwoWayFold(3))
+        with self.assertRaises(fastwsp.Overflow):
+            f.add_row([2 ** 126, 2 ** 126])
+        self.assertEqual(f, before)
+        self.assertEqual((f.rows, f.columns), (1, 2))
+        with self.assertRaises(OutsideDomain):
+            f.result()
+
+
+M64 = 2 ** 64
+
+
+def mix(z):
+    z = ((z ^ (z >> 30)) * 0xbf58476d1ce4e5b9) % M64
+    z = ((z ^ (z >> 27)) * 0x94d049bb133111eb) % M64
+    return z ^ (z >> 31)
+
+
+def stream(seed, name):
+    """SEED-STREAMS as its doc states it: the key, then mix(key + (k + 1)γ) for draw k."""
+    h = 0xcbf29ce484222325
+    for b in name.encode():
+        h = ((h ^ b) * 0x100000001b3) % M64
+    key = mix(seed ^ h)
+    k = 0
+    while True:
+        k += 1
+        yield mix((key + 0x9e3779b97f4a7c15 * k) % M64)
+
+
+def dealt(blocks, seed, name, k):
+    """Arrangement k as the doc deals it: Fisher–Yates from the top within each block, on the stream `name` of
+    the seed `seed.draw(name, k)`."""
+    draws = stream(seed, name)
+    for _ in range(k):
+        next(draws)
+    s = stream(next(draws), name)
+
+    def below(n):
+        limit = M64 // n * n
+        while True:
+            x = next(s)
+            if x < limit:
+                return x % n
+
+    order, start = list(range(sum(blocks))), 0
+    for n in blocks:
+        for top in range(n - 1, 0, -1):
+            j = below(top + 1)
+            order[start + top], order[start + j] = order[start + j], order[start + top]
+        start += n
+    return order
+
+
+class PermutationTest(unittest.TestCase):
+    """STAT-PERMUTATION-TEST: Phipson & Smyth (2010)."""
+
+    def test_every_arrangement_but_the_identity_in_order(self):
+        for blocks in ([3], [2, 2], [1, 3, 2], [4], [2, 1, 2]):
+            n = sum(blocks)
+            starts = [sum(blocks[:b]) for b in range(len(blocks))]
+            every = [sum((list(p) for p in combo), []) for combo in
+                     itertools.product(*(itertools.permutations(range(s, s + k)) for s, k in zip(starts, blocks)))]
+            p = Permutations(blocks, len(every) - 1, 1, "perm")
+            self.assertTrue(p.exhaustive)
+            self.assertEqual((p.count, p.total, p.units), (len(every) - 1, len(every), n))
+            self.assertEqual([p.arrangement(k) for k in range(p.count)], every[1:])
+            drawn = Permutations(blocks, len(every) - 2, 1, "perm") if len(every) > 2 else None
+            if drawn is not None:
+                self.assertFalse(drawn.exhaustive)
+                self.assertEqual(drawn.count, len(every) - 2)
+
+    def test_drawn_arrangements_replay_and_stay_in_their_blocks(self):
+        p = Permutations([5, 5], 50, 7, "perm")
+        self.assertEqual((p.count, p.exhaustive, p.total), (50, False, 14400))
+        got = [p.arrangement(k) for k in range(50)]
+        for a in got:
+            self.assertEqual((sorted(a[:5]), sorted(a[5:])), (list(range(5)), list(range(5, 10))))
+        self.assertEqual(got, [dealt([5, 5], 7, "perm", k) for k in range(50)])
+        self.assertEqual(Permutations([12] * 24, 99, 1925, "stat.fisher").arrangement(0)[:12],
+                         dealt([12] * 24, 1925, "stat.fisher", 0)[:12])
+        again = Permutations([5, 5], 50, 7, "perm")
+        self.assertEqual([again.arrangement(k) for k in reversed(range(50))], got[::-1])
+        self.assertEqual(Permutations([40], 3, 7, "perm").total, None)
+
+    def test_the_exhaustive_p_value_is_exact(self):
+        rng = random.Random(5)
+        y = [F(rng.randint(-9, 9), rng.randint(1, 3)) for _ in range(6)]
+        w = [rng.randint(-3, 3) for _ in range(6)]
+        p = Permutations([3, 3], 100, 1, "perm")
+        every = [list(range(6))] + [p.arrangement(k) for k in range(p.count)]
+
+        def stat(order):
+            return sum(wi * y[u] for wi, u in zip(w, order))
+
+        for sigma in every:
+            observed = stat(sigma)
+            ts = [stat([sigma[u] for u in p.arrangement(k)]) for k in range(p.count)]
+            v = p.p_value(observed, ts)
+            self.assertIsInstance(v, PValue)
+            self.assertEqual(v.p, F(sum(stat(pi) >= observed for pi in every), len(every)))
+            self.assertTrue(v.exact)
+
+    def test_ties_count_and_a_drawn_p_value_is_never_zero(self):
+        p = Permutations([6], 9, 5, "perm")
+        v = p.p_value(3, [1, 2, 3, 3, 3, 4, 0, -1, 5])
+        self.assertEqual((v.extreme, v.arrangements, v.p, v.exact), (5, 9, F(6, 10), False))
+        self.assertEqual(p.p_value(100, [0] * 9).p, F(1, 10))
+
+    def test_fishers_months_within_hours(self):
+        observed = two_way(TABLE_44).ss_columns
+        p = Permutations([12] * 24, 99, 1925, "stat.fisher")
+        flat = [v for row in TABLE_44 for v in row]
+        ts = []
+        for k in range(99):
+            order = p.arrangement(k)
+            ts.append(two_way([[flat[u] for u in order[i:i + 12]] for i in range(0, 288, 12)]).ss_columns)
+        v = p.p_value(observed, ts)
+        self.assertEqual((v.extreme, v.p), (0, F(1, 100)))
+        self.assertEqual(p.arrangement(0)[:12], PERMUTATION_PIN)
+
+    def test_refusals(self):
+        for args in (([], 5), ([3, 0], 5), ([3], 0)):
+            with self.assertRaises(OutsideDomain):
+                Permutations(*args, 1, "p")
+        p = Permutations([3], 5, 1, "p")
+        with self.assertRaises(OutsideDomain):
+            p.arrangement(5)
+        with self.assertRaises(OutsideDomain):
+            p.p_value(0, [1, 2])
 
 if __name__ == "__main__":
     unittest.main()

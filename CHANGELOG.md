@@ -7,6 +7,24 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `measure::stat::two_way` and `TwoWayFold` (STAT-TWO-WAY-ANOVA): the analysis of variance into more than two
+  portions of Fisher (1925), §42, for a table of one value a cell, rows by columns, such as seeds by arms: each sum of
+  squares, its degrees of freedom and mean square, and each ratio to the remainder's, exact. The fold takes a row at a
+  time, keeps one sum a column, and is the same in any order and split. It gives Fisher's Table 45 from his Table 44
+  exactly.
+- `measure::stat::Permutations` and `PValue` (STAT-PERMUTATION-TEST): a permutation test within blocks. It deals
+  every arrangement but the identity in order where there are no more than the draws asked for, and otherwise draws
+  them from a seed, each dealt on its own; the caller computes its statistic at each and is never called, and
+  `p_value` gives (b + 1)/(m + 1), the p-value of Phipson & Smyth (2010), exact where every arrangement was dealt and
+  never 0 ([§6.29 of the
+  design](FASTWSP-SPEC-LLD.md#629-how-a-score-depends-on-what-was-varied-stat-two-way-anova-stat-permutation-test)).
+- Python `fastwsp.measure.stat.two_way`, `TwoWay`, `TwoWayFold`, `Permutations` and `PValue`; JavaScript
+  `measure.stat.twoWay`, `TwoWay`, `TwoWayFold`, `Permutations` and `PValue`.
+
 ## 0.6.10
 
 ### Added

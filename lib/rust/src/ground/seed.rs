@@ -92,6 +92,16 @@ impl Stream {
         v
     }
 
+    /// Fisher–Yates from the top: for `top = n − 1` down to `1`, exchange place `top` with place
+    /// `below(top + 1)`.
+    pub(crate) fn shuffle<T>(&mut self, g: &mut [T]) -> Result<(), Error> {
+        for top in (1..g.len()).rev() {
+            let k = self.below(top as u64 + 1)? as usize;
+            g.swap(top, k);
+        }
+        Ok(())
+    }
+
     /// A uniform draw from `0..n`, without bias: a draw `x ≥ ⌊2^64/n⌋·n` is rejected and the
     /// stream moves on to its next counter; otherwise the result is `x mod n`. `n` must be at
     /// least 1.

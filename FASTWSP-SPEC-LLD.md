@@ -29,13 +29,13 @@
   **ground → law → make → know → measure → search → host**
 
   The 29 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **116 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 86 are exact, 12 certified, 7 bounded, 5 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 40 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 34 extend one with the departure named, and 72 are fastwsp's own (§7.4).
+- **118 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 87 are exact, 12 certified, 7 bounded, 6 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 42 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 36 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **87.1**.
-  - The bands are **Law 67 · Proof 26 · Bound 12 · Trial 5 · Frontier 6**.
+  - The mean is **86.9**.
+  - The bands are **Law 68 · Proof 26 · Bound 12 · Trial 6 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 74.6 and the host stratum 49.4. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -135,7 +135,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 25 | 91.6 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
-| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 17 | 91.9 |
+| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 19 | 90.3 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 12 | 74.6 |
 | 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 49.4 |
 
@@ -150,7 +150,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
   - the oracle needs the datasets' three parts (measure after make);
   - an arm needs the oracle (search after measure);
   - a protocol needs arms (host last).
-- **It concentrates what is undetermined.** All 23 capabilities scoring below 80 are in ground (2), law (1), make (3), know (2), measure (3), search (6) and host (6). Everything a programmer would have to decide sits in the last stratum.
+- **It concentrates what is undetermined.** All 24 capabilities scoring below 80 are in ground (2), law (1), make (3), know (2), measure (4), search (6) and host (6). Everything a programmer would have to decide sits in the last stratum.
 
 **Why `table` is in law.** "The same function on a domain" and "the score on a table" are the definitions every later stratum is judged by (P1, P3; NB §14.3). They need nothing but a forward pass.
 
@@ -304,10 +304,10 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 67 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 68 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 26 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 12 |
-| **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 5 |
+| **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 6 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
 
 ### 4.3 Worked examples
@@ -363,24 +363,24 @@ Every capability was scored a second time, independently of the first, before 1.
 
 It was not given this document, the notebook, the index, the READMEs or the bindings, and it was told to run nothing. It gave each component one value and a reason citing the code; the data file carries each reason.
 
-**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8, DATA-NAIVE-BAYES in 0.6.9, REPAIR-PERCEPTRON and REPAIR-WINNOW in 0.6.10) was scored so by an agent of its own.
+**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8, DATA-NAIVE-BAYES in 0.6.9, REPAIR-PERCEPTRON and REPAIR-WINNOW in 0.6.10, STAT-TWO-WAY-ANOVA and STAT-PERMUTATION-TEST in 0.6.11) was scored so by an agent of its own.
 
 **What it could see besides.** Each agent's context held the five most recent commit subjects of the repository. One of them, the subject of the 0.5.0 change that re-scored fourteen capabilities, says in words how that change read them. Those fourteen are marked `exposed` in the data file, and the agreement below is given with and without them.
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 104 | 93 | 86 | 82 | 55 |
-| The final score agrees with the first | 110 | 100 | 91 | 78 | 61 |
-| The final score agrees with the second | 110 | 107 | 104 | 102 | 80 |
+| The second agrees with the first | 106 | 94 | 87 | 84 | 56 |
+| The final score agrees with the first | 112 | 101 | 93 | 80 | 62 |
+| The final score agrees with the second | 112 | 109 | 105 | 104 | 81 |
 
-The mean CDS is 89.0 by the first scoring, 85.6 by the second and 87.1 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 102, for 47.
+The mean CDS is 88.9 by the first scoring, 85.4 by the second and 86.9 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 104, for 48.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
 | Ruling | What it means | Components |
 |---|---|--:|
-| **first** | The first score stands against the second, for the reason given. | 25 |
-| **second** | The second score is taken: the code, read by the reading cited, decides it. | 71 |
+| **first** | The first score stands against the second, for the reason given. | 26 |
+| **second** | The second score is taken: the code, read by the reading cited, decides it. | 72 |
 | **reading** | A reading gives a score that neither scorer gave. | 13 |
 | **code** | The code changed: the second scoring found a defect, and the changed code decides. | 3 |
 
@@ -436,6 +436,7 @@ The mean CDS is 89.0 by the first scoring, 85.6 by the second and 87.1 as settle
 | STAT-OPTIMIZERS-CURSE | S/10/20/15 = 57 | S/10/15/15 = 52 | S/10/15/15 = 52 | **C** second: trials times k times m draws (repeat) |
 | STAT-PREREGISTERED | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: six problem rules, a closed set (finite) |
 | STAT-SELECTIVE-LEAN | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: its reply takes a tanh layer only in float mode (mode) |
+| STAT-PERMUTATION-TEST | S/25/15/15 = 67 | S/10/20/15 = 57 | S/10/15/15 = 52 | **K** second: a second party deals each drawn arrangement again from its seed and recounts, but what that confirms is one sample of the arrangements, not the exact p-value; ARM-RANDOM-SEARCH is scored so (sample) · **C** first: the test is the caller's loop over m arrangements, each dealt in a pass over the units and its statistic computed by the caller, so its cost is m passes, m a declared count (repeat) |
 | LEDGER-REPLAY | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: sessions run only on the eight catalogue tables (finite) |
 | ARM-NO-EDIT | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: it takes a tanh layer only in float mode, and a curve only in exact mode (mode) |
 | ARM-REFERENCE | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: it takes a tanh layer only in float mode, and a curve only in exact mode (mode) |
@@ -574,7 +575,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | SHRINK-UNHEARD-INPUT | remove an input nobody listens to | `shrink::drop_unheard_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 
 === §5.5 measure
-### 5.5 measure: 17 capabilities, mean CDS 91.9
+### 5.5 measure: 19 capabilities, mean CDS 90.3
 
 | Code | Capability | Rust entry (`fastwsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -592,6 +593,8 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | STAT-PREREGISTERED | success rules fixed before a run | `stat::SuccessRule`, `stat::judge` | E | 40·25·20·10 | **95** | §14.3 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | STAT-SELECTIVE | coverage and risk of a classifier that may abstain | `stat::selective`, `stat::Selective`, `stat::SelectiveFold`, `stat::selective_paired`, `stat::SelectivePairedFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Chow 1970; El-Yaniv & Wiener 2010 |
 | STAT-SELECTIVE-LEAN | the lean of a classifier that may abstain, and answers that never came | `stat::selective_lean`, `stat::SelectiveLean`, `stat::SelectiveLeanFold`, `stat::selective_lean_paired`, `stat::SelectiveLeanPaired`, `stat::Reply`, `stat::reply` | E | 40·25·20·10 | **95** | ext of §8.1 | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
+| STAT-TWO-WAY-ANOVA | the two-way analysis of variance, one value a cell | `stat::two_way`, `stat::TwoWay`, `stat::TwoWayFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Fisher 1925 |
+| STAT-PERMUTATION-TEST | the permutation test within blocks, dealt and judged without a call | `stat::Permutations`, `stat::PValue` | S | 12·10·15·15 | **52** | ext of §8.1 | Phipson & Smyth 2010 |
 | RANK-BM25 | BM25 relevance in fixed point, from a collection folded by its counts | `rank::Collection` | B | 24·25·20·10 | **79** | ext of §4.1 | Robertson & Zaragoza 2009 |
 | LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append`, `ledger::Chain`, `ledger::Record`, `ledger::sha256`, `ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
 | LEDGER-REPLAY | replay to identical bytes | `ledger::replay`, `ledger::Session` | E | 40·25·20·10 | **95** | §15.2 |  |
@@ -630,10 +633,10 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 116 capabilities, ordered by CDS.
+These are the same 118 capabilities, ordered by CDS.
 
-- **Law (67)**
-  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, LEDGER-HASH-CHAIN
+- **Law (68)**
+  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, LEDGER-HASH-CHAIN
   - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
 - **Proof (26)**
   - **92:** COUNT-ROUNDING
@@ -651,9 +654,9 @@ These are the same 116 capabilities, ordered by CDS.
   - **68:** NUM-FLOAT, REPAIR-INVISIBLE
   - **63:** REPAIR-VISIBLE, REPAIR-BY-READING
   - **60:** READ-GENERAL
-- **Trial (5)**
+- **Trial (6)**
   - **57:** ORACLE-BATCH
-  - **52:** STAT-OPTIMIZERS-CURSE
+  - **52:** STAT-OPTIMIZERS-CURSE, STAT-PERMUTATION-TEST
   - **47:** ARM-PLACEBO, ARM-RANDOM-SEARCH, ARM-TRAINED
 - **Frontier (6)**
   - **35:** SOCKET-PROGRAMMER, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-READER, SOCKET-HEALTHY
@@ -1483,7 +1486,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 37 of 37 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
-| **measure** | 42 of 42 | `oracle` `stat` `rank` `ledger` |
+| **measure** | 47 of 47 | `oracle` `stat` `rank` `ledger` |
 | **search** | 14 of 14 | `arm` `repair` `choose` |
 | **host** | 11 of 11 | `task` `protocol` `socket` |
 
@@ -2414,6 +2417,36 @@ The weights are exact, powers of `α` or 0. The network is one linear layer of t
 
 **Across the bindings.** Python's `fastwsp.search.repair.perceptron` and `winnow` take points as `(x, class)` pairs and Winnow's variant as `"eliminate"` or `"demote"`. They give a `Learned` whose `mistakes` are `(pass, point, chosen)` triples. JavaScript's `search.repair.perceptron` and `winnow` take `[x, class]` pairs and give a `Learned` whose `mistakes` are `[pass, point, chosen]` arrays. `tests/test_search.py` replays every run with `Fraction` and finds the same mistakes and the same weights, and `tests/test_js.mjs` pins Python's.
 
+### 6.29 How a score depends on what was varied (STAT-TWO-WAY-ANOVA, STAT-PERMUTATION-TEST)
+
+A run varies things: the arm, the task, the seed. Two measures say how much of a score follows each, and whether a difference is larger than chance gives.
+
+**The two-way analysis of variance.** Fisher's analysis of variance into more than two portions ([Fisher 1925](http://psychclassics.yorku.ca/Fisher/Methods/chap7.htm), §42) splits a table with one value a cell, rows by columns, such as seeds by arms. With `r` rows, `c` columns, row sums `R_i`, column sums `C_j`, grand sum `G` and `N = rc`, its sums of squares about the grand mean are:
+
+```text
+SS_rows    = Σ R_i²/c − G²/N        on r − 1 degrees of freedom
+SS_columns = Σ C_j²/r − G²/N        on c − 1
+SS_total   = Σ y² − G²/N            on N − 1
+remainder  = SS_total − SS_rows − SS_columns   on (r − 1)(c − 1)
+```
+
+- `stat::TwoWayFold::new(columns)` folds the table a row at a time. `add_row` takes one value a column, so one value a cell is the fold's shape, and a row of another length is refused. It keeps each column's sum, the sum of the squares of the rows' sums and the sum of the squares of the values, so its memory is in its columns, never in its rows. Rows added and merged in any order and grouping give the same fold, wherever no step overflows.
+- `result()`, and `stat::two_way(table)` for a whole table, give a `TwoWay`: each sum of squares, its degrees of freedom and its mean square, and the ratio of each mean square to the remainder's, `None` where the remainder is 0. Every number is exact, and the values may be any exact numbers.
+- Fisher judges a mean square against the remainder's by `z`, half the natural logarithm of their ratio, read against his table. Here the ratio itself is given, exactly, with no logarithm and no significance level. The permutation test gives the significance.
+- `tests/stat-fisher-1925-table-44.txt` holds Fisher's Table 44, the frequency of rain at Richmond by hour and month, each row and column summing to the total he prints. The crate, Python and JavaScript all give his Table 45 from it exactly: months 78823/12 (he prints 6,568.58) on 11 degrees of freedom, hours 4618/3 (1,539.33) on 23, the remainder 45835/12 (3,819.58) on 253.
+
+**The permutation test.** The crate deals the arrangements and judges; the caller computes the statistic, and is never called (§1.2). `stat::Permutations::new(blocks, draws, seed, name)` takes each block's number of units. An arrangement moves units only within their blocks, and there are `N = Π n_b!` of them, the identity among them.
+- Where `N − 1 ≤ draws`, the test is **exhaustive**: its arrangements are the `N − 1` that are not the identity, the first block's slowest, each block's in lexicographic order.
+- Otherwise it is **drawn**: `draws` arrangements, with replacement. Arrangement `k` is dealt by Fisher–Yates from the top within each block, on the stream `name` of the seed `seed.draw(name, k)` (SEED-STREAMS), so any one is dealt without the others, and it does not depend on how many are drawn.
+- `arrangement(k)` gives the units in their new places. The caller computes its statistic at each, and `p_value(observed, statistics)` counts the `b` at least as large as the observed one, a tie counted as extreme, and gives `(b + 1)/(m + 1)` for `m` arrangements. That is the p-value of [Phipson & Smyth (2010)](https://doi.org/10.2202/1544-6115.1585). The observed statistic is the data's own, the identity's, and the `+ 1` counts it.
+- Exhaustive, it is the exact permutation p-value (their §5): the crate's tests check that for every arrangement taken as the data, the share of arrangements at most `α` is at most `α`. Drawn, it is valid, a little above the exact value (their §6), and never 0.
+- Their arguments permute the labels of a whole sample. Within blocks, the arrangements form a group with the identity in it, so where the units of a block are exchangeable each is as likely as the data's own, and the arguments hold as they stand. Their §5 also draws fewer distinct permutations without replacement; this test enumerates every one or draws with replacement.
+- For the lower tail the caller hands back `−t`, for both tails `|t|`. The crate's tests judge Fisher's months against 99 arrangements of the months within each hour: none reaches his sum of squares, so `p = 1/100`.
+
+**Refusals.** `OutsideDomain` for a table of no rows or no columns, a row of another length, fewer than two rows or two columns, no blocks, a block of no units, no draws, an arrangement past `count()`, and statistics that are not one an arrangement. `Overflow` where a step of the exact arithmetic leaves `i128`, the units number past `usize`, or a fold or an arrangement is more than memory can hold. `add_row` and `merge` refused leave the fold unchanged.
+
+**Across the bindings.** Python's `fastwsp.measure.stat` gives `two_way`, `TwoWay`, `TwoWayFold`, `Permutations` and `PValue`, with exact numbers as `Fraction`s and `total` an int or `None`. JavaScript's `measure.stat` gives `twoWay`, `TwoWay`, `TwoWayFold`, `Permutations` and `PValue`, with exact numbers as texts and `total` decimal text or `null`. `tests/test_measure.py` checks every table against Fisher's partition from the means with `Fraction`, and deals every drawn arrangement again from SEED-STREAMS' stated generator. `tests/test_js.mjs` pins Python's values.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2449,7 +2482,7 @@ The weights are exact, powers of `α` or 0. The network is one linear layer of t
 
 Every chapter of the notebook from §1 to §15 lands in at least one capability. The one exception is §14.4, which is a set of predictions about programmers; fastwsp provides the machinery to test them, not the predictions themselves.
 
-### 7.2 Thirty-eight extensions
+### 7.2 Forty extensions
 
 Each extension has no notebook section of its own. Each is derived from a stated anchor, and none adds a new kind of claim.
 
@@ -2550,6 +2583,8 @@ The method's name is the one its source gives it, or, where the source names non
 | STAT-OPTIMIZERS-CURSE | the optimizer's curse | extended | measured, not corrected: simulated from the seed for k candidates of equal quality, with the bound sqrt(2 ln k) SE | Smith & Winkler 2006 |
 | STAT-SELECTIVE | coverage and risk | extended | two classifiers compared item by item, right beating asked and asked beating wrong, under the paired standard error | Chow 1970; El-Yaniv & Wiener 2010 |
 | STAT-SELECTIVE-LEAN | coverage and risk, with the class each rejection turned down | extended | a fourth case, nothing: an answer that never came, which neither source has | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
+| STAT-TWO-WAY-ANOVA | the analysis of variance into more than two portions | extended | the ratio of each mean square to the remainder's given exactly, where Fisher takes z, half its natural logarithm, against his table; no ratio where the remainder is 0; folded a row at a time over running sums, so its memory is in the columns; fewer than two rows or two columns refused | Fisher 1925 |
+| STAT-PERMUTATION-TEST | the permutation p-value (b + 1)/(m + 1) | extended | arrangements within blocks: every one but the identity where they number at most the draws, the p-value then exact, else drawn with replacement, each dealt alone from a named seed stream; the caller computes each statistic and is never called; the larger statistic is the more extreme and a tie counts; arrangements are counted, not distinct values | Phipson & Smyth 2010 |
 | RANK-BM25 | BM25 with the weight of no relevance information | extended | eq. 3.15 as printed, without (k1 + 1), summed over the query's terms, a repeated one again; the logarithm is in base 2 by log2_fixed and each term's weight floored at 2^f, so a score lies within 3 units a query term below the real one and a lead of that much orders the real scores in any base; a term the document lacks adds 0; a collection of no terms is refused where k1·b > 0; the collection is a fold of its counts | Robertson & Zaragoza 2009 |
 | LEDGER-HASH-CHAIN | the linking scheme | extended | no time-stamping service and no signature: each record of an append-only ledger carries the hash of the one before | Haber & Stornetta 1991 |
 | ARM-RANDOM-SEARCH | random search | as published |  | Anderson 1953; Brooks 1958 |
@@ -2628,7 +2663,7 @@ Every capability in the index is implemented, every notebook check is green, and
   - Shrinking: each shrink undoes its growth move exactly, and a dead unit goes on its box only.
   - Readers: the position reader reads the compiler's layout only; the structure reader reads through a permutation and a positive rescaling; a rule list reads, decides, normalizes and is built from rules or a lookup, with a bad input named.
   - The general reader reads D5, the hot unit at size 4 and none below, and a network no compiler wrote, and refuses a float. The smallest reading of D5 at weight 1 is exact at size 3 and grades (1, 3); at cap 2 it is unresolved, with D5's own rule as the best. Weights 0 and 10 are refused, as is a cap or weight that is not a count.
-- `test_measure.py`: the aim shares the host's budget; the exact re-score is the share decided right; each standard error, offer, width, depth and pick at random equals its formula computed with `Fraction`, and the paired variance of NB §8.1 is 1127/2097152; the false gain of the best of k is pinned, and its bound is √(2 ln k)·SE; the gains of one run and of two; BM25's collection is a fold in any order and split, and every score is its definition computed with `Fraction` and within 3 units a query term below the real score, its logarithms to sixty digits.
+- `test_measure.py`: the aim shares the host's budget; the exact re-score is the share decided right; each standard error, offer, width, depth and pick at random equals its formula computed with `Fraction`, and the paired variance of NB §8.1 is 1127/2097152; the false gain of the best of k is pinned, and its bound is √(2 ln k)·SE; the gains of one run and of two; BM25's collection is a fold in any order and split, and every score is its definition computed with `Fraction` and within 3 units a query term below the real score, its logarithms to sixty digits. The two-way analysis gives Fisher's Table 45 from his Table 44 exactly, and every table's partition from the means; its fold is the same in any order and split. A permutation test enumerates every arrangement but the identity in order, deals each drawn one as SEED-STREAMS' stated generator deals it, counts ties, and its exhaustive p-value is exact.
 - `test_search.py`: the candidate best on the select part is kept, a tie going to the lowest index; a candidate that does not read is never kept, nothing is spent, and no candidates is refused. The trained arm reports its pinned score, spends no call, and refuses 0 labels. The reference and the placebo spend no call; random search spends its budget and keeps its best; each run is as pinned. A visible fault is repaired by structure, an invisible one by the first transposition that meets the specification, and the reference's own reading needs no renaming. The perceptron and Winnow make the mistakes, and end on the weights, that a plain re-implementation with `Fraction` makes and ends on, over random points and starts; their edits carry the start to the end; the perceptron repairs a naive Bayes network that misclassifies a document it was counted from; and each refuses what §6.28 says.
 - `test_host.py`: every session is driven through a test driver that hands each view to a Python function.
   - Tasks: each of the six views has its digest, its fields in order and what to find, and a write view names each input and class its rule uses. Each kind scores its answers as pinned. A bad answer, of any Python type, is a refusal returned as a result; a task outside its problem is raised.

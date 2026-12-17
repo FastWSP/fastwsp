@@ -1,4 +1,4 @@
-//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came.
+//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -10,12 +10,21 @@
 //! - STAT-PREREGISTERED success rules fixed before a run: [`SuccessRule`], [`judge`], [`Evidence`], [`Verdict`], [`above`], implemented
 //! - STAT-SELECTIVE coverage and risk of a classifier that may abstain: [`selective`], [`Selective`], [`SelectiveFold`], [`selective_paired`], [`SelectivePairedFold`], implemented
 //! - STAT-SELECTIVE-LEAN the lean of a classifier that may abstain, and answers that never came: [`selective_lean`], [`SelectiveLean`], [`SelectiveLeanFold`], [`selective_lean_paired`], [`SelectiveLeanPaired`], [`PairOrder`], [`Reply`], [`reply`], implemented
+//! - STAT-TWO-WAY-ANOVA the two-way analysis of variance, one value a cell: [`two_way`], [`TwoWay`], [`TwoWayFold`], implemented
+//! - STAT-PERMUTATION-TEST the permutation test within blocks, dealt and judged without a call: [`Permutations`], [`PValue`], implemented
 //!
 //! The laws of NB §8, in exact arithmetic wherever the law is rational. The probabilities of
 //! offer, choice, width and depth are exact, and so are the squares of the standard errors; a
 //! standard error itself is a square root, and is a float. The false gain from choosing is
 //! measured by simulation on the stream `stat.selection`, and the gain it measures is exact. The
 //! four gains of a run are read from the host's record of it, and are exact.
+//!
+//! Two more measure how a score depends on what was varied. Fisher's (1925) two-way analysis of
+//! variance splits a table's variation, rows such as seeds by columns such as arms, into the part
+//! that follows the rows, the part that follows the columns and the remainder, exactly. A
+//! permutation test within blocks judges whether a statistic is larger than its arrangements
+//! give by chance, with Phipson and Smyth's (2010) p-value: the crate deals the arrangements and
+//! judges, and the caller, who computes the statistic, is never called.
 
 use crate::error::amount;
 use crate::ground::net::{self, Mode, Network, Outputs};
@@ -1908,6 +1917,457 @@ pub fn judge(rule: &SuccessRule, evidence: &Evidence, recorded: &str) -> Result<
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// The two-way analysis of variance (STAT-TWO-WAY-ANOVA), after Fisher (1925, §42).
+
+const TWO_WAY: &str = "the two-way analysis of variance";
+
+/// Fisher's analysis of variance into more than two portions (1925, §42), of a table with one
+/// value a cell: its total sum of squares about the grand mean, split into the part between the
+/// rows' means, the part between the columns' means, and the remainder, each with its degrees of
+/// freedom and its mean square, and the ratio of each mean square to the remainder's.
+///
+/// With `r` rows, `c` columns, row sums `R_i`, column sums `C_j`, grand sum `G` and `N = rc`:
+/// `SS_rows = Σ R_i²/c − G²/N` on `r − 1` degrees of freedom, `SS_columns = Σ C_j²/r − G²/N` on
+/// `c − 1`, `SS_total = Σ y² − G²/N` on `N − 1`, and the remainder `SS_total − SS_rows −
+/// SS_columns` on `(r − 1)(c − 1)`. Each mean square is its sum of squares over its degrees of
+/// freedom. Every number is exact, and the values may be any exact numbers, negative or
+/// fractional, where Fisher's are counts. Fisher judges each mean square against the
+/// remainder's by `z`, half the natural logarithm of their ratio, read against his table; here
+/// the ratio itself is given, exactly, and no logarithm, `z` or significance level.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TwoWay {
+    /// The number of rows, `r`.
+    pub rows: u64,
+    /// The number of columns, `c`.
+    pub columns: u64,
+    /// The sum of squares between the rows' means.
+    pub ss_rows: Rational,
+    /// The sum of squares between the columns' means.
+    pub ss_columns: Rational,
+    /// What remains: the total less the two.
+    pub ss_remainder: Rational,
+    /// The sum of squares about the grand mean.
+    pub ss_total: Rational,
+    /// `r − 1`.
+    pub df_rows: u64,
+    /// `c − 1`.
+    pub df_columns: u64,
+    /// `(r − 1)(c − 1)`.
+    pub df_remainder: u64,
+    /// `rc − 1`.
+    pub df_total: u64,
+    /// `ss_rows / df_rows`.
+    pub ms_rows: Rational,
+    /// `ss_columns / df_columns`.
+    pub ms_columns: Rational,
+    /// `ss_remainder / df_remainder`.
+    pub ms_remainder: Rational,
+    /// `ms_rows / ms_remainder`, or `None` where the remainder is 0.
+    pub f_rows: Option<Rational>,
+    /// `ms_columns / ms_remainder`, or `None` where the remainder is 0.
+    pub f_columns: Option<Rational>,
+}
+
+/// The table of a two-way analysis, folded a row at a time: it keeps each column's sum, the sum
+/// of the squares of the rows' sums, and the sum of the squares of the values, so its memory is
+/// in its columns, never in its rows. One value a cell is its shape: a row of another length is
+/// refused. Rows added and merged in any order and grouping give the same fold, wherever no
+/// step overflows; whether one does may depend on the order, as `i128` bounds every step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TwoWayFold {
+    sums: Vec<Rational>,
+    rows: u64,
+    row_squares: Rational,
+    squares: Rational,
+}
+
+impl TwoWayFold {
+    /// The empty table of `columns` columns. Refused for no columns, and `Overflow` for more
+    /// than memory can hold.
+    pub fn new(columns: usize) -> Result<Self, Error> {
+        if columns == 0 {
+            return Err(refuse(TWO_WAY, "a table of no columns"));
+        }
+        let mut sums = Vec::new();
+        sums.try_reserve_exact(columns)
+            .map_err(|_| Error::Overflow { operation: TWO_WAY })?;
+        sums.resize(columns, Rational::ZERO);
+        Ok(Self {
+            sums,
+            rows: 0,
+            row_squares: Rational::ZERO,
+            squares: Rational::ZERO,
+        })
+    }
+
+    /// Adds one row, a value for each column. Refused for a row of another length, and
+    /// `Overflow` where a sum, a square or a step of the exact arithmetic leaves `i128`; a
+    /// refused row leaves the fold unchanged.
+    pub fn add_row(&mut self, row: &[Rational]) -> Result<(), Error> {
+        if row.len() != self.sums.len() {
+            return Err(refuse(
+                TWO_WAY,
+                format!(
+                    "the table has {}, and the row {}",
+                    amount(self.sums.len(), "column"),
+                    amount(row.len(), "value")
+                ),
+            ));
+        }
+        let mut sums = self.sums.clone();
+        let (mut total, mut squares) = (Rational::ZERO, self.squares);
+        for (s, y) in sums.iter_mut().zip(row) {
+            *s = s.checked_add(y)?;
+            total = total.checked_add(y)?;
+            squares = squares.checked_add(&y.checked_mul(y)?)?;
+        }
+        let row_squares = self.row_squares.checked_add(&total.checked_mul(&total)?)?;
+        let rows = self
+            .rows
+            .checked_add(1)
+            .ok_or(Error::Overflow { operation: TWO_WAY })?;
+        *self = Self {
+            sums,
+            rows,
+            row_squares,
+            squares,
+        };
+        Ok(())
+    }
+
+    /// Adds every row of `other`, a table of the same columns. Refused otherwise; `Overflow`
+    /// where a sum leaves its type, or a step of the exact arithmetic leaves `i128`; a refused
+    /// merge leaves the fold unchanged.
+    pub fn merge(&mut self, other: &TwoWayFold) -> Result<(), Error> {
+        if other.sums.len() != self.sums.len() {
+            return Err(refuse(
+                TWO_WAY,
+                format!(
+                    "a table of {} merged into one of {}",
+                    amount(other.sums.len(), "column"),
+                    amount(self.sums.len(), "column")
+                ),
+            ));
+        }
+        let sums = self
+            .sums
+            .iter()
+            .zip(&other.sums)
+            .map(|(a, b)| a.checked_add(b))
+            .collect::<Result<Vec<_>, _>>()?;
+        let merged = Self {
+            sums,
+            rows: self
+                .rows
+                .checked_add(other.rows)
+                .ok_or(Error::Overflow { operation: TWO_WAY })?,
+            row_squares: self.row_squares.checked_add(&other.row_squares)?,
+            squares: self.squares.checked_add(&other.squares)?,
+        };
+        *self = merged;
+        Ok(())
+    }
+
+    /// The rows added.
+    pub fn rows(&self) -> u64 {
+        self.rows
+    }
+
+    /// The columns.
+    pub fn columns(&self) -> usize {
+        self.sums.len()
+    }
+
+    /// Each column's sum.
+    pub fn column_sums(&self) -> &[Rational] {
+        &self.sums
+    }
+
+    /// The analysis. Refused for fewer than two rows or two columns, where the remainder has no
+    /// degrees of freedom; `Overflow` where a sum, a square, a quotient or any step of the exact
+    /// arithmetic leaves `i128`.
+    pub fn result(&self) -> Result<TwoWay, Error> {
+        let (r, c) = (self.rows, self.sums.len() as u64);
+        if r < 2 || c < 2 {
+            return Err(refuse(
+                TWO_WAY,
+                format!(
+                    "{} and {}: the remainder needs two of each",
+                    amount(r as usize, "row"),
+                    amount(c as usize, "column")
+                ),
+            ));
+        }
+        let over = || Error::Overflow { operation: TWO_WAY };
+        let whole = |n: u64| -> Result<Rational, Error> { Ok(Rational::integer(i128::from(n))) };
+        let n = r.checked_mul(c).ok_or_else(over)?;
+        let mut grand = Rational::ZERO;
+        let mut column_squares = Rational::ZERO;
+        for s in &self.sums {
+            grand = grand.checked_add(s)?;
+            column_squares = column_squares.checked_add(&s.checked_mul(s)?)?;
+        }
+        let correction = grand.checked_mul(&grand)?.checked_div(&whole(n)?)?;
+        let ss_total = self.squares.checked_sub(&correction)?;
+        let ss_rows = self
+            .row_squares
+            .checked_div(&whole(c)?)?
+            .checked_sub(&correction)?;
+        let ss_columns = column_squares
+            .checked_div(&whole(r)?)?
+            .checked_sub(&correction)?;
+        let ss_remainder = ss_total.checked_sub(&ss_rows)?.checked_sub(&ss_columns)?;
+        let (df_rows, df_columns) = (r - 1, c - 1);
+        let df_remainder = df_rows.checked_mul(df_columns).ok_or_else(over)?;
+        let ms_rows = ss_rows.checked_div(&whole(df_rows)?)?;
+        let ms_columns = ss_columns.checked_div(&whole(df_columns)?)?;
+        let ms_remainder = ss_remainder.checked_div(&whole(df_remainder)?)?;
+        let ratio = |ms: &Rational| -> Result<Option<Rational>, Error> {
+            if ms_remainder == Rational::ZERO {
+                Ok(None)
+            } else {
+                ms.checked_div(&ms_remainder).map(Some)
+            }
+        };
+        Ok(TwoWay {
+            rows: r,
+            columns: c,
+            f_rows: ratio(&ms_rows)?,
+            f_columns: ratio(&ms_columns)?,
+            ss_rows,
+            ss_columns,
+            ss_remainder,
+            ss_total,
+            df_rows,
+            df_columns,
+            df_remainder,
+            df_total: n - 1,
+            ms_rows,
+            ms_columns,
+            ms_remainder,
+        })
+    }
+}
+
+/// The two-way analysis of a whole table, its rows in order: `TwoWayFold` over them. Refused for
+/// no rows, no columns, rows of different lengths, and fewer than two rows or two columns;
+/// `Overflow` as the fold's.
+pub fn two_way(table: &[Vec<Rational>]) -> Result<TwoWay, Error> {
+    let Some(first) = table.first() else {
+        return Err(refuse(TWO_WAY, "a table of no rows"));
+    };
+    let mut fold = TwoWayFold::new(first.len())?;
+    for row in table {
+        fold.add_row(row)?;
+    }
+    fold.result()
+}
+
+// ---------------------------------------------------------------------------------------------
+// The permutation test (STAT-PERMUTATION-TEST), after Phipson & Smyth (2010).
+
+const PERMUTATION: &str = "the permutation test";
+
+/// The arrangements of a permutation test within blocks, and its p-value, without calling
+/// anything: the crate deals the arrangements, the caller computes the statistic of each and
+/// hands the values back, and the crate judges them.
+///
+/// The units are numbered `0..n`, block by block: block `b` holds the next `blocks[b]` of them,
+/// and an arrangement moves units only within their blocks. An arrangement is a list `π` of the
+/// `n` units, `π[i]` the unit put in place `i`. There are `N = Π blocks[b]!` arrangements, the
+/// identity among them.
+///
+/// - Where `N − 1 ≤ draws`, the test is **exhaustive**: the arrangements are the `N − 1` that
+///   are not the identity, the first block's slowest, each block's in lexicographic order.
+/// - Otherwise it is **drawn**: `draws` arrangements, each independent of the others and of the
+///   data, with replacement, so the identity may be among them. Arrangement `k` is dealt by
+///   Fisher–Yates from the top within each block, in order, on the stream `name` of the seed
+///   `seed.draw(name, k)`, so any one is dealt without the others.
+///
+/// [`Permutations::p_value`] counts the `b` statistics at least as large as the observed one, a
+/// tie counted as extreme, and gives `(b + 1)/(m + 1)` for `m` arrangements: Phipson and Smyth's
+/// (2010) p-value. The observed statistic is the caller's statistic of the data as they are, the
+/// identity's; the `+ 1` counts it. Exhaustive, it is the exact permutation p-value (their §5,
+/// counting arrangements rather than distinct values). Drawn, it is valid and a little above the
+/// exact value, as their §6 shows, and never 0. For the lower tail the caller hands back `−t`, for
+/// both tails `|t|`. Where every block holds one unit, the identity is the only arrangement: there
+/// is nothing to judge, the test is exhaustive and `p = 1`.
+///
+/// Phipson and Smyth permute the labels of the whole sample; here the arrangements are those
+/// within the blocks, which form a group with the identity in it, so under the null hypothesis
+/// that the units of a block are exchangeable each arrangement is as likely as the data's own,
+/// and their argument holds as it stands. Their §5 also draws `m < m_t` distinct permutations
+/// without replacement; this test does not: it enumerates every one, or draws with replacement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Permutations {
+    blocks: Vec<usize>,
+    total: Option<u128>,
+    count: usize,
+    exhaustive: bool,
+    seed: Seed,
+    name: String,
+}
+
+/// A permutation test's judgement: `extreme`, the arrangements whose statistic is at least the
+/// observed one; `arrangements`, their number `m`; `p = (extreme + 1)/(m + 1)`; and `exact`,
+/// whether the arrangements were every one but the identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PValue {
+    /// `b`: the statistics at least as large as the observed one.
+    pub extreme: usize,
+    /// `m`: the arrangements judged.
+    pub arrangements: usize,
+    /// `(b + 1)/(m + 1)`.
+    pub p: Rational,
+    /// True where the arrangements were every one but the identity.
+    pub exact: bool,
+}
+
+impl Permutations {
+    /// The arrangements of `blocks` (each block's number of units), exhaustive where they number
+    /// at most `draws` besides the identity, else `draws` drawn from `seed` on the stream
+    /// `name`. Refused for no blocks, a block of no units, and no draws; `Overflow` where the
+    /// units number past `usize`.
+    pub fn new(blocks: &[usize], draws: usize, seed: Seed, name: &str) -> Result<Self, Error> {
+        if blocks.is_empty() {
+            return Err(refuse(PERMUTATION, "no blocks"));
+        }
+        if let Some(b) = blocks.iter().position(|n| *n == 0) {
+            return Err(refuse(PERMUTATION, format!("block {b} holds no units")));
+        }
+        if draws == 0 {
+            return Err(refuse(PERMUTATION, "no draws"));
+        }
+        blocks
+            .iter()
+            .try_fold(0usize, |a, n| a.checked_add(*n))
+            .ok_or(Error::Overflow {
+                operation: PERMUTATION,
+            })?;
+        // Π n_b!, stopping at the first factor past u128 (35! is, so at most 34 steps a block).
+        let mut total = Some(1u128);
+        'blocks: for &n in blocks {
+            for k in 2..=n {
+                total = total.and_then(|t| t.checked_mul(k as u128));
+                if total.is_none() {
+                    break 'blocks;
+                }
+            }
+        }
+        let others = total.map(|t| t - 1);
+        let exhaustive = others.is_some_and(|o| o <= draws as u128);
+        let count = match (exhaustive, others) {
+            (true, Some(o)) => o as usize,
+            _ => draws,
+        };
+        Ok(Self {
+            blocks: blocks.to_vec(),
+            total,
+            count,
+            exhaustive,
+            seed,
+            name: name.to_string(),
+        })
+    }
+
+    /// The arrangements to judge, `m`.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// True where the arrangements are every one but the identity.
+    pub fn exhaustive(&self) -> bool {
+        self.exhaustive
+    }
+
+    /// Every arrangement within the blocks, the identity included, `Π blocks[b]!`, or `None`
+    /// past `u128`.
+    pub fn total(&self) -> Option<u128> {
+        self.total
+    }
+
+    /// The units, `n`.
+    pub fn units(&self) -> usize {
+        self.blocks.iter().sum()
+    }
+
+    /// Arrangement `k`, for `k` below `count()`. Refused otherwise, and `Overflow` where its
+    /// units are more than memory can hold.
+    pub fn arrangement(&self, k: usize) -> Result<Vec<usize>, Error> {
+        if k >= self.count {
+            return Err(refuse(
+                PERMUTATION,
+                format!("arrangement {k} of {}", amount(self.count, "arrangement")),
+            ));
+        }
+        let mut order: Vec<usize> = Vec::new();
+        order
+            .try_reserve_exact(self.units())
+            .map_err(|_| Error::Overflow {
+                operation: PERMUTATION,
+            })?;
+        order.extend(0..self.units());
+        if self.exhaustive {
+            // Mixed radix, the last block fastest; each block's digit read as a Lehmer code.
+            let mut index = k as u128 + 1;
+            let mut digits = vec![0u128; self.blocks.len()];
+            for (b, &n) in self.blocks.iter().enumerate().rev() {
+                let radix = (2..=n as u128).product::<u128>();
+                digits[b] = index % radix;
+                index /= radix;
+            }
+            let mut start = 0;
+            for (&n, &digit) in self.blocks.iter().zip(&digits) {
+                let mut left: Vec<usize> = (start..start + n).collect();
+                let mut d = digit;
+                for i in 0..n {
+                    let f = (2..=(n - 1 - i) as u128).product::<u128>();
+                    let pick = (d / f) as usize;
+                    d %= f;
+                    order[start + i] = left.remove(pick);
+                }
+                start += n;
+            }
+        } else {
+            let mut stream = Seed(self.seed.draw(&self.name, k as u64)).stream(&self.name);
+            let mut start = 0;
+            for &n in &self.blocks {
+                stream.shuffle(&mut order[start..start + n])?;
+                start += n;
+            }
+        }
+        Ok(order)
+    }
+
+    /// The p-value of `observed`, the statistic of the data as they are (the identity), against
+    /// `statistics`, the caller's statistic at each arrangement: see [`Permutations`]. Only how
+    /// many reach `observed` counts, so their order does not change it. Refused where
+    /// `statistics` does not hold `count()` values.
+    pub fn p_value(&self, observed: &Rational, statistics: &[Rational]) -> Result<PValue, Error> {
+        if statistics.len() != self.count {
+            return Err(refuse(
+                PERMUTATION,
+                format!(
+                    "{} for {}",
+                    amount(statistics.len(), "statistic"),
+                    amount(self.count, "arrangement")
+                ),
+            ));
+        }
+        let extreme = statistics.iter().filter(|t| *t >= observed).count();
+        let p = Rational::new(extreme as i128 + 1, self.count as i128 + 1)?;
+        Ok(PValue {
+            extreme,
+            arrangements: self.count,
+            p,
+            exact: self.exhaustive,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3319,5 +3779,452 @@ mod tests {
             sizes.insert((n(s.bytes()), n(p.bytes()), n(l.bytes())));
         }
         assert_eq!(sizes.into_iter().collect::<Vec<_>>(), [(6, 6, 10)]);
+    }
+}
+
+#[cfg(test)]
+mod two_way_and_permutation_tests {
+    use super::*;
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn ints(v: &[i128]) -> Vec<Rational> {
+        v.iter().map(|x| Rational::integer(*x)).collect()
+    }
+
+    /// Fisher (1925), Table 44: rain at Richmond, hours (rows) by months (columns), as
+    /// tests/stat-fisher-1925-table-44.txt holds it.
+    const TABLE_44: &str = "
+19 16 34 17 21 26 18 18 11 27 31 28
+        27 16 32 21 18 25 17 24 14 37 27 29
+        27 19 27 22 21 31 15 32 16 36 27 33
+        19 20 23 25 26 28 15 31 20 39 28 34
+        23 18 23 19 28 31 23 23 16 42 28 31
+        20 23 33 19 22 29 15 22 17 42 24 26
+        20 22 35 25 19 33 15 18 20 36 19 23
+        22 22 28 26 24 23 15 18 20 32 21 31
+        22 20 25 21 24 28 11 22 16 35 24 28
+        21 19 19 15 18 22 16 19 16 31 20 24
+        17 19 23 18 26 25 17 13 14 33 22 21
+        20 21 31 19 25 27 24 25 20 36 31 25
+        16 18 35 28 23 32 24 25 18 29 29 28
+        21 20 35 28 23 32 20 27 15 28 24 28
+        17 18 39 32 22 27 25 30 20 28 31 32
+        18 31 38 38 31 32 31 28 15 37 27 34
+        26 29 37 30 22 32 24 31 20 38 24 38
+        21 25 41 24 24 28 25 27 21 37 26 33
+        26 18 35 25 23 30 25 27 20 36 26 31
+        24 18 30 21 28 25 28 18 16 34 30 25
+        23 20 27 23 18 21 25 20 14 35 27 39
+        25 16 33 22 29 23 22 22 14 22 26 36
+        22 15 33 18 24 23 21 19 11 31 28 28
+        22 18 30 19 26 27 18 22 14 22 28 27
+    ";
+
+    fn table_44() -> Vec<Vec<Rational>> {
+        TABLE_44
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| {
+                l.split_whitespace()
+                    .map(|v| Rational::integer(v.parse().unwrap()))
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fisher_table_45_from_his_table_44() {
+        let t = two_way(&table_44()).unwrap();
+        assert_eq!((t.rows, t.columns), (24, 12));
+        // Table 45: months 6,568.58 on 11, hours 1,539.33 on 23, remainder 3,819.58 on 253,
+        // total 11,927.50 on 287; the mean squares 597.144, 66.928 and 15.097.
+        assert_eq!(t.ss_columns, q(78823, 12));
+        assert_eq!(t.ss_rows, q(4618, 3));
+        assert_eq!(t.ss_remainder, q(45835, 12));
+        assert_eq!(t.ss_total, q(23855, 2));
+        assert_eq!(
+            (t.df_columns, t.df_rows, t.df_remainder, t.df_total),
+            (11, 23, 253, 287)
+        );
+        assert_eq!(t.ms_columns, q(78823, 132));
+        assert_eq!(t.ms_rows, q(4618, 69));
+        assert_eq!(t.ms_remainder, q(45835, 3036));
+        assert_eq!(t.f_columns, Some(q(1812929, 45835)));
+        assert_eq!(t.f_rows, Some(q(203192, 45835)));
+        let printed = |r: &Rational, places: i32| (r.to_f64() * 10f64.powi(places)).round();
+        assert_eq!(printed(&t.ss_columns, 2), 656858.0);
+        assert_eq!(printed(&t.ss_rows, 2), 153933.0);
+        assert_eq!(printed(&t.ss_remainder, 2), 381958.0);
+        assert_eq!(printed(&t.ms_columns, 3), 597144.0);
+        assert_eq!(printed(&t.ms_rows, 3), 66928.0);
+        assert_eq!(printed(&t.ms_remainder, 3), 15097.0);
+    }
+
+    #[test]
+    fn a_two_way_table_by_hand() {
+        // [[1, 2], [3, 5]]: G = 11, G²/N = 121/4; total 39 − 121/4 = 35/4; rows (9 + 64)/2 −
+        // 121/4 = 25/4; columns (16 + 49)/2 − 121/4 = 9/4; remainder 1/4, each on 1.
+        let t = two_way(&[ints(&[1, 2]), ints(&[3, 5])]).unwrap();
+        assert_eq!(
+            (t.ss_total, t.ss_rows, t.ss_columns, t.ss_remainder),
+            (q(35, 4), q(25, 4), q(9, 4), q(1, 4))
+        );
+        assert_eq!((t.f_rows, t.f_columns), (Some(q(25, 1)), Some(q(9, 1))));
+        // An additive table leaves no remainder, and no ratio.
+        let a = two_way(&[ints(&[1, 2]), ints(&[3, 4])]).unwrap();
+        assert_eq!(
+            (a.ss_remainder, a.f_rows, a.f_columns),
+            (Rational::ZERO, None, None)
+        );
+        // Fractions stay exact: [[1/3, 1/2], [1/5, −7/2]], from the means. The grand mean is
+        // −37/60, the rows' 5/12 and −33/20, the columns' 4/15 and −3/2. SS_rows = 2((31/30)² +
+        // (31/30)²) = 961/225, SS_columns = 2((53/60)² + (53/60)²) = 2809/900, and each cell's
+        // interaction y − row mean − column mean + grand mean is ±29/30, so the remainder is
+        // 4(29/30)² = 841/225.
+        let f = two_way(&[vec![q(1, 3), q(1, 2)], vec![q(1, 5), q(-7, 2)]]).unwrap();
+        assert_eq!(
+            (f.ss_rows, f.ss_columns, f.ss_remainder),
+            (q(961, 225), q(2809, 900), q(841, 225))
+        );
+    }
+
+    #[test]
+    fn the_fold_is_the_same_in_any_order_and_any_split() {
+        let rows = table_44();
+        let whole = {
+            let mut f = TwoWayFold::new(12).unwrap();
+            for r in &rows {
+                f.add_row(r).unwrap();
+            }
+            f
+        };
+        let mut reversed = TwoWayFold::new(12).unwrap();
+        for r in rows.iter().rev() {
+            reversed.add_row(r).unwrap();
+        }
+        assert_eq!(reversed, whole);
+        for cut in [0, 1, 7, 23, 24] {
+            let (mut a, mut b) = (TwoWayFold::new(12).unwrap(), TwoWayFold::new(12).unwrap());
+            for r in &rows[..cut] {
+                a.add_row(r).unwrap();
+            }
+            for r in &rows[cut..] {
+                b.add_row(r).unwrap();
+            }
+            let mut ab = a.clone();
+            ab.merge(&b).unwrap();
+            b.merge(&a).unwrap();
+            assert_eq!(ab, whole);
+            assert_eq!(b, whole);
+        }
+        assert_eq!(whole.result().unwrap(), two_way(&rows).unwrap());
+        assert_eq!((whole.rows(), whole.columns()), (24, 12));
+        assert_eq!(whole.column_sums()[0], Rational::integer(518));
+        // Three parts of signed fractions, merged in every order and grouping.
+        let mut rng = Seed(1923).stream("two-way");
+        let mut draw = |n: u64| rng.below(n).unwrap() as i128;
+        let fractions: Vec<Vec<Rational>> = (0..9)
+            .map(|_| (0..4).map(|_| q(draw(41) - 20, 1 + draw(6))).collect())
+            .collect();
+        let part = |rows: &[Vec<Rational>]| {
+            let mut f = TwoWayFold::new(4).unwrap();
+            for r in rows {
+                f.add_row(r).unwrap();
+            }
+            f
+        };
+        let parts = [
+            part(&fractions[..2]),
+            part(&fractions[2..6]),
+            part(&fractions[6..]),
+        ];
+        let all = part(&fractions);
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let mut left = parts[order[0]].clone();
+            left.merge(&parts[order[1]]).unwrap();
+            left.merge(&parts[order[2]]).unwrap();
+            assert_eq!(left, all);
+            let mut right = parts[order[1]].clone();
+            right.merge(&parts[order[2]]).unwrap();
+            let mut grouped = parts[order[0]].clone();
+            grouped.merge(&right).unwrap();
+            assert_eq!(grouped, all);
+        }
+    }
+
+    #[test]
+    fn the_two_way_analysis_refuses() {
+        let outside = |r: Result<TwoWay, Error>| matches!(r, Err(Error::OutsideDomain { .. }));
+        assert!(matches!(
+            TwoWayFold::new(0),
+            Err(Error::OutsideDomain { .. })
+        ));
+        assert!(outside(two_way(&[])));
+        assert!(outside(two_way(&[ints(&[1, 2])])));
+        assert!(outside(two_way(&[ints(&[1]), ints(&[2])])));
+        assert!(outside(two_way(&[ints(&[1, 2]), ints(&[3])])));
+        assert!(matches!(
+            TwoWayFold::new(usize::MAX),
+            Err(Error::Overflow { .. })
+        ));
+        let mut f = TwoWayFold::new(2).unwrap();
+        f.add_row(&ints(&[1, 2])).unwrap();
+        let before = f.clone();
+        assert!(matches!(
+            f.add_row(&ints(&[1, 2, 3])),
+            Err(Error::OutsideDomain { .. })
+        ));
+        assert!(matches!(
+            f.merge(&TwoWayFold::new(3).unwrap()),
+            Err(Error::OutsideDomain { .. })
+        ));
+        let max = Rational::integer(i128::MAX);
+        assert!(matches!(
+            f.add_row(&[max, max]),
+            Err(Error::Overflow { .. })
+        ));
+        assert_eq!(f, before);
+        // A late step: the second row of 2^63 passes the column sums, then its square leaves i128.
+        let big = [Rational::integer(1 << 63), Rational::ZERO];
+        let mut late = TwoWayFold::new(2).unwrap();
+        late.add_row(&big).unwrap();
+        let kept = late.clone();
+        assert!(matches!(late.add_row(&big), Err(Error::Overflow { .. })));
+        assert_eq!(late, kept);
+        // result(): rows of ±2^62 hold, but the columns' squares sum to 2^127.
+        let half = Rational::integer(1 << 62);
+        let mut wide = TwoWayFold::new(2).unwrap();
+        for _ in 0..2 {
+            wide.add_row(&[half, half.checked_neg().unwrap()]).unwrap();
+        }
+        assert!(matches!(wide.result(), Err(Error::Overflow { .. })));
+        let mut g = TwoWayFold::new(2).unwrap();
+        // 2^63 squared is 2^126; two of them leave i128.
+        g.add_row(&[Rational::integer(1 << 63), Rational::ZERO])
+            .unwrap();
+        let held = g.clone();
+        assert!(matches!(g.merge(&held), Err(Error::Overflow { .. })));
+        assert_eq!(g, held);
+    }
+
+    #[test]
+    fn every_arrangement_but_the_identity_in_order() {
+        let p = Permutations::new(&[3], 5, Seed(1), "perm").unwrap();
+        assert!(p.exhaustive());
+        assert_eq!((p.count(), p.total(), p.units()), (5, Some(6), 3));
+        let all: Vec<Vec<usize>> = (0..5).map(|k| p.arrangement(k).unwrap()).collect();
+        assert_eq!(all, [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]);
+        let two = Permutations::new(&[2, 2], 3, Seed(1), "perm").unwrap();
+        let all: Vec<Vec<usize>> = (0..3).map(|k| two.arrangement(k).unwrap()).collect();
+        assert_eq!(all, [[0, 1, 3, 2], [1, 0, 2, 3], [1, 0, 3, 2]]);
+        // Blocks of 3 and 2: the first block slowest, each in lexicographic order.
+        let mixed = Permutations::new(&[3, 2], 11, Seed(1), "perm").unwrap();
+        let firsts = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        let mut want = Vec::new();
+        for a in firsts {
+            for b in [[3, 4], [4, 3]] {
+                want.push(vec![a[0], a[1], a[2], b[0], b[1]]);
+            }
+        }
+        let got: Vec<Vec<usize>> = (0..11).map(|k| mixed.arrangement(k).unwrap()).collect();
+        assert_eq!(got, want[1..]);
+        // Blocks of 4, 1 and 3: 4!·1!·3! = 144, each arrangement once, within its blocks.
+        let p = Permutations::new(&[4, 1, 3], 143, Seed(1), "perm").unwrap();
+        assert_eq!((p.count(), p.exhaustive()), (143, true));
+        let mut seen = std::collections::BTreeSet::new();
+        seen.insert((0..8).collect::<Vec<usize>>());
+        for k in 0..143 {
+            let a = p.arrangement(k).unwrap();
+            assert!(a[..4].iter().all(|u| *u < 4) && a[4] == 4 && a[5..].iter().all(|u| *u > 4));
+            assert!(seen.insert(a));
+        }
+        assert_eq!(seen.len(), 144);
+        // One unit in every block: only the identity, so nothing to judge, and p = 1.
+        let one = Permutations::new(&[1, 1], 10, Seed(1), "perm").unwrap();
+        assert_eq!((one.count(), one.exhaustive()), (0, true));
+        assert_eq!(one.p_value(&Rational::ZERO, &[]).unwrap().p, Rational::ONE);
+    }
+
+    #[test]
+    fn drawn_arrangements_stay_in_their_blocks_and_replay() {
+        let p = Permutations::new(&[5, 5], 50, Seed(7), "perm").unwrap();
+        assert_eq!(
+            (p.count(), p.exhaustive(), p.total()),
+            (50, false, Some(14400))
+        );
+        let first: Vec<Vec<usize>> = (0..50).map(|k| p.arrangement(k).unwrap()).collect();
+        for a in &first {
+            let mut left = a[..5].to_vec();
+            let mut right = a[5..].to_vec();
+            left.sort_unstable();
+            right.sort_unstable();
+            assert_eq!((left, right), ((0..5).collect(), (5..10).collect()));
+        }
+        // Each is dealt alone: backwards, or by a copy, the same.
+        let again = Permutations::new(&[5, 5], 50, Seed(7), "perm").unwrap();
+        for k in (0..50).rev() {
+            assert_eq!(again.arrangement(k).unwrap(), first[k]);
+        }
+        let distinct: std::collections::BTreeSet<_> = first.iter().collect();
+        assert!(distinct.len() > 45);
+        // Arrangement k depends on the seed, the name and k, not on how many are drawn.
+        let more = Permutations::new(&[5, 5], 80, Seed(7), "perm").unwrap();
+        for (k, a) in first.iter().enumerate() {
+            assert_eq!(&more.arrangement(k).unwrap(), a);
+        }
+        let other = Permutations::new(&[5, 5], 50, Seed(8), "perm").unwrap();
+        let renamed = Permutations::new(&[5, 5], 50, Seed(7), "other").unwrap();
+        for moved in [other, renamed] {
+            let differ = (0..50)
+                .filter(|k| moved.arrangement(*k).unwrap() != first[*k])
+                .count();
+            assert!(differ > 45, "{differ} of 50 differ");
+        }
+        // Past u128, the total is None and the test is drawn; a block of 2^60 units stops the
+        // factorials at 35, and its arrangement, past what memory can hold, is refused.
+        let huge = Permutations::new(&[1 << 60], 1, Seed(7), "perm").unwrap();
+        assert_eq!(huge.total(), None);
+        assert!(matches!(huge.arrangement(0), Err(Error::Overflow { .. })));
+        let big = Permutations::new(&[40], 3, Seed(7), "perm").unwrap();
+        assert_eq!(
+            (big.total(), big.exhaustive(), big.count()),
+            (None, false, 3)
+        );
+        assert_eq!(big.arrangement(2).unwrap().len(), 40);
+    }
+
+    #[test]
+    fn the_exhaustive_p_value_is_exact() {
+        // For every arrangement σ taken as the observed one, p(σ) = #{π: T(π) ≥ T(σ)}/N, and
+        // for every α, #{σ: p(σ) ≤ α} ≤ αN: the test's size is never above α.
+        let y = ints(&[3, -1, 4, 1, -5, 9]);
+        let w = ints(&[2, 7, 1, 8, 2, 8]);
+        let blocks = [3, 3];
+        let p = Permutations::new(&blocks, 100, Seed(3), "perm").unwrap();
+        assert_eq!((p.count(), p.exhaustive()), (35, true));
+        let stat = |order: &[usize]| -> Rational {
+            order.iter().enumerate().fold(Rational::ZERO, |a, (i, u)| {
+                a.checked_add(&w[i].checked_mul(&y[*u]).unwrap()).unwrap()
+            })
+        };
+        let mut every: Vec<Vec<usize>> = vec![(0..6).collect()];
+        every.extend((0..35).map(|k| p.arrangement(k).unwrap()));
+        let mut ps = Vec::new();
+        for sigma in &every {
+            let observed = stat(sigma);
+            let compose = |pi: &[usize]| -> Vec<usize> { pi.iter().map(|u| sigma[*u]).collect() };
+            let ts: Vec<Rational> = (0..35)
+                .map(|k| stat(&compose(&p.arrangement(k).unwrap())))
+                .collect();
+            let v = p.p_value(&observed, &ts).unwrap();
+            let direct = every.iter().filter(|pi| stat(pi) >= observed).count();
+            assert_eq!(v.p, q(direct as i128, 36));
+            assert!(v.exact && v.arrangements == 35);
+            ps.push(v.p);
+        }
+        for a in 1..=36 {
+            let alpha = q(a, 36);
+            assert!(ps.iter().filter(|p| **p <= alpha).count() as i128 <= a);
+        }
+        // Blocks of 2, 3 and 1, and the sum of squared gaps to a target, with many ties.
+        let target = ints(&[0, 1, 0, 2, 2, 1]);
+        let p = Permutations::new(&[2, 3, 1], 11, Seed(3), "perm").unwrap();
+        assert_eq!((p.count(), p.exhaustive()), (11, true));
+        let gap = |order: &[usize]| -> Rational {
+            order.iter().enumerate().fold(Rational::ZERO, |a, (i, u)| {
+                let d = target[i].checked_sub(&y[*u]).unwrap();
+                a.checked_add(&d.checked_mul(&d).unwrap()).unwrap()
+            })
+        };
+        let mut every: Vec<Vec<usize>> = vec![(0..6).collect()];
+        every.extend((0..11).map(|k| p.arrangement(k).unwrap()));
+        for sigma in &every {
+            let observed = gap(sigma);
+            let ts: Vec<Rational> = (0..11)
+                .map(|k| {
+                    let pi = p.arrangement(k).unwrap();
+                    gap(&pi.iter().map(|u| sigma[*u]).collect::<Vec<_>>())
+                })
+                .collect();
+            let direct = every.iter().filter(|pi| gap(pi) >= observed).count();
+            assert_eq!(p.p_value(&observed, &ts).unwrap().p, q(direct as i128, 12));
+        }
+    }
+
+    #[test]
+    fn a_drawn_p_value_never_reaches_zero_and_ties_count() {
+        let p = Permutations::new(&[6], 9, Seed(5), "perm").unwrap();
+        assert!(!p.exhaustive());
+        let ts = ints(&[1, 2, 3, 3, 3, 4, 0, -1, 5]);
+        let v = p.p_value(&Rational::integer(3), &ts).unwrap();
+        assert_eq!(
+            (v.extreme, v.arrangements, v.p, v.exact),
+            (5, 9, q(6, 10), false)
+        );
+        let none = p.p_value(&Rational::integer(100), &ts).unwrap();
+        assert_eq!(none.p, q(1, 10));
+    }
+
+    #[test]
+    fn fishers_months_against_their_arrangements_within_hours() {
+        // The months' sum of squares against 99 arrangements of the months within each hour:
+        // none reaches it, so p = 1/100.
+        let rows = table_44();
+        let observed = two_way(&rows).unwrap().ss_columns;
+        let p = Permutations::new(&[12; 24], 99, Seed(1925), "stat.fisher").unwrap();
+        assert!(!p.exhaustive());
+        let flat: Vec<&Rational> = rows.iter().flatten().collect();
+        let ts: Vec<Rational> = (0..99)
+            .map(|k| {
+                let order = p.arrangement(k).unwrap();
+                let mut f = TwoWayFold::new(12).unwrap();
+                for r in order.chunks(12) {
+                    let row: Vec<Rational> = r.iter().map(|u| *flat[*u]).collect();
+                    f.add_row(&row).unwrap();
+                }
+                let t = f.result().unwrap();
+                // Rows keep their sums, so only the columns' part moves.
+                assert_eq!(t.ss_rows, q(4618, 3));
+                t.ss_columns
+            })
+            .collect();
+        let v = p.p_value(&observed, &ts).unwrap();
+        assert_eq!((v.extreme, v.p), (0, q(1, 100)));
+    }
+
+    #[test]
+    fn the_permutation_test_refuses() {
+        let outside =
+            |r: Result<Permutations, Error>| matches!(r, Err(Error::OutsideDomain { .. }));
+        assert!(outside(Permutations::new(&[], 5, Seed(1), "p")));
+        assert!(outside(Permutations::new(&[3, 0], 5, Seed(1), "p")));
+        assert!(outside(Permutations::new(&[3], 0, Seed(1), "p")));
+        assert!(matches!(
+            Permutations::new(&[usize::MAX, 1], 5, Seed(1), "p"),
+            Err(Error::Overflow { .. })
+        ));
+        let p = Permutations::new(&[3], 5, Seed(1), "p").unwrap();
+        assert!(matches!(p.arrangement(5), Err(Error::OutsideDomain { .. })));
+        assert!(matches!(
+            p.p_value(&Rational::ZERO, &ints(&[1, 2])),
+            Err(Error::OutsideDomain { .. })
+        ));
     }
 }

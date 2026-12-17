@@ -238,6 +238,10 @@ export declare namespace measure {
     type Evidence = m.Evidence;
     const Gains: typeof m.Gains;
     type Gains = m.Gains;
+    const PValue: typeof m.PValue;
+    type PValue = m.PValue;
+    const Permutations: typeof m.Permutations;
+    type Permutations = m.Permutations;
     const Reply: typeof m.Reply;
     type Reply = m.Reply;
     const SelectiveFold: typeof m.SelectiveFold;
@@ -254,6 +258,10 @@ export declare namespace measure {
     type Selective = m.Selective;
     const SuccessRule: typeof m.SuccessRule;
     type SuccessRule = m.SuccessRule;
+    const TwoWay: typeof m.TwoWay;
+    type TwoWay = m.TwoWay;
+    const TwoWayFold: typeof m.TwoWayFold;
+    type TwoWayFold = m.TwoWayFold;
     const above: typeof m.stat_above;
     const depth: typeof m.stat_depth;
     const gains: typeof m.stat_gains;
@@ -271,6 +279,7 @@ export declare namespace measure {
     const selectiveLean: typeof m.stat_selective_lean;
     const selectiveLeanPaired: typeof m.stat_selective_lean_paired;
     const selectivePaired: typeof m.stat_selective_paired;
+    const twoWay: typeof m.stat_two_way;
     const width: typeof m.stat_width;
   }
 }

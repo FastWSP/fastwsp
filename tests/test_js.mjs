@@ -1234,6 +1234,39 @@ test("a pick costs no call, and a repair finds what Python finds", () => {
   assert.throws(() => search.repair.visible(bias, "not a rule", table.domain), refusal("GrammarError"));
 });
 
+test("Fisher's Table 45 from his Table 44, and a permutation test dealt as Python deals it", () => {
+  const { PValue, Permutations, TwoWay, TwoWayFold, twoWay } = measure.stat;
+  const here = dirname(fileURLToPath(import.meta.url));
+  const table = readFileSync(join(here, "stat-fisher-1925-table-44.txt"), "utf8").split("\n")
+    .filter((l) => l.trim() && !l.startsWith("#")).map((l) => l.trim().split(/\s+/).map(Number));
+  const t = twoWay(table);
+  assert.ok(t instanceof TwoWay);
+  assert.deepEqual([t.ssColumns, t.ssRows, t.ssRemainder, t.ssTotal], ["78823/12", "4618/3", "45835/12", "23855/2"]);
+  assert.deepEqual([t.dfColumns, t.dfRows, t.dfRemainder, t.dfTotal], [11, 23, 253, 287]);
+  assert.deepEqual([t.msColumns, t.msRows, t.msRemainder], ["78823/132", "4618/69", "45835/3036"]);
+  assert.deepEqual([t.fColumns, t.fRows], ["1812929/45835", "203192/45835"]);
+  const [top, rest] = [new TwoWayFold(12), new TwoWayFold(12)];
+  table.slice(0, 7).forEach((r) => top.addRow(r));
+  table.slice(7).reverse().forEach((r) => rest.addRow(r));
+  rest.merge(top);
+  assert.ok(rest.result().equals(t));
+  assert.equal(rest.columnSums[0], "518");
+  assert.equal(twoWay([[1, 2], [3, 4]]).fRows, null);
+  assert.throws(() => twoWay([[1, 2]]), refusal("OutsideDomain"));
+  assert.throws(() => top.addRow([1, 2]), refusal("OutsideDomain"));
+  const three = new Permutations([3], 5, 1, "perm");
+  assert.deepEqual([three.count, three.exhaustive, three.total, three.units], [5, true, "6", 3]);
+  assert.deepEqual([0, 1, 2, 3, 4].map((k) => three.arrangement(k)), [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]);
+  const v = new Permutations([6], 9, 5, "perm").pValue(3, [1, 2, 3, 3, 3, 4, 0, -1, 5]);
+  assert.ok(v instanceof PValue);
+  assert.deepEqual([v.extreme, v.arrangements, v.p, v.exact], [5, 9, "3/5", false]);
+  const months = new Permutations(Array(24).fill(12), 99, 1925, "stat.fisher");
+  assert.deepEqual(months.arrangement(0).slice(0, 12), [4, 10, 0, 1, 11, 7, 3, 9, 2, 8, 6, 5]);
+  assert.equal(new Permutations([40], 3, 7, "perm").total, null);
+  assert.throws(() => three.arrangement(5), refusal("OutsideDomain"));
+  assert.throws(() => new Permutations([], 5, 1, "perm"), refusal("OutsideDomain"));
+});
+
 test("the perceptron repairs naive Bayes's network, and Winnow learns a disjunction, as Python does", () => {
   const { Learned, perceptron, winnow } = search.repair;
   const docs = [[[3, 5, 4], 0], [[3, 0, 5, 2], 0], [[1, 0, 5, 0, 1], 1], [[1, 4, 3, 0], 2], [[4, 2], 2],
@@ -1516,8 +1549,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 116);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10100);
+  assert.equal(caps.length, 118);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10252);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",

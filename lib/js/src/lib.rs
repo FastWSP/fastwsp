@@ -5524,6 +5524,246 @@ pub fn stat_depth(q: JsValue, rho: JsValue, k: JsValue) -> Out<String> {
 /// The four gains and the recovery of a run, or their means over runs, as exact texts: `seen`,
 /// `true`, `heldOut`, `inPlace` and `recovery` (`seen` and `recovery` may be `null`), with `full`,
 /// the number of full repairs, and `runs`.
+/// Fisher's two-way analysis of variance of a table with one value a cell (STAT-TWO-WAY-ANOVA):
+/// the sums of squares between the rows, between the columns, the remainder and the total, with
+/// their degrees of freedom and mean squares, as exact texts and numbers, and the ratio of each
+/// mean square to the remainder's (`null` where the remainder is 0).
+#[wasm_bindgen(js_name = TwoWay)]
+pub struct JsTwoWay(stat::TwoWay);
+
+#[wasm_bindgen(js_class = TwoWay)]
+impl JsTwoWay {
+    #[wasm_bindgen(getter)]
+    pub fn rows(&self) -> f64 {
+        self.0.rows as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn columns(&self) -> f64 {
+        self.0.columns as f64
+    }
+
+    #[wasm_bindgen(getter = ssRows)]
+    pub fn ss_rows(&self) -> String {
+        self.0.ss_rows.to_string()
+    }
+
+    #[wasm_bindgen(getter = ssColumns)]
+    pub fn ss_columns(&self) -> String {
+        self.0.ss_columns.to_string()
+    }
+
+    #[wasm_bindgen(getter = ssRemainder)]
+    pub fn ss_remainder(&self) -> String {
+        self.0.ss_remainder.to_string()
+    }
+
+    #[wasm_bindgen(getter = ssTotal)]
+    pub fn ss_total(&self) -> String {
+        self.0.ss_total.to_string()
+    }
+
+    #[wasm_bindgen(getter = dfRows)]
+    pub fn df_rows(&self) -> f64 {
+        self.0.df_rows as f64
+    }
+
+    #[wasm_bindgen(getter = dfColumns)]
+    pub fn df_columns(&self) -> f64 {
+        self.0.df_columns as f64
+    }
+
+    #[wasm_bindgen(getter = dfRemainder)]
+    pub fn df_remainder(&self) -> f64 {
+        self.0.df_remainder as f64
+    }
+
+    #[wasm_bindgen(getter = dfTotal)]
+    pub fn df_total(&self) -> f64 {
+        self.0.df_total as f64
+    }
+
+    #[wasm_bindgen(getter = msRows)]
+    pub fn ms_rows(&self) -> String {
+        self.0.ms_rows.to_string()
+    }
+
+    #[wasm_bindgen(getter = msColumns)]
+    pub fn ms_columns(&self) -> String {
+        self.0.ms_columns.to_string()
+    }
+
+    #[wasm_bindgen(getter = msRemainder)]
+    pub fn ms_remainder(&self) -> String {
+        self.0.ms_remainder.to_string()
+    }
+
+    #[wasm_bindgen(getter = fRows)]
+    pub fn f_rows(&self) -> JsValue {
+        optional_exact(&self.0.f_rows)
+    }
+
+    #[wasm_bindgen(getter = fColumns)]
+    pub fn f_columns(&self) -> JsValue {
+        optional_exact(&self.0.f_columns)
+    }
+
+    pub fn equals(&self, other: &JsTwoWay) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The table of a two-way analysis, folded a row at a time (STAT-TWO-WAY-ANOVA): `addRow` takes
+/// one exact number a column, `merge` another fold of the same columns, and `result()` the
+/// analysis. Its memory is in its columns, never in its rows.
+#[wasm_bindgen(js_name = TwoWayFold)]
+pub struct JsTwoWayFold(stat::TwoWayFold);
+
+#[wasm_bindgen(js_class = TwoWayFold)]
+impl JsTwoWayFold {
+    #[wasm_bindgen(constructor)]
+    pub fn new(columns: JsValue) -> Out<JsTwoWayFold> {
+        stat::TwoWayFold::new(count(&columns)?)
+            .map(JsTwoWayFold)
+            .map_err(refused)
+    }
+
+    /// Adds one row, a value for each column; a refused row adds nothing.
+    #[wasm_bindgen(js_name = addRow)]
+    pub fn add_row(&mut self, row: JsValue) -> Out<()> {
+        self.0.add_row(&exacts(&row)?).map_err(refused)
+    }
+
+    /// Adds every row of `other`, a fold of the same columns.
+    pub fn merge(&mut self, other: &JsTwoWayFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// The analysis: refused for fewer than two rows or two columns.
+    pub fn result(&self) -> Out<JsTwoWay> {
+        self.0.result().map(JsTwoWay).map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn rows(&self) -> f64 {
+        self.0.rows() as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn columns(&self) -> usize {
+        self.0.columns()
+    }
+
+    #[wasm_bindgen(getter = columnSums)]
+    pub fn column_sums(&self) -> JsValue {
+        exacts_out(self.0.column_sums())
+    }
+
+    pub fn equals(&self, other: &JsTwoWayFold) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The two-way analysis of a whole table, an array of rows of exact numbers.
+#[wasm_bindgen]
+pub fn stat_two_way(table: JsValue) -> Out<JsTwoWay> {
+    let rows = list(&table, "a table")?
+        .iter()
+        .map(exacts)
+        .collect::<Out<Vec<_>>>()?;
+    stat::two_way(&rows).map(JsTwoWay).map_err(refused)
+}
+
+/// The arrangements of a permutation test within blocks (STAT-PERMUTATION-TEST): `blocks` gives
+/// each block's number of units; every arrangement but the identity where they number at most
+/// `draws`, else `draws` drawn from `seed` on the stream `name`. `arrangement(k)` is an array of
+/// the units, the unit put in each place; `pValue(observed, statistics)` judges the caller's
+/// statistics, one an arrangement, by Phipson and Smyth's `(b + 1)/(m + 1)`.
+#[wasm_bindgen(js_name = Permutations)]
+pub struct JsPermutations(stat::Permutations);
+
+#[wasm_bindgen(js_class = Permutations)]
+impl JsPermutations {
+    #[wasm_bindgen(constructor)]
+    pub fn new(blocks: JsValue, draws: JsValue, seed: JsValue, name: &str) -> Out<JsPermutations> {
+        let blocks = list(&blocks, "the blocks")?
+            .iter()
+            .map(count)
+            .collect::<Out<Vec<usize>>>()?;
+        stat::Permutations::new(&blocks, count(&draws)?, seed::Seed(count(&seed)?), name)
+            .map(JsPermutations)
+            .map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn count(&self) -> usize {
+        self.0.count()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn exhaustive(&self) -> bool {
+        self.0.exhaustive()
+    }
+
+    /// Every arrangement within the blocks, the identity included, as decimal text, or `null`
+    /// past 2^128.
+    #[wasm_bindgen(getter)]
+    pub fn total(&self) -> JsValue {
+        self.0
+            .total()
+            .map_or(JsValue::NULL, |t| JsValue::from_str(&t.to_string()))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn units(&self) -> usize {
+        self.0.units()
+    }
+
+    /// Arrangement `k`, for `k` below `count`.
+    pub fn arrangement(&self, k: JsValue) -> Out<Array> {
+        let order = self.0.arrangement(count(&k)?).map_err(refused)?;
+        Ok(order.into_iter().map(n).collect())
+    }
+
+    /// The p-value of `observed` against `statistics`, one for each arrangement.
+    #[wasm_bindgen(js_name = pValue)]
+    pub fn p_value(&self, observed: JsValue, statistics: JsValue) -> Out<JsPValue> {
+        self.0
+            .p_value(&exact(&observed)?, &exacts(&statistics)?)
+            .map(JsPValue)
+            .map_err(refused)
+    }
+}
+
+/// A permutation test's judgement: `extreme`, the statistics at least the observed one;
+/// `arrangements`, their number; `p`, `(extreme + 1)/(arrangements + 1)` as exact text; and
+/// `exact`, whether the arrangements were every one but the identity.
+#[wasm_bindgen(js_name = PValue)]
+pub struct JsPValue(stat::PValue);
+
+#[wasm_bindgen(js_class = PValue)]
+impl JsPValue {
+    #[wasm_bindgen(getter)]
+    pub fn extreme(&self) -> usize {
+        self.0.extreme
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn arrangements(&self) -> usize {
+        self.0.arrangements
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn p(&self) -> String {
+        self.0.p.to_string()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn exact(&self) -> bool {
+        self.0.exact
+    }
+}
+
 #[wasm_bindgen(js_name = Gains)]
 pub struct JsGains(stat::Gains);
 

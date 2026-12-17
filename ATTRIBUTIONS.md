@@ -173,6 +173,16 @@ In order of publication. The notebook cites each one in the section that uses it
   Algorithm](https://doi.org/10.1007/BF00116827). Machine Learning, 2, 285–318. WINNOW1 and WINNOW2 and their mistake
   bounds (Theorems 7 and 9). Credited in `REPAIR-WINNOW`, extended: a sum equal to θ chooses 0, the weights are exact,
   and the learner is given as a two-output network.
+- Fisher, R. A. (1925). [Statistical Methods for Research
+  Workers](http://psychclassics.yorku.ca/Fisher/Methods/chap7.htm). Oliver and Boyd. §42, the analysis of variance
+  into more than two portions, and its Example 40, Shaw's frequency of rain at Richmond by hour and month (Tables 44
+  and 45). Credited in `STAT-TWO-WAY-ANOVA`, extended: every sum of squares and ratio exact, with no `z` and no
+  significance level; the table is a fold. His Table 44 is a test value in `tests/stat-fisher-1925-table-44.txt`.
+- Phipson, B., & Smyth, G. K. (2010). [Permutation P-values Should Never Be Zero: Calculating Exact P-values When
+  Permutations Are Randomly Drawn](https://doi.org/10.2202/1544-6115.1585). Statistical Applications in Genetics and
+  Molecular Biology, 9(1), Article 39 ([arXiv:1603.05766](https://arxiv.org/abs/1603.05766)). The p-value
+  (b + 1)/(m + 1), exact over every permutation and valid when they are drawn with replacement. Credited in
+  `STAT-PERMUTATION-TEST`, extended: arrangements within blocks, each drawn one dealt from a seed on its own.
 - Rüger, S. M., & Ossen, A. (1997). [The metric structure of weight space](https://doi.org/10.1023/A:1009657318698).
   Neural Processing Letters, 5(2). Representatives in a fundamental domain. Credited in `SYM-CANONICAL`.
 - Wang, S., & Sun, X. (2005). [Generalization of hinging hyperplanes](https://doi.org/10.1109/TIT.2005.859246). IEEE

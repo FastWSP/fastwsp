@@ -5224,6 +5224,294 @@ impl PySelective {
     }
 }
 
+/// Fisher's two-way analysis of variance of a table with one value a cell (STAT-TWO-WAY-ANOVA):
+/// the sums of squares between the rows, between the columns, the remainder and the total, with
+/// their degrees of freedom and mean squares, as `Fraction`s and ints, and the ratio of each mean
+/// square to the remainder's (`None` where the remainder is 0).
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "TwoWay")]
+struct PyTwoWay(stat::TwoWay);
+
+#[pymethods]
+impl PyTwoWay {
+    #[getter]
+    fn rows(&self) -> u64 {
+        self.0.rows
+    }
+
+    #[getter]
+    fn columns(&self) -> u64 {
+        self.0.columns
+    }
+
+    #[getter]
+    fn ss_rows<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.ss_rows)
+    }
+
+    #[getter]
+    fn ss_columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.ss_columns)
+    }
+
+    #[getter]
+    fn ss_remainder<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.ss_remainder)
+    }
+
+    #[getter]
+    fn ss_total<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.ss_total)
+    }
+
+    #[getter]
+    fn df_rows(&self) -> u64 {
+        self.0.df_rows
+    }
+
+    #[getter]
+    fn df_columns(&self) -> u64 {
+        self.0.df_columns
+    }
+
+    #[getter]
+    fn df_remainder(&self) -> u64 {
+        self.0.df_remainder
+    }
+
+    #[getter]
+    fn df_total(&self) -> u64 {
+        self.0.df_total
+    }
+
+    #[getter]
+    fn ms_rows<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.ms_rows)
+    }
+
+    #[getter]
+    fn ms_columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.ms_columns)
+    }
+
+    #[getter]
+    fn ms_remainder<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.ms_remainder)
+    }
+
+    #[getter]
+    fn f_rows<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0.f_rows.as_ref().map(|r| fraction(py, r)).transpose()
+    }
+
+    #[getter]
+    fn f_columns<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0
+            .f_columns
+            .as_ref()
+            .map(|r| fraction(py, r))
+            .transpose()
+    }
+
+    fn __eq__(&self, other: &PyTwoWay) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "TwoWay(rows={}, columns={}, ss_rows={}, ss_columns={}, ss_remainder={}, ss_total={})",
+            self.0.rows,
+            self.0.columns,
+            self.0.ss_rows,
+            self.0.ss_columns,
+            self.0.ss_remainder,
+            self.0.ss_total
+        )
+    }
+}
+
+/// The table of a two-way analysis, folded a row at a time (STAT-TWO-WAY-ANOVA): `add_row` takes
+/// one value a column, `merge` another fold of the same columns, and `result()` the analysis.
+/// Its memory is in its columns, never in its rows.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "TwoWayFold")]
+struct PyTwoWayFold(std::sync::Mutex<stat::TwoWayFold>);
+
+#[pymethods]
+impl PyTwoWayFold {
+    #[new]
+    fn new(columns: Count<usize>) -> PyResult<Self> {
+        stat::TwoWayFold::new(columns.0)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    /// Adds one row, a value for each column; a refused row adds nothing.
+    fn add_row(&self, row: Vec<Exact>) -> PyResult<()> {
+        let row: Vec<num::Rational> = row.into_iter().map(|v| v.0).collect();
+        let added = locked(&self.0).add_row(&row);
+        added.map_err(refused)
+    }
+
+    /// Adds every row of `other`, a fold of the same columns.
+    fn merge(&self, other: &PyTwoWayFold) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// The analysis: refused for fewer than two rows or two columns.
+    fn result(&self) -> PyResult<PyTwoWay> {
+        let got = locked(&self.0).result();
+        got.map(PyTwoWay).map_err(refused)
+    }
+
+    #[getter]
+    fn rows(&self) -> u64 {
+        locked(&self.0).rows()
+    }
+
+    #[getter]
+    fn columns(&self) -> usize {
+        locked(&self.0).columns()
+    }
+
+    #[getter]
+    fn column_sums<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        let sums = locked(&self.0).column_sums().to_vec();
+        fractions(py, &sums)
+    }
+
+    fn __eq__(&self, other: &PyTwoWayFold) -> bool {
+        let theirs = locked(&other.0).clone();
+        *locked(&self.0) == theirs
+    }
+
+    fn __repr__(&self) -> String {
+        let f = locked(&self.0);
+        format!("TwoWayFold(rows={}, columns={})", f.rows(), f.columns())
+    }
+}
+
+/// The two-way analysis of a whole table, a list of rows of exact numbers.
+#[pyfunction]
+fn stat_two_way(table: Vec<Vec<Exact>>) -> PyResult<PyTwoWay> {
+    let table: Vec<Vec<num::Rational>> = table
+        .into_iter()
+        .map(|r| r.into_iter().map(|v| v.0).collect())
+        .collect();
+    stat::two_way(&table).map(PyTwoWay).map_err(refused)
+}
+
+/// The arrangements of a permutation test within blocks (STAT-PERMUTATION-TEST): `blocks` gives
+/// each block's number of units; every arrangement but the identity where they number at most
+/// `draws`, else `draws` drawn from `seed` on the stream `name`. `arrangement(k)` is a list of the
+/// units, the unit put in each place; `p_value(observed, statistics)` judges the caller's
+/// statistics, one an arrangement, by Phipson and Smyth's `(b + 1)/(m + 1)`.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "Permutations")]
+struct PyPermutations(stat::Permutations);
+
+#[pymethods]
+impl PyPermutations {
+    #[new]
+    fn new(
+        blocks: Vec<Count<usize>>,
+        draws: Count<usize>,
+        seed: Count<u64>,
+        name: &str,
+    ) -> PyResult<Self> {
+        let blocks: Vec<usize> = blocks.into_iter().map(|b| b.0).collect();
+        stat::Permutations::new(&blocks, draws.0, seed::Seed(seed.0), name)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    #[getter]
+    fn count(&self) -> usize {
+        self.0.count()
+    }
+
+    #[getter]
+    fn exhaustive(&self) -> bool {
+        self.0.exhaustive()
+    }
+
+    /// Every arrangement within the blocks, the identity included, or `None` past 2^128.
+    #[getter]
+    fn total(&self) -> Option<u128> {
+        self.0.total()
+    }
+
+    #[getter]
+    fn units(&self) -> usize {
+        self.0.units()
+    }
+
+    /// Arrangement `k`, for `k` below `count`.
+    fn arrangement(&self, k: Count<usize>) -> PyResult<Vec<usize>> {
+        self.0.arrangement(k.0).map_err(refused)
+    }
+
+    /// The p-value of `observed` against `statistics`, one for each arrangement in order.
+    fn p_value(&self, observed: Exact, statistics: Vec<Exact>) -> PyResult<PyPValue> {
+        let statistics: Vec<num::Rational> = statistics.into_iter().map(|v| v.0).collect();
+        self.0
+            .p_value(&observed.0, &statistics)
+            .map(PyPValue)
+            .map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Permutations(units={}, count={}, exhaustive={})",
+            self.0.units(),
+            self.0.count(),
+            if self.0.exhaustive() { "True" } else { "False" }
+        )
+    }
+}
+
+/// A permutation test's judgement: `extreme`, the statistics at least the observed one;
+/// `arrangements`, their number; `p`, `(extreme + 1)/(arrangements + 1)` as a `Fraction`; and
+/// `exact`, whether the arrangements were every one but the identity.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "PValue")]
+struct PyPValue(stat::PValue);
+
+#[pymethods]
+impl PyPValue {
+    #[getter]
+    fn extreme(&self) -> usize {
+        self.0.extreme
+    }
+
+    #[getter]
+    fn arrangements(&self) -> usize {
+        self.0.arrangements
+    }
+
+    #[getter]
+    fn p<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.p)
+    }
+
+    #[getter]
+    fn exact(&self) -> bool {
+        self.0.exact
+    }
+
+    fn __eq__(&self, other: &PyPValue) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "PValue(extreme={}, arrangements={}, p={}, exact={})",
+            self.0.extreme,
+            self.0.arrangements,
+            self.0.p,
+            if self.0.exact { "True" } else { "False" }
+        )
+    }
+}
+
 fn answers(v: Vec<Option<Count<usize>>>) -> Vec<Option<usize>> {
     v.into_iter().map(|a| a.map(|a| a.0)).collect()
 }
@@ -6723,6 +7011,11 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
         py.get_type::<PySelectiveLeanPaired>(),
     )?;
     m.add_function(wrap_pyfunction!(stat_selective_lean_paired, m)?)?;
+    m.add("stat_TwoWay", py.get_type::<PyTwoWay>())?;
+    m.add("stat_TwoWayFold", py.get_type::<PyTwoWayFold>())?;
+    m.add_function(wrap_pyfunction!(stat_two_way, m)?)?;
+    m.add("stat_Permutations", py.get_type::<PyPermutations>())?;
+    m.add("stat_PValue", py.get_type::<PyPValue>())?;
     m.add("stat_SuccessRule", py.get_type::<PySuccessRule>())?;
     m.add("stat_Evidence", py.get_type::<PyEvidence>())?;
     m.add_function(wrap_pyfunction!(stat_gains, m)?)?;

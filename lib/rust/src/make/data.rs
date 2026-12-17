@@ -684,7 +684,7 @@ pub fn split(table: &Table, seed: Seed, minimum: usize) -> Result<Split, Error> 
     let mut stream = seed.stream("data.split");
     let (mut aim, mut select, mut report) = (Vec::new(), Vec::new(), Vec::new());
     for mut g in by_input(&table.points).into_values() {
-        shuffle(&mut g, &mut stream)?;
+        stream.shuffle(&mut g)?;
         let (a, s) = (g.len() / 2, g.len() / 4);
         aim.extend(g[..a].iter().flatten());
         select.extend(g[a..a + s].iter().flatten());
@@ -712,16 +712,6 @@ pub fn split(table: &Table, seed: Seed, minimum: usize) -> Result<Split, Error> 
         select: table.points.pick(&select),
         report: table.points.pick(&report),
     })
-}
-
-/// Fisher–Yates from the top: for `top = n − 1` down to `1`, exchange place `top` with place
-/// `below(top + 1)`.
-fn shuffle<T>(g: &mut [T], stream: &mut crate::ground::seed::Stream) -> Result<(), Error> {
-    for top in (1..g.len()).rev() {
-        let k = stream.below(top as u64 + 1)? as usize;
-        g.swap(top, k);
-    }
-    Ok(())
 }
 
 /// The commonest class of `counts`, the lowest on a tie (NB §1.1 sends a tie the same way).
@@ -1513,7 +1503,7 @@ pub fn split_given(
     let mut stream = seed.stream("data.split");
     let (mut aim, mut select) = (Vec::new(), Vec::new());
     for mut g in by_input(&table.points).into_values() {
-        shuffle(&mut g, &mut stream)?;
+        stream.shuffle(&mut g)?;
         let a = g.len() * 2 / 3;
         aim.extend(g[..a].iter().flatten());
         select.extend(g[a..].iter().flatten());
