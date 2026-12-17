@@ -14,6 +14,10 @@ rust table-1000 2211840
 rust tiling 616448
 rust bm25 52224
 rust bayes 416768
+rust lex 2619392
+rust two-way 7168
+rust permutation 45056
+rust learning 270336
 js load 1376256
 js forward 524288
 js stream 327680
@@ -24,3 +28,7 @@ js table-1000 2424832
 js tiling 1114112
 js bm25 65536
 js bayes 262144
+js lex 3080192
+js two-way 65536
+js permutation 131072
+js learning 2686976

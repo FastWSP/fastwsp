@@ -20,8 +20,15 @@
 //! with the conservative cutoff, boundaries 3 apart; `bm25`, a BM25 collection of 1,000 documents
 //! of 100 tokens over 997 terms, then each document scored for a query of five terms; `bayes`, the
 //! same documents in four classes counted by a naive Bayes fold, each scored for every class, and
-//! the fold compiled into its network. Inputs are
-//! made before a case's count begins, as Python and JavaScript make theirs in their own heaps.
+//! the fold compiled into its network; `lex`, a text of 2,000 sentences of twelve words in 100
+//! paragraphs, split into its pieces and its words by `tests/lex-splitter.txt`, each word stemmed by
+//! Porter's rules in `tests/lex-porter-1980.txt`, and the stems hashed into 2^16 signed slots;
+//! `two-way`, a two-way fold of 2,000 rows of 100 columns, then its analysis; `permutation`, 999
+//! arrangements drawn of 1,000 units in ten blocks of 100, a statistic computed at each, and their
+//! p-value; `learning`, the perceptron for five passes over 1,000 points of 64 values in four
+//! classes from a zero network, and Winnow's demotion for five passes over 1,000 points of 64 bits.
+//! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
+//! heaps, and the two texts are read from the repository's `tests/`.
 //!
 //! The bytes are counted by this binary's own global allocator, which counts each allocation and
 //! passes it to the system's: they are the core's own, and the same on every 64-bit platform, so
@@ -35,13 +42,16 @@
 mod workload;
 
 use fastwsp::ground::block::Block;
-use fastwsp::ground::lex::{block_scores, tile, Cutoff};
+use fastwsp::ground::lex::{block_scores, hashed_counts, tile, Cutoff, Splitter, SuffixRules};
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
+use fastwsp::ground::text::parse;
 use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::data::{from_points, from_rule, NaiveBayesFold, ObservedFold, Points};
 use fastwsp::measure::rank::Collection;
+use fastwsp::measure::stat::{Permutations, TwoWayFold};
+use fastwsp::search::repair::{perceptron, winnow, Winnow};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -241,4 +251,170 @@ fn main() {
     });
     print("bayes", (peak, held));
     drop(bayes);
+
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests");
+    let read = |name: &str| std::fs::read_to_string(tests.join(name)).expect("a text of tests/");
+    let splitter = Splitter::read(&read("lex-splitter.txt")).expect("the splitter");
+    let rules = SuffixRules::read(&read("lex-porter-1980.txt")).expect("Porter's rules");
+    let text = lex_text();
+    let (peak, held, lexed) = measure(|| {
+        let pieces = splitter.split(&text);
+        let stems: Vec<String> = splitter
+            .words(&text)
+            .iter()
+            .map(|w| rules.stem(w))
+            .collect();
+        let counts = hashed_counts(&stems, 1 << 16, true).expect("the counts");
+        (pieces, stems, counts)
+    });
+    print("lex", (peak, held));
+    drop(lexed);
+
+    let rows: Vec<Vec<Rational>> = (0..2_000_i128)
+        .map(|i| {
+            (0..100)
+                .map(|j| Rational::integer((i * 7919 + j * 104_729) % 997))
+                .collect()
+        })
+        .collect();
+    let (peak, held, analysed) = measure(|| {
+        let mut fold = TwoWayFold::new(100).expect("a fold");
+        for row in &rows {
+            fold.add_row(row).expect("a row");
+        }
+        let analysis = fold.result().expect("the analysis");
+        (fold, analysis)
+    });
+    print("two-way", (peak, held));
+    drop(analysed);
+
+    let (peak, held, tested) = measure(|| {
+        let test = Permutations::new(&[100; 10], 999, Seed(7), "memory").expect("the test");
+        let statistics: Vec<Rational> = (0..test.count())
+            .map(|k| {
+                let a = test.arrangement(k).expect("an arrangement");
+                Rational::integer(a.iter().enumerate().map(|(i, &u)| (i * u) as i128).sum())
+            })
+            .collect();
+        let observed = Rational::integer((0..1_000_i128).map(|i| i * i).sum());
+        let p = test.p_value(&observed, &statistics).expect("the p-value");
+        (test, p)
+    });
+    print("permutation", (peak, held));
+    drop(tested);
+
+    let (counted, bits) = learning_points();
+    let start = parse("arch 64-4 linear").expect("a zero network");
+    let (peak, held, learned) = measure(|| {
+        let p = perceptron(&start, &counted, 5).expect("the perceptron");
+        let w = winnow(
+            &bits,
+            Rational::integer(2),
+            Rational::integer(32),
+            Winnow::Demote,
+            5,
+        )
+        .expect("Winnow");
+        (p, w)
+    });
+    print("learning", (peak, held));
+    drop(learned);
+}
+
+/// The lex case's text: 100 paragraphs of 20 sentences, each of twelve words from a fixed list,
+/// the first capitalised, ending in a full stop.
+fn lex_text() -> String {
+    const WORDS: [&str; 48] = [
+        "connection",
+        "connected",
+        "running",
+        "generalization",
+        "relational",
+        "hopefully",
+        "agreed",
+        "caresses",
+        "ponies",
+        "cats",
+        "feed",
+        "motoring",
+        "singing",
+        "conditional",
+        "rational",
+        "valency",
+        "digitizer",
+        "radically",
+        "differently",
+        "analogous",
+        "vietnamization",
+        "predication",
+        "operator",
+        "feudalism",
+        "decisiveness",
+        "hopefulness",
+        "callousness",
+        "formality",
+        "sensitivity",
+        "sensibility",
+        "triplicate",
+        "formative",
+        "formalize",
+        "electricity",
+        "electrical",
+        "hopeful",
+        "goodness",
+        "revival",
+        "allowance",
+        "inference",
+        "airliner",
+        "gyroscopic",
+        "adjustable",
+        "defensible",
+        "irritant",
+        "replacement",
+        "adjustment",
+        "dependent",
+    ];
+    let sentence = |j: usize| {
+        let words: Vec<&str> = (0..12).map(|i| WORDS[(j * 7 + i * 13) % 48]).collect();
+        let mut s = words.join(" ");
+        s[..1].make_ascii_uppercase();
+        s + "."
+    };
+    (0..100)
+        .map(|p| {
+            (0..20)
+                .map(|q| sentence(p * 20 + q))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The learning case's points: 1,000 of 64 values 0 … 4 in four classes, and 1,000 of 64 bits
+/// whose class is the first bit or the sixth.
+fn learning_points() -> (Vec<Point>, Vec<Point>) {
+    let counted = (0..1_000_usize)
+        .map(|i| {
+            let x = (0..64)
+                .map(|j| Rational::integer(((i * 7919 + j * 104_729) % 5) as i128))
+                .collect();
+            (x, i * 31 % 4)
+        })
+        .collect();
+    let bits = (0..1_000_usize)
+        .map(|i| {
+            let x: Vec<usize> = (0..64)
+                .map(|j| usize::from((i * 7919 + j * 104_729) % 7 < 3))
+                .collect();
+            let class = x[0] | x[5];
+            (
+                x.into_iter()
+                    .map(|b| Rational::integer(b as i128))
+                    .collect(),
+                class,
+            )
+        })
+        .collect();
+    (counted, bits)
 }

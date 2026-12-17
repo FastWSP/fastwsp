@@ -9,12 +9,27 @@
 // begins, in JavaScript's own heap; what the case takes includes them as they cross into the module. A package that
 // does not have what a case uses, as a release from before blocks, gives no line for it. tools/npm.sh
 // runs it beside the package it has installed, so that it imports the package by its name.
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
-const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "bayes"];
+const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "bayes",
+  "lex", "two-way", "permutation", "learning"];
+// The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
+const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
+  "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
+  "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness", "hopefulness",
+  "callousness", "formality", "sensitivity", "sensibility", "triplicate", "formative", "formalize", "electricity",
+  "electrical", "hopeful", "goodness", "revival", "allowance", "inference", "airliner", "gyroscopic", "adjustable",
+  "defensible", "irritant", "replacement", "adjustment", "dependent"];
+const sentence = (j) => {
+  const s = Array.from({ length: 12 }, (_, i) => WORDS[(j * 7 + i * 13) % 48]).join(" ");
+  return s[0].toUpperCase() + s.slice(1) + ".";
+};
+const lexText = () => Array.from({ length: 100 }, (_, p) =>
+  Array.from({ length: 20 }, (_, q) => sentence(p * 20 + q)).join(" ")).join("\n\n");
 
 if (isMainThread) {
   for (const name of CASES) {
@@ -112,6 +127,54 @@ if (isMainThread) {
       held.net = held.network(16);
     } else {
       line = false; // a release from before naive Bayes
+    }
+  } else if (name === "lex") {
+    if (ground.lex?.hashedCounts) {
+      const here = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+      const splitter = ground.lex.Splitter.read(here("lex-splitter.txt"));
+      const rules = ground.lex.SuffixRules.read(here("lex-porter-1980.txt"));
+      const text = lexText();
+      before = memory();
+      held = splitter.split(text);
+      const stems = splitter.words(text).map((w) => rules.stem(w));
+      held.counts = ground.lex.hashedCounts(stems, 1 << 16);
+    } else {
+      line = false; // a release from before the lex values
+    }
+  } else if (name === "two-way") {
+    if (fastwsp.measure.stat?.TwoWayFold) {
+      const rows = Array.from({ length: 2000 }, (_, i) => Array.from({ length: 100 }, (_, j) => (i * 7919 + j * 104729) % 997));
+      before = memory();
+      held = new fastwsp.measure.stat.TwoWayFold(100);
+      for (const row of rows) held.addRow(row);
+      held.net = held.result();
+    } else {
+      line = false; // a release from before the two-way analysis
+    }
+  } else if (name === "permutation") {
+    if (fastwsp.measure.stat?.Permutations) {
+      before = memory();
+      held = new fastwsp.measure.stat.Permutations(Array(10).fill(100), 999, 7, "memory");
+      const statistics = Array.from({ length: held.count }, (_, k) =>
+        held.arrangement(k).reduce((sum, u, i) => sum + i * u, 0));
+      held.net = held.pValue(Array.from({ length: 1000 }, (_, i) => i * i).reduce((a, b) => a + b), statistics);
+    } else {
+      line = false; // a release from before the permutation test
+    }
+  } else if (name === "learning") {
+    if (fastwsp.search.repair?.perceptron) {
+      const counted = Array.from({ length: 1000 }, (_, i) =>
+        [Array.from({ length: 64 }, (_, j) => (i * 7919 + j * 104729) % 5), (i * 31) % 4]);
+      const bits = Array.from({ length: 1000 }, (_, i) => {
+        const x = Array.from({ length: 64 }, (_, j) => Number((i * 7919 + j * 104729) % 7 < 3));
+        return [x, x[0] | x[5]];
+      });
+      const start = ground.text.parse("arch 64-4 linear");
+      before = memory();
+      held = fastwsp.search.repair.perceptron(start, counted, 5);
+      held.net = fastwsp.search.repair.winnow(bits, 2, 32, "demote", 5);
+    } else {
+      line = false; // a release from before the learners
     }
   }
   parentPort.postMessage(line ? `memory js ${version} ${name} peak ${memory() - before}` : "");

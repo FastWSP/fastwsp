@@ -7,6 +7,20 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- The memory run ([§9.6 of the design](FASTWSP-SPEC-LLD.md#96-the-memory-run)) has four cases more, in Rust, Python
+  and JavaScript:
+  - `lex`: a text of 2,000 sentences split into its pieces and words, each word stemmed by Porter's rules, and the stems
+    hashed into 2^16 slots, held to 2,558 KiB in Rust and 47 pages in JavaScript;
+  - `two-way`: a two-way fold of 2,000 rows of 100 columns and its analysis, held to 7 KiB in Rust and one page;
+  - `permutation`: 999 arrangements drawn of 1,000 units in ten blocks, a statistic at each, and their p-value, held to
+    44 KiB in Rust and two pages;
+  - `learning`: the perceptron and Winnow for five passes over 1,000 points of 64 values, held to 264 KiB in Rust and
+    41 pages, most of them the points as they cross into the module.
+
 ## 0.6.11
 
 ### Added

@@ -73,7 +73,7 @@ if [ -n "$last" ] && [ "$last" != "$version" ]; then
   mkdir -p "$old/node_modules/@fastwsp/fastwsp"
   (cd "$old" && npm pack --silent "@fastwsp/fastwsp@$last" >/dev/null)
   tar -xzf "$old/fastwsp-fastwsp-$last.tgz" -C "$old/node_modules/@fastwsp/fastwsp" --strip-components 1
-  cp "$root/tools/timing.mjs" "$root/tools/memory.mjs" "$old/"
+  cp "$root/tools/timing.mjs" "$root/tools/memory.mjs" "$root/tests/"lex-*.txt "$old/"
   if node "$old/timing.mjs" ${1:+"$1"} > "$old/timing.txt"; then timings=("$old/timing.txt" "${timings[@]}"); else
     echo "npm.sh: @fastwsp/fastwsp $last does not run the timing workload; it is left out"; fi
   if node "$old/memory.mjs" > "$old/memory.txt"; then memories=("$old/memory.txt" "${memories[@]}"); else

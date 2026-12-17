@@ -9,8 +9,9 @@ The cases are the ones lib/rust/tests/memory.rs and tools/memory.mjs run: `load`
 the timing run's workload through every exact, float and scaled pass; `stream`, an observed fold over table D5's 512
 points added 1,000 times; `stream-block`, the same with the points given as two blocks, the inputs and the classes;
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
-observed table of that many distinct inputs over a 64 x 64 domain. A package that does not have what a case uses, as
-a release from before blocks, gives no line for it. A line is
+observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `bayes`, `lex`, `two-way`,
+`permutation` and `learning`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case
+uses, as a release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
 
@@ -32,7 +33,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
-CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "bayes"]
+CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "bayes",
+         "lex", "two-way", "permutation", "learning"]
+WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
+         "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
+         "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
+         "hopefulness", "callousness", "formality", "sensitivity", "sensibility", "triplicate", "formative", "formalize",
+         "electricity", "electrical", "hopeful", "goodness", "revival", "allowance", "inference", "airliner",
+         "gyroscopic", "adjustable", "defensible", "irritant", "replacement", "adjustment", "dependent"]
+
+
+def lex_text():
+    """The lex case's text: 100 paragraphs of 20 sentences of twelve words, as lib/rust/tests/memory.rs makes it."""
+    def sentence(j):
+        s = " ".join(WORDS[(j * 7 + i * 13) % 48] for i in range(12))
+        return s[0].upper() + s[1:] + "."
+    return "\n\n".join(" ".join(sentence(p * 20 + q) for q in range(20)) for p in range(100))
 JUDGED = ("rust", "js")
 MORE = 1.5
 
@@ -148,6 +164,50 @@ def case(name):
             fold.add(d, j % 4)
         scores = [fold.scores(d, 16) for d in documents]  # noqa: F841
         network = fold.network(16)  # noqa: F841
+    elif name == "lex":
+        try:
+            from fastwsp.ground.lex import Splitter, SuffixRules, hashed_counts
+        except ImportError:
+            return None  # a release from before the lex values: no line
+        splitter = Splitter.read((ROOT / "tests" / "lex-splitter.txt").read_text(encoding="utf-8"))
+        rules = SuffixRules.read((ROOT / "tests" / "lex-porter-1980.txt").read_text(encoding="utf-8"))
+        text = lex_text()
+        before = peak_rss()
+        pieces = splitter.split(text)  # noqa: F841
+        stems = [rules.stem(w) for w in splitter.words(text)]
+        counts = hashed_counts(stems, 1 << 16, True)  # noqa: F841
+    elif name == "two-way":
+        try:
+            from fastwsp.measure.stat import TwoWayFold
+        except ImportError:
+            return None  # a release from before the two-way analysis: no line
+        rows = [[(i * 7919 + j * 104729) % 997 for j in range(100)] for i in range(2000)]
+        before = peak_rss()
+        fold = TwoWayFold(100)
+        for row in rows:
+            fold.add_row(row)
+        analysis = fold.result()  # noqa: F841
+    elif name == "permutation":
+        try:
+            from fastwsp.measure.stat import Permutations
+        except ImportError:
+            return None  # a release from before the permutation test: no line
+        before = peak_rss()
+        test = Permutations([100] * 10, 999, 7, "memory")
+        statistics = [sum(i * u for i, u in enumerate(test.arrangement(k))) for k in range(test.count)]
+        p = test.p_value(sum(i * i for i in range(1000)), statistics)  # noqa: F841
+    elif name == "learning":
+        try:
+            from fastwsp.search.repair import perceptron, winnow
+        except ImportError:
+            return None  # a release from before the learners: no line
+        from fastwsp.ground.text import parse
+        counted = [([(i * 7919 + j * 104729) % 5 for j in range(64)], i * 31 % 4) for i in range(1000)]
+        bits = [[int((i * 7919 + j * 104729) % 7 < 3) for j in range(64)] for i in range(1000)]
+        bits = [(x, x[0] | x[5]) for x in bits]
+        start = parse("arch 64-4 linear")
+        before = peak_rss()
+        learned = (perceptron(start, counted, 5), winnow(bits, 2, 32, "demote", 5))  # noqa: F841
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)
