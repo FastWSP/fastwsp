@@ -308,6 +308,15 @@ def vec_int8_sparse():
             run(lambda: Int8Vectors.from_sparse(4, [[(0, 1 << 63)]])))
 
 
+@case("ground.vec.Int8Vectors", needs=("ground.vec.Int8Vectors.cosines",))
+def vec_int8_cosines():
+    from fastwsp.ground.vec import Int8Vectors
+    other = Int8Vectors.from_i64(3, [1, 2, 3, 0, 0, 0, -3, 5, 7, 100, -100, 1, 2, -1, 4])
+    v = Int8Vectors.from_i64(3, [2, -1, 4])
+    return (v.cosines(0, other, 16), v.cosines(0, other, 62), v.cosines(0, other, 0), run(lambda: other.cosines(1, v, 16)),
+            run(lambda: v.cosines(0, other, 63)), run(lambda: v.cosines(0, Int8Vectors.from_i64(2, [1, 1]), 16)))
+
+
 @case("ground.edit.Edit")
 def edit_text():
     from fastwsp.ground.edit import Edit

@@ -1773,6 +1773,21 @@ impl JsInt8Vectors {
             .map_err(refused)
     }
 
+    /// The cosine of vector `i`'s codes with each of `other`'s vectors, in order, each as
+    /// `cosine` gives it, its decimal text, and `null` for a vector of zeros in `other`. Refused
+    /// with `OutsideDomain`: dimensions that differ, no vector `i`, a vector `i` of zeros, and
+    /// `fracBits` past 62.
+    pub fn cosines(&self, i: JsValue, other: &JsInt8Vectors, frac_bits: JsValue) -> Out<JsValue> {
+        let all = self
+            .0
+            .cosines(count(&i)?, &other.0, count(&frac_bits)?)
+            .map_err(refused)?;
+        Ok(frozen(all.iter().map(|c| match c {
+            Some(c) => s(&c.to_string()),
+            None => JsValue::NULL,
+        })))
+    }
+
     /// The dot product of the values the codes stand for, `s_i·s_j·(q_i · q_j)`, as exact text.
     /// Refused as `codeDot` is, and with `Overflow` when it is not a ratio of two 128-bit
     /// integers.

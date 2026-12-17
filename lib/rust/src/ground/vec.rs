@@ -25,7 +25,7 @@
 //! whole numbers, in which the scales cancel: [`Int8Vectors::cosine`] gives it exactly, in fixed
 //! point, by [`crate::ground::num::cos_fixed`].
 
-use crate::ground::num::{cos_fixed, Rational};
+use crate::ground::num::{cos_fixed, Rational, COS_FRAC_BITS};
 use crate::ground::text::{hex, Sha256};
 use crate::Error;
 
@@ -351,6 +351,61 @@ impl Int8Vectors {
         let (a, b) = self.pair(i, other, j)?;
         let norm2 = |v: &[i8]| -> i128 { v.iter().map(|&x| i128::from(x) * i128::from(x)).sum() };
         cos_fixed(i128::from(dot), norm2(a), norm2(b), frac_bits)
+    }
+
+    /// The cosine of vector `i`'s codes with each of `other`'s vectors, in order: each one
+    /// [`Int8Vectors::cosine`] gives, and `None` for a vector of zeros in `other`, which has no
+    /// direction. One call ranks a set by its cosine to one vector, where calling `cosine` would
+    /// take one call a vector. Refused with `OutsideDomain`: dimensions that differ, no vector
+    /// `i`, a vector `i` of zeros, and `frac_bits` past [`COS_FRAC_BITS`]; with `Overflow` where
+    /// the cosines are more than memory can hold.
+    pub fn cosines(
+        &self,
+        i: usize,
+        other: &Self,
+        frac_bits: u32,
+    ) -> Result<Vec<Option<i128>>, Error> {
+        let norm2 = |v: &[i8]| -> i128 { v.iter().map(|&x| i128::from(x) * i128::from(x)).sum() };
+        if self.dim != other.dim {
+            return Err(refuse(
+                OP,
+                format!(
+                    "a vector of dimension {} and one of dimension {}",
+                    self.dim, other.dim
+                ),
+            ));
+        }
+        if frac_bits > COS_FRAC_BITS {
+            return Err(refuse(
+                OP,
+                format!("{frac_bits} binary places; at most {COS_FRAC_BITS}"),
+            ));
+        }
+        let a = self.row(i)?;
+        let na = norm2(a);
+        if na == 0 {
+            return Err(refuse(
+                OP,
+                format!("vector {i} is all zeros, and has no direction"),
+            ));
+        }
+        let mut out = Vec::new();
+        out.try_reserve_exact(other.len())
+            .map_err(|_| Error::Overflow { operation: OP })?;
+        for b in other.codes.chunks_exact(other.dim) {
+            let nb = norm2(b);
+            if nb == 0 {
+                out.push(None);
+                continue;
+            }
+            let dot: i128 = a
+                .iter()
+                .zip(b)
+                .map(|(&x, &y)| i128::from(x) * i128::from(y))
+                .sum();
+            out.push(Some(cos_fixed(dot, na, nb, frac_bits)?));
+        }
+        Ok(out)
     }
 
     /// The dot product of the values the codes stand for, `s_i·s_j·(q_i · q_j)`, exact. Refused
@@ -793,6 +848,47 @@ mod tests {
             usize::MAX / 2 + 2,
             &[vec![]]
         )));
+    }
+
+    #[test]
+    fn cosines_are_each_cosine_in_order_and_none_for_zeros() {
+        let mut seed = Seed(71).stream("vector");
+        for _ in 0..200 {
+            let dim = 1 + (seed.next_u64() % 20) as usize;
+            let rows = (seed.next_u64() % 8) as usize;
+            let values: Vec<i64> = (0..dim * rows)
+                .map(|_| match seed.next_u64() % 3 {
+                    0 => 0,
+                    _ => (seed.next_u64() % 2001) as i64 - 1000,
+                })
+                .collect();
+            let other = Int8Vectors::from_i64(dim, &values).unwrap();
+            let one: Vec<i64> = (0..dim).map(|k| k as i64 - 3).collect();
+            let v = Int8Vectors::from_i64(dim, &one).unwrap();
+            if v.row(0).unwrap().iter().all(|&q| q == 0) {
+                continue;
+            }
+            for f in [0, 16, COS_FRAC_BITS] {
+                let got = v.cosines(0, &other, f).unwrap();
+                let want: Vec<Option<i128>> = (0..other.len())
+                    .map(|j| v.cosine(0, &other, j, f).ok())
+                    .collect();
+                assert_eq!(got, want);
+            }
+        }
+        let v = Int8Vectors::from_i64(2, &[3, 4, 0, 0]).unwrap();
+        assert_eq!(v.cosines(0, &v, 16).unwrap(), [Some(65_536), None]);
+        let refused =
+            |r: Result<Vec<Option<i128>>, Error>| matches!(r, Err(Error::OutsideDomain { .. }));
+        assert!(refused(v.cosines(1, &v, 16)));
+        assert!(refused(v.cosines(2, &v, 16)));
+        assert!(refused(v.cosines(0, &v, COS_FRAC_BITS + 1)));
+        let w = Int8Vectors::from_i64(3, &[1, 2, 3]).unwrap();
+        assert!(refused(v.cosines(0, &w, 16)));
+        assert!(v
+            .cosines(0, &Int8Vectors::from_i64(2, &[]).unwrap(), 16)
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

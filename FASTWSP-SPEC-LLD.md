@@ -2297,6 +2297,7 @@ Vectors arrive as data: an encoder's output, or counts from the hashing trick. f
 **What the codes give.** Each is between vector `i` of one set and vector `j` of another (or the same) set of one dimension:
 - `code_dot` is the dot product of the codes, exact.
 - `cosine(…, frac_bits)` is `cos_fixed` of the codes' dot product and squared norms (§6.23), in which the scales cancel. A vector of zeros has no direction and is refused.
+- `cosines(i, other, frac_bits)` is the cosine of vector `i` with each of `other`'s vectors, in order, each as `cosine` gives it and `None` (`null` in JavaScript) for a vector of zeros in `other`: one call ranks a set by its cosine to one vector, where `cosine` takes a call a vector. A vector `i` of zeros is refused.
 - `similarity` is `s_i·s_j·(q_i · q_j)`, the dot product of the codes' values, as an exact number.
 - `bound` is `s_i·s_j·(2‖q_i‖₁ + 2‖q_j‖₁ + d)/4`, also exact. For the vectors `x`, `y` that were read, `|x · y − similarity| ≤ bound`: each product `x_k·y_k` differs from its codes' by at most `|q_ik|·s_i·s_j/2 + |q_jk|·s_i·s_j/2 + s_i·s_j/4`.
 - So a ranking holds where the bounds separate it. If `similarity(a, b) − bound(a, b) > similarity(a, c) + bound(a, c)`, then `a · b > a · c` for the vectors read.

@@ -961,6 +961,12 @@ test("int8 codes of vectors are Python's: the codes, the scales, the bytes and t
     assert.throws(() => Int8Vectors.fromSparse(dim, wrong), refusal("OutsideDomain"));
   }
   assert.throws(() => Int8Vectors.fromSparse(2, [[[0, 2n ** 63n]]]), refusal("Overflow"));
+  // All cosines to one vector in one call: each one cosine gives, null for a vector of zeros.
+  const set = Int8Vectors.fromI64(3, [1, 2, 3, 0, 0, 0, -3, 5, 7, 100, -100, 1]);
+  const one = Int8Vectors.fromI64(3, [2, -1, 4]);
+  assert.deepEqual(one.cosines(0, set, 16), [0, 1, 2, 3].map((j) => (j === 1 ? null : one.cosine(0, set, j, 16))));
+  assert.throws(() => set.cosines(1, one, 16), refusal("OutsideDomain"));
+  assert.throws(() => one.cosines(0, set, 63), refusal("OutsideDomain"));
   assert.throws(() => w.cosine(1, w, 0, 16), refusal("OutsideDomain"));
   assert.throws(() => v.codeDot(0, w, 0), refusal("OutsideDomain"));
   assert.throws(() => Int8Vectors.read(w.bytes().slice(1)), refusal("OutsideDomain"));

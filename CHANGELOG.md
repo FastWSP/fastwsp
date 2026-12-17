@@ -7,6 +7,15 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `vec::Int8Vectors::cosines(i, other, frac_bits)` (VEC-INT8): the cosine of vector `i` with each of `other`'s
+  vectors, in order, each as `cosine` gives it, and `None` for a vector of zeros in `other`. One call ranks a set by
+  its cosine to one vector: in the live example, 6,000 vectors of 4,096 dimensions in one call where it took 6,000.
+  Python `Int8Vectors.cosines` gives ints and `None`; JavaScript `Int8Vectors.cosines` decimal texts and `null`.
+
 ## 0.6.14
 
 ### Fixed

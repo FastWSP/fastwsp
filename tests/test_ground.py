@@ -332,6 +332,23 @@ class Int8Codes(unittest.TestCase):
         with self.assertRaises(Overflow):
             Int8Vectors.from_sparse((1 << 63) + 2, [[]])
 
+    def test_cosines_are_each_cosine_in_order_and_none_for_zeros(self):
+        other = Int8Vectors.from_i64(3, [1, 2, 3, 0, 0, 0, -3, 5, 7, 100, -100, 1])
+        v = Int8Vectors.from_i64(3, [2, -1, 4])
+        for f in (0, 16, 62):
+            want = []
+            for j in range(len(other)):
+                try:
+                    want.append(v.cosine(0, other, j, f))
+                except OutsideDomain:
+                    want.append(None)
+            self.assertEqual(v.cosines(0, other, f), want)
+        self.assertEqual(v.cosines(0, other, 16)[1], None)
+        for call in (lambda: other.cosines(1, v, 16), lambda: v.cosines(1, other, 16), lambda: v.cosines(0, other, 63),
+                     lambda: v.cosines(0, Int8Vectors.from_i64(2, [1, 1]), 16)):
+            with self.assertRaises(OutsideDomain):
+                call()
+
     def test_what_int8_vectors_refuse(self):
         for dim, values in ((0, []), (2, [1.0, 2.0, 3.0]), (1, [float("nan")]), (1, [float("inf")])):
             with self.assertRaises(OutsideDomain):

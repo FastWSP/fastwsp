@@ -311,14 +311,17 @@ const RUNS = {
     });
 
     await step("rank the others by the cosine of their vectors to document 0's", () => {
-      const cosines = core(() => docs.map((_, j) => {
-        if (j === 0) return null;
-        try {
-          return BigInt(again.cosine(0, again, j, 16));
-        } catch {
-          return null; // a vector of zeros has no cosine
-        }
-      }));
+      // One call gives every cosine where the package has cosines; before it, one call a document.
+      const cosines = core(() => (again.cosines
+        ? again.cosines(0, again, 16).map((c, j) => (j === 0 || c === null ? null : BigInt(c)))
+        : docs.map((_, j) => {
+          if (j === 0) return null;
+          try {
+            return BigInt(again.cosine(0, again, j, 16));
+          } catch {
+            return null; // a vector of zeros has no cosine
+          }
+        })));
       return `${sameTopic(top(cosines))} of the top 10 on document 0's topic, "${TOPICS[docs[0].topic][0]}"`;
     });
 

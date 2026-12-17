@@ -2487,6 +2487,19 @@ impl PyInt8Vectors {
             .map_err(refused)
     }
 
+    /// The cosine of vector `i`'s codes with each of `other`'s vectors, in order, each as
+    /// `cosine` gives it, and `None` for a vector of zeros in `other`. Refused with
+    /// `OutsideDomain`: dimensions that differ, no vector `i`, a vector `i` of zeros, and
+    /// `frac_bits` past 62.
+    fn cosines(
+        &self,
+        i: Count<usize>,
+        other: &Self,
+        frac_bits: Count<u32>,
+    ) -> PyResult<Vec<Option<i128>>> {
+        self.0.cosines(i.0, &other.0, frac_bits.0).map_err(refused)
+    }
+
     /// The dimension of every vector.
     #[getter]
     fn dim(&self) -> usize {
