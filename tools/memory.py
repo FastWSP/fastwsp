@@ -9,8 +9,8 @@ The cases are the ones lib/rust/tests/memory.rs and tools/memory.mjs run: `load`
 the timing run's workload through every exact, float and scaled pass; `stream`, an observed fold over table D5's 512
 points added 1,000 times; `stream-block`, the same with the points given as two blocks, the inputs and the classes;
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
-observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `bayes`, `lex`, `two-way`,
-`permutation` and `learning`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case
+observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `bayes`, `lex`, `vectors`,
+`two-way`, `permutation` and `learning`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case
 uses, as a release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -34,7 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "bayes",
-         "lex", "two-way", "permutation", "learning"]
+         "lex", "vectors", "two-way", "permutation", "learning"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -43,10 +43,15 @@ WORDS = ["connection", "connected", "running", "generalization", "relational", "
          "gyroscopic", "adjustable", "defensible", "irritant", "replacement", "adjustment", "dependent"]
 
 
+def sentence_words(j):
+    """The words of sentence j of the lex case's text, in order, as lib/rust/tests/memory.rs gives them."""
+    return [WORDS[(j * 7 + i * 13) % 48] for i in range(12)]
+
+
 def lex_text():
     """The lex case's text: 100 paragraphs of 20 sentences of twelve words, as lib/rust/tests/memory.rs makes it."""
     def sentence(j):
-        s = " ".join(WORDS[(j * 7 + i * 13) % 48] for i in range(12))
+        s = " ".join(sentence_words(j))
         return s[0].upper() + s[1:] + "."
     return "\n\n".join(" ".join(sentence(p * 20 + q) for q in range(20)) for p in range(100))
 JUDGED = ("rust", "js")
@@ -176,6 +181,21 @@ def case(name):
         pieces = splitter.split(text)  # noqa: F841
         stems = [rules.stem(w) for w in splitter.words(text)]
         counts = hashed_counts(stems, 1 << 16, True)  # noqa: F841
+    elif name == "vectors":
+        try:
+            from fastwsp.ground.vec import Int8Vectors
+        except ImportError:
+            return None  # a release from before the int8 vectors: no line
+        if not hasattr(Int8Vectors, "cosines"):
+            return None  # a release from before cosines: no line
+        from fastwsp.ground.lex import SuffixRules, hashed_counts
+        rules = SuffixRules.read((ROOT / "tests" / "lex-porter-1980.txt").read_text(encoding="utf-8"))
+        documents = [[rules.stem(w) for w in sentence_words(j)] for j in range(2000)]
+        before = peak_rss()
+        rows = [hashed_counts(d, 4096, True) for d in documents]
+        vectors = Int8Vectors.from_sparse(4096, rows)
+        cosines = vectors.cosines(0, vectors, 16)  # noqa: F841
+        digest = vectors.digest()  # noqa: F841
     elif name == "two-way":
         try:
             from fastwsp.measure.stat import TwoWayFold

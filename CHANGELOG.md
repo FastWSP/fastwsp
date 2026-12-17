@@ -7,6 +7,16 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- The memory run ([§9.6 of the design](FASTWSP-SPEC-LLD.md#96-the-memory-run)) has a case more, in Rust, Python and
+  JavaScript: `vectors`, 2,000 sentences as documents, each sentence's words stemmed by Porter's rules, the stems hashed
+  into 4,096 signed slots, the counts read as int8 vectors with `from_sparse`, each vector's cosine to the first with
+  `cosines`, and the vectors' digest. It takes 8.42 MB in Rust, of which it holds 7.89, the codes, their scales and the
+  cosines, and 134 pages in JavaScript, held to 9,488 KiB and 148 pages.
+
 ## 0.6.15
 
 ### Added

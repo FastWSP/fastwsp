@@ -15,6 +15,7 @@ rust tiling 616448
 rust bm25 52224
 rust bayes 416768
 rust lex 2619392
+rust vectors 9715712
 rust two-way 7168
 rust permutation 45056
 rust learning 270336
@@ -29,6 +30,7 @@ js tiling 1114112
 js bm25 65536
 js bayes 262144
 js lex 3080192
+js vectors 9699328
 js two-way 65536
 js permutation 131072
 js learning 2686976

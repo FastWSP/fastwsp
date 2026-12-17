@@ -16,7 +16,7 @@ import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "bayes",
-  "lex", "two-way", "permutation", "learning"];
+  "lex", "vectors", "two-way", "permutation", "learning"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -24,8 +24,9 @@ const WORDS = ["connection", "connected", "running", "generalization", "relation
   "callousness", "formality", "sensitivity", "sensibility", "triplicate", "formative", "formalize", "electricity",
   "electrical", "hopeful", "goodness", "revival", "allowance", "inference", "airliner", "gyroscopic", "adjustable",
   "defensible", "irritant", "replacement", "adjustment", "dependent"];
+const sentenceWords = (j) => Array.from({ length: 12 }, (_, i) => WORDS[(j * 7 + i * 13) % 48]);
 const sentence = (j) => {
-  const s = Array.from({ length: 12 }, (_, i) => WORDS[(j * 7 + i * 13) % 48]).join(" ");
+  const s = sentenceWords(j).join(" ");
   return s[0].toUpperCase() + s.slice(1) + ".";
 };
 const lexText = () => Array.from({ length: 100 }, (_, p) =>
@@ -140,6 +141,18 @@ if (isMainThread) {
       held.counts = ground.lex.hashedCounts(stems, 1 << 16);
     } else {
       line = false; // a release from before the lex values
+    }
+  } else if (name === "vectors") {
+    if (ground.vec?.Int8Vectors?.prototype?.cosines) {
+      const rules = ground.lex.SuffixRules.read(readFileSync(new URL("lex-porter-1980.txt", import.meta.url), "utf8"));
+      const documents = Array.from({ length: 2000 }, (_, j) => sentenceWords(j).map((w) => rules.stem(w)));
+      before = memory();
+      const rows = documents.map((d) => ground.lex.hashedCounts(d, 4096));
+      held = ground.vec.Int8Vectors.fromSparse(4096, rows);
+      held.ranked = held.cosines(0, held, 16);
+      held.named = held.digest();
+    } else {
+      line = false; // a release from before cosines
     }
   } else if (name === "two-way") {
     if (fastwsp.measure.stat?.TwoWayFold) {

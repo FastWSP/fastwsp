@@ -23,7 +23,9 @@
 //! the fold compiled into its network; `lex`, a text of 2,000 sentences of twelve words in 100
 //! paragraphs, split into its pieces and its words by `tests/lex-splitter.txt`, each word stemmed by
 //! Porter's rules in `tests/lex-porter-1980.txt`, and the stems hashed into 2^16 signed slots;
-//! `two-way`, a two-way fold of 2,000 rows of 100 columns, then its analysis; `permutation`, 999
+//! `vectors`, the same 2,000 sentences as documents, each sentence's words stemmed, the stems hashed
+//! into 4,096 signed slots, the counts read as int8 vectors given sparsely, each vector's cosine to
+//! the first, and the vectors' digest; `two-way`, a two-way fold of 2,000 rows of 100 columns, then its analysis; `permutation`, 999
 //! arrangements drawn of 1,000 units in ten blocks of 100, a statistic computed at each, and their
 //! p-value; `learning`, the perceptron for five passes over 1,000 points of 64 values in four
 //! classes from a zero network, and Winnow's demotion for five passes over 1,000 points of 64 bits.
@@ -47,6 +49,7 @@ use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
 use fastwsp::ground::text::parse;
+use fastwsp::ground::vec::Int8Vectors;
 use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::data::{from_points, from_rule, NaiveBayesFold, ObservedFold, Points};
 use fastwsp::measure::rank::Collection;
@@ -270,6 +273,22 @@ fn main() {
     print("lex", (peak, held));
     drop(lexed);
 
+    let documents: Vec<Vec<String>> = (0..2_000)
+        .map(|j| sentence_words(j).iter().map(|w| rules.stem(w)).collect())
+        .collect();
+    let (peak, held, vectors) = measure(|| {
+        let rows: Vec<Vec<(u64, i64)>> = documents
+            .iter()
+            .map(|d| hashed_counts(d, 4_096, true).expect("the counts"))
+            .collect();
+        let vectors = Int8Vectors::from_sparse(4_096, &rows).expect("the vectors");
+        let cosines = vectors.cosines(0, &vectors, 16).expect("the cosines");
+        let digest = vectors.digest();
+        (vectors, cosines, digest)
+    });
+    print("vectors", (peak, held));
+    drop(vectors);
+
     let rows: Vec<Vec<Rational>> = (0..2_000_i128)
         .map(|i| {
             (0..100)
@@ -321,62 +340,68 @@ fn main() {
     drop(learned);
 }
 
+/// The words of the lex case's text: Porter's examples, 48 of them.
+const WORDS: [&str; 48] = [
+    "connection",
+    "connected",
+    "running",
+    "generalization",
+    "relational",
+    "hopefully",
+    "agreed",
+    "caresses",
+    "ponies",
+    "cats",
+    "feed",
+    "motoring",
+    "singing",
+    "conditional",
+    "rational",
+    "valency",
+    "digitizer",
+    "radically",
+    "differently",
+    "analogous",
+    "vietnamization",
+    "predication",
+    "operator",
+    "feudalism",
+    "decisiveness",
+    "hopefulness",
+    "callousness",
+    "formality",
+    "sensitivity",
+    "sensibility",
+    "triplicate",
+    "formative",
+    "formalize",
+    "electricity",
+    "electrical",
+    "hopeful",
+    "goodness",
+    "revival",
+    "allowance",
+    "inference",
+    "airliner",
+    "gyroscopic",
+    "adjustable",
+    "defensible",
+    "irritant",
+    "replacement",
+    "adjustment",
+    "dependent",
+];
+
+/// The words of sentence `j` of the lex case's text, in order: twelve of [`WORDS`].
+fn sentence_words(j: usize) -> [&'static str; 12] {
+    std::array::from_fn(|i| WORDS[(j * 7 + i * 13) % 48])
+}
+
 /// The lex case's text: 100 paragraphs of 20 sentences, each of twelve words from a fixed list,
 /// the first capitalised, ending in a full stop.
 fn lex_text() -> String {
-    const WORDS: [&str; 48] = [
-        "connection",
-        "connected",
-        "running",
-        "generalization",
-        "relational",
-        "hopefully",
-        "agreed",
-        "caresses",
-        "ponies",
-        "cats",
-        "feed",
-        "motoring",
-        "singing",
-        "conditional",
-        "rational",
-        "valency",
-        "digitizer",
-        "radically",
-        "differently",
-        "analogous",
-        "vietnamization",
-        "predication",
-        "operator",
-        "feudalism",
-        "decisiveness",
-        "hopefulness",
-        "callousness",
-        "formality",
-        "sensitivity",
-        "sensibility",
-        "triplicate",
-        "formative",
-        "formalize",
-        "electricity",
-        "electrical",
-        "hopeful",
-        "goodness",
-        "revival",
-        "allowance",
-        "inference",
-        "airliner",
-        "gyroscopic",
-        "adjustable",
-        "defensible",
-        "irritant",
-        "replacement",
-        "adjustment",
-        "dependent",
-    ];
     let sentence = |j: usize| {
-        let words: Vec<&str> = (0..12).map(|i| WORDS[(j * 7 + i * 13) % 48]).collect();
-        let mut s = words.join(" ");
+        let mut s = sentence_words(j).join(" ");
         s[..1].make_ascii_uppercase();
         s + "."
     };
