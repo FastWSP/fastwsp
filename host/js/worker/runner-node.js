@@ -1,12 +1,12 @@
-// The Worker's own module in Node: runInWorker starts a worker thread on this file and sends it one job. The core is
-// the one at the URL given, or @fastwsp/fastwsp as Node resolves it from here; its module's memory is read through
+// The Worker's own module in Node: runInWorker and startWorker start a worker thread on this file. The core is the one
+// at the URL given, or @fastwsp/fastwsp as Node resolves it from here, or none; its module's memory is read through
 // the glue beside it.
 import { webcrypto } from "node:crypto";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort } from "node:worker_threads";
-import { failure, work } from "./job.js";
+import { runner } from "./job.js";
 
 const platform = {
   core: (url) => (url ? import(url) : import("@fastwsp/fastwsp")),
@@ -22,13 +22,4 @@ const platform = {
 };
 
 // The listener stays, so the thread waits to be ended by the page rather than ending by itself.
-let started = false;
-parentPort.on("message", async (data) => {
-  if (started) return;
-  started = true;
-  try {
-    await work(data, (message, transfer) => parentPort.postMessage(message, transfer), platform);
-  } catch (error) {
-    parentPort.postMessage(failure(error));
-  }
-});
+parentPort.on("message", runner((message, transfer) => parentPort.postMessage(message, transfer), platform));

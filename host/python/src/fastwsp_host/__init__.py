@@ -16,7 +16,7 @@ from typing import Any, Awaitable, Callable
 from fastwsp.host.protocol import judge
 
 __all__ = ["Aim", "Call", "Run", "run"]
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 @dataclass(frozen=True)

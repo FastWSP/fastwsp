@@ -30,6 +30,16 @@ and checked on every read.</p>
   <button id="spin">Run a job that never ends, and abort it</button>
   <button id="persist">Ask to keep the store</button>
 </p>
+<p>A Worker that stays: <code>startWorker</code> runs <code>kept.js</code> once, and its Worker holds a fold of
+table D5 from call to call until it is ended. Each call is measured on its own, and the memory it grows stays.
+Aborting a call that is running ends the Worker, as nothing else stops a synchronous call.</p>
+<p>
+  <button id="start">Start a Worker that stays</button>
+  <button id="add">Add the batches</button>
+  <button id="keep">Store the fold</button>
+  <button id="spin-kept">Call one that never ends, and abort it</button>
+  <button id="end">End it</button>
+</p>
 <pre id="out"></pre>
 <script type="module" src="page.js"></script>
 </body>

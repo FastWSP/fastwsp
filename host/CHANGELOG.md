@@ -3,6 +3,20 @@
 What each release of the host line (`host-v*`: `@fastwsp/host` on npm, `fastwsp-host` on PyPI) changes for code that
 uses it, newest first. The core's own changes are in the repository's CHANGELOG.md.
 
+## 0.3.0
+
+- `startWorker(job, input, options)`, in `@fastwsp/host/worker`: a module started once in a Worker that stays. Its
+  default export, `async (input, tools) => object`, gives the functions the page calls with `call(name, args, {
+  transfer, signal })`, one at a time in the order made, each giving `{ result, measure }` with the call's own time,
+  memory and samples. A function that throws rejects its call and the Worker stays. Aborting a call not yet sent
+  withdraws it; aborting one that is running ends the Worker. `end(reason)` ends it at once, and `ended` gives the
+  reason it ended.
+- `core: false`, for `runInWorker` and `startWorker`: no core is loaded, for a job whose own module holds what it
+  needs; `tools.fastwsp` and `measure.version` are then `null`.
+- `tools.watchMemory(memory)`: a `WebAssembly.Memory`, or a function giving bytes, added to the memory samples and
+  measures read.
+- `fastwsp-host` moves to 0.3.0 with the line, unchanged.
+
 ## 0.2.0
 
 - `@fastwsp/host/worker`, in JavaScript: `runInWorker(job, input, options)` runs a job module's default export in a

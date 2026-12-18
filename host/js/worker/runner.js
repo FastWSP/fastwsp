@@ -1,7 +1,7 @@
-// The Worker's own module in a browser: runInWorker starts a dedicated module Worker on this file and sends it one
-// job. The core is the one at the URL the page gave, or @fastwsp/fastwsp by name where a bundler resolves it; its
+// The Worker's own module in a browser: runInWorker and startWorker start a dedicated module Worker on this file. The
+// core is the one at the URL the page gave, or @fastwsp/fastwsp by name where a bundler resolves it, or none; its
 // module's memory is read where its glue can be reached, beside the entry the page named.
-import { failure, work } from "./job.js";
+import { runner } from "./job.js";
 
 const platform = {
   core: (url) => (url ? import(url) : import("@fastwsp/fastwsp")),
@@ -14,11 +14,5 @@ const platform = {
   subtle: () => globalThis.crypto?.subtle,
 };
 
-onmessage = async ({ data }) => {
-  onmessage = null;
-  try {
-    await work(data, (message, transfer) => postMessage(message, transfer), platform);
-  } catch (error) {
-    postMessage(failure(error));
-  }
-};
+const handle = runner((message, transfer) => postMessage(message, transfer), platform);
+onmessage = ({ data }) => handle(data);

@@ -231,7 +231,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   │   └── src/fastwsp_host/  tests/
 │   └── js/                            `@fastwsp/host` for npm, the same `run`, and `./worker` (§6.30); @fastwsp/fastwsp is its peer
 │       ├── index.js  index.d.ts  version.js
-│       ├── worker/                    runInWorker and openStore: a page's entry, Node's, and each one's Worker
+│       ├── worker/                    runInWorker, startWorker and openStore: a page's entry, Node's, each one's Worker
 │       └── test/  examples/worker/    the Node tests, and a page to run in a browser by hand; neither is packed
 ├── examples/                          one folder an example, each standing alone; never published
 │   └── live/                          fastwsp in a browser Worker, its time and memory drawn as it runs
@@ -2482,6 +2482,15 @@ The core takes values and gives values, synchronously: it reads no clock and no 
 - What crosses is counted. The buffers given in `transfer` move into the Worker. A result that is an `ArrayBuffer`, or a typed array that is its whole buffer, moves out. Anything else is cloned. A value of the core stays in its Worker, and its `bytes()` cross instead.
 - The Worker refuses a core of another minor with a `RangeError` naming both versions.
 
+**A Worker that stays** (`startWorker(job, input, options)`, with `runInWorker`'s options). It is for a module that costs much to load, or keeps what it built from one call to the next. The Worker runs the module's default export once, `async (input, tools) => object`, and stays until the page ends it. The page calls the object's functions, its own and its class's methods, by name.
+- `call(name, args, { transfer, signal })` gives `{ result, measure }`. Calls run one at a time, in the order made: the page holds the calls not yet sent and sends one only once the one before it is answered, so each call's measure is its own. That measure is the call's time (`core`, `store`, `other`, `total`), the memory at its start and end, and the samples taken during it. The memory a call grows stays with the Worker.
+- A function that throws rejects its call with an error of its name and message, and the Worker stays. A call to a name the object does not give is refused on the page.
+- Aborting a call's `signal` withdraws it if it has not been sent. A call already running can only be stopped by ending its Worker, as with `runInWorker`, so aborting it ends the Worker, and every call still waiting rejects with the same reason.
+- `end(reason)`, or the start's `signal`, ends the Worker at once. Every call not answered rejects with the reason, as does every later call. `ended` settles with the reason the Worker ended, including an error that ended it by itself, and never rejects.
+- Why not "session": in `@fastwsp/host` a session is the protocol's (§6.18), which `run` opens for each call.
+
+**A job without the core.** With `core: false`, either form loads no core, for a job whose own module already holds what it needs, such as a Rust crate built for the web with the core linked in. `tools.fastwsp` and the measure's version are then `null`. `tools.watchMemory(memory)` adds a `WebAssembly.Memory`, or a function giving bytes, to what samples and measures read. They read the core's memory and every memory watched, added together, or `null` when there is none.
+
 **The store** (`openStore(name, { directory })`). It is a folder of the origin's private file system (OPFS), or of any directory handle of its shape. Files are read and written through a `SyncAccessHandle`, which a browser gives only in a dedicated Worker. It holds what any value of the core gives: canonical `bytes()`, a `read` that takes back only that form, and `digest()`, their SHA-256.
 - `put(value)` writes the bytes to the file named by the digest and gives the digest. A file already of that length is left as it is, and a shorter or longer one, as a write cut short leaves, is written again. Where the browser gives a quota, the write is checked against it first, and nothing is written past it (`QuotaExceededError`).
 - `get(digest)` reads the file and refuses it with `DigestMismatch` unless the SHA-256 of what it read is the digest. Then `get(digest, Type)` gives `Type.read` of the bytes. So a file cut short or changed is refused, never read as another value.
@@ -2493,9 +2502,11 @@ The core takes values and gives values, synchronously: it reads no clock and no 
 - a job's result and measure, and the moves;
 - each run starting from the memory at load after a run that grew 4 MiB;
 - samples, messages, a job's error by name and message, the version refusal, an abort inside a synchronous loop, and bad options;
+- a Worker that stays: what it holds kept from call to call, calls made at once run in turn, a call that throws leaving the Worker, a name not given refused, the moves, the memory a call grows carried to the next, a call withdrawn, a running call aborted, `end`, the start's `signal`, a Worker that exits by itself, a start that throws or gives no functions, a class's methods, and messages and samples kept with their calls;
+- no core: `tools.fastwsp` null and the memory the job watches;
 - the store over a directory in memory, including a file cut short, a changed byte, the quota and the locks.
 
-`host/js/examples/worker` runs the same in a browser by hand. In it, D5's points are stored as two blocks and read back by digest for each of 500 batches of a fold, and the fold is stored and read back. Three runs at once share the files under their locks.
+`host/js/examples/worker` runs the same in a browser by hand. In it, D5's points are stored as two blocks and read back by digest for each of 500 batches of a fold, and the fold is stored and read back. Three runs at once share the files under their locks. A Worker that stays holds a fold across calls, each of which adds 500 batches read from the store, and a call that never ends is aborted.
 
 ## 7. Coverage
 

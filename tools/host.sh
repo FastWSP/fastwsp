@@ -45,6 +45,7 @@ worker/job.js
 worker/node.js
 worker/runner-node.js
 worker/runner.js
+worker/start.js
 worker/store.js"
     got=$(tar -tzf "$tgz" | sed 's|^package/||' | LC_ALL=C sort)
     if [ "$got" != "$want" ]; then
