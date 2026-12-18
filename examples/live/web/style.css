@@ -1,10 +1,8 @@
 :root {
-  --text: #1f2328; --text-2: #59636e; --line: #d8dee4; --panel: #f4f5f7; --bg: #fff;
-  --c1: #2b7bd6; --c2: #ec7432; --c3: #13a88a; --c4: #e8a90b; --bad: #c62828;
+  color-scheme: dark;
+  --text: #e6e8eb; --text-2: #9aa4ae; --line: #2e333a; --panel: #1b1e23; --bg: #111214;
+  --c1: #5aa2f0; --c2: #f08a4b; --c3: #2cc3a0; --c4: #f0b429; --bad: #ef5350;
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); background: var(--bg);
-}
-@media (prefers-color-scheme: dark) {
-  :root { --text: #e6e8eb; --text-2: #9aa4ae; --line: #3a4048; --panel: #1d2127; --bg: #121417; }
 }
 body { max-width: 1240px; margin: 24px auto; padding: 0 24px; }
 h1 { font-size: 20px; margin: 0 0 4px; }
@@ -17,7 +15,7 @@ header p { margin: 0 0 16px; color: var(--text-2); max-width: 900px; }
 .controls input { width: 80px; }
 .controls input, .controls select, .controls button { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
 .controls button { cursor: pointer; }
-.controls button.primary { background: var(--c1); border-color: var(--c1); color: #fff; }
+.controls button.primary { background: var(--c1); border-color: var(--c1); color: #0b0d10; font-weight: 500; }
 .controls button:disabled { opacity: 0.5; cursor: default; }
 #status { margin-left: auto; color: var(--text-2); }
 #status.bad { color: var(--bad); }

@@ -7,6 +7,13 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Changed
+
+- [examples/live](examples/live/README.md)'s page is dark: its colours no longer follow the system's, and the charts'
+  lines are brightened to read on the dark ground.
+
 ## 0.6.18
 
 ### Added
