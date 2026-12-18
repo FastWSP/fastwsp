@@ -7,6 +7,8 @@
 #                                    listed below, then unpacked beside the npm package tools/npm.sh packed into
 #                                    lib/js/dist and a copy of its test folder's modules, which import both by name:
 #                                    node --test, on every test file, from that folder
+#   tools/host.sh rust               host/rust (fastwsp-host on crates.io), against lib/rust by path: fmt, clippy
+#                                    (warnings denied), its tests and doctests, and its docs (warnings denied)
 #
 # The host packages are released on their own line (host-v* tags) and never with the core; this runs in the gate and
 # in check.yml, so a change to the core that breaks a host is seen at once.
@@ -60,8 +62,15 @@ worker/store.js"
     (cd "$dir" && node --test ./*.test.mjs)
     echo "host.sh: $(basename "$tgz") ($(wc -c < "$tgz" | tr -d ' ') bytes) holds its files and passes host/js/test"
     ;;
+  rust)
+    (cd "$root/host/rust" && cargo fmt --check \
+      && cargo clippy --all-targets --locked -q -- -D warnings \
+      && cargo test --locked -q \
+      && RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --locked -q)
+    echo "host.sh: fastwsp-host passes host/rust's tests, its doctests and its lints"
+    ;;
   *)
-    echo "usage: tools/host.sh python <python> | tools/host.sh js" >&2
+    echo "usage: tools/host.sh python <python> | tools/host.sh js | tools/host.sh rust" >&2
     exit 2
     ;;
 esac

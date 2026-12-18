@@ -113,7 +113,7 @@ await worker.end();
 - `end(reason)` ends the Worker at once. Every call not answered rejects with `reason` (an `AbortError` when left out), as does every later call. Aborting the start's `signal` does the same.
 - `ended` settles, and never rejects, when the Worker ends. It gives the reason: `end`'s, a `signal`'s, or the error that ended the Worker by itself.
 
-Python has its twin in `fastwsp-host`: `fastwsp_host.worker.start_worker`, a job in a worker process that stays.
+Python has its twin in `fastwsp-host`: `fastwsp_host.worker.start_worker`, a job in a worker process that stays. So has Rust, in the `fastwsp-host` crate: `fastwsp_host::worker::start_worker`, a job on a worker thread that stays.
 
 ## A job without the core
 

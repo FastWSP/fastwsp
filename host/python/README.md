@@ -33,7 +33,7 @@ print(done.record.digest(), done.failed)
 
 ## A worker that stays: `fastwsp_host.worker`
 
-`start_worker` starts a job once in a worker process that stays, and calls its functions until it is ended: for a job that costs much to load, or keeps what it built from one call to the next. It is the twin of `startWorker` in `@fastwsp/host/worker`. A process gives back all its memory when it ends, and ending it is the one way to stop a synchronous call.
+`start_worker` starts a job once in a worker process that stays, and calls its functions until it is ended: for a job that costs much to load, or keeps what it built from one call to the next. It is the twin of `startWorker` in `@fastwsp/host/worker`, and of `fastwsp_host::worker::start_worker` in the Rust crate `fastwsp-host`, whose worker is a thread. A process gives back all its memory when it ends, and ending it is the one way to stop a synchronous call.
 
 ```python
 # fold.py: a module the worker imports by name; what start gives lives from call to call

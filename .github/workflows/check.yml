@@ -57,6 +57,10 @@ jobs:
         working-directory: lib/rust
         run: cargo publish --dry-run --locked
 
+      # host/rust/: the host line's crate, fastwsp-host, against lib/rust by path
+      - name: host rust
+        run: tools/host.sh rust
+
       # lib/python/: the bindings maturin builds into the PyPI wheel
       - name: python fmt
         working-directory: lib/python

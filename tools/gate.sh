@@ -9,7 +9,7 @@
 #   4. build lib/python into the local virtualenv (maturin develop --release), as CI builds every wheel
 #   5. the cross-library tests in tests/, against that build
 #   6. the npm package: built, packed, checked, tested, timed and measured from Node (tools/npm.sh --quick)
-#   6b. the host packages of host/, against that build and that npm package (tools/host.sh)
+#   6b. the host packages of host/, against that build, that npm package and lib/rust (tools/host.sh)
 #   7. the README's generated index section is current (tools/cds.py)
 #   8. the timing run in Rust, Python and JavaScript, set side by side (tools/timing.py)  their sums must agree
 #   9. the memory run in Rust, Python and JavaScript, set side by side (tools/memory.py)  Rust's and JavaScript's
@@ -71,6 +71,7 @@ tools/npm.sh --quick
 step "the host packages, against this build"
 tools/host.sh python "$py"
 tools/host.sh js
+tools/host.sh rust
 
 step "README index"
 "$py" tools/cds.py --readme-check README.md lib/rust/README.md lib/python/README.md lib/js/README.md

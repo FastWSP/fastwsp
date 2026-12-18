@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
 __all__ = ["Aim", "Call", "Run", "run"]
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 
 @dataclass(frozen=True)

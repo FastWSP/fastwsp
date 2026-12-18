@@ -7,6 +7,10 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+No change for code that uses fastwsp.
+
 ## 0.6.21
 
 No change for code that uses fastwsp.

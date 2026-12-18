@@ -1,0 +1,17 @@
+# The Rust host package, published to crates.io as `fastwsp-host` on the host line (host-v* tags), never with the core.
+# A standalone crate: its own lockfile and target/. It depends on the core within one minor, by its public names only.
+[package]
+name = "fastwsp-host"
+version = "0.5.0"
+edition = "2021"
+authors = ["Peter Styk <peter@styk.tv>"]
+license = "Apache-2.0"
+repository = "https://github.com/FastWSP/fastwsp"
+homepage = "https://fastwsp.com"
+description = "fastwsp driven from outside: a job started once on a worker thread that stays, its calls answered in turn and each measured."
+readme = "README.md"
+keywords = ["fastwsp", "worker", "thread", "weight-space"]
+categories = ["concurrency"]
+
+[dependencies]
+fastwsp = { version = "0.6", path = "../../lib/rust" }

@@ -7,7 +7,9 @@ A version is X.Y.Z, or X.Y.Z-rc.N for a release candidate, which cargo and pip t
 
 lib/rust, lib/python and lib/js are separate crates with separate lockfiles, and lib/js/package.json is the npm
 package. A release tag v<version> must equal every one of those versions, and check.yml builds with --locked, so all
-seven files have to move together. This does that, then reads the crate versions back through cargo. It also names
+seven files have to move together. This does that, then reads the crate versions back through cargo. host/rust, the
+host line's crate, holds the core by path, so its lockfile records the core's version and is brought up to it too; its
+own version is the host line's, and this leaves it as it is. It also names
 CHANGELOG.md's Unreleased section after the version, and refuses, changing nothing, when there is no such section at
 the changelog's top or the version has an entry already: each version says what it changes. It does not commit and it
 does not tag.
@@ -24,6 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = [("lib/rust", "fastwsp"), ("lib/python", "fastwsp-py"), ("lib/js", "fastwsp-js")]  # the core first
+HOST_LOCKS = ["host/rust"]  # crates of the host line that hold the core by path: their lockfiles move, not their versions
 NPM_PACKAGE = "lib/js/package.json"
 CHANGELOG = "CHANGELOG.md"
 SECTION = re.compile(r"(?m)^## (.+)$")
@@ -86,6 +89,13 @@ def main(argv):
             print(f"bump: {name} reads {got}, not {version}", file=sys.stderr)
             return 1
         print(f"{name} ({directory}) is at {version}, lockfile current")
+    for directory in HOST_LOCKS:
+        crate = ROOT / directory
+        subprocess.run(["cargo", "metadata", "--offline", "--format-version", "1"],
+                       cwd=crate, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["cargo", "metadata", "--locked", "--offline", "--format-version", "1"],
+                       cwd=crate, check=True, stdout=subprocess.DEVNULL)
+        print(f"{directory}: its lockfile holds fastwsp {version}, its own version left to the host line")
     package = ROOT / NPM_PACKAGE
     text, n = NPM_VERSION.subn(rf'\g<1>"{version}"', package.read_text(encoding="utf-8"), count=1)
     if n != 1 or json.loads(text)["version"] != version:

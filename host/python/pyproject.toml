@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fastwsp-host"
-version = "0.4.0"
+version = "0.5.0"
 description = "Runs fastwsp's call-free protocol sessions from outside, asynchronously: every call of a plan, at most a limit at once, each programmer awaited, then judged; and a job in a worker process that stays, its functions called in turn."
 readme = "README.md"
 license = "Apache-2.0"

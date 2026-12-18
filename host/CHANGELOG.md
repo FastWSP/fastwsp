@@ -1,7 +1,21 @@
 # Changelog of the host packages
 
-What each release of the host line (`host-v*`: `@fastwsp/host` on npm, `fastwsp-host` on PyPI) changes for code that
-uses it, newest first. The core's own changes are in the repository's CHANGELOG.md.
+What each release of the host line (`host-v*`: `@fastwsp/host` on npm, `fastwsp-host` on PyPI and on crates.io)
+changes for code that uses it, newest first. The core's own changes are in the repository's CHANGELOG.md.
+
+## 0.5.0
+
+- `fastwsp-host`, a Rust crate: `fastwsp_host::worker::start_worker(job, options)`, the twin of `startWorker` and of
+  Python's `start_worker`, with a thread as its worker. The job runs once on the thread, and what it gives is the
+  state, which never leaves it, so it need not be `Send`. `worker.call(f)` runs the closure `f(&mut state, &tools)`
+  there and gives `Answer { result, measure }`, the call's own time (`core`, `other`, `total`), memory and samples;
+  calls run one at a time in the order made, from any number of threads. `worker.send(f)` queues a call and gives a
+  `Pending` to wait for, with a timeout or not, or to withdraw while it waits. A call that panics ends the worker, and
+  every call not answered gives `Ended::Panic`. `worker.end()` fails the calls waiting, waits for the running one and
+  drops the state; dropping the worker ends it without waiting. Nothing stops a running call on a thread:
+  `tools.ending()` lets a long one return early. Memory is what `Options::memory`'s reader gives. `try_start_worker`
+  takes a job that can fail.
+- `@fastwsp/host` and the Python `fastwsp-host` move to 0.5.0 with the line, unchanged.
 
 ## 0.4.0
 
