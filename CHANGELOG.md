@@ -13,7 +13,7 @@ No change for code that uses fastwsp.
 
 ## 0.6.21
 
-No change for code that uses fastwsp.
+No change for code that uses fastwsp. Not released: a test of a host package was wrong on one platform, so its check could not pass; 0.6.22 holds what it held.
 
 ## 0.6.20
 
