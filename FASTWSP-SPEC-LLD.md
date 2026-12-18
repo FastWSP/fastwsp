@@ -227,7 +227,7 @@ fastwsp/                               the repository; no Cargo workspace
 │           ├── api.js  index.d.ts     the names, placed in their strata and modules, and their types
 │           └── web.js  node.js        the entries: each loads the one WebAssembly module
 ├── host/                              the host packages: the part that waits, released on their own line (host-v*)
-│   ├── python/                        `fastwsp-host` for PyPI: `run`, a plan's calls awaited, at most `limit` at once
+│   ├── python/                        `fastwsp-host` for PyPI: `run`, and `worker.start_worker`, a job in a process that stays
 │   │   └── src/fastwsp_host/  tests/
 │   └── js/                            `@fastwsp/host` for npm, the same `run`, and `./worker` (§6.30); @fastwsp/fastwsp is its peer
 │       ├── index.js  index.d.ts  version.js
@@ -2489,6 +2489,13 @@ The core takes values and gives values, synchronously: it reads no clock and no 
 - `end(reason)`, or the start's `signal`, ends the Worker at once. Every call not answered rejects with the reason, as does every later call. `ended` settles with the reason the Worker ended, including an error that ended it by itself, and never rejects.
 - Why not "session": in `@fastwsp/host` a session is the protocol's (§6.18), which `run` opens for each call.
 
+**A worker that stays, in Python** (`fastwsp_host.worker.start_worker`). It is the twin of `startWorker`, and its unit is a process: a fresh Python that imports the core once, unless `core=False`, and then the job. A process gives back all its memory when it ends, and killing it is the one way to stop a synchronous call. The caller stays async, as the process's pipes are asyncio's.
+- `job` is a function a module defines, or `"module:function"`. The worker imports it by that name with the caller's import path, so a function of `__main__` is refused. It is run once as `job(input, tools)`. What it gives, a mapping of functions or an object with methods (not names that begin with an underscore, not properties, and not a built-in value), holds what `await worker.call(name, args)` calls, as `fn(args, tools)`; the job and its functions may be sync or async.
+- Calls run one at a time, in the order made, and each gives `Answer(result, measure)`. The measure holds seconds (`core`, `other`, `total`; `load` for the start), the memory at the start and end, and samples. The memory is the process's peak resident memory, which never falls, the measure §9.6 takes for Python, and `None` on Windows.
+- What crosses is pickled, each value on its own, so one that cannot cross fails its call alone. An exception crosses as itself where it can, with its traceback in the worker as a note, or else as `WorkerError` with its name and message.
+- Cancelling a call not yet sent withdraws it, and cancelling one that is running kills the worker. `end(reason)` kills it and waits until it is gone. Every call not answered then raises `WorkerEnded(reason)`, and `ended` gives the reason. The job's prints go to stderr, so they never mix with the frames on stdout.
+- `import fastwsp_host` imports nothing of the core, so a worker with `core=False` holds none.
+
 **A job without the core.** With `core: false`, either form loads no core, for a job whose own module already holds what it needs, such as a Rust crate built for the web with the core linked in. `tools.fastwsp` and the measure's version are then `null`. `tools.watchMemory(memory)` adds a `WebAssembly.Memory`, or a function giving bytes, to what samples and measures read. They read the core's memory and every memory watched, added together, or `null` when there is none.
 
 **The store** (`openStore(name, { directory })`). It is a folder of the origin's private file system (OPFS), or of any directory handle of its shape. Files are read and written through a `SyncAccessHandle`, which a browser gives only in a dedicated Worker. It holds what any value of the core gives: canonical `bytes()`, a `read` that takes back only that form, and `digest()`, their SHA-256.
@@ -2504,6 +2511,7 @@ The core takes values and gives values, synchronously: it reads no clock and no 
 - samples, messages, a job's error by name and message, the version refusal, an abort inside a synchronous loop, and bad options;
 - a Worker that stays: what it holds kept from call to call, calls made at once run in turn, a call that throws leaving the Worker, a name not given refused, the moves, the memory a call grows carried to the next, a call withdrawn, a running call aborted, `end`, the start's `signal`, a Worker that exits by itself, a start that throws or gives no functions, a class's methods, and messages and samples kept with their calls;
 - no core: `tools.fastwsp` null and the memory the job watches;
+- in Python (`host/python/tests/test_worker.py`): the same cases for `start_worker`, with a class and an async start as jobs, a worker that exits by itself, a core outside 0.6 refused, `core=False` importing no core, and the job's prints reaching stderr while the frames stay whole;
 - the store over a directory in memory, including a file cut short, a changed byte, the quota and the locks.
 
 `host/js/examples/worker` runs the same in a browser by hand. In it, D5's points are stored as two blocks and read back by digest for each of 500 batches of a fold, and the fold is stored and read back. Three runs at once share the files under their locks. A Worker that stays holds a fold across calls, each of which adds 500 batches read from the store, and a call that never ends is aborted.

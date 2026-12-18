@@ -3,6 +3,19 @@
 What each release of the host line (`host-v*`: `@fastwsp/host` on npm, `fastwsp-host` on PyPI) changes for code that
 uses it, newest first. The core's own changes are in the repository's CHANGELOG.md.
 
+## 0.4.0
+
+- `fastwsp_host.worker.start_worker(job, input, *, core, every, on_sample, on_message)`, in Python: the twin of
+  `startWorker`, a job started once in a worker process that stays. `job` is a function a module defines, or
+  `"module:function"`; what it gives (a mapping of functions, or an object with methods) holds the functions
+  `await worker.call(name, args)` calls, one at a time in the order made, each giving `Answer(result, measure)` with
+  the call's own seconds, memory (the process's peak resident memory) and samples. A function that raises raises at the
+  call and the worker stays. Cancelling a call not yet sent withdraws it; cancelling one that is running kills the
+  worker. `await worker.end(reason)` kills it and waits; `worker.ended` gives the reason it ended; `async with` ends it.
+  `core=False` imports no core. The job's prints go to stderr.
+- `import fastwsp_host` no longer imports the core; `run` imports it when called.
+- `@fastwsp/host` moves to 0.4.0 with the line, unchanged.
+
 ## 0.3.0
 
 - `startWorker(job, input, options)`, in `@fastwsp/host/worker`: a module started once in a Worker that stays. Its

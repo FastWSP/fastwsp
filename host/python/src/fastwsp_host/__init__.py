@@ -5,6 +5,9 @@ synchronous and call-free. This package is the part that waits. `run` starts the
 awaits each call's programmer (a model, a person, a search: any async function) for its answer, submits it, and judges
 the plan, with at most `limit` calls at once. The outcomes reach `judge` in the plan's order, so the record is the one
 a one-by-one run writes, whatever finished first.
+
+`fastwsp_host.worker` runs a job in a worker process that stays: `start_worker`, the twin of `@fastwsp/host/worker`'s
+`startWorker`. Importing this package imports nothing of the core, so a worker started with `core=False` holds none.
 """
 
 from __future__ import annotations
@@ -13,10 +16,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from fastwsp.host.protocol import judge
-
 __all__ = ["Aim", "Call", "Run", "run"]
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,8 @@ async def run(plan: Any, programmer: Programmer, *, limit: int | None = None, ti
     or overruns its timeout, answers nothing (None) and is named in `Run.failed`. A cancellation is not caught: the run's
     own, or a call's, ends the run with `asyncio.CancelledError` and no record. Then the plan is judged on the outcomes
     in its own order."""
+    from fastwsp.host.protocol import judge
+
     if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
         raise ValueError(f"limit is {limit!r}; it is a whole number of at least 1, or None")
     if timeout is not None and (isinstance(timeout, bool) or not timeout > 0):

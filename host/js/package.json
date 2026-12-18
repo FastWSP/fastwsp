@@ -1,6 +1,6 @@
 {
   "name": "@fastwsp/host",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "fastwsp driven from outside: a protocol plan's calls answered by async programmers, at most a limit at once and judged in the plan's own order; and, in ./worker, fastwsp run in a Worker of its own, for one job or kept for many calls, measured, its values kept by digest in the browser's private file system.",
   "keywords": [
     "fastwsp",
