@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@fastwsp/host/worker</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; --bg: #111214; --fg: #e6e6e9; --muted: #9a9ba3; --panel: #1b1c20; --line: #2e3036; --accent: #7cb7ff; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 2rem auto; padding: 0 1rem; background: var(--bg); color: var(--fg); }
+  p { color: var(--muted); }
+  p:has(button) { color: var(--fg); }
+  code { color: var(--accent); }
+  input, button { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  input { width: 6rem; padding: .25rem .5rem; }
+  button { margin: 0 .5rem .5rem 0; padding: .3rem .8rem; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; overflow-x: auto; font-size: 13px; }
+  pre:empty { display: none; }
+</style>
+</head>
+<body>
+<h1>@fastwsp/host/worker <span id="version"></span></h1>
+<p>Each run starts a Worker of its own, which loads fastwsp, runs <code>job.js</code> and is ended, so the module's
+memory goes back. The job keeps its values in the browser's private file system, each file named by the value's digest
+and checked on every read.</p>
+<p>
+  <label>Batches <input id="batches" type="number" min="1" max="100000" value="500"></label>
+  <button id="run">Run</button>
+  <button id="spin">Run a job that never ends, and abort it</button>
+  <button id="persist">Ask to keep the store</button>
+</p>
+<pre id="out"></pre>
+<script type="module" src="page.js"></script>
+</body>
+</html>

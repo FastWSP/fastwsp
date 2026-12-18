@@ -5,7 +5,8 @@
 #                                    Python has installed (the gate's build, or a platform's wheel)
 #   tools/host.sh js                 host/js (@fastwsp/host): packed, its tarball checked to hold exactly the files
 #                                    listed below, then unpacked beside the npm package tools/npm.sh packed into
-#                                    lib/js/dist and a copy of its test, which imports both by name: node --test
+#                                    lib/js/dist and a copy of its test folder's modules, which import both by name:
+#                                    node --test, on every test file, from that folder
 #
 # The host packages are released on their own line (host-v* tags) and never with the core; this runs in the gate and
 # in check.yml, so a change to the core that breaks a host is seen at once.
@@ -35,7 +36,16 @@ NOTICE
 README.md
 index.d.ts
 index.js
-package.json"
+package.json
+version.js
+worker/drive.js
+worker/index.d.ts
+worker/index.js
+worker/job.js
+worker/node.js
+worker/runner-node.js
+worker/runner.js
+worker/store.js"
     got=$(tar -tzf "$tgz" | sed 's|^package/||' | LC_ALL=C sort)
     if [ "$got" != "$want" ]; then
       echo "host.sh: the tarball holds other files than it should:" >&2
@@ -45,8 +55,8 @@ package.json"
     mkdir -p "$dir/node_modules/@fastwsp/fastwsp" "$dir/node_modules/@fastwsp/host"
     tar -xzf "$core" -C "$dir/node_modules/@fastwsp/fastwsp" --strip-components 1
     tar -xzf "$tgz" -C "$dir/node_modules/@fastwsp/host" --strip-components 1
-    cp "$root/host/js/test/run.test.mjs" "$dir/"
-    node --test "$dir/run.test.mjs"
+    cp "$root/host/js/test/"*.mjs "$dir/"
+    (cd "$dir" && node --test ./*.test.mjs)
     echo "host.sh: $(basename "$tgz") ($(wc -c < "$tgz" | tr -d ' ') bytes) holds its files and passes host/js/test"
     ;;
   *)

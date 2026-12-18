@@ -7,7 +7,7 @@
 // is the one a one-by-one run writes, whatever finished first.
 import { host } from "@fastwsp/fastwsp";
 
-export const version = "0.1.0";
+export { version } from "./version.js";
 
 const end = Symbol("end");
 

@@ -229,8 +229,10 @@ fastwsp/                               the repository; no Cargo workspace
 ├── host/                              the host packages: the part that waits, released on their own line (host-v*)
 │   ├── python/                        `fastwsp-host` for PyPI: `run`, a plan's calls awaited, at most `limit` at once
 │   │   └── src/fastwsp_host/  tests/
-│   └── js/                            `@fastwsp/host` for npm, the same `run`; @fastwsp/fastwsp is its peer
-│       └── index.js  index.d.ts  test/
+│   └── js/                            `@fastwsp/host` for npm, the same `run`, and `./worker` (§6.30); @fastwsp/fastwsp is its peer
+│       ├── index.js  index.d.ts  version.js
+│       ├── worker/                    runInWorker and openStore: a page's entry, Node's, and each one's Worker
+│       └── test/  examples/worker/    the Node tests, and a page to run in a browser by hand; neither is packed
 ├── examples/                          one folder an example, each standing alone; never published
 │   └── live/                          fastwsp in a browser Worker, its time and memory drawn as it runs
 ├── tests/                             across the libraries, run against the built package (§9.2)
@@ -2467,6 +2469,34 @@ remainder  = SS_total − SS_rows − SS_columns   on (r − 1)(c − 1)
 
 **Across the bindings.** Python's `fastwsp.measure.stat` gives `two_way`, `TwoWay`, `TwoWayFold`, `Permutations` and `PValue`, with exact numbers as `Fraction`s and `total` an int or `None`. JavaScript's `measure.stat` gives `twoWay`, `TwoWay`, `TwoWayFold`, `Permutations` and `PValue`, with exact numbers as texts and `total` decimal text or `null`. `tests/test_measure.py` checks every table against Fisher's partition from the means with `Fraction`, and deals every drawn arrangement again from SEED-STREAMS' stated generator. `tests/test_js.mjs` pins Python's values.
 
+### 6.30 The host packages: the part that waits, and the Worker
+
+The core takes values and gives values, synchronously: it reads no clock and no environment (L4), never calls a programmer (L14), and opens no file and starts no thread. What waits, what runs it in a Worker and what keeps its values in files is in the host packages of `host/`, released on their own line (`host-v*`). They depend on the core within one minor and use only its public names; nothing in the core names them.
+
+**`run`** (`@fastwsp/host` and `fastwsp-host`). It starts the session of every call of a protocol plan (§6.18), awaits the call's programmer, any async function, for its answer, submits it, and judges the plan, with at most `limit` calls at once. The outcomes reach `judge` in the plan's order, so the record is the one a one-by-one run writes, whatever finished first. The programmer holds the session without `submit`, and every use of it throws once its call has ended. A programmer that throws or overruns its `timeout` answers nothing and is named in `failed`.
+
+**`@fastwsp/host/worker`**, in JavaScript. A WebAssembly memory grows and never shrinks, so the way to give it back is to end the Worker that holds it.
+- `runInWorker(job, input, options)` starts a fresh dedicated module Worker (in Node, a worker thread). The Worker loads the core once, imports the module `job` and runs its default export, `async (input, tools) => result`. The Worker is ended when the job settles, fails or is aborted, so each run starts from the module's memory at load. Aborting `signal` ends the Worker at once, even inside a synchronous call. The page itself never loads the core.
+- The job's `tools` are `fastwsp` (the Worker's one core), `core(fn)` (its time counted as the core's), `sample()`, `send(message, transfer)` and `openStore(name)` (its time counted as the store's).
+- `measure` holds the time to load the core and the job, then the time inside the core, in stores and elsewhere. It also gives the module's memory, `memory.buffer.byteLength`, at load and at the end (also the peak, as it never shrinks), with samples at most every `every` milliseconds. That is the measure the memory run takes (§9.6): the module's memory in a fresh Worker. It is read through the glue beside the core's entry, so it is `null` when a bundler resolves the core by name.
+- What crosses is counted. The buffers given in `transfer` move into the Worker. A result that is an `ArrayBuffer`, or a typed array that is its whole buffer, moves out. Anything else is cloned. A value of the core stays in its Worker, and its `bytes()` cross instead.
+- The Worker refuses a core of another minor with a `RangeError` naming both versions.
+
+**The store** (`openStore(name, { directory })`). It is a folder of the origin's private file system (OPFS), or of any directory handle of its shape. Files are read and written through a `SyncAccessHandle`, which a browser gives only in a dedicated Worker. It holds what any value of the core gives: canonical `bytes()`, a `read` that takes back only that form, and `digest()`, their SHA-256.
+- `put(value)` writes the bytes to the file named by the digest and gives the digest. A file already of that length is left as it is, and a shorter or longer one, as a write cut short leaves, is written again. Where the browser gives a quota, the write is checked against it first, and nothing is written past it (`QuotaExceededError`).
+- `get(digest)` reads the file and refuses it with `DigestMismatch` unless the SHA-256 of what it read is the digest. Then `get(digest, Type)` gives `Type.read` of the bytes. So a file cut short or changed is refused, never read as another value.
+- `has`, `delete` and `list` work by digest. `persisted()` says whether the browser keeps the origin's storage from eviction, which the page asks for (`navigator.storage.persist()`).
+- Where the browser has Web Locks, each use of a file holds a lock named for it, so a second Worker or tab waits rather than failing.
+- No format enters the store: a value is anything with `bytes()` and `digest()`.
+
+**Tests.** `tools/host.sh js` packs both packages, checks the host tarball holds exactly its files, and runs `host/js/test` in Node beside the packed core:
+- a job's result and measure, and the moves;
+- each run starting from the memory at load after a run that grew 4 MiB;
+- samples, messages, a job's error by name and message, the version refusal, an abort inside a synchronous loop, and bad options;
+- the store over a directory in memory, including a file cut short, a changed byte, the quota and the locks.
+
+`host/js/examples/worker` runs the same in a browser by hand. In it, D5's points are stored as two blocks and read back by digest for each of 500 batches of a fold, and the fold is stored and read back. Three runs at once share the files under their locks.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2746,7 +2776,7 @@ Every capability in the index is implemented, every notebook check is green, and
 
    A musllinux wheel's Rust half runs as a static musl build on the runner, and its Python half in an Alpine container: the official Python image for Alpine, pinned by its digest and pulled before the build, from Amazon ECR Public or else Docker Hub, which serve it with the same digest. The identity run also runs as `wasm32-wasip1` under Node's WASI, and **the eight identities must be equal**. No identity is typed into the repository: the platforms are checked against each other, and each release against the one before it.
 3. **The sdist**, built by maturin.
-4. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, and `@fastwsp/host`'s tests beside it (`tools/host.sh`), times it and measures its memory, its figures held to their limits, each beside the last release on npm (`tools/npm.sh`, §9.5, §9.6).
+4. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, and `@fastwsp/host`'s tests beside it (`tools/host.sh`, §6.30), times it and measures its memory, its figures held to their limits, each beside the last release on npm (`tools/npm.sh`, §9.5, §9.6).
 
 On a push to `main`, each wheel that passed everything on its platform, the sdist and the npm tarball are attested with build provenance by the job that built them, and kept with the run. GitHub's free plan does not attest from a private repository; there the files are kept without.
 
