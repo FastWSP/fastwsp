@@ -117,12 +117,15 @@ class Worker:
             return None
         return pickle.loads(data)
 
-    def sample(self, force: bool) -> None:
+    def sample(self, force: bool) -> int | None:
+        """Takes a sample unless one was taken less than `every` ago and `force` is false; the memory it read."""
         t = time.perf_counter() - self.begun
         if not force and t - self.last < self.every:
-            return
+            return None
         self.last = t
-        self.post(("sample", t, peak()))
+        memory = peak()
+        self.post(("sample", t, memory))
+        return memory
 
     def timed(self, fn):
         t = time.perf_counter()
@@ -145,14 +148,13 @@ class Worker:
             self.begun = time.perf_counter()
         t = time.perf_counter()
         core = self.spent
-        start = peak()
-        self.sample(True)
+        # One read for the first sample and the start, and one for the last and the end, so each pair is the same.
+        start = self.sample(True)
 
         def stop() -> dict:
-            self.sample(True)
+            end = self.sample(True)
             total = time.perf_counter() - t
             inside = self.spent - core
-            end = peak()
             grew = None if start is None or end is None else end - start
             return {"core": inside, "other": max(0.0, total - inside), "total": total, "start": start, "end": end,
                     "grew": grew}

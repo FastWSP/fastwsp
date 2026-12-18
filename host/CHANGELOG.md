@@ -15,7 +15,9 @@ changes for code that uses it, newest first. The core's own changes are in the r
   drops the state; dropping the worker ends it without waiting. Nothing stops a running call on a thread:
   `tools.ending()` lets a long one return early. Memory is what `Options::memory`'s reader gives. `try_start_worker`
   takes a job that can fail.
-- `@fastwsp/host` and the Python `fastwsp-host` move to 0.5.0 with the line, unchanged.
+- Python's `start_worker`: a measure's `memory.start` and `memory.end` are the readings of its first and last samples,
+  taken once. Each was read again just after its sample, so it could be a page above it.
+- `@fastwsp/host` moves to 0.5.0 with the line, unchanged.
 
 ## 0.4.0
 

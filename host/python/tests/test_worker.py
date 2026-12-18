@@ -46,6 +46,7 @@ class StartWorker(unittest.IsolatedAsyncioTestCase):
             s = call.seconds
             self.assertAlmostEqual(s.core + s.other, s.total)
             self.assertGreaterEqual(len(call.samples), 2)
+            self.assertEqual(call.samples[0].memory, call.memory.start)  # one read for each pair
             self.assertEqual(call.samples[-1].memory, call.memory.end)
             self.assertEqual((await worker.call("total")).result, 5)
 
@@ -82,8 +83,12 @@ class StartWorker(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(first.grew, 48 * MIB)
             self.assertEqual(first.grew, first.end - first.start)
             second = (await worker.call("total")).measure.memory
-            self.assertEqual(second.start, first.end)
-            self.assertEqual(second.grew, 0)
+            # The peak never falls, so the next call begins from it. Peak memory moves a page at a time, and the work
+            # between and inside calls (a frame read, a result pickled) may touch a new page or two, but never more.
+            self.assertGreaterEqual(second.start, first.end)
+            self.assertLess(second.start - first.end, MIB)
+            self.assertGreaterEqual(second.grew, 0)
+            self.assertLess(second.grew, MIB)
 
     async def test_cancelling_a_call_not_sent_withdraws_it_and_a_running_one_ends_the_worker(self):
         worker = await start_worker(calls.start)
