@@ -11,7 +11,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Peter Styk", email = "peter@styk.tv" }]
 requires-python = ">=3.11"
-dependencies = ["fastwsp>=0.6,<0.7"]
+dependencies = ["fastwsp>=0.8,<0.9"]
 
 [project.urls]
 Homepage = "https://fastwsp.com"

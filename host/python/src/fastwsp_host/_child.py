@@ -24,7 +24,7 @@ import types
 from collections.abc import Mapping
 
 # The core minor this host works with; a core of another minor is refused. tools/bump.py moves it with the core.
-CORE_MINOR = "0.6"
+CORE_MINOR = "0.8"
 HEAD = struct.Struct(">Q")
 
 

@@ -121,4 +121,4 @@ With `core: false`, `runInWorker` and `startWorker` load no core, for a job whos
 
 In Node, `runInWorker` and `startWorker` use worker threads, and a started worker thread keeps Node running until it is ended. `openStore` needs a `directory` of the same shape, as Node has no private file system of its own.
 
-The package has no dependencies; `@fastwsp/fastwsp` 0.6 is its peer, and the Worker refuses a core of another minor. Apache-2.0, by Peter Styk (https://styk.tv).
+The package has no dependencies; `@fastwsp/fastwsp` 0.8 is its peer, and the Worker refuses a core of another minor. Apache-2.0, by Peter Styk (https://styk.tv).

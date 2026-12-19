@@ -83,4 +83,4 @@ asyncio.run(main())
 - `await worker.ended` gives the reason the worker ended, and never raises: `end`'s reason, a running call's cancellation, or the error when it ended by itself.
 - The job's prints go to stderr, so they never mix with the worker's messages.
 
-Python 3.11 or later; `fastwsp` 0.6 is its one dependency. Apache-2.0, by Peter Styk (https://styk.tv).
+Python 3.11 or later; `fastwsp` 0.8 is its one dependency. Apache-2.0, by Peter Styk (https://styk.tv).

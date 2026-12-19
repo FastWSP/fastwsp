@@ -50,4 +50,4 @@ worker.end(); // the fold is dropped on the worker's thread before end returns
   - `on_sample(f)`, called with each sample as it is taken.
   - `name(n)` and `stack_size(bytes)` for the thread.
 
-`fastwsp` 0.6 is its one dependency. No unsafe code. Apache-2.0, by [Peter Styk](https://styk.tv).
+`fastwsp` 0.8 is its one dependency. No unsafe code. Apache-2.0, by [Peter Styk](https://styk.tv).

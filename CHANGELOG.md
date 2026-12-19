@@ -7,7 +7,7 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
-## Unreleased
+## 0.8.0
 
 A minor, so it may change the API, and it does, as below: four changes, the last with what it means for a merged
 fold's bytes. §8 of the design says why such changes wait for a minor.
