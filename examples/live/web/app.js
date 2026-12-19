@@ -182,8 +182,8 @@ function rowsOf(r) {
     return [["Step", "What it gave", "Inside fastwsp", "Module memory after"],
       r.rows.map((w) => [w.step, w.gave, `${w.ms.toFixed(0)} ms`, MB(w.memory)])];
   }
-  return [["Distinct inputs", "Built in", "Memory grew", "Module memory after", "1 B × inputs²"],
-    r.rows.map((w) => [num(w.n), `${w.ms.toFixed(0)} ms`, MB(w.grew), MB(w.memory), MB(w.n * w.n)])];
+  return [["Distinct inputs", "Built in", "Memory grew", "Module memory after", "1 KiB × inputs"],
+    r.rows.map((w) => [num(w.n), `${w.ms.toFixed(0)} ms`, MB(w.grew), MB(w.memory), MB(w.n * 1024)])];
 }
 
 function draw() {
@@ -239,7 +239,7 @@ function draw() {
   } else {
     chart($("c-result"), "Module memory against distinct inputs (MB)", [
       { name: "module memory after", color: css("--c1"), points: r.rows.map((w) => [w.n, mb(w.memory)]) },
-      { name: "1 B × inputs², for scale", color: css("--c2"), dashed: true, points: r.rows.map((w) => [w.n, mb(w.n * w.n)]) },
+      { name: "1 KiB × inputs, for scale", color: css("--c2"), dashed: true, points: r.rows.map((w) => [w.n, mb(w.n * 1024)]) },
     ]);
   }
 

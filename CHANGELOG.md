@@ -7,6 +7,38 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+A minor, so it may change the API, and it does, as below: four changes, the last with what it means for a merged
+fold's bytes. §8 of the design says why such changes wait for a minor.
+
+### Changed
+
+- **`SuccessRule.digest` is a method in Python and JavaScript**, `rule.digest()`, as `digest` is on every record and
+  fold and as Rust has it. It was a property there, so code that reads `rule.digest` must now call it.
+- **Rust: `#[non_exhaustive]`** on the records and open enums that may grow: `host::protocol::Record`,
+  `host::protocol::Judgement`, `host::task::Reply`, `make::fault::Fault`, `measure::ledger::Record`,
+  `measure::stat::Gains`, `Selective`, `SelectiveLean` and `SelectiveLeanPaired`. Code outside the crate can no
+  longer write one of those structs as a literal, or match one of those enums without a wildcard arm. A
+  `ledger::Record` is made with `Record::new(kind, streams, fields)`, and its fields can still be set. A later
+  release can add a field or a variant to one of them without breaking that code. Python and JavaScript are unchanged.
+- **An observed table's network is smaller, and differs.** Its rules never overlap: one rule for each distinct input
+  seen, fixing every input. So `from_points` and a fold's result now compile the majority lookup without the priority
+  layer, in three layers, relu, relu, linear. It grows with the inputs seen, not with their square: 1,000 inputs of
+  a 64 × 64 domain took 1.92 MB in Rust and now take 0.81 MB, and 4,096 took 21 MB in JavaScript and now take 4.2.
+  It decides as before at every point of the domain, but it is another network, so its text and its digest change.
+  See [LLD §6.4](FASTWSP-SPEC-LLD.md#64-compilers-and-the-one-rulelist-build-decision-list-build-symmetric-build-truth-table-read-decision-list).
+- `ObservedFold::merge` (Python `ObservedFold.merge`, JavaScript `ObservedFold.merge`) now merges two folds that
+  keep the k commonest, where it refused them before. It merges them as Agarwal, Cormode, Huang, Phillips, Wei & Yi
+  (2012, §2, Theorem 1) merge Misra–Gries summaries. The counts are added; when more than k are held, the (k + 1)-th
+  largest comes off every count, and `drops` grows by it. The merged fold keeps one pass's bounds, and its default
+  stays exact, but what it keeps may differ from one pass and with the order of the merges. Two folds whose points
+  together pass `u64::MAX` are refused with `Overflow`, and the fold is left as it was. See
+  [LLD §6.20](FASTWSP-SPEC-LLD.md#620-folds-data-that-passes-through-table-keep-data-count-then-compile).
+- **The bytes of a merged fold need this release to read.** A fold that keeps the k commonest now reads back with
+  `(k + 1)·drops ≤ seen − kept`, where readers of 0.6.x wanted equality, so an earlier release refuses a fold this
+  release has merged. A fold that was never merged writes the same bytes as before, and every release reads it.
+
 ## 0.6.24
 
 ### Added

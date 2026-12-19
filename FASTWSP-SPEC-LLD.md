@@ -522,7 +522,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | TABLE-SAME-FUNCTION | functional equality on a domain | `table::same_function` | E | 40·18·8·10 | **76** | P3, §14.3 |  |
 | TABLE-AGREEMENT | agreement, score, majority floor | `table::agreement`, `table::AgreementFold`, `table::score`, `table::majority_floor` | E | 40·25·20·10 | **95** | P1, §14.1 |  |
 | TABLE-SUPPORT | support: where the points lie | `table::support`, `table::SupportFold` | E | 40·25·8·10 | **83** | ext of §4.1 |  |
-| TABLE-KEEP | what a fold keeps, declared | `table::Keep`, `table::Filter`, `table::Role`, `table::Form`, `table::Outcome` | B | 24·25·20·15 | **84** | ext of §4.3 | Misra & Gries 1982 |
+| TABLE-KEEP | what a fold keeps, declared | `table::Keep`, `table::Filter`, `table::Role`, `table::Form`, `table::Outcome` | B | 24·25·20·15 | **84** | ext of §4.3 | Misra & Gries 1982; Agarwal et al. 2012 |
 
 === §5.3 make
 
@@ -948,11 +948,21 @@ else: 0
    priority layer and a `Layered` output. The compiler builds those layers as one byte a weight naming one of the few
    values the layer uses, where a layer otherwise holds a whole exact number a weight, two 128-bit integers. The
    network is the same either way: its weights, its text, its digest and every result. The priority layer has a place
-   for every pair of rules, so this is what an observed table, a decision list of one rule an input, costs: r² bytes
-   rather than 32 r² (§9.6). Setting a weight keeps the bytes while the layer names fewer than 256 values, and holds
+   for every pair of rules, r² bytes rather than 32 r². Setting a weight keeps the bytes while the layer names fewer than 256 values, and holds
    the layer whole after that. In Rust, `Layer::w_all` returns `W` as one slice, so for a layer held as bytes its
    first call makes that slice and keeps it with the layer; `w`, `entries`, `get`, `weights`, the forward pass and
    the bindings' `layers()` read the bytes.
+
+   **Rules that never overlap.** An observed table (§6.11's `from_points`, and a fold's result, §6.20) is a decision list
+   of one rule a distinct input seen, each rule fixing every input to its value there, so no two rules hold at one point.
+   The priority layer is there only to let the first rule that holds win over later ones; with no two holding, the AND
+   layer is already the one-hot it would give. From 0.8.0 such a list is compiled as `Layered` without its priority
+   layer: three layers, relu, relu, linear, the output reading the AND layer with the same weights $[a_i = j] -
+   [j = \text{default}]$ and the default's bias 1, held as bytes. It grows with the inputs seen, r rows of AND units and
+   a row a class over them, never with r² (§9.6). The compiler that does this is the crate's own (`compile_disjoint`),
+   used only where the rules are known not to overlap; `compile_rules` is unchanged. A test checks, on a domain of
+   64 points with 44 rules, that the network has no layer of r × r places and decides as the rule list, and as the
+   `Layered` compile of the same list, at every point. The network differs from 0.6.x's, so its digest does once.
 
 **Ties.** A decision's tie goes to the lower index (NB §3.4). With the exponent one lower, $2^{r-i}$, the last rule only ties with the default, and the tie goes to whichever of the two has the lower index. In the notebook's example that is the default.
 
@@ -1810,7 +1820,8 @@ NB §14.3 fixes each problem's success rule before any run. In fastwsp the rule 
 In Python a keyword's underscores stand for the hyphens: `over_placebo`.
 - **Refusals.** It refuses, as `OutsideDomain`: another problem, an unknown or a missing value, `floor` or `over-placebo` outside $[0, 1]$, a `repeats`, `budget`, `size-limit` or `rule-size` that is not a whole number of at least 1, a `size-factor` below 1, an `over-search` below 0, and fewer than 2 repeats for P2. A float is refused as `InexactRefused`.
 - **Its text** is `rule <P>`, then one `<name> <value>` line for each value, in order, each ending in a newline. Values are written as in the ledger.
-- **Its digest** is the SHA-256 of the text. The digest is recorded before the run, and `judge(rule, evidence, recorded)` refuses a rule whose digest differs.
+- **Its digest** is the SHA-256 of the text, `digest()`. From 0.8.0 it is a method in Python and JavaScript too, as `digest` is on every record and fold; until then it was a property there.
+  The digest is recorded before the run, and `judge(rule, evidence, recorded)` refuses a rule whose digest differs.
 - P2 with budget 50 is `rule P2\nrepeats 3\nbudget 50\nfloor 1/2\nover-placebo 1/4\nover-search 2\n`, with digest `9b16213dabb259d49a3349ea1734a64a51221f645c557f61b00ec4ae751d9fcc`.
 
 **P2's evidence** is per-item correctness on the shared report part of m items:
@@ -2196,7 +2207,13 @@ outcome := "right" | "wrong"
 - **What is kept.** By their Theorem 1, an (input, class) seen more than seen/(k + 1) times still holds a counter. Each drop takes one item from each counter, so a count kept falls short of the true count by at most the number of drops. A test checks both properties on a stream with frequent and rare items, for k from 1 to 12.
 - **The default** is exact, because the fold counts every class apart from the counters.
 - **The ceiling.** `ceiling` is the share of every item seen that the kept counts show right, and `slack` is `(seen − kept)/seen`. The ceiling over every item seen lies between `ceiling` and `ceiling + slack`, because no input's count loses more than the items discarded.
-- **Merging is refused.** What two such folds keep depends on the order their items came in, so the fold refuses to merge with the reason `two folds that keep the k commonest do not merge: what they keep depends on the order the items came in`.
+- **Merging** (from 0.8.0) is [Agarwal, Cormode, Huang, Phillips, Wei & Yi (2012)](https://doi.org/10.1145/2213556.2213562)'s merge of two Misra–Gries summaries, §2, Theorem 1:
+  - The counters of both folds are added, and the totals are added, so the default stays exact.
+  - When more than k counters are then held, the (k + 1)-th largest is taken from every counter, and the ones not left positive are freed. `drops` is the sum of both folds' drops and that cut.
+  - The merged fold keeps one pass's bounds: a count kept falls short of its true count by at most `drops`, an (input, class) seen more than seen/(k + 1) times still holds a counter, and at most k are held. What it keeps can differ from one pass over both streams, and with the order of the merges. Their definition of mergeable asks for the bound, not the order. While nothing is dropped, a merge is one pass.
+  - Each drop of one pass discards exactly k + 1 items, so a fold read back holds `(k + 1)·drops = seen − kept`. The cut discards at least k + 1 items per unit, so a merged fold holds `(k + 1)·drops ≤ seen − kept`. The reader accepts that inequality, and 0.6.x readers, which want the equality, refuse a merged fold.
+  - Two folds whose items together pass `u64::MAX` are refused with `Overflow`, and the fold is left as it was.
+  - Tests in Rust, Python and JavaScript check a hand example: k = 2, {a: 5, b: 3} and {a: 2, c: 4} leave {a: 4, c: 1} with 3 drops. Rust and Python also check the bounds after every merge of random streams cut into parts and merged in random trees, 400 rounds in Rust and 150 in Python.
 - **When every counter has dropped**, the lookup has no rule. Its reference is the one-layer network whose weights are all 0 except the default's output bias, which is 1, so it answers the default everywhere.
 
 **Teaching by counting, then compiling (DATA-COUNT-THEN-COMPILE).**
@@ -2670,7 +2687,7 @@ The method's name is the one its source gives it, or, where the source names non
 | SYM-RESCALE | the positive rescaling of a ReLU unit | as published |  | Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017 |
 | SYM-SIGN-FLIP | the sign flip of a tanh unit | as published |  | Sussmann 1992; Chen, Lu & Hecht-Nielsen 1993 |
 | SYM-CANONICAL | a representative of the copies in a fundamental domain | extended | the representative is chosen by fastwsp's rule: each unit normalized for its activation, then the units ordered by their rows | Chen, Lu & Hecht-Nielsen 1993; Rüger & Ossen 1997 |
-| TABLE-KEEP | the k-reduced bag, Misra and Gries's algorithm (3) | extended | k + 1 for their k, as one policy a fold may declare | Misra & Gries 1982 |
+| TABLE-KEEP | the k-reduced bag, Misra and Gries's algorithm (3) | extended | k + 1 for their k, as one policy a fold may declare | Misra & Gries 1982; Agarwal et al. 2012 |
 | BUILD-STEP | the step construction | as published |  | Gross 2026 |
 | BUILD-MCCULLOCH-PITTS | threshold units for conjunction, disjunction and negation | extended | written with ReLU; NOT as a negative weight and a bias, the later relative form of their absolute inhibition | McCulloch & Pitts 1943; Minsky & Papert 1969 |
 | BUILD-PARITY | the staircase solution for parity | extended | written down exactly, where theirs was found by learning | Rumelhart, Hinton & Williams 1986 |
@@ -2712,6 +2729,11 @@ Every capability in the index is implemented, every notebook check is green, and
 | **1.0.0** | **The API frozen.** | The release before it, unchanged or with fixes only. Each fix after it is a patch: 1.0.1, 1.0.2 and so on. |
 
 **Until 1.0.0,** a release that changes the API is a new minor version: 0.4.0, 0.5.0 and so on. A patch release such as 0.2.1 adds and fixes, and removes or renames nothing. From 1.0.0 on, only a major release changes the API.
+
+**What a freeze would lock in was changed first, in 0.8.0.** The 0.7 number was not used.
+- **One form of `digest`.** `digest()` is a method on every record and fold, and on a success rule, in all three languages.
+- **Room to grow.** In Rust, the records and open enums that may gain a field or a variant are `#[non_exhaustive]`: `host::protocol::Record` and `Judgement`, `host::task::Reply`, `make::fault::Fault`, `measure::ledger::Record`, and `measure::stat::Gains`, `Selective`, `SelectiveLean` and `SelectiveLeanPaired`. Code outside the crate reads their fields and matches them with a wildcard arm, so a later release may add to them without breaking it.
+- **Exhaustive by design.** The closed sets stay exhaustive, among them `Mode`, `Stratum`, `PairOrder` and `Band`, and so does `measure::stat::Reply`, the reject option's three outcomes (answer, ask, nothing). The types callers write as literals also stay exhaustive: `Rule`, `Comparison`, `Written` and `Certificate`.
 
 **Each release is a normal release of the pipeline:**
 1. Each change writes what it changes for code that uses fastwsp under `## Unreleased` in `CHANGELOG.md`. `python tools/bump.py <version>` moves every crate, every lockfile and the npm package, and names that section after the version; it refuses a version with no Unreleased section.
@@ -2880,7 +2902,7 @@ The memory run measures what a fixed set of cases takes in memory, the same way 
 - **The limits.** `tests/memory-budget.txt` gives each case of Rust and of JavaScript its most bytes: the figure it was set from plus a tenth, rounded up to a KiB for Rust and to a page for JavaScript. A change that lowers a figure lowers its limit with it.
 - **The table.** `tools/memory.py --table` sets runs side by side, a row a case and a column a run, in MB, each Rust and JavaScript figure with its share of its limit. It fails where the last run of Rust or of JavaScript is over a limit or has a case without one; an earlier run of either, such as the last release, is set beside it without being judged. Python is never judged: a later Python run of a case that takes more than half as much again as the first marks a GitHub Actions run with a warning, without failing it.
 - **Where it runs.** The gate runs it in all three libraries and sets them side by side (`tools/gate.sh`). In CI each wheel platform runs it in Rust, held to the limits, and in Python against the new wheel and against the last release, on the same machine; the npm job runs it in JavaScript, held to the limits, beside the last release on npm. Each table goes to its job's summary, and the lines and tables are kept with the run.
-- **What it shows.** An observed table's network grows with the square of its distinct inputs: compiled in the `Layered` layout, a decision list of r rules has a priority layer of r × r weights, held as a byte each (§6.4, "How it is held"). A fold's result is such a table, so `result` costs what an observed table of D5's 512 inputs costs, while `stream` stays small however long the stream. `stream-block` takes less than `stream` in Python and JavaScript, because its points cross once, as two blocks, rather than on each of the 1,000 calls. In Rust, where nothing crosses, the two differ only by the 4 KiB list of classes the block is read into. The two-way fold holds a sum a column and three numbers more, so `two-way` takes some 6 KiB in Rust over 2,000 rows; `permutation` holds one arrangement at a time and the statistics, never the arrangements; `lex` holds what it gives, the pieces and a string a stem; and `vectors` holds its codes, a byte a dimension, their scales and the cosines, while the counts it read them from and the digest's hashing come and go: in Rust the peak passes what it holds by little more than the counts, and in JavaScript only the pairs cross. `rank` holds the ten pairs it gives and little else: some 600 bytes in Rust, and in JavaScript no growth, as each document crosses only while it is scored, where Python's list of documents crosses whole. `averaged` holds what the perceptron's run gives, and its sums, a fraction and a step a parameter, come and go.
+- **What it shows.** An observed table's network grows with its distinct inputs, not their square: its rules never overlap, so from 0.8.0 it is compiled with no priority layer (§6.4, "Rules that never overlap"). That took `table-1000` in Rust from 1.92 MB to 0.81 and `result` from 0.71 to 0.38, and in JavaScript from 2.06 and 0.69 MB to 0.94 and 0.25. Until then a priority layer of r × r weights, held as a byte each, made it grow with the square. A fold's result is such a table, so `result` costs what an observed table of D5's 512 inputs costs, while `stream` stays small however long the stream. `stream-block` takes less than `stream` in Python and JavaScript, because its points cross once, as two blocks, rather than on each of the 1,000 calls. In Rust, where nothing crosses, the two differ only by the 4 KiB list of classes the block is read into. The two-way fold holds a sum a column and three numbers more, so `two-way` takes some 6 KiB in Rust over 2,000 rows; `permutation` holds one arrangement at a time and the statistics, never the arrangements; `lex` holds what it gives, the pieces and a string a stem; and `vectors` holds its codes, a byte a dimension, their scales and the cosines, while the counts it read them from and the digest's hashing come and go: in Rust the peak passes what it holds by little more than the counts, and in JavaScript only the pairs cross. `rank` holds the ten pairs it gives and little else: some 600 bytes in Rust, and in JavaScript no growth, as each document crosses only while it is scored, where Python's list of documents crosses whole. `averaged` holds what the perceptron's run gives, and its sums, a fraction and a step a parameter, come and go.
 
 ---
 

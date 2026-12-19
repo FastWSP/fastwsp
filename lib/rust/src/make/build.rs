@@ -523,7 +523,89 @@ pub fn compile_rules(
     domain: &[Vec<Rational>],
     layout: Layout,
 ) -> Result<Network<Rational>, Error> {
-    const OP: &str = "the rule compiler";
+    let (mut layers, defaults) = rule_layers(rules, default, actions, domain)?;
+    let r = rules.len();
+    let output: Vec<Rational> =
+        match layout {
+            Layout::Weighted => {
+                let weights = priority(r)?
+                    .into_iter()
+                    .map(|w| i128::try_from(w).map_err(|_| Error::Overflow { operation: RULES }))
+                    .collect::<Result<Vec<_>, _>>()?;
+                (0..actions)
+                    .flat_map(|j| {
+                        rules.iter().zip(&weights).map(move |(rule, &w)| {
+                            if rule.action == j {
+                                int(w)
+                            } else {
+                                int(0)
+                            }
+                        })
+                    })
+                    .collect()
+            }
+            Layout::Layered => {
+                layers.push(priority_rows("L3", r)?);
+                (0..actions)
+                    .flat_map(|j| {
+                        rules.iter().map(move |rule| {
+                            int(i128::from(rule.action == j) - i128::from(j == default))
+                        })
+                    })
+                    .collect()
+            }
+        };
+    let name = format!("L{}", layers.len() + 1);
+    layers.push(Layer::new(name, actions, r, output, defaults, Act::Linear)?);
+    Network::new(layers)
+}
+
+/// A rule list of which at most one rule holds at any point of `domain`, compiled as
+/// [`Layout::Layered`] compiles it but without the priority layer, which is there only to let
+/// the first rule that holds win over the later ones. Where no two rules hold together, the
+/// AND layer is already the one-hot of the rule that holds, or all zeros. So the output reads it
+/// directly: row `j` weighs rule `i` by `[action_i = j] − [j = default]`, and the default's
+/// bias is 1. Three layers, relu, relu, linear; the layers after the first are held as bytes,
+/// `r` rows of AND units and `actions` rows over them, so the network grows with the rules and
+/// never with their square.
+///
+/// The caller is the one that knows the rules never overlap; nothing here checks it. The
+/// majority lookup's rules do not: one for each distinct input seen, each fixing every input.
+/// Refused as [`compile_rules`] refuses.
+pub(crate) fn compile_disjoint(
+    rules: &[Rule],
+    default: usize,
+    actions: usize,
+    domain: &[Vec<Rational>],
+) -> Result<Network<Rational>, Error> {
+    let (mut layers, defaults) = rule_layers(rules, default, actions, domain)?;
+    let r = rules.len();
+    let places = actions
+        .checked_mul(r)
+        .ok_or(Error::Overflow { operation: RULES })?;
+    let mut output = Vec::with_capacity(places);
+    for j in 0..actions {
+        output.extend(
+            rules
+                .iter()
+                .map(|rule| i8::from(rule.action == j) - i8::from(j == default)),
+        );
+    }
+    layers.push(small("L3", actions, r, output, defaults, Act::Linear)?);
+    Network::new(layers)
+}
+
+const RULES: &str = "the rule compiler";
+
+/// The first two layers of a compiled rule list, its steps and its AND units, with the
+/// default's output biases; refused as [`compile_rules`] refuses.
+fn rule_layers(
+    rules: &[Rule],
+    default: usize,
+    actions: usize,
+    domain: &[Vec<Rational>],
+) -> Result<(Vec<Layer<Rational>>, Vec<Rational>), Error> {
+    const OP: &str = RULES;
     if rules.is_empty() {
         return Err(refuse(
             OP,
@@ -636,43 +718,11 @@ pub fn compile_rules(
     let defaults: Vec<Rational> = (0..actions)
         .map(|j| if j == default { int(1) } else { int(0) })
         .collect();
-    let mut layers = vec![
+    let layers = vec![
         Layer::new("L1", units, d, w1, b1, Act::Relu)?,
         small("L2", r, units, w2, b2, Act::Relu)?,
     ];
-    let output: Vec<Rational> =
-        match layout {
-            Layout::Weighted => {
-                let weights = priority(r)?
-                    .into_iter()
-                    .map(|w| i128::try_from(w).map_err(|_| Error::Overflow { operation: OP }))
-                    .collect::<Result<Vec<_>, _>>()?;
-                (0..actions)
-                    .flat_map(|j| {
-                        rules.iter().zip(&weights).map(move |(rule, &w)| {
-                            if rule.action == j {
-                                int(w)
-                            } else {
-                                int(0)
-                            }
-                        })
-                    })
-                    .collect()
-            }
-            Layout::Layered => {
-                layers.push(priority_rows("L3", r)?);
-                (0..actions)
-                    .flat_map(|j| {
-                        rules.iter().map(move |rule| {
-                            int(i128::from(rule.action == j) - i128::from(j == default))
-                        })
-                    })
-                    .collect()
-            }
-        };
-    let name = format!("L{}", layers.len() + 1);
-    layers.push(Layer::new(name, actions, r, output, defaults, Act::Linear)?);
-    Network::new(layers)
+    Ok((layers, defaults))
 }
 
 // ---- Recipes (BUILD-RECIPE) --------------------------------------------------------------------

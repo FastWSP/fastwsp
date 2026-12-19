@@ -92,9 +92,10 @@ test("a job that throws rejects with its error's name and message", async () => 
   await assert.rejects(runInWorker(new URL("./there-is-no-such-job.mjs", import.meta.url)), /no-such-job|Cannot find/);
 });
 
-test("a core outside 0.6 is refused", async () => {
+test("a core of another minor is refused", async () => {
+  const minor = coreVersion.split(".").slice(0, 2).join(".");
   await assert.rejects(runInWorker(JOB, { case: "nothing" }, { core: "data:text/javascript,export const version = '0.7.0';" }),
-    { name: "RangeError", message: /works with @fastwsp\/fastwsp 0\.6; this core is 0\.7\.0/ });
+    { name: "RangeError", message: new RegExp(`works with @fastwsp/fastwsp ${minor.replace(".", "\\.")}; this core is 0\\.7\\.0`) });
 });
 
 test("aborting ends the Worker at once, even inside a synchronous loop", async () => {

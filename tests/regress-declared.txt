@@ -1,4 +1,6 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities STAT-COHEN-KAPPA and STAT-SCOTT-PI are added after STAT-PERMUTATION-TEST: Cohen's kappa and Scott's pi, two coders' agreement beyond chance, exact (LLD §6.31)
-registry_records the registry holds 120 capabilities, with STAT-COHEN-KAPPA and STAT-SCOTT-PI
+data_observed an observed table's rules never overlap, so its network is compiled with no priority layer: three layers, not four, and another text and digest, deciding the same at every point (LLD §6.4, "Rules that never overlap")
+data_observed_fold a fold's result is an observed table, so its network changes as data_observed's does
+data_observed_fold_merge two folds that keep the k commonest merge as Agarwal et al. (2012, §2, Theorem 1) merge them, where 0.6.x refused (LLD §6.20)
+registry_capabilities TABLE-KEEP credits Agarwal et al. 2012 beside Misra & Gries 1982, for the merge of the k commonest

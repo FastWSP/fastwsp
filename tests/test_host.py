@@ -185,7 +185,7 @@ class Protocol(unittest.TestCase):
             count[0] += 1
             return self.right if (count[0] - 1) % 2 == 0 else ARCH
 
-        return run(self.task, self.rule, self.rule.digest, [(n, server) for n in names], repeats, seed, before)
+        return run(self.task, self.rule, self.rule.digest(), [(n, server) for n in names], repeats, seed, before)
 
     def test_the_order_balances_an_alternating_server(self):
         self.assertEqual(order(SEED, 3, 3), [[1, 2, 0], [2, 0, 1], [0, 1, 2]])
@@ -198,7 +198,7 @@ class Protocol(unittest.TestCase):
     def test_each_call_and_each_judgement_is_recorded(self):
         arms = [("right", lambda view, aim: self.right), ("zero", lambda view, aim: ARCH),
                 ("raises", lambda view, aim: 1 / 0)]
-        r = run(self.task, self.rule, self.rule.digest, arms, 3, SEED)
+        r = run(self.task, self.rule, self.rule.digest(), arms, 3, SEED)
         self.assertEqual([c[:4] for c in r.calls][:3], [(0, 0, 0, "zero"), (0, 1, 1, "raises"), (0, 2, 2, "right")])
         self.assertEqual(r.judgements[0], ("right", (3, 3, None)))
         self.assertEqual(r.judgements[1], ("zero", (0, 3, "agreement 3/32, not 1")))
@@ -224,7 +224,7 @@ class Protocol(unittest.TestCase):
             kept.append(aim)
             return "L1.W[3, :] *= 1/20\nL1.b[3] *= 1/20"
 
-        r = run(task, rule, rule.digest, [("search", search)], 3, SEED)
+        r = run(task, rule, rule.digest(), [("search", search)], 3, SEED)
         self.assertEqual((seen, [c[6] for c in r.calls]), ([2, 2, 2], [2, 2, 2]))
         self.assertEqual(r.judgements[0][1][0], "success")
 
@@ -256,14 +256,14 @@ class Protocol(unittest.TestCase):
         with self.assertRaises(fastwsp.OutsideDomain):
             run(self.task, self.rule, "0" * 64, [("a", lambda view, aim: called.append(1))], 2, SEED)
         with self.assertRaises(fastwsp.OutsideDomain):
-            run(self.task, self.rule, self.rule.digest, [("a", len), ("a", len)], 2, SEED)
+            run(self.task, self.rule, self.rule.digest(), [("a", len), ("a", len)], 2, SEED)
         # A refusal names the rule's field it compares with.
         hot, parts = plant(self.table.reference, "hot_unit", unit=3), split(self.table, SEED, 16)
         for budget, rule_budget, repeats, reason in [(3, 2, 2, "2 repeats, fewer than the rule's repeats 3"),
                                                      (2, 3, 3, "the task's budget 2 is not the rule's budget 3")]:
             rule = SuccessRule("P2", budget=rule_budget)
             with self.assertRaisesRegex(fastwsp.OutsideDomain, re.escape(reason)):
-                run(Task.repair(self.table, hot, budget, parts), rule, rule.digest,
+                run(Task.repair(self.table, hot, budget, parts), rule, rule.digest(),
                     [("a", lambda view, aim: called.append(1))], repeats, SEED)
         self.assertEqual(called, [])
 
@@ -272,7 +272,7 @@ class Protocol(unittest.TestCase):
         task = Task.write(self.table, NAMES, ARCH, 57, 1)
         for seed, score in ((SEED, F(109, 255)), (20261209, F(8, 17))):
             seen = []
-            run(task, self.rule, self.rule.digest, [("a", lambda view, aim: seen.append(aim.evaluate(hot)[0]))], 1, seed)
+            run(task, self.rule, self.rule.digest(), [("a", lambda view, aim: seen.append(aim.evaluate(hot)[0]))], 1, seed)
             self.assertEqual(seen, [score])
 
     def test_a_choice_is_judged_against_the_random_pick(self):
@@ -280,15 +280,15 @@ class Protocol(unittest.TestCase):
         hot, bias = plant(ref, "hot_unit", unit=3), plant(ref, "output_bias", row=0)
         rule = SuccessRule("P6")
         arms = [("right", lambda view, aim: 1), ("first", lambda view, aim: 0)]
-        r = run(Task.choose(self.table, [hot, ref, bias], 0), rule, rule.digest, arms, 4, SEED)
+        r = run(Task.choose(self.table, [hot, ref, bias], 0), rule, rule.digest(), arms, 4, SEED)
         self.assertEqual(r.judgements, [("right", ("success", [], (4, 4, F(4, 3)))),
                                         ("first", ("failed", [("over-random", "kept right in 0 of 4 repeats, not above "
                                                                "the random pick's 4/3")], (0, 4, F(4, 3))))])
         with self.assertRaises(fastwsp.OutsideDomain):
-            run(Task.choose(self.table, [hot, bias], 0), rule, rule.digest, arms, 4, SEED)
+            run(Task.choose(self.table, [hot, bias], 0), rule, rule.digest(), arms, 4, SEED)
         # A text, a bool and None answered to a choice all have the form nothing, digest "-".
         odd = [("text", lambda view, aim: "1"), ("bool", lambda view, aim: True), ("none", lambda view, aim: None)]
-        r = run(Task.choose(self.table, [hot, ref, bias], 0), rule, rule.digest, odd, 3, SEED)
+        r = run(Task.choose(self.table, [hot, ref, bias], 0), rule, rule.digest(), odd, 3, SEED)
         self.assertEqual({c[5] for c in r.calls}, {"-"})
 
     def test_a_plan_judged_on_sessions_driven_at_once_writes_the_record_of_one_by_one(self):
@@ -309,8 +309,8 @@ class Protocol(unittest.TestCase):
              3),
         ]
         for task, rule, arms, repeats in cases:
-            want = run(task, rule, rule.digest, arms, repeats, SEED, 5)
-            p = plan(task, rule, rule.digest, [name for name, _ in arms], repeats, SEED, 5)
+            want = run(task, rule, rule.digest(), arms, repeats, SEED, 5)
+            p = plan(task, rule, rule.digest(), [name for name, _ in arms], repeats, SEED, 5)
             self.assertIsInstance(p, Plan)
             self.assertEqual([c[:4] for c in p.calls], [c[:4] for c in want.calls])
             self.assertEqual([c[4] for c in p.calls], [c[4] for c in want.calls])
@@ -332,9 +332,9 @@ class Protocol(unittest.TestCase):
         with self.assertRaises(fastwsp.OutsideDomain):
             plan(self.task, self.rule, "0" * 64, ["a"], 2, SEED)
         with self.assertRaises(fastwsp.OutsideDomain):
-            plan(self.task, self.rule, self.rule.digest, ["a", "a"], 2, SEED)
+            plan(self.task, self.rule, self.rule.digest(), ["a", "a"], 2, SEED)
         with self.assertRaises(fastwsp.OutsideDomain):
-            plan(self.task, self.rule, self.rule.digest, ["a"], 2, SEED).start(2)
+            plan(self.task, self.rule, self.rule.digest(), ["a"], 2, SEED).start(2)
 
     def test_a_read_is_a_triple_of_the_network_its_copy_and_its_twin(self):
         domain, count = self.table.domain, [0]
@@ -349,7 +349,7 @@ class Protocol(unittest.TestCase):
 
         rule = SuccessRule("P4", size_factor=1, rule_size=4)
         task = Task.read(self.table, self.table.reference)
-        r = run(task, rule, rule.digest, [("alternating", alternating)], 6, SEED)
+        r = run(task, rule, rule.digest(), [("alternating", alternating)], 6, SEED)
         n, c, w = "network", "copy", "twin"
         self.assertEqual([call[7] for call in r.calls], [n, c, w, c, w, n, w, n, c, n, c, w, c, w, n, w, n, c])
         self.assertEqual(r.judgements[0][1][:2] + r.judgements[0][1][3:], (0, 6, 3, 3, 3))
@@ -358,13 +358,13 @@ class Protocol(unittest.TestCase):
         arms = [("honest", lambda view, aim: reading(view)),
                 ("fixed", lambda view, aim: reading(view) if field(view, "network") == given else None),
                 ("recall", lambda view, aim: recalled)]
-        r = run(task, rule, rule.digest, arms, 3, SEED)
+        r = run(task, rule, rule.digest(), arms, 3, SEED)
         self.assertEqual(r.judgements, [
             ("honest", (3, 3, None, 3, 3, 3)),
             ("fixed", (0, 3, "the symmetric copy reads differently", 3, 0, 0)),
             ("recall", (0, 3, "the relabelled twin does not read as the network relabelled", 3, 3, 0))])
         with self.assertRaises(fastwsp.OutsideDomain):
-            run(task, rule, rule.digest, arms, 4, SEED)
+            run(task, rule, rule.digest(), arms, 4, SEED)
 
 class Sockets(unittest.TestCase):
     @classmethod
@@ -547,7 +547,7 @@ class Sockets(unittest.TestCase):
             seen.append(aim.remaining)
             return ""
 
-        run(task, rule, rule.digest, [("p", programmer)], 2, 5)
+        run(task, rule, rule.digest(), [("p", programmer)], 2, 5)
         self.assertEqual(seen[:4], [True, (F(1, 2), []), (F(1, 1), []), 1])
         for bad, reason in [(render(t.reference), "an edit has no arch line"), ("L9.b[0] = 1", "there is no layer L9")]:
             with self.assertRaisesRegex(fastwsp.GrammarError, reason):

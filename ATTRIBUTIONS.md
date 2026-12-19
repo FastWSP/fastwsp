@@ -221,6 +221,11 @@ In order of publication. The notebook cites each one in the section that uses it
 - Stafford, D. (2011, September 28). [Better Bit Mixing - Improving on MurmurHash3's 64-bit
   Finalizer](http://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html). Twiddling the Bits (blog). The
   Mix13 finalizer. Credited in `SEED-STREAMS`.
+- Agarwal, P. K., Cormode, G., Huang, Z., Phillips, J. M., Wei, Z., & Yi, K. (2012). [Mergeable
+  summaries](https://doi.org/10.1145/2213556.2213562). PODS 2012, 23–34. A summary is mergeable when two summaries
+  merged are a summary of the union, within the same error and size. Theorem 1 (§2) shows that Misra and Gries's
+  summaries are: add the counters, take the (k + 1)-th largest from every one, and remove the ones not left positive.
+  Credited in `TABLE-KEEP`, whose k commonest merge this way.
 - Steele, G. L., Jr., Lea, D., & Flood, C. H. (2014). [Fast Splittable Pseudorandom Number
   Generators](https://doi.org/10.1145/2660193.2660195). OOPSLA 2014. SplitMix and its golden gamma, read at a counter.
   Credited in `SEED-STREAMS`.

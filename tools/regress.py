@@ -115,6 +115,12 @@ def show(v, depth=0):
     return name + "{" + ", ".join(parts) + "}"
 
 
+def digest_of(rule):
+    """A success rule's digest: a property up to 0.6.x, a method from 0.8.0, as on every record and fold."""
+    d = rule.digest
+    return d() if callable(d) else d
+
+
 def line(text):
     """A text short enough to read, or its SHA-256 and length."""
     if len(text) <= LONG:
@@ -587,6 +593,22 @@ def data_observed_fold():
     return out
 
 
+@case("make.data.ObservedFold")
+def data_observed_fold_merge():
+    """Two folds that keep the k commonest, merged: Agarwal et al. (2012, section 2, Theorem 1) from 0.8.0, refused before."""
+    from fastwsp.make.data import ObservedFold
+
+    def of(points):
+        f = ObservedFold([[0, 1, 2]], ["n", "y"], "commonest 2")
+        f.add_all(points, "aim")
+        return f
+
+    a, b, c = ([0], 0), ([1], 0), ([2], 1)
+    left = of([a] * 5 + [b] * 3)
+    merged = run(lambda: left.merge(of([a] * 2 + [c] * 4)))
+    return merged, left.seen, left.kept, left.digest(), show(left.result())
+
+
 @case("make.data.NaiveBayesFold")
 def data_naive_bayes():
     from fastwsp.ground.net import decide
@@ -801,8 +823,8 @@ def stat_judge():
     rule = SuccessRule("P2", budget=5)
     evidence = Evidence.repair(4, 1, 4, [([1, 1, 1, 1], 5), ([1, 1, 1, 0], 4), ([1, 1, 1, 0], 5)],
                                [([1, 1, 0, 0], 5)] * 3, [[1, 0, 0, 0], [0, 1, 0, 0]])
-    return (rule.problem, rule.text, rule.digest, show(rule.values), judge(rule, evidence, rule.digest),
-            SuccessRule("P1", size_limit=57).digest, show(evidence))
+    return (rule.problem, rule.text, digest_of(rule), show(rule.values), judge(rule, evidence, digest_of(rule)),
+            digest_of(SuccessRule("P1", size_limit=57)), show(evidence))
 
 
 @case("measure.stat.Selective", "measure.stat.selective", "measure.stat.selective_paired")
@@ -1059,9 +1081,9 @@ def protocol(task, rule, arms, repeats, before):
     call's session in the plan's order, and the judgement."""
     run = the("host.protocol.run")
     if run is not None:
-        return run(task, rule, rule.digest, arms, repeats, SEED, before)
+        return run(task, rule, digest_of(rule), arms, repeats, SEED, before)
     from fastwsp.host.protocol import judge, plan
-    p = plan(task, rule, rule.digest, [n for n, _ in arms], repeats, SEED, before)
+    p = plan(task, rule, digest_of(rule), [n for n, _ in arms], repeats, SEED, before)
     answer, outcomes = dict(arms), []
     for i, call in enumerate(p.calls):
         session = p.start(i)
@@ -1178,7 +1200,7 @@ def protocol_plan_judge():
     from fastwsp.measure.stat import SuccessRule
     task = Task.write(d5(), NAMES, ARCH, 57, 0)
     rule = SuccessRule("P1", size_limit=57)
-    p = plan(task, rule, rule.digest, ["A", "B"], 4, SEED, 1)
+    p = plan(task, rule, digest_of(rule), ["A", "B"], 4, SEED, 1)
     outcomes = [p.start(i).submit(text(d5().reference) if (i + 1) % 2 == 0 else ARCH) for i in range(len(p.calls))]
     record = judge(p, outcomes)
     return isinstance(p, Plan), p.order, p.calls, record.digest(), show(record.judgements)

@@ -411,10 +411,10 @@ test("a u128 goes in as the decimal text it comes out as, wherever one goes in",
   const { Evidence, SuccessRule, judge } = measure.stat;
   const p1 = new SuccessRule("P1", { "size-limit": 57 });
   for (const used of [26, 58]) {
-    assert.deepEqual(judge(p1, Evidence.write(1, String(used)), p1.digest), judge(p1, Evidence.write(1, used), p1.digest));
+    assert.deepEqual(judge(p1, Evidence.write(1, String(used)), p1.digest()), judge(p1, Evidence.write(1, used), p1.digest()));
   }
   const p4 = new SuccessRule("P4", { "size-factor": 1, "rule-size": 4 });
-  assert.deepEqual(judge(p4, Evidence.read(1, "3", true), p4.digest), judge(p4, Evidence.read(1, 3, true), p4.digest));
+  assert.deepEqual(judge(p4, Evidence.read(1, "3", true), p4.digest()), judge(p4, Evidence.read(1, 3, true), p4.digest()));
   assert.throws(() => editShare("1.5", 2), refusal("OutsideDomain"));
   assert.throws(() => editShare("-1", 2), refusal("OutsideDomain"));
   assert.throws(() => editShare(" 3", 4), refusal("OutsideDomain"));
@@ -1073,8 +1073,35 @@ test("each count kept as a list has a fold beside it, with the bytes Python writ
   const bounded = common.result();
   assert.deepEqual([common.seen, common.kept, bounded.ceiling, bounded.slack], [200, 2, "1/100", "99/100"]);
   assert.equal(common.digest(), "7bb114050f8f677a0ece01a9a8d617c75b7a409a1a905dd4700ce48932781d16");
-  assert.throws(() => common.merge(new ObservedFold(domain, ["a", "b", "c"], "commonest 5")),
-    refusal("OutsideDomain", { operation: "an observed fold" }));
+  // Two folds that keep the k commonest merge as Agarwal et al. (2012, §2, Theorem 1) merge them:
+  // k = 2, {a: 5, b: 3} and {a: 2, c: 4} add to {a: 7, b: 3, c: 4}, and the third largest, 3, comes
+  // off every count. The bytes are Python's.
+  const k2 = (points) => {
+    const f = new ObservedFold([[0, 1, 2]], ["n", "y"], "commonest 2");
+    f.addAll(points, "aim");
+    return f;
+  };
+  const [a, b, c] = [[[0], 0], [[1], 0], [[2], 1]];
+  const times = (p, n) => Array.from({ length: n }, () => p);
+  const left = k2([...times(a, 5), ...times(b, 3)]);
+  left.merge(k2([...times(a, 2), ...times(c, 4)]));
+  const merged = left.result();
+  assert.deepEqual([left.seen, left.kept, merged.default, merged.ceiling, merged.slack, merged.rules.length],
+    [14, 5, 0, "5/14", "9/14", 2]);
+  assert.equal(left.digest(), "60c110c29644f531d97bded4ed144b685e24d37250a717df3b3da485423f7551");
+  assert.deepEqual(ObservedFold.read(left.bytes()).bytes(), left.bytes());
+  const fits = k2([...times(a, 2), b]);
+  fits.merge(k2(times(b, 2)));
+  assert.deepEqual(fits.bytes(), k2([...times(a, 2), ...times(b, 3)]).bytes(), "nothing dropped: one pass");
+  const top = 2n ** 64n - 1n;
+  const field = (n, v) => `${n} ${v.length}\n${v}\n`;
+  const big = ObservedFold.read(new TextEncoder().encode([["record", "observed-fold"], ["keep", "commonest 2"],
+    ["values", "0 1 2"], ["class", "n"], ["class", "y"], ["totals", `${top} 0`], ["drops", `${top / 3n}`],
+    ["seen", `${top}`]].map(([n, v]) => field(n, v)).join("")));
+  const was = big.bytes();
+  assert.throws(() => big.merge(fits), refusal("Overflow", { operation: "an observed fold" }));
+  assert.deepEqual(big.bytes(), was);
+  assert.throws(() => common.merge(left), refusal("OutsideDomain", { operation: "an observed fold" }));
   // Counts of a classifier that may abstain.
   const answers = Array.from({ length: 60 }, (_, i) =>
     i % 4 === 0 ? null : (i % 4 < 3 ? Math.floor(i / 2) % 3 : (Math.floor(i / 2) + 1) % 3));
@@ -1214,19 +1241,19 @@ test("a success rule judges evidence only under the digest recorded before the r
   const rule = new SuccessRule("P1", { "size-limit": 57 });
   assert.equal(rule.text, "rule P1\nsize-limit 57\n");
   assert.equal(String(rule), rule.text);
-  assert.equal(rule.digest, "0c965110049daea320313d64bcc358e81c93311346c5d2e2b6fc78632eaf3cf1");
+  assert.equal(rule.digest(), "0c965110049daea320313d64bcc358e81c93311346c5d2e2b6fc78632eaf3cf1");
   assert.deepEqual([rule.problem, rule.values], ["P1", [["size-limit", "57"]]]);
-  assert.deepEqual(judge(rule, Evidence.write(1, 26), rule.digest), ["success", [], null]);
+  assert.deepEqual(judge(rule, Evidence.write(1, 26), rule.digest()), ["success", [], null]);
   assert.throws(() => judge(rule, Evidence.write(1, 26), "0".repeat(64)), refusal("OutsideDomain"));
   assert.deepEqual(new SuccessRule("P2", { budget: 5 }).values,
     [["repeats", "3"], ["budget", "5"], ["floor", "1/2"], ["over-placebo", "1/4"], ["over-search", "2"]]);
   assert.throws(() => new SuccessRule("P2", { floor: "3/2" }), refusal("OutsideDomain"));
   const p5 = new SuccessRule("P5");
-  assert.deepEqual(judge(p5, Evidence.healthy([false, true, false]), p5.digest),
+  assert.deepEqual(judge(p5, Evidence.healthy([false, true, false]), p5.digest()),
     ["failed", [["unchanged", "1 of 3 repeats changed the network"]], null]);
   const p6 = new SuccessRule("P6");
   assert.deepEqual(judge(p6, Evidence.choose([[true, true, "1/3"], [true, false, "1/3"], [true, true, "1/2"]]),
-    p6.digest), ["partial", [], ["2", "3", "7/6"]]);
+    p6.digest()), ["partial", [], ["2", "3", "7/6"]]);
 });
 
 test("an arm runs its whole loop on the host, and its runs and gains are Python's", () => {
@@ -1505,7 +1532,7 @@ test("a session the caller drives writes the ledger and the record of the same a
   // A plan, its sessions driven at once with their answers landing in any order, and its judgement.
   const { judge, plan, Plan } = host.protocol;
   const fixAll = (rule, task, arms, repeats) => {
-    const p = plan(task, rule, rule.digest, arms.map(([name]) => name), repeats, SEED, 5);
+    const p = plan(task, rule, rule.digest(), arms.map(([name]) => name), repeats, SEED, 5);
     assert.ok(p instanceof Plan);
     const answer = Object.fromEntries(arms);
     return Promise.all(p.calls.map(async ([, , , arm], i) => {

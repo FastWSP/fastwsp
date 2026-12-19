@@ -9,7 +9,10 @@ lib/rust, lib/python and lib/js are separate crates with separate lockfiles, and
 package. A release tag v<version> must equal every one of those versions, and check.yml builds with --locked, so all
 seven files have to move together. This does that, then reads the crate versions back through cargo. host/rust, the
 host line's crate, holds the core by path, so its lockfile records the core's version and is brought up to it too; its
-own version is the host line's, and this leaves it as it is. It also names
+own version is the host line's, and this leaves it as it is. The host packages work with one line of the core, X.Y
+before 1.0.0 and X after, and refuse a core of another; when the version begins a new line, this moves the line they
+name in their manifests, their checks and their READMEs to it, refusing, changing nothing, if one of those places does
+not read as it should. It also names
 CHANGELOG.md's Unreleased section after the version, and refuses, changing nothing, when there is no such section at
 the changelog's top or the version has an entry already: each version says what it changes. It does not commit and it
 does not tag.
@@ -27,6 +30,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CRATES = [("lib/rust", "fastwsp"), ("lib/python", "fastwsp-py"), ("lib/js", "fastwsp-js")]  # the core first
 HOST_LOCKS = ["host/rust"]  # crates of the host line that hold the core by path: their lockfiles move, not their versions
+# Where the host packages name the core line they work with: (file, pattern, what it becomes), each matched exactly once.
+HOST_LINE = [
+    ("host/js/version.js", r'(?m)^export const coreMinor = "[^"]+";$', 'export const coreMinor = "{line}";'),
+    ("host/python/src/fastwsp_host/_child.py", r'(?m)^CORE_MINOR = "[^"]+"$', 'CORE_MINOR = "{line}"'),
+    ("host/js/package.json", r'"@fastwsp/fastwsp": ">=[^"]*"', '"@fastwsp/fastwsp": ">={line}.0 <{after}.0"'),
+    ("host/python/pyproject.toml", r'"fastwsp>=[^,"]+,<[^"]+"', '"fastwsp>={line},<{after}"'),
+    ("host/rust/Cargo.toml", r'(?m)^fastwsp = \{ version = "[^"]+", path = "\.\./\.\./lib/rust" \}$',
+     'fastwsp = {{ version = "{line}", path = "../../lib/rust" }}'),
+    ("host/js/README.md", r"`@fastwsp/fastwsp` [0-9.]+ is its peer", "`@fastwsp/fastwsp` {line} is its peer"),
+    ("host/python/README.md", r"`fastwsp` [0-9.]+ is its one dependency", "`fastwsp` {line} is its one dependency"),
+    ("host/rust/README.md", r"`fastwsp` [0-9.]+ is its one dependency", "`fastwsp` {line} is its one dependency"),
+]
 NPM_PACKAGE = "lib/js/package.json"
 CHANGELOG = "CHANGELOG.md"
 SECTION = re.compile(r"(?m)^## (.+)$")
@@ -52,6 +67,24 @@ def changelog(text, version):
     return SECTION.sub(f"## {version}", text, count=1)
 
 
+def core_line(version):
+    """The line of the core a version is on, and the next: X.Y before 1.0.0, X from it."""
+    major, minor = (int(p) for p in version.split(".")[:2])
+    return (f"0.{minor}", f"0.{minor + 1}") if major == 0 else (str(major), str(major + 1))
+
+
+def host_line(version):
+    """Each HOST_LINE file's text naming `version`'s line; a ValueError names a place that does not read."""
+    line, after = core_line(version)
+    out = {}
+    for path, pattern, form in HOST_LINE:
+        text, n = re.subn(pattern, form.format(line=line, after=after), (ROOT / path).read_text(encoding="utf-8"))
+        if n != 1:
+            raise ValueError(f"{path} names the core line {n} times where it should once ({pattern})")
+        out[path] = text
+    return out
+
+
 def cargo_version(crate_dir, name):
     out = subprocess.run(["cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"],
                          cwd=crate_dir, check=True, capture_output=True, text=True).stdout
@@ -72,6 +105,15 @@ def main(argv):
     except ValueError as refusal:
         print(f"bump: {refusal}", file=sys.stderr)
         return 1
+    core = PACKAGE_VERSION.search((ROOT / CRATES[0][0] / "Cargo.toml").read_text(encoding="utf-8"))
+    was = re.search(r'"([^"]*)"$', core.group(0)).group(1)
+    hosts = {}
+    if core_line(was) != core_line(version):
+        try:
+            hosts = host_line(version)
+        except ValueError as refusal:
+            print(f"bump: {refusal}", file=sys.stderr)
+            return 1
     for directory, name in CRATES:
         crate = ROOT / directory
         manifest = crate / "Cargo.toml"
@@ -89,6 +131,11 @@ def main(argv):
             print(f"bump: {name} reads {got}, not {version}", file=sys.stderr)
             return 1
         print(f"{name} ({directory}) is at {version}, lockfile current")
+    for path, text in hosts.items():
+        (ROOT / path).write_text(text, encoding="utf-8")
+    if hosts:
+        print(f"the host packages work with the core's {core_line(version)[0]}, which {version} begins: "
+              f"{', '.join(hosts)}")
     for directory in HOST_LOCKS:
         crate = ROOT / directory
         subprocess.run(["cargo", "metadata", "--offline", "--format-version", "1"],

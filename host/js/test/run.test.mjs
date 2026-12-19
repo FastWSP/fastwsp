@@ -18,7 +18,7 @@ const table = make.data.fromRule("D5", SEED);
 const task = host.task.Task.write(table, NAMES, ARCH, 57, 0);
 const rule = new measure.stat.SuccessRule("P1", { "size-limit": 57 });
 const answers = { right: String(table.reference), zero: ARCH };
-const plan = (repeats = 2) => host.protocol.plan(task, rule, rule.digest, ["right", "zero"], repeats, SEED, 5);
+const plan = (repeats = 2) => host.protocol.plan(task, rule, rule.digest(), ["right", "zero"], repeats, SEED, 5);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const oneByOne = (p) => p.calls.map(([, , , arm], i) => p.start(i).submit(answers[arm]));
 const verdicts = (outcomes) => outcomes.map((o) => JSON.stringify(o.verdict));

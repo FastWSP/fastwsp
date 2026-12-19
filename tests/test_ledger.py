@@ -60,15 +60,15 @@ class Ledgers(unittest.TestCase):
     def test_a_success_rule_is_fixed_by_its_digest_before_it_judges(self):
         rule = SuccessRule("P2", budget=50)
         self.assertEqual(rule.text, "rule P2\nrepeats 3\nbudget 50\nfloor 1/2\nover-placebo 1/4\nover-search 2\n")
-        self.assertEqual(rule.digest, hashlib.sha256(rule.text.encode()).hexdigest())
-        self.assertEqual(rule.digest, "9b16213dabb259d49a3349ea1734a64a51221f645c557f61b00ec4ae751d9fcc")
+        self.assertEqual(rule.digest(), hashlib.sha256(rule.text.encode()).hexdigest())
+        self.assertEqual(rule.digest(), "9b16213dabb259d49a3349ea1734a64a51221f645c557f61b00ec4ae751d9fcc")
         rule = SuccessRule("P2", budget=5)
         search = [([1, 1, 0, 0], 5)] * 3
         evidence = Evidence.repair(4, 1, 4, [([1, 1, 1, 1], 5), ([1, 1, 1, 0], 4), ([1, 1, 1, 0], 5)], search,
                                    [[1, 0, 0, 0], [0, 1, 0, 0]])
-        self.assertEqual(judge(rule, evidence, rule.digest), ("partial", [], (F(7, 9), F(0), F(4, 9), F(1, 81))))
+        self.assertEqual(judge(rule, evidence, rule.digest()), ("partial", [], (F(7, 9), F(0), F(4, 9), F(1, 81))))
         with self.assertRaises(fastwsp.OutsideDomain):
-            judge(rule, evidence, SuccessRule("P2", budget=50).digest)
+            judge(rule, evidence, SuccessRule("P2", budget=50).digest())
         with self.assertRaises(fastwsp.OutsideDomain):
             SuccessRule("P2", budget=5, over_placebo=F(3, 2))
         with self.assertRaises(fastwsp.InexactRefused):
@@ -80,7 +80,7 @@ class Ledgers(unittest.TestCase):
         self.assertEqual(rule.text, "rule P6\nrepeats 3\n")
 
         def v(reps):
-            return judge(rule, Evidence.choose(reps), rule.digest)
+            return judge(rule, Evidence.choose(reps), rule.digest())
 
         self.assertEqual(v([(True, True, third)] * 3), ("success", [], (3, 3, 1)))
         self.assertEqual(v([(True, True, third)] * 2 + [(True, False, third)]), ("partial", [], (2, 3, 1)))

@@ -139,6 +139,7 @@ pub struct Task {
 
 /// An answer as the host receives it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Reply {
     /// A text: a network, an edit program or a reading.
     Text(String),

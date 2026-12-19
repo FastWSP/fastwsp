@@ -167,8 +167,9 @@ test("a module whose start throws, gives no functions or has no default export i
   await assert.rejects(startWorker(CALLS, { throw: true }), { name: "RangeError", message: "the start's own" });
   await assert.rejects(startWorker(CALLS, { none: true }), { name: "TypeError", message: /gives no functions to call/ });
   await assert.rejects(startWorker(module("export const x = 1;")), { name: "TypeError", message: /no default export/ });
+  const minor = coreVersion.split(".").slice(0, 2).join(".");
   await assert.rejects(startWorker(CALLS, undefined, { core: module("export const version = '0.7.0';") }),
-    { name: "RangeError", message: /works with @fastwsp\/fastwsp 0\.6; this core is 0\.7\.0/ });
+    { name: "RangeError", message: new RegExp(`works with @fastwsp/fastwsp ${minor.replace(".", "\\.")}; this core is 0\\.7\\.0`) });
   for (const core of [5, true, {}]) await assert.rejects(startWorker(CALLS, undefined, { core }), TypeError);
   for (const every of [-1, "25"]) await assert.rejects(startWorker(CALLS, undefined, { every }), RangeError);
   await assert.rejects(startWorker(42), TypeError);

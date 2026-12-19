@@ -8,9 +8,9 @@
 rust forward 1400832
 rust stream 216064
 rust stream-block 220160
-rust result 815104
-rust table-250 363520
-rust table-1000 2211840
+rust result 436224
+rust table-250 249856
+rust table-1000 937984
 rust tiling 616448
 rust bm25 52224
 rust rank 1024
@@ -25,9 +25,9 @@ js load 1376256
 js forward 524288
 js stream 327680
 js stream-block 65536
-js result 851968
-js table-250 393216
-js table-1000 2424832
+js result 327680
+js table-250 262144
+js table-1000 1114112
 js tiling 1114112
 js bm25 65536
 js rank 65536

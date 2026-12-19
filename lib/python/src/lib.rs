@@ -4205,6 +4205,12 @@ impl PyProtocolRecord {
                     protocol::Judgement::Verdict(v) => {
                         judged(py, v.clone())?.into_pyobject(py)?.into_any()
                     }
+                    other => {
+                        return Err(outside(
+                            "a run's record",
+                            format!("this release does not know the judgement {other:?}"),
+                        ))
+                    }
                 };
                 Ok((name.clone(), value))
             })
@@ -6380,7 +6386,7 @@ impl PySuccessRule {
         self.0.text()
     }
 
-    #[getter]
+    /// The SHA-256 of the rule's text, in hex. A method, as `digest` is on every record and fold.
     fn digest(&self) -> String {
         self.0.digest()
     }
@@ -6872,11 +6878,8 @@ impl PyChain {
         fields: Vec<(String, String)>,
         streams: &str,
     ) -> PyResult<Bound<'py, PyBytes>> {
-        let record = ledger::Record {
-            kind: kind.into(),
-            streams: streams.into(),
-            fields,
-        };
+        let mut record = ledger::Record::new(kind, streams, &[]);
+        record.fields = fields;
         let appended = self.get().append(&record);
         appended.map(|b| PyBytes::new(py, &b)).map_err(refused)
     }
@@ -6941,11 +6944,8 @@ impl PyLedger {
     /// the record before.
     #[pyo3(signature = (kind, fields, streams = "-"))]
     fn append(&self, kind: &str, fields: Vec<(String, String)>, streams: &str) -> PyResult<()> {
-        let record = ledger::Record {
-            kind: kind.into(),
-            streams: streams.into(),
-            fields,
-        };
+        let mut record = ledger::Record::new(kind, streams, &[]);
+        record.fields = fields;
         let appended = self.get().append(&record);
         appended.map_err(refused)
     }

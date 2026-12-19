@@ -35,7 +35,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(fastwsp_host.__version__, meta["project"]["version"])
 
     def plan(self, repeats=2):
-        return plan(self.task, self.rule, self.rule.digest, ["right", "zero"], repeats, SEED, 5)
+        return plan(self.task, self.rule, self.rule.digest(), ["right", "zero"], repeats, SEED, 5)
 
     def one_by_one(self, p):
         outcomes = [p.start(i).submit(self.answers[c[3]]) for i, c in enumerate(p.calls)]

@@ -23,6 +23,8 @@ import traceback
 import types
 from collections.abc import Mapping
 
+# The core minor this host works with; a core of another minor is refused. tools/bump.py moves it with the core.
+CORE_MINOR = "0.6"
 HEAD = struct.Struct(">Q")
 
 
@@ -173,8 +175,8 @@ class Worker:
                 import fastwsp
                 from fastwsp_host import __version__ as host
 
-                if not str(getattr(fastwsp, "__version__", "")).startswith("0.6."):
-                    raise ValueError(f"fastwsp-host {host} works with fastwsp 0.6; this core is "
+                if not str(getattr(fastwsp, "__version__", "")).startswith(f"{CORE_MINOR}."):
+                    raise ValueError(f"fastwsp-host {host} works with fastwsp {CORE_MINOR}; this core is "
                                      f"{getattr(fastwsp, '__version__', None)}")
             module, _, attr = target.partition(":")
             job = importlib.import_module(module)

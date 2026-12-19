@@ -51,7 +51,8 @@ use crate::law::table::{
     agreement, one_more, read_keep, reason, sum, Carried, Filter, Keep, Point, Role, Takes,
 };
 use crate::make::build::{
-    compile_rules, curve, parity, parse_rules, rules_text, Comparison, Relation, Rule,
+    compile_disjoint, compile_rules, curve, parity, parse_rules, rules_text, Comparison, Relation,
+    Rule,
 };
 use crate::Error;
 
@@ -829,9 +830,11 @@ pub struct Observed {
 /// - **The reference is the majority lookup.** One rule for each input seen, in increasing order:
 ///   when every input equals its value there, the answer is the input's commonest class, the
 ///   lowest on a tie. An input never seen gets the commonest class of all the points, the lowest
-///   on a tie. The rule compiler builds it exactly, [`Layout::Layered`], so its weights after the
-///   first layer stay in {−1, 0, 1} however many inputs are seen, each held as a byte: r inputs
-///   seen cost about r² bytes, for the priority layer's place for every pair of rules.
+///   on a tie. The rules never overlap, since each fixes every input to a different point, so
+///   the rule compiler builds it exactly as [`Layout::Layered`] would but with no priority layer:
+///   three layers, relu, relu, linear. Its weights after the first layer stay in {−1, 0, 1}
+///   however many inputs are seen, each held as a byte, and it grows with the inputs seen, never
+///   with their square (from 0.8.0; until then the priority layer took about r² bytes).
 /// - **Law.** The reference's agreement on the points is the ceiling, and the ceiling is 1
 ///   exactly when no input is seen in two classes. The order of the points changes nothing but
 ///   the order the table keeps them in.
@@ -901,7 +904,8 @@ struct Majority {
 
 /// The majority lookup of the counts of each input seen, in increasing order, and of each class
 /// over every point: one rule for each input, its commonest class, the lowest on a tie; the
-/// commonest class of all as the default; the list compiled [`Layout::Layered`]; the number of
+/// commonest class of all as the default; the list compiled with no priority layer, since its
+/// rules never overlap (`compile_disjoint`); the number of
 /// points in their input's commonest class; and the inputs seen in more than one class.
 fn majority<'a>(
     domain: &[Vec<Rational>],
@@ -936,7 +940,7 @@ fn majority<'a>(
         )?;
         floor
     } else {
-        compile_rules(&rules, default, classes, domain, Layout::Layered)?
+        compile_disjoint(&rules, default, classes, domain)?
     };
     Ok(Majority {
         rules,
@@ -963,7 +967,8 @@ pub struct Lookup {
     pub rules: Vec<Rule>,
     /// The commonest class of all, the lowest on a tie: the answer on every input not kept.
     pub default: usize,
-    /// The rule list compiled exactly, [`Layout::Layered`]; with no rule, which happens only
+    /// The rule list compiled exactly, as [`from_points`] compiles it, in three layers with no
+    /// priority layer, since its rules never overlap; with no rule, which happens only
     /// when the k commonest have dropped every count, the one-layer network whose weights are
     /// all zero but the default's output bias, which is 1, so it answers the default everywhere.
     pub reference: Network<Rational>,
@@ -1174,20 +1179,27 @@ impl ObservedFold {
     }
 
     /// Adds every point of `other`, a fold of the same domain, classes and policy: for the last
-    /// w, the points of this fold's stream, then of `other`'s. Refused with `OutsideDomain` for
-    /// a fold declared otherwise, and for two folds that keep the k commonest, since what such a
-    /// fold keeps depends on the order its points came in.
+    /// w, the points of this fold's stream, then of `other`'s.
+    ///
+    /// Keeping the k commonest, the two are merged as Agarwal, Cormode, Huang, Phillips, Wei & Yi
+    /// (2012, §2, Theorem 1) merge two Misra–Gries summaries. The counts are added; when more
+    /// than k are then held, the (k + 1)-th largest is taken from every count, the ones not left
+    /// positive are dropped, and `drops` grows by it. The totals add exactly, so the default stays
+    /// exact. The merged fold keeps the bounds one pass keeps: a count is at most `drops` under
+    /// its true count, an (input, class) seen more than seen / (k + 1) times holds a counter, and
+    /// at most k are held. What it keeps may differ from one pass over both streams, and with the
+    /// order of the merges, as the book allows; while nothing is dropped it is one pass.
+    ///
+    /// Refused with `OutsideDomain` for a fold declared otherwise, and with `Overflow` when the
+    /// points seen pass `u64::MAX`; the fold is then left as it was.
     pub fn merge(&mut self, other: &Self) -> Result<(), Error> {
         if (&self.domain, &self.classes, self.keep) != (&other.domain, &other.classes, other.keep) {
             return Err(refuse(OBSERVED_FOLD, DECLARED));
         }
-        if let Keep::Commonest(_) = self.keep {
-            return Err(refuse(
-                OBSERVED_FOLD,
-                "two folds that keep the k commonest do not merge: what they keep depends on the order the items came in",
-            ));
-        }
         let seen = sum(self.seen, other.seen, OBSERVED_FOLD)?;
+        if let Keep::Commonest(k) = self.keep {
+            return self.merge_commonest(other, k, seen);
+        }
         if let Keep::Last(w) = self.keep {
             for (x, y) in &other.window {
                 self.up(x, *y);
@@ -1217,6 +1229,39 @@ impl ObservedFold {
             self.kept += other.kept;
         }
         self.seen = seen;
+        Ok(())
+    }
+
+    /// The book's merge of two k-commonest folds (see [`ObservedFold::merge`]), `seen` their
+    /// points together, already checked. Every sum is at most `seen`, so none overflows.
+    fn merge_commonest(&mut self, other: &Self, k: usize, seen: u64) -> Result<(), Error> {
+        let mut counts = self.counts.clone();
+        for (x, c) in &other.counts {
+            for (y, n) in c {
+                *counts.entry(x.clone()).or_default().entry(*y).or_default() += n;
+            }
+        }
+        let mut drops = sum(self.drops, other.drops, OBSERVED_FOLD)?;
+        let mut held: usize = counts.values().map(BTreeMap::len).sum();
+        if held > k {
+            let mut values: Vec<u64> = counts.values().flat_map(|c| c.values().copied()).collect();
+            let (_, &mut cut, _) = values.select_nth_unstable_by(k, |a, b| b.cmp(a));
+            for c in counts.values_mut() {
+                c.retain(|_, n| {
+                    *n = n.saturating_sub(cut);
+                    *n > 0
+                });
+            }
+            counts.retain(|_, c| !c.is_empty());
+            held = counts.values().map(BTreeMap::len).sum();
+            drops = sum(drops, cut, OBSERVED_FOLD)?;
+        }
+        let kept = counts.values().flat_map(BTreeMap::values).sum();
+        for (t, n) in self.totals.iter_mut().zip(&other.totals) {
+            *t += n;
+        }
+        (self.counts, self.held, self.drops, self.kept, self.seen) =
+            (counts, held, drops, kept, seen);
         Ok(())
     }
 
@@ -1402,11 +1447,13 @@ impl ObservedFold {
             Keep::Last(w) => kept <= seen && (kept == w as u64 || kept == seen),
             Keep::Commonest(k) => {
                 let total = fold.totals.iter().try_fold(0u64, |t, n| t.checked_add(*n));
+                // One pass drops k + 1 points each time, so (k + 1) · drops = seen − kept; a merge
+                // drops at least k + 1 for each it counts, so a merged fold may hold less.
                 let dropped = fold.drops.checked_mul(k as u64 + 1);
                 fold.held <= k
                     && kept <= seen
                     && total == Some(seen)
-                    && dropped == Some(seen - kept)
+                    && dropped.is_some_and(|d| d <= seen - kept)
             }
         };
         if !holds {
@@ -3316,10 +3363,260 @@ mod tests {
             assert_eq!(crate::ground::net::decide(&r.reference, &x).unwrap(), 1);
         }
         let mut f = fold_of(&domain, &classes, keep("commonest 3"), &items[..9]);
+        let twice = f.seen() * 2;
+        f.merge(&f.clone()).unwrap();
+        assert_eq!(f.seen(), twice, "a fold merges with its own copy");
+    }
+
+    /// Agarwal, Cormode, Huang, Phillips, Wei & Yi (2012), §2, Theorem 1, on a hand example:
+    /// k = 2, the counts {a: 5, b: 3} and {a: 2, c: 4} add to {a: 7, b: 3, c: 4}; three are held,
+    /// so the third largest, 3, comes off every count, b goes, and `drops` grows by 3.
+    #[test]
+    fn two_k_commonest_folds_merge_as_the_book_merges_them() {
+        let domain = vec![ints(&[0, 1, 2])];
+        let classes = names(&["n", "y"]);
+        let (a, b, c) = ((ints(&[0]), 0), (ints(&[1]), 0), (ints(&[2]), 1));
+        let of = |points: &[(&Point, usize)]| {
+            let mut f = ObservedFold::new(&domain, &classes, Keep::Commonest(2)).unwrap();
+            for (p, n) in points {
+                for _ in 0..*n {
+                    f.add(&p.0, p.1, Role::Aim).unwrap();
+                }
+            }
+            f
+        };
+        let mut left = of(&[(&a, 5), (&b, 3)]);
+        let right = of(&[(&a, 2), (&c, 4)]);
+        assert_eq!((left.drops, right.drops), (0, 0));
+        left.merge(&right).unwrap();
+        let counts: Vec<(Vec<Rational>, usize, u64)> = left
+            .counts
+            .iter()
+            .flat_map(|(x, m)| m.iter().map(move |(y, n)| (x.clone(), *y, *n)))
+            .collect();
+        assert_eq!(counts, [(a.0.clone(), 0, 4), (c.0.clone(), 1, 1)]);
         assert_eq!(
-            reason(f.merge(&f.clone()), "an observed fold"),
-            "two folds that keep the k commonest do not merge: what they keep depends on the order the items came in"
+            (left.seen(), left.kept(), left.drops, left.held),
+            (14, 5, 3, 2)
         );
+        assert_eq!(left.totals, [10, 4], "the totals stay exact");
+        let r = left.result().unwrap();
+        assert_eq!(
+            (r.default, r.ceiling, r.slack),
+            (
+                0,
+                Rational::new(5, 14).unwrap(),
+                Rational::new(9, 14).unwrap()
+            )
+        );
+        assert_eq!(ObservedFold::read(&left.bytes()).unwrap(), left);
+
+        // A tie at the (k + 1)-th largest takes every count it ties with: k = 1, {a: 3} and
+        // {c: 3} leave nothing held, and the default still answers.
+        let one = |p: &Point| {
+            let mut f = ObservedFold::new(&domain, &classes, Keep::Commonest(1)).unwrap();
+            f.add_all(&[p.clone(), p.clone(), p.clone()], Role::Aim)
+                .unwrap();
+            f
+        };
+        let mut tie = one(&a);
+        tie.merge(&one(&c)).unwrap();
+        assert_eq!((tie.seen(), tie.kept(), tie.drops, tie.held), (6, 0, 3, 0));
+        let r = tie.result().unwrap();
+        assert_eq!((r.rules.len(), r.default, r.slack), (0, 0, Rational::ONE));
+        assert_eq!(ObservedFold::read(&tie.bytes()).unwrap(), tie);
+
+        // While nothing is dropped, a merge is one pass over both streams.
+        let (mut x, y) = (of(&[(&a, 2), (&b, 1)]), of(&[(&b, 2)]));
+        x.merge(&y).unwrap();
+        assert_eq!(x.bytes(), of(&[(&a, 2), (&b, 3)]).bytes());
+    }
+
+    /// Over random streams cut into parts and merged in random trees, every fold built keeps
+    /// the bounds one pass keeps (Agarwal et al. 2012, Lemma 1 and Theorem 1, in this fold's
+    /// form): each count kept is at most `drops` under its true count, an (input, class) seen more
+    /// than seen / (k + 1) times holds a counter, at most k are held, and (k + 1) · drops ≤
+    /// seen − kept. The totals, and with them the default, stay exact, and the bytes read back.
+    #[test]
+    fn the_k_commonest_merged_in_any_tree_keep_their_bounds() {
+        let domain = vec![ints(&[0, 1, 2, 3]); 2];
+        let classes = names(&["a", "b", "c"]);
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        let check = |f: &ObservedFold, truth: &BTreeMap<Point, u64>, k: usize| {
+            let held: usize = f.counts.values().map(BTreeMap::len).sum();
+            assert!(held <= k && held == f.held, "{held} held, k = {k}");
+            let kept: u64 = f.counts.values().flat_map(BTreeMap::values).sum();
+            assert_eq!((f.kept, f.seen), (kept, truth.values().sum::<u64>()));
+            assert!(f.drops * (k as u64 + 1) <= f.seen - f.kept);
+            for ((x, y), &n) in truth {
+                let c = f.counts.get(x).and_then(|m| m.get(y)).copied().unwrap_or(0);
+                assert!(
+                    c <= n && n - c <= f.drops,
+                    "{c} kept of {n}, {} drops",
+                    f.drops
+                );
+                assert!(
+                    n * (k as u64 + 1) <= f.seen || c > 0,
+                    "{n} seen, no counter"
+                );
+            }
+            for (y, t) in f.totals.iter().enumerate() {
+                let n: u64 = truth
+                    .iter()
+                    .filter(|((_, c), _)| *c == y)
+                    .map(|(_, n)| n)
+                    .sum();
+                assert_eq!(*t, n);
+            }
+            assert_eq!(ObservedFold::read(&f.bytes()).unwrap().bytes(), f.bytes());
+        };
+        let (mut merges, mut cut) = (0, 0);
+        for _ in 0..400 {
+            let k = 1 + next(8) as usize;
+            let len = 1 + next(150) as usize;
+            let skew = next(4);
+            let stream: Vec<Point> = (0..len)
+                .map(|_| {
+                    let mut i = next(48);
+                    for _ in 0..skew {
+                        i = i.min(next(48));
+                    }
+                    (
+                        ints(&[(i % 4) as i128, (i / 4 % 4) as i128]),
+                        (i / 16) as usize,
+                    )
+                })
+                .collect();
+            let mut ends: Vec<usize> = (0..next(6))
+                .map(|_| next(len as u64 + 1) as usize)
+                .collect();
+            ends.extend([0, len]);
+            ends.sort_unstable();
+            let mut folds: Vec<(ObservedFold, BTreeMap<Point, u64>)> = ends
+                .windows(2)
+                .map(|w| {
+                    let part = &stream[w[0]..w[1]];
+                    let mut f = ObservedFold::new(&domain, &classes, Keep::Commonest(k)).unwrap();
+                    f.add_all(part, Role::Aim).unwrap();
+                    let mut t = BTreeMap::new();
+                    for p in part {
+                        *t.entry(p.clone()).or_default() += 1;
+                    }
+                    (f, t)
+                })
+                .collect();
+            while folds.len() > 1 {
+                let (b, tb) = folds.swap_remove(next(folds.len() as u64) as usize);
+                let j = next(folds.len() as u64) as usize;
+                let (a, ta) = &mut folds[j];
+                let before = a.drops + b.drops;
+                a.merge(&b).unwrap();
+                cut += u64::from(a.drops > before);
+                for (p, n) in tb {
+                    *ta.entry(p).or_default() += n;
+                }
+                merges += 1;
+                check(a, ta, k);
+            }
+            check(&folds[0].0, &folds[0].1, k);
+        }
+        assert!(merges > 500 && cut > 100, "{merges} merges, {cut} cut");
+    }
+
+    /// The reader takes a merged fold, whose (k + 1) · drops may fall short of seen − kept, and
+    /// still refuses one whose drops are more than seen − kept allows. Two folds whose points
+    /// together pass `u64::MAX` are refused with `Overflow`, and the fold is left as it was.
+    #[test]
+    fn a_merged_k_commonest_fold_reads_back_and_the_extremes_are_refused() {
+        let domain = vec![ints(&[0, 1])];
+        let classes = names(&["n", "y"]);
+        let mut f = ObservedFold::new(&domain, &classes, Keep::Commonest(1)).unwrap();
+        f.add_all(&[(ints(&[0]), 0), (ints(&[0]), 0)], Role::Aim)
+            .unwrap();
+        let mut g = ObservedFold::new(&domain, &classes, Keep::Commonest(1)).unwrap();
+        g.add_all(&[(ints(&[1]), 1)], Role::Aim).unwrap();
+        f.merge(&g).unwrap();
+        assert_eq!((f.seen(), f.kept(), f.drops), (3, 1, 1));
+        let text = String::from_utf8(f.bytes()).unwrap();
+        assert_eq!(ObservedFold::read(text.as_bytes()).unwrap(), f);
+        let more = text.replace("drops 1\n1\n", "drops 1\n2\n");
+        assert_ne!(more, text);
+        assert_eq!(
+            reason(
+                ObservedFold::read(more.as_bytes()),
+                "an observed fold read from bytes"
+            ),
+            "it keeps 1 point of 3 seen, keeping commonest 1"
+        );
+
+        let max = u64::MAX;
+        let huge: Vec<u8> = [
+            ("record", "observed-fold".to_string()),
+            ("keep", "commonest 1".into()),
+            ("values", "0 1".into()),
+            ("class", "n".into()),
+            ("class", "y".into()),
+            ("totals", format!("{max} 0")),
+            ("drops", (max / 2).to_string()),
+            ("seen", max.to_string()),
+        ]
+        .iter()
+        .flat_map(|(n, v)| crate::ground::text::field(n, v))
+        .collect();
+        let mut big = ObservedFold::read(&huge).unwrap();
+        let was = big.clone();
+        assert_eq!(
+            big.merge(&g),
+            Err(Error::Overflow {
+                operation: "an observed fold"
+            })
+        );
+        assert_eq!(big, was);
+        let mut none = ObservedFold::new(&domain, &classes, Keep::Commonest(1)).unwrap();
+        none.merge(&big).unwrap();
+        assert_eq!(
+            none.bytes(),
+            big.bytes(),
+            "an empty fold merged takes the other whole"
+        );
+    }
+
+    /// An observed table's rules never overlap: one rule for each input seen, each fixing every
+    /// input. So its reference needs no priority layer. It has three layers, relu, relu, linear,
+    /// one AND unit a rule and one output a class, and no layer of r × r places. It decides as the
+    /// rule list does, and as the layered compile of the same list does, at every point of the
+    /// domain; the fold's result is the same network.
+    #[test]
+    fn an_observed_tables_reference_grows_with_its_rules_not_their_square() {
+        use crate::ground::net::{decide, grid, Act};
+        let domain = vec![ints(&(0..8).collect::<Vec<_>>()); 2];
+        let classes = names(&["a", "b", "c"]);
+        let points: Vec<Point> = (0..150i128)
+            .map(|i| (ints(&[i * 5 % 8, i * 3 % 7]), (i % 5 % 3) as usize))
+            .collect();
+        let o = from_points(&domain, &classes, &points).unwrap();
+        let (net, rules, default) = (&o.table.reference, &o.table.rules, o.table.default.unwrap());
+        let r = rules.len();
+        assert!(r > 40 && !o.conflicts.is_empty(), "{r} rules");
+        assert_eq!(net.acts(), [Act::Relu, Act::Relu, Act::Linear]);
+        let widths = net.widths();
+        assert_eq!((widths.len(), widths[2], widths[3]), (4, r, 3));
+        assert!(net.layers().iter().all(|l| l.w_all().len() < r * r));
+        let layered = compile_rules(rules, default, 3, &domain, Layout::Layered).unwrap();
+        for x in grid(&domain, 2).unwrap() {
+            let want = answer(rules, default, &x).unwrap();
+            assert_eq!(decide(net, &x).unwrap(), want, "{x:?}");
+            assert_eq!(decide(&layered, &x).unwrap(), want, "{x:?}");
+        }
+        let mut f = ObservedFold::new(&domain, &classes, Keep::All).unwrap();
+        f.add_all(&points, Role::Aim).unwrap();
+        assert_eq!(f.result().unwrap().reference, *net);
     }
 
     /// Misra & Gries (1982), Theorem 1, with k + 1 for their k: an (input, class) seen more than

@@ -41,6 +41,7 @@ fn refuse(reason: impl Into<String>) -> Error {
 
 /// One planted fault, with where it is planted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Fault {
     /// First-layer unit `unit`, its weights and bias multiplied by [`HOT`].
     HotUnit {

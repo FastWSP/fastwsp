@@ -4489,7 +4489,7 @@ impl JsRecord {
 
     /// Each arm's name with its judgement.
     #[wasm_bindgen(getter)]
-    pub fn judgements(&self) -> Array {
+    pub fn judgements(&self) -> Out<Array> {
         self.0
             .judgements
             .iter()
@@ -4516,8 +4516,14 @@ impl JsRecord {
                         n(*twin),
                     ]),
                     protocol::Judgement::Verdict(v) => judged(v),
+                    other => {
+                        return Err(outside(
+                            "a run's record",
+                            format!("this release does not know the judgement {other:?}"),
+                        ))
+                    }
                 };
-                tuple(&[s(name), value])
+                Ok(tuple(&[s(name), value]))
             })
             .collect()
     }
@@ -6156,7 +6162,7 @@ impl JsSuccessRule {
         self.0.text()
     }
 
-    #[wasm_bindgen(getter)]
+    /// The SHA-256 of the rule's text, in hex. A method, as `digest` is on every record and fold.
     pub fn digest(&self) -> String {
         self.0.digest()
     }
@@ -6363,11 +6369,9 @@ fn record_of(kind: &str, fields: &JsValue, streams: Option<String>) -> Out<ledge
             Ok((name, value))
         })
         .collect::<Out<_>>()?;
-    Ok(ledger::Record {
-        kind: kind.into(),
-        streams: streams.unwrap_or_else(|| "-".into()),
-        fields,
-    })
+    let mut record = ledger::Record::new(kind, &streams.unwrap_or_else(|| "-".into()), &[]);
+    record.fields = fields;
+    Ok(record)
 }
 
 #[wasm_bindgen(js_class = Ledger)]

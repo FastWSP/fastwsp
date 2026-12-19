@@ -68,6 +68,7 @@ pub struct Call {
 
 /// How an arm's repeats were judged.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Judgement {
     /// P1 and P3: each repeat judged alone. The successes, the repeats, and the first reason a
     /// repeat failed.
@@ -102,6 +103,7 @@ pub enum Judgement {
 /// A run: its seed, the declared calls before it, the order, every call, and each arm's
 /// judgement in the order the arms were given.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Record {
     /// The run's seed.
     pub seed: Seed,

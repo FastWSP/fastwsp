@@ -3,10 +3,12 @@ merges folds, reads the result at any point, and writes the fold's state as ledg
 kept the result is the list form's, exactly; what a fold discards is counted; and the report part never teaches."""
 
 import hashlib
+import random
 import unittest
+from collections import Counter
 from fractions import Fraction
 
-from fastwsp import OutsideDomain
+from fastwsp import OutsideDomain, Overflow
 from fastwsp.ground.block import Block
 from fastwsp.law.table import AgreementFold, SupportFold, agreement, support
 from fastwsp.make.data import Lookup, ObservedFold, from_points, from_rule, split
@@ -35,6 +37,34 @@ def blocks(points):
 def labelled(n):
     """Points on two inputs of 0..3 and three classes, with conflicts."""
     return [([i % 4, i // 4 % 4], (i % 4 + i // 4 % 4 + (i % 7 == 0)) % 3) for i in range(n)]
+
+
+def fields(data):
+    """The (name, value) pairs of bytes written field by field."""
+    out, at = [], 0
+    while at < len(data):
+        space = data.index(b" ", at)
+        lf = data.index(b"\n", space)
+        n = int(data[space + 1:lf])
+        out.append((data[at:space].decode(), data[lf + 1:lf + 1 + n].decode()))
+        at = lf + 2 + n
+    return out
+
+
+def written(pairs):
+    return b"".join(f"{n} {len(v.encode())}\n".encode() + v.encode() + b"\n" for n, v in pairs)
+
+
+def counters(fold):
+    """The (input, class) counts a fold keeping the k commonest holds, and its drops, read from its bytes."""
+    held, drops = {}, 0
+    for name, value in fields(fold.bytes()):
+        if name == "count":
+            *x, y, n = map(int, value.split(" "))
+            held[(tuple(x), y)] = n
+        elif name == "drops":
+            drops = int(value)
+    return held, drops
 
 
 class Agreement(unittest.TestCase):
@@ -160,8 +190,81 @@ class Teaching(unittest.TestCase):
         self.assertLessEqual(r.ceiling, truth)
         self.assertLessEqual(truth, r.ceiling + r.slack)
         self.assertLessEqual(len(r.rules), 5)
-        with self.assertRaisesRegex(OutsideDomain, "do not merge"):
-            f.merge(f)
+
+    def test_the_k_commonest_merge_as_the_book_merges_them(self):
+        """Agarwal, Cormode, Huang, Phillips, Wei & Yi (2012), section 2, Theorem 1: k = 2, the counts {a: 5, b: 3}
+        and {a: 2, c: 4} add to {a: 7, b: 3, c: 4}; the third largest, 3, comes off every count, and drops grows by
+        it. While nothing is dropped, a merge is one pass over both streams."""
+        domain, classes = [[0, 1, 2]], ["n", "y"]
+        a, b, c = ([0], 0), ([1], 0), ([2], 1)
+
+        def of(points):
+            f = ObservedFold(domain, classes, keep="commonest 2")
+            f.add_all(points, "aim")
+            return f
+
+        left = of([a] * 5 + [b] * 3)
+        left.merge(of([a] * 2 + [c] * 4))
+        self.assertEqual(counters(left), ({((0,), 0): 4, ((2,), 1): 1}, 3))
+        self.assertEqual((left.seen, left.kept), (14, 5))
+        r = left.result()
+        self.assertEqual((r.default, r.ceiling, r.slack), (0, Fraction(5, 14), Fraction(9, 14)))
+        self.assertEqual(ObservedFold.read(left.bytes()).bytes(), left.bytes())
+        same = of([a] * 2 + [b])
+        same.merge(of([b] * 2))
+        self.assertEqual(same.bytes(), of([a] * 2 + [b] * 3).bytes())
+
+    def test_the_k_commonest_merged_in_any_order_keep_their_bounds(self):
+        """Over random streams cut into parts and merged in random order, every fold keeps one pass's bounds: a count
+        at most drops under its true count, an item seen more than seen / (k + 1) times held, at most k held, and
+        (k + 1) * drops <= seen - kept."""
+        rng = random.Random(SEED)
+        domain, classes = [[0, 1, 2, 3]] * 2, ["a", "b", "c"]
+        merges = 0
+        for _ in range(150):
+            k = rng.randint(1, 8)
+            draws = [min(rng.randrange(48) for _ in range(rng.randint(1, 4))) for _ in range(rng.randint(1, 120))]
+            stream = [([i % 4, i // 4 % 4], i // 16) for i in draws]
+            ends = sorted([0, len(stream)] + [rng.randint(0, len(stream)) for _ in range(rng.randint(0, 5))])
+            parts = []
+            for lo, hi in zip(ends, ends[1:]):
+                f = ObservedFold(domain, classes, keep=f"commonest {k}")
+                f.add_all(stream[lo:hi], "aim")
+                parts.append((f, Counter((tuple(x), y) for x, y in stream[lo:hi])))
+            while len(parts) > 1:
+                f, t = parts.pop(rng.randrange(len(parts)))
+                g, u = parts[rng.randrange(len(parts))]
+                g.merge(f)
+                u.update(t)
+                merges += 1
+                self.keeps_its_bounds(g, u, k)
+            self.keeps_its_bounds(*parts[0], k)
+        self.assertGreater(merges, 150)
+
+    def keeps_its_bounds(self, f, truth, k):
+        held, drops = counters(f)
+        seen = sum(truth.values())
+        self.assertEqual((f.seen, f.kept), (seen, sum(held.values())))
+        self.assertLessEqual(len(held), k)
+        self.assertLessEqual((k + 1) * drops, seen - f.kept)
+        for item, n in truth.items():
+            got = held.get(item, 0)
+            self.assertTrue(0 <= n - got <= drops, (item, n, got, drops))
+            if n * (k + 1) > seen:
+                self.assertGreater(got, 0, (item, n, seen))
+        self.assertEqual(ObservedFold.read(f.bytes()).bytes(), f.bytes())
+
+    def test_a_merge_past_the_largest_count_is_refused_and_changes_nothing(self):
+        top = 2**64 - 1
+        big = ObservedFold.read(written([("record", "observed-fold"), ("keep", "commonest 1"), ("values", "0 1"),
+                                         ("class", "n"), ("class", "y"), ("totals", f"{top} 0"),
+                                         ("drops", str(top // 2)), ("seen", str(top))]))
+        one = ObservedFold([[0, 1]], ["n", "y"], keep="commonest 1")
+        one.add([1], 1, "aim")
+        was = big.bytes()
+        with self.assertRaisesRegex(Overflow, "an observed fold"):
+            big.merge(one)
+        self.assertEqual((big.bytes(), big.seen), (was, top))
 
 
 class Counts(unittest.TestCase):

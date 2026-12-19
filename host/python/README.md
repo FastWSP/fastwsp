@@ -16,7 +16,7 @@ table = from_rule("D5", 20261204)
 names = (["fuel", "load", "dist"], ["wait", "refuel", "deliver"])
 task = Task.write(table, names, "arch 3-6-3-3 relu relu linear", 57, 0)
 rule = SuccessRule("P1", size_limit=57)
-p = plan(task, rule, rule.digest, ["right", "zero"], 2, 20261204, 5)
+p = plan(task, rule, rule.digest(), ["right", "zero"], 2, 20261204, 5)
 
 answers = {"right": render(table.reference), "zero": "arch 3-6-3-3 relu relu linear"}
 

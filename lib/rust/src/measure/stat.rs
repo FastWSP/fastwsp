@@ -217,6 +217,7 @@ pub fn selection_gain(
 
 /// The four gains of a run and its recovery (NB §12.2), or their means over runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Gains {
     /// Gain seen: the best score seen minus the first; `None` when a run scored nothing.
     pub seen: Option<Rational>,
@@ -295,6 +296,7 @@ pub fn gains(runs: &[Run]) -> Result<Gains, Error> {
 /// What a classifier that may abstain did on a set of items: each answer right or wrong, or
 /// asked when it abstained. `right + wrong + asked` is the number of items.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Selective {
     /// Answered, and right.
     pub right: u64,
@@ -916,6 +918,7 @@ fn top<T: PartialOrd>(out: &[T]) -> (usize, bool) {
 /// What a classifier that may abstain did on a set of items, keeping each ask's lean. Every
 /// count is exact; `right + wrong + asked + nothing` is the number of items.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SelectiveLean {
     /// Answered, and right.
     pub right: u64,
@@ -1282,6 +1285,7 @@ impl std::str::FromStr for PairOrder {
 /// losses and items are ready for [`se_paired`]; beside them, the wins, losses and items in
 /// which either side gave nothing, so a count that leaves those items out is a subtraction.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SelectiveLeanPaired {
     /// The items `a` wins.
     pub wins: u64,

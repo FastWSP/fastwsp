@@ -5,7 +5,7 @@
 // The first message says what the Worker is for. `run` (runInWorker): one job, one result, and the page ends the
 // Worker. `start` (startWorker): the module's default export gives an object of functions, and the Worker stays,
 // answering calls to them one at a time until the page ends it.
-import { version as hostVersion } from "../version.js";
+import { coreMinor, version as hostVersion } from "../version.js";
 import { open } from "./store.js";
 
 const now = () => performance.now();
@@ -55,8 +55,8 @@ async function prepare(data, post, platform) {
   let coreMemory = null;
   if (data.core !== false) {
     fastwsp = await platform.core(data.core);
-    if (!/^0\.6\./.test(String(fastwsp?.version))) {
-      throw new RangeError(`@fastwsp/host ${hostVersion} works with @fastwsp/fastwsp 0.6; this core is ${fastwsp?.version}`);
+    if (!String(fastwsp?.version).startsWith(`${coreMinor}.`)) {
+      throw new RangeError(`@fastwsp/host ${hostVersion} works with @fastwsp/fastwsp ${coreMinor}; this core is ${fastwsp?.version}`);
     }
     coreMemory = await platform.memory(data.core);
   }

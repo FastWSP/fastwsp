@@ -55,6 +55,7 @@ pub fn field(name: &str, value: &str) -> Vec<u8> {
 /// A record before it is chained: its kind, the streams its step drew, and its `in.*` and
 /// `out.*` fields in the kind's order.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Record {
     /// The kind, such as `evaluate`.
     pub kind: String,

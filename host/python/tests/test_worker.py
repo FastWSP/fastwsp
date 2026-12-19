@@ -7,6 +7,7 @@ import asyncio
 import os
 import pathlib
 import pickle
+import re
 import sys
 import tempfile
 import time
@@ -173,12 +174,13 @@ class StartWorker(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises((pickle.PicklingError, AttributeError, TypeError)):
             await start_worker(calls.start, lambda: 1)  # an input that cannot cross
 
-    async def test_a_core_outside_0_6_is_refused(self):
+    async def test_a_core_of_another_minor_is_refused(self):
         with tempfile.TemporaryDirectory() as folder:
             (pathlib.Path(folder) / "fastwsp.py").write_text("__version__ = '0.7.0'\n", encoding="utf-8")
             sys.path.insert(0, folder)
             try:
-                with self.assertRaisesRegex(ValueError, r"works with fastwsp 0\.6; this core is 0\.7\.0"):
+                minor = ".".join(fastwsp.__version__.split(".")[:2])
+                with self.assertRaisesRegex(ValueError, rf"works with fastwsp {re.escape(minor)}; this core is 0\.7\.0"):
                     await start_worker(calls.start)
             finally:
                 sys.path.remove(folder)

@@ -3,6 +3,15 @@
 What each release of the host line (`host-v*`: `@fastwsp/host` on npm, `fastwsp-host` on PyPI and on crates.io)
 changes for code that uses it, newest first. The core's own changes are in the repository's CHANGELOG.md.
 
+## Unreleased
+
+- The host packages move with the core to its 0.8 line, which its 0.8.0 begins. `@fastwsp/host` takes
+  `@fastwsp/fastwsp` 0.8 as its peer, `fastwsp-host` on PyPI and on crates.io depends on `fastwsp` 0.8, and the
+  JavaScript Worker and the Python worker process refuse a core of 0.6, as they refuse any other line. The line is one
+  constant in each language (`coreMinor` in `version.js`, `CORE_MINOR` beside the Python worker's check), and the
+  core's `tools/bump.py` moves it, with the manifests and the READMEs, when the core begins a new line.
+- The examples call a success rule's `digest()`, a method from the core's 0.8.0.
+
 ## 0.5.0
 
 - `fastwsp-host`, a Rust crate: `fastwsp_host::worker::start_worker(job, options)`, the twin of `startWorker` and of

@@ -15,7 +15,7 @@ const table = make.data.fromRule("D5", 20261204);
 const names = [["fuel", "load", "dist"], ["wait", "refuel", "deliver"]];
 const task = host.task.Task.write(table, names, "arch 3-6-3-3 relu relu linear", 57, 0);
 const rule = new measure.stat.SuccessRule("P1", { "size-limit": 57 });
-const plan = host.protocol.plan(task, rule, rule.digest, ["right", "zero"], 2, 20261204, 5);
+const plan = host.protocol.plan(task, rule, rule.digest(), ["right", "zero"], 2, 20261204, 5);
 
 const answers = { right: String(table.reference), zero: "arch 3-6-3-3 relu relu linear" };
 const { record, failed } = await run(plan, async (call, aim, signal) => answers[call.arm], { limit: 2, timeout: 60_000 });
