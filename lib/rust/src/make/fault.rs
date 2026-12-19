@@ -2,8 +2,8 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - FAULT-VARAM the four planted faults: [`plant`], implemented
-//! - FAULT-INVISIBLE invisibility check: [`is_invisible`], implemented
+//! - FAULT-VARAM the four planted faults: [`plant`], [`Fault`], [`Kind`], [`HOT`], [`SHIFT`], implemented
+//! - FAULT-INVISIBLE invisibility check: [`is_invisible`], [`Kind::invisible`], implemented
 //!
 //! The four faults are those of Varam, Aminosharieh Najafi and Atienza (2026), as operations on
 //! the weights (NB P2):

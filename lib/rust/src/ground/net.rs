@@ -2,10 +2,10 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - NET-VALUE network value, architecture, addresses: [`Network`], [`Address`], implemented
-//! - NET-FORWARD forward pass and decision: [`forward`], [`decide`], implemented
+//! - NET-VALUE network value, architecture, addresses: [`Network`], [`Address`], [`Layer`], [`Act`], [`Place`], [`is_layer_name`], [`default_names`], [`to_float`], [`RANDOM_NUMERATORS`], [`RANDOM_DENOMINATORS`], implemented
+//! - NET-FORWARD forward pass and decision: [`forward`], [`decide`], [`evaluate`], [`decide_in`], [`Mode`], [`Outputs`], [`grid`], implemented
 //! - NET-REJECT-OPTION decide, or abstain within a margin: [`decide_or_abstain`], [`decide_or_abstain_among`], implemented
-//! - NET-SCALED exact fractions at integer speed: [`scaled`], [`Scaled`], implemented
+//! - NET-SCALED exact fractions at integer speed: [`scaled`], [`Scaled`], [`EXACT_IN_F64`], implemented
 //!
 //! A network is a chain of fully connected layers. Layer ℓ has a weight matrix `W` with one row
 //! per unit and one column per input, a bias `b`, and an activation, so it computes

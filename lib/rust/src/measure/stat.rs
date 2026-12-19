@@ -7,7 +7,7 @@
 //! - STAT-OFFER offer and choice: [`offer`], [`random_pick`], [`random_pick_cases`], implemented
 //! - STAT-WIDTH-DEPTH width against depth: [`width`], [`depth`], implemented
 //! - STAT-GAINS four gains: [`gains`], [`Gains`], implemented
-//! - STAT-PREREGISTERED success rules fixed before a run: [`SuccessRule`], [`judge`], [`Evidence`], [`Verdict`], [`above`], implemented
+//! - STAT-PREREGISTERED success rules fixed before a run: [`SuccessRule`], [`judge`], [`Evidence`], [`Verdict`], [`above`], [`Bits`], [`TAGS`], [`CONDITIONS`], implemented
 //! - STAT-SELECTIVE coverage and risk of a classifier that may abstain: [`selective`], [`Selective`], [`SelectiveFold`], [`selective_paired`], [`SelectivePairedFold`], implemented
 //! - STAT-SELECTIVE-LEAN the lean of a classifier that may abstain, and answers that never came: [`selective_lean`], [`SelectiveLean`], [`SelectiveLeanFold`], [`selective_lean_paired`], [`SelectiveLeanPaired`], [`PairOrder`], [`Reply`], [`reply`], implemented
 //! - STAT-TWO-WAY-ANOVA the two-way analysis of variance, one value a cell: [`two_way`], [`TwoWay`], [`TwoWayFold`], implemented

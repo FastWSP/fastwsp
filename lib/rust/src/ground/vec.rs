@@ -2,7 +2,7 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - VEC-INT8 int8 codes of vectors, with an exact similarity and a certified bound: [`Int8Vectors`], implemented
+//! - VEC-INT8 int8 codes of vectors, with an exact similarity and a certified bound: [`Int8Vectors`], [`SCALE_MIN`], implemented
 //!
 //! **Vectors arrive as data.** fastwsp computes no vector of its own and calls no model: a
 //! caller hands in numbers (an encoder's output, counts from the hashing trick), and they are

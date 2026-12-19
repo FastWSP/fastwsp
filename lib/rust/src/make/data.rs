@@ -2,13 +2,13 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - DATA-RULE-TABLE rule tables with reference networks: [`from_rule`], [`from_rules`], implemented
+//! - DATA-RULE-TABLE rule tables with reference networks: [`from_rule`], [`from_rules`], [`Table`], [`Points`], [`NAMES`], implemented
 //! - DATA-OBSERVED-TABLE observed tables with their ceiling and conflicts: [`from_points`], [`Observed`], [`split_given`], [`SplitGiven`], implemented
 //! - DATA-COUNT-THEN-COMPILE teaching by counting, then compiling: [`ObservedFold`], [`Lookup`], implemented
-//! - DATA-EVERY-DRAW every allowed parameter checked: [`check_every_draw`], implemented
+//! - DATA-EVERY-DRAW every allowed parameter checked: [`check_every_draw`], [`Draws`], implemented
 //! - DATA-TWINS relabelled and feature twins: [`relabel_twin`], [`feature_twin`], implemented
-//! - DATA-SPLIT aim, select, report split: [`split`], implemented
-//! - DATA-TABLE-BYTES a table and its parts as ledger fields: [`Table::bytes`], [`Table::read`], [`Split::bytes`], [`Split::read`], [`Observed::bytes`], [`Observed::read`], [`SplitGiven::bytes`], [`SplitGiven::read`], implemented
+//! - DATA-SPLIT aim, select, report split: [`split`], [`Split`], [`MINIMUM`], implemented
+//! - DATA-TABLE-BYTES a table and its parts as ledger fields: [`Table::bytes`], [`Table::read`], [`Split::bytes`], [`Split::read`], [`Observed::bytes`], [`Observed::read`], [`SplitGiven::bytes`], [`SplitGiven::read`], [`Table::digest`], [`Split::digest`], [`Observed::digest`], [`SplitGiven::digest`], implemented
 //! - DATA-NAIVE-BAYES multinomial naive Bayes, counted, then compiled to a network: [`NaiveBayesFold`], implemented
 //!
 //! A table is the whole table of a rule (NB §4.1): every point of its domain, first input

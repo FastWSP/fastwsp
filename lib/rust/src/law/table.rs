@@ -2,10 +2,10 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - TABLE-EXHAUSTIVE exhaustive table: [`tabulate`], implemented
+//! - TABLE-EXHAUSTIVE exhaustive table: [`tabulate`], [`Row`], implemented
 //! - TABLE-SAME-FUNCTION functional equality on a domain: [`same_function`], implemented
-//! - TABLE-AGREEMENT agreement, score, majority floor: [`agreement`], [`AgreementFold`], [`score`], [`majority_floor`], implemented
-//! - TABLE-SUPPORT support: where the points lie: [`support`], [`SupportFold`], implemented
+//! - TABLE-AGREEMENT agreement, score, majority floor: [`agreement`], [`AgreementFold`], [`score`], [`majority_floor`], [`Point`], implemented
+//! - TABLE-SUPPORT support: where the points lie: [`support`], [`SupportFold`], [`Support`], [`Place`], implemented
 //! - TABLE-KEEP what a fold keeps, declared: [`Keep`], [`Filter`], [`Role`], [`Form`], [`Outcome`], implemented
 //!
 //! A domain gives each input a finite list of values. Its points are every combination, in

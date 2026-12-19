@@ -2,11 +2,11 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - NUM-RATIONAL exact rationals: [`Rational`], implemented
+//! - NUM-RATIONAL exact rationals: [`Rational`], [`Scalar`], [`next_up`], [`next_down`], implemented
 //! - NUM-INTERVAL outward-rounded intervals: [`Interval`], implemented
-//! - NUM-FLOAT float mode with an error bound: [`float_error`], implemented
-//! - NUM-LOG2-FIXED binary logarithm in fixed point, by squaring: [`log2_fixed`], implemented
-//! - NUM-COS-FIXED cosine in fixed point, exact: [`cos_fixed`], implemented
+//! - NUM-FLOAT float mode with an error bound: [`float_error`], [`Float`], implemented
+//! - NUM-LOG2-FIXED binary logarithm in fixed point, by squaring: [`log2_fixed`], [`LOG2_FRAC_BITS`], implemented
+//! - NUM-COS-FIXED cosine in fixed point, exact: [`cos_fixed`], [`COS_FRAC_BITS`], implemented
 //!
 //! [`Float`] is the number type of float mode: an `f64` whose tanh is computed in the crate, so
 //! that every platform gets the same bits. [`float_error`] bounds how far it lies from the exact

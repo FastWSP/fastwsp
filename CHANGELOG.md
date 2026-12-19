@@ -7,6 +7,18 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+No change for code that uses fastwsp.
+
+### Changed
+
+- **The Rust documentation names an owner for every public item.** Each module's page opens with a line for each of
+  its capabilities, and those lines now link every public function, type and constant that implements one, 106 more
+  than before. A method goes with its type unless another capability names it, so a table's `digest` is listed with its
+  `bytes` under DATA-TABLE-BYTES. The `registry` and `error` modules are outside the capabilities. See
+  [LLD §5](FASTWSP-SPEC-LLD.md#5-capability-index).
+
 ## 0.8.0
 
 A minor, so it may change the API, and it does, as below: four changes, the last with what it means for a merged

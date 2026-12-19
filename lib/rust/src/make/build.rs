@@ -6,12 +6,12 @@
 //! - BUILD-MCCULLOCH-PITTS AND, OR, NOT, XOR: [`conj`], [`disj`], [`neg`], [`xor`], implemented
 //! - BUILD-PARITY parity with n units: [`parity`], implemented
 //! - BUILD-PRIORITY priority weights and priority layer: [`priority`], [`priority_layer`], implemented
-//! - BUILD-DECISION-LIST rule-list compiler: [`compile_rules`], implemented
+//! - BUILD-DECISION-LIST rule-list compiler: [`compile_rules`], [`Rule`], [`Comparison`], [`Relation`], implemented
 //! - BUILD-PIECEWISE piecewise-linear curves: [`curve`], implemented
 //! - BUILD-SOFT-STEP saturating soft steps: [`soft_step`], implemented
 //! - BUILD-SYMMETRIC symmetric-function compiler: [`compile_symmetric`], implemented
 //! - BUILD-TRUTH-TABLE truth-table compiler: [`compile_truth_table`], implemented
-//! - BUILD-RECIPE recipes: networks written by code: [`Recipe`], [`realize`], implemented
+//! - BUILD-RECIPE recipes: networks written by code: [`Recipe`], [`realize`], [`Arg`], [`LEAVES`], [`COMPOSITIONS`], [`RECIPE_DEPTH`], implemented
 //!
 //! Every network built here but the soft step is exact: on its declared inputs it equals its rule
 //! at every point, in exact rationals (NB §3). The soft step is tanh, and is bounded instead.

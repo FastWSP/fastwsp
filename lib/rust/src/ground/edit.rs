@@ -2,7 +2,7 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - EDIT-PROGRAM edits as short programs: [`Edit`], [`apply`], implemented
+//! - EDIT-PROGRAM edits as short programs: [`Edit`], [`apply`], [`Source`], implemented
 //! - EDIT-DIFF difference of two networks: [`diff`], implemented
 //! - EDIT-PROJECT projection edit: [`project_out`], implemented
 //!

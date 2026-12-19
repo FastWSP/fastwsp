@@ -4,9 +4,9 @@
 //!
 //! - READ-DECISION-LIST the form of a reading: [`RuleList`], implemented
 //! - READ-GRADE grader: agreement and size: [`grade`], implemented
-//! - READ-STRUCTURE structure reader: [`by_structure`], implemented
+//! - READ-STRUCTURE structure reader: [`by_structure`], [`MATCHINGS`], implemented
 //! - READ-POSITION position reader (the control): [`by_position`], implemented
-//! - READ-GENERAL general reader: [`general`], [`GENERAL_CAP`], implemented
+//! - READ-GENERAL general reader: [`general`], [`GENERAL_CAP`], [`Smallest`], [`DIRECTIONS`], implemented
 //!
 //! A reading is a first-match rule list (NB §13.2), written as text:
 //!

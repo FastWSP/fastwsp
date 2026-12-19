@@ -2,7 +2,7 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - TEXT-GRAMMAR one strict grammar: parse and render: [`parse`], [`render`], implemented
+//! - TEXT-GRAMMAR one strict grammar: parse and render: [`parse`], [`render`], [`Arch`], [`Statement`], [`Target`], [`Index`], [`Op`], [`Value`], [`Layout`], [`Digits`], implemented
 //! - TEXT-LENGTH text-length law: [`length`], implemented
 //!
 //! The grammar is the notebook's (NB §10.2):

@@ -2,7 +2,7 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - PROTOCOL-RUN arms x controls x repeats: [`plan`], [`Plan`], [`judge`], [`order`], [`replay`], implemented
+//! - PROTOCOL-RUN arms x controls x repeats: [`plan`], [`Plan`], [`judge`], [`order`], [`replay`], [`Record`], [`Call`], [`Planned`], [`Judgement`], [`Replay`], implemented
 //!
 //! A run calls each arm once in every repeat, in a counterbalanced order, and records where
 //! each call sat. A read task's call is a triple: the network, a symmetric copy of it, and its

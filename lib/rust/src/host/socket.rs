@@ -6,7 +6,7 @@
 //! - SOCKET-ZERO-FEEDBACK zero-feedback programmer (B = 0): [`Setting::Once`], implemented
 //! - SOCKET-BUDGETED budgeted programmer (B > 0): [`Setting::Budgeted`], implemented
 //! - SOCKET-RECIPE recipe programmer: [`Setting::Recipe`], implemented
-//! - SOCKET-READER reader programmer with controls: [`Reader`], [`Readings`], implemented
+//! - SOCKET-READER reader programmer with controls: [`Reader`], [`Readings`], [`READER_NETWORKS`], implemented
 //! - SOCKET-HEALTHY healthy-network control: [`Setting::Healthy`], implemented
 //!
 //! The programmer is whoever answers: code, a person, or a model behind a server. fastwsp is the

@@ -2,8 +2,8 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - GATE-VALIDITY four validity gates, total: [`check`], implemented
-//! - GATE-SPOT-CHECK stated-output spot check: [`spot_check`], implemented
+//! - GATE-VALIDITY four validity gates, total: [`check`], [`Candidate`], [`Written`], [`Value`], [`Gate`], [`BOUND`], implemented
+//! - GATE-SPOT-CHECK stated-output spot check: [`spot_check`], [`Stated`], implemented
 //!
 //! A candidate is scored only if every gate holds (NB §7.2):
 //!

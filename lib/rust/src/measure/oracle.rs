@@ -4,10 +4,10 @@
 //!
 //! - ORACLE-BUDGET budget: [`Budget`], implemented
 //! - ORACLE-FREE-GATES free gates: [`Aim::evaluate`] (refusals), implemented
-//! - ORACLE-HOST evaluate, keeps, report: [`Aim::evaluate`], [`Host::offer`], [`Host::score`], [`Ticket`], [`Host::keeps`], [`Host::report`], [`Host::record`], implemented
+//! - ORACLE-HOST evaluate, keeps, report: [`Aim::evaluate`], [`Host::offer`], [`Host::score`], [`Ticket`], [`Host::keeps`], [`Host::report`], [`Host::record`], [`Host`], [`Aim`], [`Run`], implemented
 //! - ORACLE-BATCH fresh batches with replacement: [`Batch`], implemented
 //! - ORACLE-RESCORE two modes, exact re-score: [`rescore_exact`], implemented
-//! - ORACLE-RUN-BYTES an arm's run as ledger fields: [`Run::bytes`], [`Run::read`], implemented
+//! - ORACLE-RUN-BYTES an arm's run as ledger fields: [`Run::bytes`], [`Run::read`], [`Run::digest`], implemented
 //!
 //! The host holds a table's three parts (NB §1.5, §11). The programmer holds only an [`Aim`],
 //! which borrows the host: through it a candidate is scored on the aim part, at most `B` times.

@@ -2,7 +2,7 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - SEED-STREAMS one seed, named substreams: [`Seed::stream`], implemented
+//! - SEED-STREAMS one seed, named substreams: [`Seed::stream`], [`Seed`], [`Stream`], implemented
 //!
 //! One seed fixes every random choice (L4, NB §15.2). Each kind of draw takes its own stream,
 //! keyed by the seed together with the stream's name, so adding a consumer never moves another's

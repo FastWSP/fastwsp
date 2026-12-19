@@ -2,8 +2,8 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - REPAIR-VISIBLE visible faults by structure: [`visible`], implemented
-//! - REPAIR-INVISIBLE invisible faults by class enumeration: [`invisible`], [`invisible_candidates`], implemented
+//! - REPAIR-VISIBLE visible faults by structure: [`visible`], [`Repair`], [`Move`], implemented
+//! - REPAIR-INVISIBLE invisible faults by class enumeration: [`invisible`], [`invisible_candidates`], [`RENAMINGS`], implemented
 //! - REPAIR-BY-READING repair guided by a reading: [`from_reading`], implemented
 //! - REPAIR-PERCEPTRON the perceptron, as edits from any one-layer linear network: [`perceptron`], [`averaged_perceptron`], [`Learned`], [`Mistake`], implemented
 //! - REPAIR-WINNOW Winnow, its weights exact, as a two-output network: [`winnow`], [`Winnow`], implemented

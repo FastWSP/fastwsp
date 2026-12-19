@@ -2,7 +2,7 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - TASK-PROBLEMS problems P1-P6 as typed values: [`Task`], implemented
+//! - TASK-PROBLEMS problems P1-P6 as typed values: [`Task`], [`Kind`], [`Reply`], [`Verdict`], implemented
 //!
 //! A task holds a table and what the problem gives (NB §5). [`Task::view`] is all the
 //! programmer is shown, and [`Task::score`] judges an answer on the host, exactly. Each of the

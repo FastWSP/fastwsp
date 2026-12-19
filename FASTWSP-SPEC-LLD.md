@@ -473,6 +473,21 @@ The columns are:
 
 The published method each capability computes, and how it relates to it, is §7.4.
 
+**Every public item has an owner.** Each module's documentation opens with one line for each of its capabilities: its
+code, what it does, and a link to each public item that implements it. Every public function, type and constant of the
+crate is named by one of those lines or by an entry, or is a method of a type so named (T0). A method stays with its
+type unless another capability's line names it, as a table's `digest` is named with its `bytes` under DATA-TABLE-BYTES.
+An item named by two capabilities is shared, as `inter_coder` gives both STAT-COHEN-KAPPA and STAT-SCOTT-PI. The
+`registry` and `error` modules are outside the capabilities: the index itself, and the refusal every capability
+carries.
+
+**What each capability's code reaches** is measured from the source by `tools/deps.py`, through those owners: A reaches
+B when code A owns calls a function B owns, or names a type, variant or constant B owns, directly or through private
+helpers. It tells a call from a type only. No capability reaches one of a later stratum (T1), as no module does
+(§9.1). `tests/test_deps.py` holds T0 and T1. The measured edges hold one loop: NUM-FLOAT with NET-VALUE and
+NET-FORWARD, since the network computes in float mode's number, `Float`, and float mode's bound, `float_error`, runs
+the network over a domain.
+
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
 ### 5.1 ground: 24 capabilities, mean CDS 94.4
@@ -2784,6 +2799,7 @@ Every capability in the index is implemented, every notebook check is green, and
 - `test_spec.py`: this document quotes every generated block verbatim and names every capability, and this list names every file of `tests/`.
 - `test_docs.py`: the changelog holds an Unreleased section only at its top and each version once, newest first, and the entry of the version the packages carry unless an Unreleased section is being written above it. Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here, and a heading there when it names one. Every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository.
 - `test_index.py`: FASTWSP-DETERMINISM-SCORE-INDEX.csv is what `tools/cds.py --csv` renders from the crate. Each capability names a method exactly when it is not fastwsp's own, and a departure exactly when it is extended.
+- `test_deps.py`: every public function, type and constant of the crate has an owner (T0), and no capability reaches one of a later stratum (T1), as `tools/deps.py` measures them (§5). On small cores, each planted with one fault, it finds the item no capability names, the name that is no item of its module, and the reach into a later stratum; it tells a call from a type only, and finds the strongly connected components as Tarjan finds them (SIAM J. Comput. 1(2), 1972, §4), on a chain of 50,000 without deep recursion.
 - `test_notebook.py`: the notebook's stored outputs are what a fresh run prints, and it holds each group's checks in the registry's number. Each check imports only the entries of the capabilities it names, from their own modules. Each group is ported to Rust in `lib/rust/tests/<group>.rs`, with one test for each of its checks, in order, under a doc comment that states the check's claim word for word, and no two ported checks share a name.
 
 **The strata, through Python.**

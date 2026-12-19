@@ -2,9 +2,9 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - BOUND-INTERVAL interval propagation: [`interval`], [`interval_layers`], implemented
+//! - BOUND-INTERVAL interval propagation: [`interval`], [`interval_layers`], [`Range`], implemented
 //! - BOUND-LINEAR-RELAXATION linear relaxation, back-substituted: [`linear`], [`linear_layers`], implemented
-//! - BOUND-BRANCH-AND-BOUND complete bound by branch and bound: [`complete`], [`query`], [`verify`], [`Certificate`], implemented
+//! - BOUND-BRANCH-AND-BOUND complete bound by branch and bound: [`complete`], [`query`], [`verify`], [`Certificate`], [`Objective`], [`Node`], [`Answer`], implemented
 //! - BOUND-SAFE-DECISION decision safety under rounding: [`decision_safe`], implemented
 //! - BOUND-UNIT-STATUS unit status: dead, active, unstable: [`unit_status`], [`Status`], implemented
 //!

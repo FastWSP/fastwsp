@@ -4,7 +4,7 @@
 //!
 //! - COUNT-PARAMS parameter-count law: [`params`], implemented
 //! - COUNT-EDIT edit size and share: [`edit_size`], [`edit_share`], implemented
-//! - COUNT-COMPILED compiled-size law: [`compiled_size`], implemented
+//! - COUNT-COMPILED compiled-size law: [`compiled_size`], [`Layout`], implemented
 //! - COUNT-SIGNATURE written-network signature: [`signature`], implemented
 //! - COUNT-ROUNDING rounding law: [`rounding_shift`], implemented
 
