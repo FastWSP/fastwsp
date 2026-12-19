@@ -2,7 +2,9 @@
 
 The twin of fastwsp::registry: capabilities() gives each Capability, strata() each Stratum, bands() each Band and
 conformance() each CheckGroup. Each capability's status says whether it is implemented, and its method, relation
-and departure name the published method it computes and how fastwsp's relates to it.
+and departure name the published method it computes and how fastwsp's relates to it. Its rests_on names the
+capabilities whose laws its own law cites, carries those whose values it holds or passes on without relying on their
+laws, and checked_by those a second party runs to confirm one of its outputs, each a tuple of codes in index order.
 """
 
 from fastwsp._fastwsp import registry_Band as Band

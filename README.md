@@ -91,6 +91,10 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 6 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
 
+### How the capabilities rest on one another
+
+Each capability names the capabilities whose laws its own law cites, those whose values it only holds or passes on, and those a second party runs to check it: `rests_on`, `carries` and `checked_by` (`restsOn` and `checkedBy` in JavaScript). Resting on has no loop, so the 120 capabilities fall into 8 levels, as Parnas defines them: the 16 of level 0 rest on nothing, and level 7 holds SOCKET-READER. [§5.9 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#59-how-the-capabilities-rest-on-one-another) gives each level and draws the tree.
+
 ### In JavaScript
 
 The npm package carries every one of the Python package's 184 names, and its registry as `registry`: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.

@@ -143,7 +143,7 @@ ROOT = Path(__file__).resolve().parents[1]
 JS_API = ROOT / "lib" / "js" / "js" / "api.js"
 JS_TYPES = JS_API.with_name("index.d.ts")
 CSV_COLUMNS = ["code", "stratum", "module", "name", "entry", "class", "G", "K", "C", "S", "CDS", "band", "anchor",
-               "status", "credit", "method", "relation", "departure"]
+               "status", "credit", "method", "relation", "departure", "rests_on", "carries", "checked_by", "level"]
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -179,6 +179,43 @@ class Index:
 
     def checks(self):
         return sum(g.total for g in self.groups)
+
+
+def below(caps, code):
+    """Every capability that `code` rests on, directly or through others; `caps` maps each code to its capability."""
+    seen, stack = set(), list(caps[code].rests_on)
+    while stack:
+        b = stack.pop()
+        if b not in seen:
+            seen.add(b)
+            stack.extend(caps[b].rests_on)
+    return seen
+
+
+def levels(caps):
+    """Each capability's level, as Parnas defines levels over a loop-free uses relation (Proc. 3rd ICSE, 1978, p. 269):
+    level 0 rests on nothing, and level i on something of level i - 1 and nothing higher. A ValueError names the
+    capabilities that rest on one another, or on those that do."""
+    caps, level = list(caps), {}
+    while len(level) < len(caps):
+        ready = [c for c in caps if c.code not in level and all(b in level for b in c.rests_on)]
+        if not ready:
+            left = ", ".join(c.code for c in caps if c.code not in level)
+            raise ValueError(f"{left} rest on one another, or on those that do")
+        for c in ready:
+            level[c.code] = 1 + max((level[b] for b in c.rests_on), default=-1)
+    return {c.code: level[c.code] for c in caps}
+
+
+def reduction(caps):
+    """The tree: what each capability rests on directly, less each edge that a longer path implies. For a relation
+    without loops it is unique, the transitive reduction (Aho, Garey & Ullman, SIAM J. Comput. 1(2), 1972,
+    Theorem 1, p. 132)."""
+    caps = {c.code: c for c in caps}
+    levels(caps.values())
+    reach = {a: below(caps, a) for a in caps}
+    return {a: tuple(b for b in c.rests_on if not any(b in reach[x] for x in c.rests_on if x != b))
+            for a, c in caps.items()}
 
 
 def words(n):
@@ -434,6 +471,34 @@ def js_table(ix):
 # ---------------------------------------------------------------------------------------------------------------
 # A coverage document: the blocks it quotes verbatim
 # ---------------------------------------------------------------------------------------------------------------
+def levels_list(ix):
+    """Parnas's levels, each with its capabilities in index order."""
+    level = levels(ix.caps)
+    return "\n".join(f"- **Level {n} ({len(codes)}):** {', '.join(codes)}"
+                     for n in range(max(level.values()) + 1)
+                     for codes in [[c.code for c in ix.caps if level[c.code] == n]])
+
+
+def tree_table(ix):
+    """Every capability: its level, what it rests on in the tree and through it, what it carries, what checks it."""
+    level, tree = levels(ix.caps), reduction(ix.caps)
+    t = ["| Code | Level | Rests on: the tree | and through it | Carries | Checked by |", "|---|--:|---|---|---|---|"]
+    for c in ix.caps:
+        implied = [b for b in c.rests_on if b not in tree[c.code]]
+        t.append(f"| {c.code} | {level[c.code]} | {', '.join(tree[c.code])} | {', '.join(implied)} | "
+                 f"{', '.join(c.carries)} | {', '.join(c.checked_by)} |")
+    return "\n".join(t)
+
+
+def edge_figure(ix):
+    level, tree = levels(ix.caps), reduction(ix.caps)
+    rests = sum(len(c.rests_on) for c in ix.caps)
+    return (f"The {len(ix.caps)} capabilities declare {rests} edges they rest on, {sum(map(len, tree.values()))} of "
+            f"them in the tree; {sum(len(c.carries) for c in ix.caps)} they carry; and "
+            f"{sum(len(c.checked_by) for c in ix.caps)} to a capability that checks them. They fall into "
+            f"{max(level.values()) + 1} levels.")
+
+
 def blocks(ix):
     out = []
     scores = [c.cds for c in ix.caps]
@@ -494,6 +559,9 @@ def blocks(ix):
         for score in sorted({c.cds for c in members}, reverse=True):
             t.append(f"  - **{score}:** " + ", ".join(c.code for c in members if c.cds == score))
     out.append(("§5.8 order", "\n".join(t)))
+    out.append(("§5.9 figure", edge_figure(ix)))
+    out.append(("§5.9 levels", levels_list(ix)))
+    out.append(("§5.9 tree", tree_table(ix)))
     out.append(("§6.10 javascript", js_table(ix)))
     out.append(("§7.4 methods", methods_table(ix)))
 
@@ -556,6 +624,18 @@ def readme_strata_table(ix):
     return "\n".join(t)
 
 
+def readme_levels(ix):
+    level = levels(ix.caps)
+    top = max(level.values())
+    return (f"Each capability names the capabilities whose laws its own law cites, those whose values it only holds "
+            f"or passes on, and those a second party runs to check it: `rests_on`, `carries` and `checked_by` "
+            f"(`restsOn` and `checkedBy` in JavaScript). Resting on has no loop, so the {len(ix.caps)} capabilities "
+            f"fall into {top + 1} levels, as Parnas defines them: the {sum(v == 0 for v in level.values())} of "
+            f"level 0 rest on nothing, and level {top} holds "
+            f"{join_and([c.code for c in ix.caps if level[c.code] == top])}. [§5.9 of the design]"
+            f"({SPEC_URL}#59-how-the-capabilities-rest-on-one-another) gives each level and draws the tree.")
+
+
 def readme_section(ix):
     scores = [c.cds for c in ix.caps]
     done = sum(c.status == "implemented" for c in ix.caps)
@@ -587,6 +667,10 @@ def readme_section(ix):
         f"each disagreement and how it was settled. The band says which kind of test a capability needs:",
         "",
         bands_table(ix),
+        "",
+        "### How the capabilities rest on one another",
+        "",
+        readme_levels(ix),
         "",
         "### In JavaScript",
         "",
@@ -647,9 +731,11 @@ def index_csv(ix):
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
     w.writerow(CSV_COLUMNS)
+    level = levels(ix.caps)
     for c in ix.caps:
         w.writerow([c.code, c.stratum, c.module, c.name, ", ".join(c.entry), c.guarantee, c.g, c.k, c.c, c.s, c.cds, c.band,
-                    c.anchor, c.status, c.credit, c.method, c.relation, c.departure])
+                    c.anchor, c.status, c.credit, c.method, c.relation, c.departure, ", ".join(c.rests_on),
+                    ", ".join(c.carries), ", ".join(c.checked_by), level[c.code]])
     return out.getvalue()
 
 

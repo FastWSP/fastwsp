@@ -1,5 +1,6 @@
 """What each capability's code reaches (tools/deps.py): every public item of the core has an owner (T0), no capability
-reaches one of a later stratum (T1), and the tool finds what it is for on small cores planted with each fault.
+reaches one of a later stratum (T1), rests-on has no loop (T2), every reach is declared rested on or carried and every
+carry is reached (T6), and the tool finds what it is for on small cores planted with each fault.
 """
 import csv
 import importlib.util
@@ -16,7 +17,8 @@ SPEC.loader.exec_module(deps)
 
 def core(files, caps):
     """A small core in a temporary directory: `files` maps a module path (`ground/a`) to its source, and `caps` lists
-    (code, stratum, entry) in the index's order. Gives the Graph the tool builds from it."""
+    (code, stratum, entry) in the index's order, or (code, stratum, entry, rests_on, carries) with what each declares.
+    Gives the Graph the tool builds from it."""
     tmp = pathlib.Path(tempfile.mkdtemp())
     for mod, text in files.items():
         path = tmp / "src" / f"{mod}.rs"
@@ -24,7 +26,7 @@ def core(files, caps):
         path.write_text(textwrap.dedent(text))
     with open(tmp / "index.csv", "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["code", "stratum", "entry"])
+        w.writerow(["code", "stratum", "entry", "rests_on", "carries"][:len(caps[0])])
         w.writerows(caps)
     return deps.Graph(deps.Source(tmp / "src"), tmp / "index.csv")
 
@@ -61,6 +63,15 @@ class TheCore(unittest.TestCase):
 
     def test_every_public_item_has_an_owner_and_no_capability_reaches_a_later_stratum(self):
         self.assertEqual(self.g.faults(), [])
+
+    def test_every_reach_is_declared_and_rests_on_has_no_loop(self):
+        self.assertIsNotNone(self.g.declared, "the index declares what each capability rests on and carries")
+        rests, carries = self.g.declared
+        self.assertEqual(sum(map(len, rests.values())), 289)
+        self.assertEqual(self.g.rederived(), [])
+        # The one loop of the reach (NUM-FLOAT with the network) is carried one way, so rests-on has none.
+        self.assertIn("NUM-FLOAT", carries["NET-VALUE"])
+        self.assertIn("NET-VALUE", rests["NUM-FLOAT"])
 
     def test_every_capability_is_in_the_graph(self):
         self.assertEqual(len(self.g.order), len(set(self.g.order)))
@@ -117,6 +128,31 @@ class Planted(unittest.TestCase):
     def test_a_name_in_a_capability_line_that_is_no_item_of_its_module_is_a_fault(self):
         g = core({"ground/a": GROUND.replace("[`LIMIT`]", "[`LIMIT`], [`two`]"), "law/b": LAW}, self.CAPS)
         self.assertEqual(g.faults(), ["T0: A-ONE's line in ground/a names two, which is no item of ground/a"])
+
+    def test_a_reach_declared_neither_rested_on_nor_carried_is_a_fault(self):
+        caps = [("A-ONE", "ground", "a::one", "", ""), ("B-TWO", "law", "b::two", "", "")]
+        g = core({"ground/a": GROUND, "law/b": LAW}, caps)
+        self.assertEqual(g.faults(), ["T6: B-TWO reaches A-ONE (calls), and declares it neither rested on nor carried"])
+        caps[1] = ("B-TWO", "law", "b::two", "A-ONE", "")
+        self.assertEqual(core({"ground/a": GROUND, "law/b": LAW}, caps).faults(), [])
+        caps[1] = ("B-TWO", "law", "b::two", "", "A-ONE")
+        self.assertEqual(core({"ground/a": GROUND, "law/b": LAW}, caps).faults(), [])
+
+    def test_a_carry_the_code_does_not_reach_is_a_fault_and_a_rest_it_does_not_is_rederived(self):
+        caps = [("A-ONE", "ground", "a::one", "", "B-TWO"), ("B-TWO", "ground", "b::two", "A-ONE", "")]
+        g = core({"ground/a": GROUND, "ground/b": LAW}, caps)
+        self.assertEqual(g.faults(), ["T6: A-ONE declares it carries B-TWO, which its code does not reach"])
+        caps[0] = ("A-ONE", "ground", "a::one", "", "")
+        caps.append(("C-THREE", "ground", "c::three", "A-ONE", ""))
+        g = core({"ground/a": GROUND, "ground/b": LAW, "ground/c": "//! - C-THREE the three: [`three`], implemented\n"
+                  "pub fn three() -> u8 { 3 }\n"}, caps)
+        self.assertEqual(g.faults(), [])
+        self.assertEqual(g.rederived(), [("C-THREE", "A-ONE")])
+
+    def test_resting_on_one_another_is_a_fault(self):
+        caps = [("A-ONE", "ground", "a::one", "B-TWO", ""), ("B-TWO", "ground", "b::two", "A-ONE", "")]
+        g = core({"ground/a": GROUND, "ground/b": LAW}, caps)
+        self.assertEqual(g.faults(), ["T2: A-ONE, B-TWO rest on one another"])
 
     def test_comments_literals_and_tests_reach_nothing(self):
         quiet = LAW.replace("pub fn two() -> u8 { one().size() + 1 }",

@@ -268,6 +268,22 @@ In order of publication. The notebook cites each one in the section that uses it
   scale for each vector. Credited in `VEC-INT8`, extended: the scale is the least 24-bit dyadic number that holds the
   vector's peak, so the codes, the similarity of two vectors and its bound are exact numbers.
 
+### The methods the index's structure rests on
+
+In order of publication. The [design](FASTWSP-SPEC-LLD.md) cites each where it is used (§5, §5.9), and the tools that
+compute the structure cite them in their code.
+
+- Aho, A. V., Garey, M. R., & Ullman, J. D. (1972). [The Transitive Reduction of a Directed
+  Graph](https://doi.org/10.1137/0201008). SIAM Journal on Computing, 1(2), 131–137. For a relation without loops, the
+  graph with the fewest edges and the same paths is unique (Theorem 1). `tools/cds.py` draws the tree of what the
+  capabilities rest on as that reduction.
+- Tarjan, R. (1972). [Depth-First Search and Linear Graph Algorithms](https://doi.org/10.1137/0201010). SIAM Journal
+  on Computing, 1(2), 146–160. The strongly connected components in linear time (§4). `tools/deps.py` finds with it
+  any capabilities that reach, or rest on, one another.
+- Parnas, D. L. (1978). Designing Software for Ease of Extension and Contraction. Proceedings of the 3rd International
+  Conference on Software Engineering, 264–277. The *uses* relation, told apart from invoking (p. 268), and the levels
+  of a uses relation without loops (p. 269). A capability's `rests_on` is its uses, and the index's levels are his.
+
 ## Articles & Inspiration
 
 - Takehi, R., Teoh, J., Zhang, A., & Khattab, O. (2026, November 2). [Sparks of Weight-Space Programming: LLMs can

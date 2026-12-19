@@ -3,6 +3,7 @@
     python tools/deps.py owners     every public item of the core and the capabilities that own it
     python tools/deps.py edges      one line per capability: the capabilities its code reaches, and how
     python tools/deps.py loops      the capabilities that reach each other (Tarjan 1972), if any
+    python tools/deps.py rederived  the edges a capability declares it rests on and its code does not reach
     python tools/deps.py check      the laws below; a fault is printed and the exit status is 1
 
 An item is owned by the capabilities that name it: in the registry's entry (the index CSV's `entry` column) or in its
@@ -15,10 +16,15 @@ through functions no capability owns (private helpers). A call is resolved by th
 call only where its type is written in the same function. So the edges are a lower bound of what the code reaches.
 Test modules, comments and literals are left out.
 
-The laws `check` holds:
+Each capability declares, in the index's `rests_on` and `carries` columns, the capabilities whose laws its law cites
+and those whose values it holds or passes on without relying on their laws. The laws `check` holds:
 - T0, every public item has an owner: each public function outside tests (trait methods aside), type and constant of
   the core is named by a capability, or is a method of a type that is;
-- T1, layers: no capability reaches one of a later stratum.
+- T1, layers: no capability reaches one of a later stratum;
+- T2, no loop: no capabilities rest on one another, directly or through others (Tarjan 1972);
+- T6, every reach declared: each capability A's code reaches is one A declares it rests on or carries, and each one
+  A carries is one its code reaches. One A rests on and does not reach is re-derived: A's law cites it, and A computes
+  what it gives again.
 
 Standard library only, so the gate and CI run it with any Python 3.11 or later.
 """
@@ -237,6 +243,11 @@ class Graph:
         self.rank = {}
         for c in self.caps:
             self.rank.setdefault(c["stratum"], len(self.rank))
+        # (rests_on, carries), each {code: [code]}, or None for an index without the columns.
+        self.declared = None
+        if self.caps and "rests_on" in self.caps[0]:
+            self.declared = tuple({c["code"]: [b for b in c[key].split(", ") if b] for c in self.caps}
+                                  for key in ("rests_on", "carries"))
         self.named = defaultdict(set)  # ("fn", id) | ("type", mod, name) | ("variant", Type, V) -> {code}
         for c in self.caps:
             for path in c["entry"].split(", "):
@@ -366,14 +377,34 @@ class Graph:
                         out.append(f"T0: {code}'s line in {mod} names {item}, which is no item of {mod}")
         return out
 
+    def rederived(self):
+        """The (A, B) where A declares it rests on B and A's code does not reach B, in index order."""
+        if self.declared is None:
+            return []
+        rests = self.declared[0]
+        return [(a, b) for a in self.order for b in rests[a] if b not in self.edges[a]]
+
     def faults(self):
-        """What breaks T0 and T1, one line each."""
+        """What breaks T0, T1, T2 and T6, one line each."""
         out = [f"T0: the public {kind} {label} has no owner" for kind, label, o in self.public_items() if not o]
         out += self.dangling()
         for a in self.order:
             for b in self.edges[a]:
                 if self.rank[self.stratum[b]] > self.rank[self.stratum[a]]:
                     out.append(f"T1: {a} ({self.stratum[a]}) reaches {b} ({self.stratum[b]}), a later stratum")
+        if self.declared is not None:
+            rests, carries = self.declared
+            for c in components({a: rests[a] for a in self.order}):
+                if len(c) > 1 or c[0] in rests.get(c[0], []):
+                    out.append(f"T2: {', '.join(sorted(c, key=self.order.index))} rest on one another")
+            for a in self.order:
+                for b in self.edges[a]:
+                    if b not in rests[a] and b not in carries[a]:
+                        out.append(f"T6: {a} reaches {b} ({self.edges[a][b]}), and declares it neither rested on "
+                                   f"nor carried")
+                for b in carries[a]:
+                    if b not in self.edges[a]:
+                        out.append(f"T6: {a} declares it carries {b}, which its code does not reach")
         return out
 
 
@@ -433,6 +464,10 @@ def main(argv):
         for c in loops:
             print(" ".join(sorted(c, key=g.order.index)))
         print(f"deps.py: {len(loops)} loops among {len(g.order)} capabilities")
+    elif mode == "rederived":
+        for a, b in g.rederived():
+            print(f"{a} -> {b}")
+        print(f"deps.py: {len(g.rederived())} edges rested on and not reached")
     elif mode == "check":
         faults = g.faults()
         for f in faults:
@@ -440,8 +475,10 @@ def main(argv):
         items = g.public_items()
         shared = sum(len(o) > 1 for _, _, o in items)
         edges = sum(len(e) for e in g.edges.values())
+        rests = sum(map(len, g.declared[0].values())) if g.declared else 0
         print(f"deps.py: {len(items)} public items, every one owned ({shared} shared); {edges} edges, none to a later "
-              f"stratum" if not faults else f"deps.py: {len(faults)} faults")
+              f"stratum, each declared; {rests} rested on, without a loop, {len(g.rederived())} of them not reached"
+              if not faults else f"deps.py: {len(faults)} faults")
         return 1 if faults else 0
     else:
         print(__doc__)

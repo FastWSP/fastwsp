@@ -466,3 +466,265 @@ fn each_conformance_group_names_its_rust_port() {
         assert!(tests.join(&file).is_file(), "tests/{file} is missing");
     }
 }
+
+/// The capability with this code; every declared edge names one.
+fn cap(code: &str) -> &'static Capability {
+    registry::find(code).unwrap_or_else(|| panic!("{code} is no capability"))
+}
+
+/// What is left once every capability whose rests-on are all placed is placed, again and again
+/// (Kahn's algorithm): empty exactly when rests-on has no loop.
+fn unplaced<'a>(caps: &[(&'a str, &[&'a str])]) -> Vec<&'a str> {
+    let mut placed = BTreeSet::new();
+    loop {
+        let next: Vec<&str> = caps
+            .iter()
+            .filter(|(a, on)| !placed.contains(a) && on.iter().all(|b| placed.contains(b)))
+            .map(|(a, _)| *a)
+            .collect();
+        if next.is_empty() {
+            break;
+        }
+        placed.extend(next);
+    }
+    caps.iter()
+        .map(|(a, _)| *a)
+        .filter(|a| !placed.contains(a))
+        .collect()
+}
+
+/// Whether `a` rests on `b`, directly or through others.
+fn rests_through(a: &Capability, b: &str) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut stack: Vec<&str> = a.rests_on.to_vec();
+    while let Some(x) = stack.pop() {
+        if x == b {
+            return true;
+        }
+        if seen.insert(x) {
+            stack.extend(cap(x).rests_on);
+        }
+    }
+    false
+}
+
+#[test]
+fn a_declared_edge_names_another_capability_once_in_index_order() {
+    let at = |code: &str| CAPABILITIES.iter().position(|c| c.code == code);
+    for c in CAPABILITIES {
+        for (what, codes) in [
+            ("rests on", c.rests_on),
+            ("carries", c.carries),
+            ("is checked by", c.checked_by),
+        ] {
+            let places: Vec<usize> = codes
+                .iter()
+                .map(|b| at(b).unwrap_or_else(|| panic!("{} {what} {b}, no capability", c.code)))
+                .collect();
+            assert!(
+                places.windows(2).all(|w| w[0] < w[1]),
+                "{} {what}: each once, in index order",
+                c.code
+            );
+            assert!(!codes.contains(&c.code), "{} {what} itself", c.code);
+        }
+        for b in c.rests_on {
+            assert!(
+                !c.carries.contains(b),
+                "{} both rests on and carries {b}",
+                c.code
+            );
+        }
+    }
+}
+
+#[test]
+fn nothing_rests_on_or_carries_a_later_stratum() {
+    for c in CAPABILITIES {
+        for b in c.rests_on.iter().chain(c.carries) {
+            assert!(
+                cap(b).stratum.rank() <= c.stratum.rank(),
+                "{} ({}) reaches {b} ({})",
+                c.code,
+                c.stratum.name(),
+                cap(b).stratum.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn rests_on_has_no_loop() {
+    let caps: Vec<(&str, &[&str])> = CAPABILITIES.iter().map(|c| (c.code, c.rests_on)).collect();
+    assert_eq!(unplaced(&caps), Vec::<&str>::new());
+    // A planted loop, and one that rests on it, are what is left.
+    let planted: [(&str, &[&str]); 4] =
+        [("A", &[]), ("B", &["A", "C"]), ("C", &["B"]), ("D", &["C"])];
+    assert_eq!(unplaced(&planted), ["B", "C", "D"]);
+}
+
+#[test]
+fn no_checker_rests_on_what_it_checks() {
+    for c in CAPABILITIES {
+        for b in c.checked_by {
+            assert!(
+                !rests_through(cap(b), c.code),
+                "{} is checked by {b}, which rests on it",
+                c.code
+            );
+        }
+    }
+}
+
+/// Edges along which a law of composition does not hold as the registry states it, each with why.
+const GUARANTEE_HELD_BY: &[(&str, &str, &str)] = &[
+    (
+        "TABLE-AGREEMENT",
+        "TABLE-KEEP",
+        "the fold refuses the k commonest, so only exact keeps",
+    ),
+    (
+        "TABLE-SUPPORT",
+        "TABLE-KEEP",
+        "the fold refuses the k commonest, so only exact keeps",
+    ),
+    (
+        "DATA-COUNT-THEN-COMPILE",
+        "TABLE-KEEP",
+        "exact with all, only and last; bounded with the k commonest",
+    ),
+    (
+        "STAT-SELECTIVE",
+        "TABLE-KEEP",
+        "the fold refuses the k commonest, so only exact keeps",
+    ),
+    (
+        "STAT-SELECTIVE-LEAN",
+        "TABLE-KEEP",
+        "the fold refuses the k commonest, so only exact keeps",
+    ),
+    (
+        "LEDGER-REPLAY",
+        "ORACLE-BATCH",
+        "replay needs the batches reproducible from the seed",
+    ),
+];
+const COST_HELD_BY: &[(&str, &str, &str)] = &[
+    (
+        "BUILD-RECIPE",
+        "BUILD-TRUTH-TABLE",
+        "a truth table's recipe holds its rows",
+    ),
+    (
+        "DATA-TWINS",
+        "DATA-RULE-TABLE",
+        "a twin is made of the table it is given",
+    ),
+    (
+        "LEDGER-REPLAY",
+        "DATA-RULE-TABLE",
+        "replay rebuilds only the eight catalogue tables",
+    ),
+    (
+        "ARM-TRAINED",
+        "NUM-FLOAT",
+        "Float's arithmetic only, one operation at a time",
+    ),
+    (
+        "TASK-PROBLEMS",
+        "TABLE-SAME-FUNCTION",
+        "over the domain the task holds: a pass a point",
+    ),
+    (
+        "TASK-PROBLEMS",
+        "READ-GRADE",
+        "over the domain the task holds: a pass a point",
+    ),
+    (
+        "PROTOCOL-RUN",
+        "SYM-COPY",
+        "one copy a repeat of the task's network, not counted",
+    ),
+    (
+        "PROTOCOL-RUN",
+        "TABLE-EXHAUSTIVE",
+        "over the domain the task holds: a pass a point",
+    ),
+];
+const SCOPE_HELD_BY: &[(&str, &str, &str)] = &[
+    ("SYM-COPY", "SYM-RESCALE", "rescales ReLU units only"),
+    ("SYM-COPY", "SYM-SIGN-FLIP", "flips tanh units only"),
+    (
+        "READ-GENERAL",
+        "READ-STRUCTURE",
+        "synthesizes where the structure reader reads nothing",
+    ),
+];
+
+/// The edges A rests on B along which `wider(A, B)`, less those `held` names, and the named
+/// edges that no longer need it.
+fn composition(
+    wider: impl Fn(&Capability, &Capability) -> bool,
+    held: &[(&str, &str, &str)],
+) -> (Vec<String>, Vec<String>) {
+    let mut broken = Vec::new();
+    for c in CAPABILITIES {
+        for b in c.rests_on.iter().map(|b| cap(b)) {
+            if wider(c, b) && !held.iter().any(|(x, y, _)| (*x, *y) == (c.code, b.code)) {
+                broken.push(format!("{} -> {}", c.code, b.code));
+            }
+        }
+    }
+    let stale = held
+        .iter()
+        .filter(|(a, b, _)| !(cap(a).rests_on.contains(b) && wider(cap(a), cap(b))))
+        .map(|(a, b, _)| format!("{a} -> {b}"))
+        .collect();
+    (broken, stale)
+}
+
+#[test]
+fn a_guarantee_is_no_stronger_than_what_it_rests_on() {
+    let (broken, stale) = composition(
+        |a, b| a.guarantee.points() > b.guarantee.points(),
+        GUARANTEE_HELD_BY,
+    );
+    assert_eq!((broken, stale), (vec![], vec![]));
+}
+
+#[test]
+fn a_cost_law_is_no_cheaper_than_what_it_rests_on() {
+    let (broken, stale) = composition(|a, b| a.cost.points() > b.cost.points(), COST_HELD_BY);
+    assert_eq!((broken, stale), (vec![], vec![]));
+}
+
+#[test]
+fn a_scope_is_no_wider_than_what_it_rests_on() {
+    // Exact rationals refuse tanh; a capability computes in them only what they hold.
+    let (broken, stale) = composition(
+        |a, b| b.code != "NUM-RATIONAL" && a.scope.points() > b.scope.points(),
+        SCOPE_HELD_BY,
+    );
+    assert_eq!((broken, stale), (vec![], vec![]));
+}
+
+#[test]
+fn the_declared_edges_are_the_ones_read() {
+    let count = |f: fn(&Capability) -> usize| CAPABILITIES.iter().map(f).sum::<usize>();
+    assert_eq!(
+        [
+            count(|c| c.rests_on.len()),
+            count(|c| c.carries.len()),
+            count(|c| c.checked_by.len())
+        ],
+        [289, 114, 48]
+    );
+    assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
+    assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));
+    assert!(cap("NET-VALUE").carries.contains(&"NUM-FLOAT"));
+    assert!(cap("NUM-FLOAT").rests_on.contains(&"NET-VALUE"));
+    assert_eq!(
+        cap("SYM-CANONICAL").checked_by,
+        ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]
+    );
+}

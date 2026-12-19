@@ -51,6 +51,53 @@ class Methods(unittest.TestCase):
         self.assertTrue(wider["SHRINK-MERGE"].departure.startswith("run backwards"))
 
 
+class Edges(unittest.TestCase):
+    def test_a_capability_names_what_it_rests_on_carries_and_is_checked_by(self):
+        caps = {c.code: c for c in registry.capabilities()}
+        order = list(caps)
+        for c in caps.values():
+            with self.subTest(code=c.code):
+                for codes in (c.rests_on, c.carries, c.checked_by):
+                    self.assertIsInstance(codes, tuple)
+                    self.assertEqual(list(codes), sorted(set(codes), key=order.index), "each once, in index order")
+                    self.assertNotIn(c.code, codes)
+                    self.assertLessEqual(set(codes), set(caps))
+                self.assertFalse(set(c.rests_on) & set(c.carries), "rests on or carries, never both")
+        winnow = caps["REPAIR-WINNOW"]
+        self.assertEqual((winnow.rests_on, winnow.carries, winnow.checked_by),
+                         (("NUM-RATIONAL", "NET-VALUE", "EDIT-DIFF"), ("TABLE-AGREEMENT", "REPAIR-PERCEPTRON"), ()))
+        self.assertEqual(caps["SYM-CANONICAL"].checked_by, ("SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"))
+        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 289)
+
+    def test_the_levels_are_parnas_and_the_tree_is_the_transitive_reduction(self):
+        tool = load_tool()
+        caps = {c.code: c for c in registry.capabilities()}
+        level, tree = tool.levels(caps.values()), tool.reduction(caps.values())
+        for a, c in caps.items():
+            with self.subTest(code=a):
+                self.assertEqual(level[a], 1 + max((level[b] for b in c.rests_on), default=-1))
+                self.assertLessEqual(set(tree[a]), set(c.rests_on))
+                # An edge is left out of the tree exactly when a longer path implies it.
+                for b in c.rests_on:
+                    implied = any(b in tool.below(caps, x) for x in c.rests_on if x != b)
+                    self.assertEqual(b not in tree[a], implied, b)
+        self.assertEqual(level["NUM-RATIONAL"], 0)
+        self.assertEqual(tree["SHRINK-DEAD"], ("BOUND-UNIT-STATUS",))
+
+    def test_a_loop_has_no_levels(self):
+        tool = load_tool()
+        Cap = type("Cap", (), {})
+        def cap(code, *on):
+            c = Cap()
+            c.code, c.rests_on = code, on
+            return c
+        with self.assertRaisesRegex(ValueError, "B, C rest on one another"):
+            tool.levels([cap("A"), cap("B", "A", "C"), cap("C", "B")])
+        self.assertEqual(tool.levels([cap("A"), cap("B", "A"), cap("C", "A", "B")]), {"A": 0, "B": 1, "C": 2})
+        self.assertEqual(tool.reduction([cap("A"), cap("B", "A"), cap("C", "A", "B")]),
+                         {"A": (), "B": ("A",), "C": ("B",)})
+
+
 class SecondScoring(unittest.TestCase):
     def setUp(self):
         self.tool = load_tool()

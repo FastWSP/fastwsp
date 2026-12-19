@@ -308,12 +308,15 @@ const REGISTRY: &str = r#"
  * its entry, the paths of the public items that implement it; its anchor in the notebook and its
  * credit; the published method it computes, with `relation` `as published`, `extended` or `own`
  * and the departure when extended; its guarantee's letter, the four parts of its Core Determinism
- * Score and the score, its band, its status, and whether it extends the notebook. A record, as
- * Rust's `Capability` is a struct. */
+ * Score and the score, its band, its status, and whether it extends the notebook; and, each as codes
+ * in index order, the capabilities whose laws its own law cites (`restsOn`), those whose values it
+ * holds or passes on without relying on their laws (`carries`), and those a second party runs to
+ * confirm one of its outputs (`checkedBy`). A record, as Rust's `Capability` is a struct. */
 export type Capability = {
   code: string; name: string; stratum: string; module: string; entry: readonly string[]; anchor: string;
   credit: string; method: string; relation: string; departure: string; guarantee: string;
   g: number; k: number; c: number; s: number; cds: number; band: string; status: string; extension: boolean;
+  restsOn: readonly string[]; carries: readonly string[]; checkedBy: readonly string[];
 };
 /** One stratum: its name, its rank in dependency order, the question it answers and its modules. */
 export type Stratum = { name: string; rank: number; question: string; modules: readonly string[] };
@@ -365,6 +368,9 @@ pub fn registry_capabilities() -> Out<JsValue> {
                 ("band", s(c.band().name())),
                 ("status", s(c.status.word())),
                 ("extension", JsValue::from_bool(c.is_extension())),
+                ("restsOn", frozen(c.rests_on.iter().map(|b| s(b)))),
+                ("carries", frozen(c.carries.iter().map(|b| s(b)))),
+                ("checkedBy", frozen(c.checked_by.iter().map(|b| s(b)))),
             ])
         })
         .collect::<Out<_>>()?;

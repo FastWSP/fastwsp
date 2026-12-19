@@ -11,7 +11,7 @@
 **Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5, §7.4 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
 - `python tools/cds.py --check FASTWSP-SPEC-LLD.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
-- `python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX.csv` writes the whole index, with each capability's credit and published method, as data: [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
+- `python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX.csv` writes the whole index, with each capability's credit, published method, what it rests on, carries and is checked by, and its level, as data: [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
 
@@ -486,7 +486,8 @@ B when code A owns calls a function B owns, or names a type, variant or constant
 helpers. It tells a call from a type only. No capability reaches one of a later stratum (T1), as no module does
 (§9.1). `tests/test_deps.py` holds T0 and T1. The measured edges hold one loop: NUM-FLOAT with NET-VALUE and
 NET-FORWARD, since the network computes in float mode's number, `Float`, and float mode's bound, `float_error`, runs
-the network over a domain.
+the network over a domain. Each measured edge is declared, as one the capability rests on or one it only carries
+(§5.9); the network carries `Float`, so resting on has no loop.
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
@@ -684,6 +685,181 @@ These are the same 120 capabilities, ordered by CDS.
   - **30:** SOCKET-RECIPE
 
 The tanh capabilities (BUILD-SOFT-STEP, GROW-DEEPER-TANH) are the only ones in make that fall below Proof. That is the notebook's own finding: a tanh rule holds "up to such a margin, not exactly" (NB §3.7), and a tanh network "can be deepened only approximately" (NB §6.4).
+
+### 5.9 How the capabilities rest on one another
+
+Four relations join the capabilities, and they are kept apart. Parnas separates the first from a call: D. L. Parnas,
+"Designing software for ease of extension and contraction", Proc. 3rd ICSE (1978), p. 268.
+- **Rests on.** A rests on B when A's law cites B's, so a wrong B could make A wrong. This is what Parnas calls
+  *uses*, and a call need not be it: the protocol calls an arm and records what it returns, and is right whatever
+  the arm does.
+- **Carries.** A carries B when A's code holds or passes on B's types, values or calls without relying on B's law: a
+  rational held, a seed passed on, a size read, a record kept as it came.
+- **Checked by.** A is checked by B when a second party confirms one of A's outputs by running B, as A's check (K,
+  §4.1) says: a grown network by TABLE-SAME-FUNCTION, a canonical form by the three symmetries. It is not in A's code
+  at all.
+- **Reaches.** What A's code reaches, measured by `tools/deps.py` (§5): rests-on and carries together.
+
+Each capability declares the first three in the registry, as the codes of the others in index order: Rust's
+`rests_on`, `carries` and `checked_by`, Python's attributes of the same names, and JavaScript's `restsOn`, `carries`
+and `checkedBy`. The CSV has them as columns, with the level. They keep these laws, each held by a test:
+- **T1, layers.** Nothing rests on or carries a capability of a later stratum (`lib/rust/tests/registry.rs`), and no
+  capability's code reaches one (`tests/test_deps.py`).
+- **T2, no loop.** Rests-on has no loop. What the code reaches has one, NUM-FLOAT with NET-VALUE and NET-FORWARD
+  (§5); the network carries float mode's number, `Float`, and NUM-FLOAT's bound rests on the network, so rests-on has
+  none.
+- **T3, guarantees compose.** A guarantee is no stronger than one it rests on, except along edges the test names,
+  each with the reason it holds: five folds rest only on TABLE-KEEP's exact keeps, and replay needs ORACLE-BATCH's
+  batches reproducible from the seed, not exact.
+- **T4, costs compose.** A cost law is no cheaper than one it rests on, except along edges the test names, each with
+  its reason: most call the costlier capability on a table, domain or recipe they already hold, at one pass a point.
+- **T5, scope composes.** A scope is no wider than one it rests on, except over NUM-RATIONAL, whose refusal of tanh
+  no capability meets because none computes a tanh in rationals, and along edges the test names: SYM-COPY rescales
+  ReLU units only and flips tanh units only, and READ-GENERAL synthesizes a reading where the structure reader reads
+  nothing.
+- **T6, every reach declared.** Each capability that A's code reaches is one A rests on or carries, and each one A
+  carries is one its code reaches (`tests/test_deps.py`).
+- **T7, no checker trusts what it checks.** No capability rests on one it checks, directly or through others.
+
+Without a loop, rests-on gives each capability a level, as Parnas defines levels (p. 269): level 0 rests on nothing,
+and level i on something of level i − 1 and nothing higher. The tree is rests-on less every edge that a longer path
+implies. For a relation without loops it is unique, the transitive reduction: A. V. Aho, M. R. Garey and J. D.
+Ullman, "The transitive reduction of a directed graph", SIAM J. Comput. 1(2) (1972), Theorem 1, p. 132.
+`tools/cds.py` computes both from the registry.
+
+The 120 capabilities declare 289 edges they rest on, 165 of them in the tree; 114 they carry; and 48 to a capability that checks them. They fall into 8 levels.
+
+- **Level 0 (16):** NUM-RATIONAL, NUM-LOG2-FIXED, NUM-COS-FIXED, SEED-STREAMS, LEX-SPLIT, LEX-PORTER, LEX-HASHING, COUNT-PARAMS, TABLE-KEEP, ORACLE-BUDGET, ORACLE-BATCH, LEDGER-HASH-CHAIN, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-HEALTHY
+- **Level 1 (20):** NUM-INTERVAL, NET-VALUE, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, VEC-INT8, COUNT-COMPILED, COUNT-ROUNDING, DATA-SPLIT, READ-DECISION-LIST, STAT-STANDARD-ERROR, STAT-OFFER, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-PERMUTATION-TEST, STAT-COHEN-KAPPA, STAT-SCOTT-PI, RANK-BM25
+- **Level 2 (35):** NET-FORWARD, TEXT-GRAMMAR, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SOFT-STEP, BUILD-SYMMETRIC, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-DEEPER-TANH, GROW-SILENT-INPUT, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-NAIVE-BAYES, FAULT-VARAM, FAULT-INVISIBLE, BOUND-INTERVAL, BOUND-LINEAR-RELAXATION, READ-STRUCTURE, READ-POSITION, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, STAT-OPTIMIZERS-CURSE, STAT-WIDTH-DEPTH
+- **Level 3 (19):** NUM-FLOAT, NET-REJECT-OPTION, NET-SCALED, TEXT-LENGTH, EDIT-PROGRAM, GATE-VALIDITY, GATE-SPOT-CHECK, SYM-COPY, TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT, TABLE-SUPPORT, BUILD-DECISION-LIST, DATA-TABLE-BYTES, BOUND-BRANCH-AND-BOUND, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, READ-GRADE, ORACLE-RUN-BYTES
+- **Level 4 (13):** EDIT-DIFF, EDIT-PROJECT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, DATA-EVERY-DRAW, SHRINK-DEAD, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-RESCORE, STAT-SELECTIVE-LEAN, REPAIR-VISIBLE, REPAIR-INVISIBLE, TASK-PROBLEMS
+- **Level 5 (14):** BUILD-RECIPE, DATA-TWINS, READ-GENERAL, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-PLACEBO, ARM-RANDOM-SEARCH, ARM-MAJORITY, ARM-TRAINED, REPAIR-BY-READING, REPAIR-PERCEPTRON, REPAIR-WINNOW, CHOOSE-BEST-OF-K
+- **Level 6 (2):** PROTOCOL-RUN, SOCKET-PROGRAMMER
+- **Level 7 (1):** SOCKET-READER
+
+| Code | Level | Rests on: the tree | and through it | Carries | Checked by |
+|---|--:|---|---|---|---|
+| NUM-RATIONAL | 0 |  |  |  |  |
+| NUM-INTERVAL | 1 | NUM-RATIONAL |  |  |  |
+| NUM-FLOAT | 3 | NET-FORWARD | NUM-RATIONAL, NET-VALUE |  | NET-FORWARD |
+| NUM-LOG2-FIXED | 0 |  |  | NUM-RATIONAL |  |
+| NUM-COS-FIXED | 0 |  |  |  |  |
+| SEED-STREAMS | 0 |  |  |  |  |
+| NET-VALUE | 1 | NUM-RATIONAL, SEED-STREAMS |  | NUM-FLOAT |  |
+| NET-FORWARD | 2 | NET-VALUE | NUM-RATIONAL | NUM-INTERVAL, NUM-FLOAT |  |
+| NET-REJECT-OPTION | 3 | NET-FORWARD | NUM-RATIONAL, NET-VALUE | NUM-INTERVAL, NUM-FLOAT |  |
+| NET-SCALED | 3 | NET-FORWARD | NUM-RATIONAL, NET-VALUE | NUM-FLOAT |  |
+| TEXT-GRAMMAR | 2 | NET-VALUE | NUM-RATIONAL |  |  |
+| TEXT-LENGTH | 3 | TEXT-GRAMMAR |  | NUM-RATIONAL, NET-VALUE | TEXT-GRAMMAR |
+| EDIT-PROGRAM | 3 | TEXT-GRAMMAR | NET-VALUE | NUM-RATIONAL |  |
+| EDIT-DIFF | 4 | EDIT-PROGRAM | NET-VALUE, TEXT-GRAMMAR | NUM-RATIONAL | EDIT-PROGRAM |
+| EDIT-PROJECT | 4 | EDIT-PROGRAM | NUM-RATIONAL, NET-VALUE | TEXT-GRAMMAR | EDIT-PROGRAM |
+| GATE-VALIDITY | 3 | TEXT-GRAMMAR | NUM-RATIONAL, NET-VALUE |  |  |
+| GATE-SPOT-CHECK | 3 | NET-FORWARD | NET-VALUE | NUM-RATIONAL |  |
+| BLOCK-VALUE | 1 | NUM-RATIONAL |  |  |  |
+| LEX-SPLIT | 0 |  |  |  |  |
+| LEX-PORTER | 0 |  |  |  |  |
+| LEX-HASHING | 0 |  |  |  |  |
+| LEX-TEXTTILING | 1 | NUM-COS-FIXED |  |  |  |
+| LEX-TEXTTILING-DEPTH | 1 | NUM-RATIONAL |  |  |  |
+| VEC-INT8 | 1 | NUM-RATIONAL, NUM-COS-FIXED |  |  |  |
+| COUNT-PARAMS | 0 |  |  |  |  |
+| COUNT-EDIT | 2 | NET-VALUE | NUM-RATIONAL |  |  |
+| COUNT-COMPILED | 1 | COUNT-PARAMS |  |  |  |
+| COUNT-SIGNATURE | 2 | NET-VALUE | NUM-RATIONAL |  |  |
+| COUNT-ROUNDING | 1 | NUM-RATIONAL |  |  |  |
+| SYM-PERMUTE | 2 | NET-VALUE |  | NUM-RATIONAL | TABLE-SAME-FUNCTION |
+| SYM-RESCALE | 2 | NET-VALUE | NUM-RATIONAL |  | TABLE-SAME-FUNCTION |
+| SYM-SIGN-FLIP | 2 | NET-VALUE | NUM-RATIONAL |  | TABLE-SAME-FUNCTION |
+| SYM-CANONICAL | 2 | NET-VALUE | NUM-RATIONAL |  | SYM-PERMUTE, SYM-RESCALE, SYM-SIGN-FLIP |
+| SYM-COPY | 3 | SYM-PERMUTE, SYM-RESCALE, SYM-SIGN-FLIP | NUM-RATIONAL, SEED-STREAMS, NET-VALUE |  | TABLE-SAME-FUNCTION |
+| TABLE-EXHAUSTIVE | 3 | NET-FORWARD | NET-VALUE | NUM-RATIONAL |  |
+| TABLE-SAME-FUNCTION | 3 | NET-FORWARD | NET-VALUE | NUM-RATIONAL | TABLE-EXHAUSTIVE |
+| TABLE-AGREEMENT | 3 | NET-FORWARD, TEXT-GRAMMAR, BLOCK-VALUE, TABLE-KEEP | NUM-RATIONAL, NET-VALUE | NUM-FLOAT, TABLE-EXHAUSTIVE |  |
+| TABLE-SUPPORT | 3 | NET-FORWARD, TEXT-GRAMMAR, TABLE-KEEP | NUM-RATIONAL, NET-VALUE |  |  |
+| TABLE-KEEP | 0 |  |  |  |  |
+| BUILD-STEP | 2 | NET-VALUE | NUM-RATIONAL |  | NET-FORWARD |
+| BUILD-MCCULLOCH-PITTS | 2 | NET-VALUE | NUM-RATIONAL |  | TABLE-EXHAUSTIVE |
+| BUILD-PARITY | 2 | NET-VALUE | NUM-RATIONAL |  | TABLE-EXHAUSTIVE |
+| BUILD-PRIORITY | 2 | NET-VALUE | NUM-RATIONAL |  |  |
+| BUILD-DECISION-LIST | 3 | BUILD-PRIORITY | NUM-RATIONAL, NET-VALUE | COUNT-COMPILED | TABLE-EXHAUSTIVE |
+| BUILD-PIECEWISE | 2 | NET-VALUE | NUM-RATIONAL |  | NET-FORWARD |
+| BUILD-SOFT-STEP | 2 | NET-VALUE | NUM-RATIONAL |  |  |
+| BUILD-SYMMETRIC | 2 | NET-VALUE | NUM-RATIONAL |  | TABLE-EXHAUSTIVE |
+| BUILD-TRUTH-TABLE | 4 | BUILD-DECISION-LIST | NUM-RATIONAL, NET-VALUE | COUNT-COMPILED | TABLE-EXHAUSTIVE |
+| BUILD-RECIPE | 5 | BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, BUILD-TRUTH-TABLE | NUM-RATIONAL, NET-VALUE, BUILD-DECISION-LIST | COUNT-COMPILED |  |
+| GROW-SILENT-UNIT | 2 | NET-VALUE |  | NUM-RATIONAL | TABLE-SAME-FUNCTION |
+| GROW-NET2WIDER | 2 | NET-VALUE | NUM-RATIONAL |  | TABLE-SAME-FUNCTION |
+| GROW-NET2DEEPER | 2 | NET-VALUE | NUM-RATIONAL |  | TABLE-SAME-FUNCTION |
+| GROW-DEEPER-TANH | 2 | NET-VALUE | NUM-RATIONAL |  |  |
+| GROW-SILENT-INPUT | 2 | NET-VALUE |  | NUM-RATIONAL | TABLE-SAME-FUNCTION |
+| DATA-RULE-TABLE | 4 | NET-FORWARD, BUILD-PARITY, BUILD-DECISION-LIST, BUILD-PIECEWISE | NUM-RATIONAL, SEED-STREAMS, NET-VALUE | COUNT-COMPILED | TABLE-AGREEMENT |
+| DATA-OBSERVED-TABLE | 2 | NET-VALUE | NUM-RATIONAL, SEED-STREAMS | TABLE-AGREEMENT, BUILD-DECISION-LIST, DATA-RULE-TABLE, DATA-SPLIT | TABLE-AGREEMENT |
+| DATA-COUNT-THEN-COMPILE | 2 | NET-VALUE, BLOCK-VALUE, TABLE-KEEP | NUM-RATIONAL | TABLE-AGREEMENT, BUILD-DECISION-LIST |  |
+| DATA-EVERY-DRAW | 4 | TABLE-AGREEMENT, BUILD-DECISION-LIST | NUM-RATIONAL, NET-FORWARD | COUNT-COMPILED, DATA-RULE-TABLE |  |
+| DATA-TWINS | 5 | DATA-RULE-TABLE | NET-VALUE, NET-FORWARD | NUM-RATIONAL, BUILD-DECISION-LIST |  |
+| DATA-SPLIT | 1 | SEED-STREAMS |  | NUM-RATIONAL, DATA-RULE-TABLE |  |
+| DATA-TABLE-BYTES | 3 | TEXT-GRAMMAR, DATA-OBSERVED-TABLE | NUM-RATIONAL | NET-VALUE, TABLE-AGREEMENT, BUILD-DECISION-LIST, DATA-RULE-TABLE, DATA-SPLIT |  |
+| DATA-NAIVE-BAYES | 2 | NUM-LOG2-FIXED, NET-VALUE | NUM-RATIONAL |  |  |
+| FAULT-VARAM | 2 | NET-VALUE | NUM-RATIONAL |  |  |
+| FAULT-INVISIBLE | 2 | NET-VALUE |  | NUM-RATIONAL, FAULT-VARAM |  |
+| BOUND-INTERVAL | 2 | NET-VALUE | NUM-RATIONAL |  |  |
+| BOUND-LINEAR-RELAXATION | 2 | NET-VALUE | NUM-RATIONAL | BOUND-INTERVAL |  |
+| BOUND-BRANCH-AND-BOUND | 3 | NET-FORWARD | NUM-RATIONAL, NET-VALUE | BOUND-INTERVAL |  |
+| BOUND-SAFE-DECISION | 3 | NET-FORWARD | NUM-RATIONAL, NET-VALUE | BOUND-INTERVAL |  |
+| BOUND-UNIT-STATUS | 3 | BOUND-INTERVAL | NET-VALUE | NUM-RATIONAL |  |
+| READ-DECISION-LIST | 1 | NUM-RATIONAL |  | TABLE-AGREEMENT, BUILD-DECISION-LIST |  |
+| READ-GRADE | 3 | NET-FORWARD, READ-DECISION-LIST | NUM-RATIONAL, NET-VALUE |  |  |
+| READ-STRUCTURE | 2 | NET-VALUE, READ-DECISION-LIST | NUM-RATIONAL | BUILD-DECISION-LIST | READ-GRADE |
+| READ-POSITION | 2 | NET-VALUE, READ-DECISION-LIST | NUM-RATIONAL | BUILD-DECISION-LIST | READ-GRADE |
+| READ-GENERAL | 5 | NET-FORWARD, READ-STRUCTURE, SHRINK-DEAD, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY | NUM-RATIONAL, NET-VALUE, READ-DECISION-LIST | BUILD-DECISION-LIST | READ-GRADE |
+| SHRINK-DEAD | 4 | BOUND-UNIT-STATUS | NET-VALUE | NUM-RATIONAL, BOUND-INTERVAL | TABLE-SAME-FUNCTION |
+| SHRINK-MERGE | 2 | NET-VALUE | NUM-RATIONAL |  | TABLE-SAME-FUNCTION |
+| SHRINK-SILENT | 2 | NET-VALUE |  | NUM-RATIONAL | TABLE-SAME-FUNCTION |
+| SHRINK-IDENTITY | 2 | NET-VALUE | NUM-RATIONAL |  | TABLE-SAME-FUNCTION |
+| SHRINK-UNHEARD-INPUT | 2 | NET-VALUE |  | NUM-RATIONAL | TABLE-SAME-FUNCTION |
+| ORACLE-BUDGET | 0 |  |  |  |  |
+| ORACLE-FREE-GATES | 4 | GATE-VALIDITY |  | NUM-RATIONAL, ORACLE-HOST |  |
+| ORACLE-HOST | 4 | GATE-VALIDITY, COUNT-PARAMS, TABLE-AGREEMENT | SEED-STREAMS, NET-VALUE | NUM-RATIONAL, NET-FORWARD, TABLE-EXHAUSTIVE, DATA-RULE-TABLE, DATA-SPLIT, ORACLE-BUDGET, ORACLE-BATCH |  |
+| ORACLE-BATCH | 0 |  |  |  | STAT-STANDARD-ERROR |
+| ORACLE-RESCORE | 4 | TABLE-AGREEMENT |  | NUM-RATIONAL, NET-VALUE, NET-FORWARD |  |
+| ORACLE-RUN-BYTES | 3 | TEXT-GRAMMAR |  | NUM-RATIONAL, NET-VALUE, ORACLE-HOST |  |
+| STAT-STANDARD-ERROR | 1 | NUM-RATIONAL |  |  |  |
+| STAT-OPTIMIZERS-CURSE | 2 | SEED-STREAMS, STAT-STANDARD-ERROR | NUM-RATIONAL |  | STAT-STANDARD-ERROR |
+| STAT-OFFER | 1 | NUM-RATIONAL |  |  |  |
+| STAT-WIDTH-DEPTH | 2 | STAT-OFFER | NUM-RATIONAL |  |  |
+| STAT-GAINS | 1 | NUM-RATIONAL |  | ORACLE-HOST |  |
+| STAT-PREREGISTERED | 1 | NUM-RATIONAL, LEDGER-HASH-CHAIN |  |  |  |
+| STAT-SELECTIVE | 1 | NUM-RATIONAL, TABLE-KEEP |  |  |  |
+| STAT-SELECTIVE-LEAN | 4 | NET-REJECT-OPTION, TABLE-KEEP | NUM-RATIONAL, NET-FORWARD | NET-VALUE |  |
+| STAT-TWO-WAY-ANOVA | 1 | NUM-RATIONAL |  |  |  |
+| STAT-PERMUTATION-TEST | 1 | NUM-RATIONAL, SEED-STREAMS |  |  | STAT-STANDARD-ERROR |
+| STAT-COHEN-KAPPA | 1 | NUM-RATIONAL |  |  |  |
+| STAT-SCOTT-PI | 1 | NUM-RATIONAL |  |  |  |
+| RANK-BM25 | 1 | NUM-RATIONAL, NUM-LOG2-FIXED |  |  |  |
+| LEDGER-HASH-CHAIN | 0 |  |  |  |  |
+| LEDGER-REPLAY | 5 | DATA-RULE-TABLE, DATA-SPLIT, ORACLE-HOST, ORACLE-BATCH, STAT-PREREGISTERED | GATE-VALIDITY, LEDGER-HASH-CHAIN | NUM-RATIONAL, SEED-STREAMS, NET-FORWARD, ORACLE-BUDGET |  |
+| ARM-NO-EDIT | 5 | ORACLE-HOST |  | NUM-RATIONAL, NET-VALUE |  |
+| ARM-REFERENCE | 5 | ORACLE-HOST | NET-VALUE | NUM-RATIONAL |  |
+| ARM-PLACEBO | 5 | ORACLE-HOST | SEED-STREAMS, NET-VALUE | NUM-RATIONAL | STAT-STANDARD-ERROR |
+| ARM-RANDOM-SEARCH | 5 | ORACLE-HOST | SEED-STREAMS, NET-VALUE, GATE-VALIDITY | NUM-RATIONAL | STAT-STANDARD-ERROR |
+| ARM-MAJORITY | 5 | ORACLE-HOST | NET-VALUE | NUM-RATIONAL |  |
+| ARM-TRAINED | 5 | NUM-FLOAT, ORACLE-HOST | NUM-RATIONAL, SEED-STREAMS, NET-VALUE | DATA-RULE-TABLE | STAT-STANDARD-ERROR |
+| REPAIR-VISIBLE | 4 | READ-GRADE | NUM-RATIONAL, NET-VALUE | READ-DECISION-LIST | TABLE-EXHAUSTIVE |
+| REPAIR-INVISIBLE | 4 | READ-GRADE | NET-VALUE | NUM-RATIONAL, READ-DECISION-LIST, REPAIR-VISIBLE | TABLE-EXHAUSTIVE |
+| REPAIR-BY-READING | 5 | READ-STRUCTURE, REPAIR-INVISIBLE | NET-VALUE, READ-DECISION-LIST, READ-GRADE | NUM-RATIONAL, BUILD-DECISION-LIST, REPAIR-VISIBLE | TABLE-EXHAUSTIVE |
+| REPAIR-PERCEPTRON | 5 | EDIT-DIFF | NUM-RATIONAL, NET-VALUE | TABLE-AGREEMENT |  |
+| REPAIR-WINNOW | 5 | EDIT-DIFF | NUM-RATIONAL, NET-VALUE | TABLE-AGREEMENT, REPAIR-PERCEPTRON |  |
+| CHOOSE-BEST-OF-K | 5 | ORACLE-HOST |  | NUM-RATIONAL, GATE-VALIDITY |  |
+| TASK-PROBLEMS | 4 | EDIT-PROGRAM, COUNT-PARAMS, COUNT-EDIT, TABLE-SAME-FUNCTION, TABLE-AGREEMENT, READ-GRADE, LEDGER-HASH-CHAIN | NUM-RATIONAL, NET-VALUE, TEXT-GRAMMAR, READ-DECISION-LIST | NET-FORWARD, DATA-RULE-TABLE, DATA-SPLIT |  |
+| PROTOCOL-RUN | 6 | SYM-COPY, TABLE-EXHAUSTIVE, DATA-TWINS, DATA-SPLIT, ORACLE-HOST, STAT-PREREGISTERED, TASK-PROBLEMS | NUM-RATIONAL, SEED-STREAMS, NET-VALUE, NET-FORWARD, TEXT-GRAMMAR, EDIT-PROGRAM, COUNT-PARAMS, COUNT-EDIT, READ-DECISION-LIST, LEDGER-HASH-CHAIN | TABLE-AGREEMENT, BUILD-DECISION-LIST, DATA-RULE-TABLE, ORACLE-BUDGET, ARM-PLACEBO, ARM-RANDOM-SEARCH, SOCKET-PROGRAMMER |  |
+| SOCKET-PROGRAMMER | 6 | BUILD-RECIPE, ORACLE-HOST, TASK-PROBLEMS | TEXT-GRAMMAR | NUM-RATIONAL, NET-VALUE, GATE-VALIDITY, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-HEALTHY | TASK-PROBLEMS |
+| SOCKET-ZERO-FEEDBACK | 0 |  |  |  | TASK-PROBLEMS |
+| SOCKET-BUDGETED | 0 |  |  |  | TASK-PROBLEMS |
+| SOCKET-RECIPE | 0 |  |  |  | TASK-PROBLEMS |
+| SOCKET-READER | 7 | SYM-COPY, DATA-TWINS, READ-GENERAL, SOCKET-PROGRAMMER | SEED-STREAMS, NET-VALUE, READ-DECISION-LIST, TASK-PROBLEMS | NUM-RATIONAL | TASK-PROBLEMS |
+| SOCKET-HEALTHY | 0 |  |  |  | TASK-PROBLEMS |
 
 ---
 
@@ -2799,7 +2975,7 @@ Every capability in the index is implemented, every notebook check is green, and
 - `test_spec.py`: this document quotes every generated block verbatim and names every capability, and this list names every file of `tests/`.
 - `test_docs.py`: the changelog holds an Unreleased section only at its top and each version once, newest first, and the entry of the version the packages carry unless an Unreleased section is being written above it. Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here, and a heading there when it names one. Every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository.
 - `test_index.py`: FASTWSP-DETERMINISM-SCORE-INDEX.csv is what `tools/cds.py --csv` renders from the crate. Each capability names a method exactly when it is not fastwsp's own, and a departure exactly when it is extended.
-- `test_deps.py`: every public function, type and constant of the crate has an owner (T0), and no capability reaches one of a later stratum (T1), as `tools/deps.py` measures them (§5). On small cores, each planted with one fault, it finds the item no capability names, the name that is no item of its module, and the reach into a later stratum; it tells a call from a type only, and finds the strongly connected components as Tarjan finds them (SIAM J. Comput. 1(2), 1972, §4), on a chain of 50,000 without deep recursion.
+- `test_deps.py`: every public function, type and constant of the crate has an owner (T0), no capability reaches one of a later stratum (T1), no capabilities rest on one another (T2), and each capability's code reaches exactly what it declares it rests on or carries, less what it rests on and re-derives (T6), as `tools/deps.py` measures them (§5, §5.9). On small cores, each planted with one fault, it finds the item no capability names, the name that is no item of its module, the reach into a later stratum, a reach declared neither way, a carry the code does not make and a loop of resting on; it tells a call from a type only, and finds the strongly connected components as Tarjan finds them (SIAM J. Comput. 1(2), 1972, §4), on a chain of 50,000 without deep recursion.
 - `test_notebook.py`: the notebook's stored outputs are what a fresh run prints, and it holds each group's checks in the registry's number. Each check imports only the entries of the capabilities it names, from their own modules. Each group is ported to Rust in `lib/rust/tests/<group>.rs`, with one test for each of its checks, in order, under a doc comment that states the check's claim word for word, and no two ported checks share a name.
 
 **The strata, through Python.**
@@ -2897,7 +3073,7 @@ The dependency check is a test, not a workflow step: `architecture.rs` refuses a
 
 ### 9.4 The registry
 
-`fastwsp::CAPABILITIES` is the index in §5, held as data in the crate and exposed to Python as `fastwsp.capabilities()` and `fastwsp.registry`. The tables of this document and of the README are rendered from it by `tools/cds.py`. A capability moves from `Planned` to `Implemented` only with its law, its refusals and at least one test (L8). `lib/rust/tests/registry.rs` lists the implemented capabilities by hand, so every move is deliberate.
+`fastwsp::CAPABILITIES` is the index in §5, held as data in the crate and exposed to Python as `fastwsp.capabilities()` and `fastwsp.registry`. The tables of this document and of the README are rendered from it by `tools/cds.py`. A capability moves from `Planned` to `Implemented` only with its law, its refusals and at least one test (L8). `lib/rust/tests/registry.rs` lists the implemented capabilities by hand, so every move is deliberate. Each entry also declares what it rests on, carries and is checked by (§5.9); the same test holds those declarations to T1, T2, T3 to T5 and T7, and `tests/test_deps.py` holds them to the code (T6).
 
 ### 9.5 The timing run
 

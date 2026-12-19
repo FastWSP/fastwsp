@@ -2955,7 +2955,8 @@ fn edit_diff(a: &PyNetwork, b: &PyNetwork) -> PyResult<PyEdit> {
     edit::diff(&a.0, &b.0).map(PyEdit).map_err(refused)
 }
 
-/// A capability's entry: the paths of the items that implement it, as a tuple of texts.
+/// A list of texts from the registry, as a tuple: a capability's entry, or the codes it rests on,
+/// carries or is checked by.
 struct Paths(&'static [&'static str]);
 
 impl<'py> IntoPyObject<'py> for &Paths {
@@ -2995,6 +2996,13 @@ struct PyCapability {
     band: &'static str,
     status: &'static str,
     extension: bool,
+    /// The codes of the capabilities whose laws its own law cites, in index order.
+    rests_on: Paths,
+    /// The codes of the capabilities whose types, values or calls it holds or passes on without
+    /// relying on their laws, in index order.
+    carries: Paths,
+    /// The codes of the capabilities a second party runs to confirm one of its outputs.
+    checked_by: Paths,
 }
 
 #[pymethods]
@@ -3029,6 +3037,9 @@ impl From<&'static registry::Capability> for PyCapability {
             band: c.band().name(),
             status: c.status.word(),
             extension: c.is_extension(),
+            rests_on: Paths(c.rests_on),
+            carries: Paths(c.carries),
+            checked_by: Paths(c.checked_by),
         }
     }
 }

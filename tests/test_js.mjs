@@ -1689,9 +1689,18 @@ test("the registry reads as Python's: every capability, stratum, band and check 
       + "rescaling carrying the scale through, so whole numbers carry the rational network itself, and they run in "
       + "f64 only where a bound over the domain proves that no sum or product is rounded",
     guarantee: "E", g: 40, k: 25, c: 20, s: 10, cds: 95, band: "Law", status: "implemented", extension: true,
+    restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
+  assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 289);
+  const codes = caps.map((c) => c.code);
   for (const c of caps) {
     assert.ok(Object.isFrozen(c) && Object.isFrozen(c.entry), c.code);
+    for (const list of [c.restsOn, c.carries, c.checkedBy]) {
+      assert.ok(Object.isFrozen(list), c.code);
+      const at = list.map((b) => codes.indexOf(b));
+      assert.ok(at.every((i, n) => i >= 0 && (n === 0 || at[n - 1] < i)) && !list.includes(c.code), c.code);
+    }
     assert.equal(c.cds, c.g + c.k + c.c + c.s, c.code);
     assert.ok(c.entry.every((p) => p.startsWith(`${c.module}::`)), c.code);
   }

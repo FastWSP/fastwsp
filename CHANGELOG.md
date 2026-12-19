@@ -7,6 +7,21 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- **Each capability says what it rests on, what it carries and what checks it.** Rust's `Capability` gains
+  `rests_on`, `carries` and `checked_by`, Python's the attributes of the same names, and JavaScript's record `restsOn`,
+  `carries` and `checkedBy`, each the codes of other capabilities in index order. A capability rests on another when
+  its law cites the other's, so a wrong one could make it wrong; it carries one whose values it only holds or passes
+  on; and it is checked by one a second party runs to confirm its outputs. Every capability its code reaches is
+  declared one of the first two, and resting on has no loop. `Capability` is non-exhaustive in Rust, so the fields
+  break no code. See [LLD §5.9](FASTWSP-SPEC-LLD.md#59-how-the-capabilities-rest-on-one-another).
+- **The index has the levels.** Resting on puts the capabilities in 8 levels, as Parnas defines them. The design draws
+  the tree (the transitive reduction), and `FASTWSP-DETERMINISM-SCORE-INDEX.csv` gains the columns `rests_on`,
+  `carries`, `checked_by` and `level`, after the ones it had.
+
 ## 0.8.1
 
 No change for code that uses fastwsp.
