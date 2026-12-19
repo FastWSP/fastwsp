@@ -5,6 +5,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::Duration;
 
 use fastwsp::ground::seed::Seed;
 use fastwsp::law::table::{Keep, Role};
@@ -46,7 +47,12 @@ fn a_fold_held_by_a_worker_stays_until_it_ends() {
             let fold = ObservedFold::new(&table.domain, &table.classes, Keep::All).unwrap();
             (points, fold)
         },
-        Options::new().memory(|| IN_USE.load(Relaxed)),
+        // Only each call's first and last sample: the samples a call has taken are held when its end
+        // is read, and how many it takes before then follows its time, so a slow first call would
+        // end some bytes above a quicker second.
+        Options::new()
+            .every(Duration::MAX)
+            .memory(|| IN_USE.load(Relaxed)),
     )
     .unwrap();
     let start = worker.measure().memory;

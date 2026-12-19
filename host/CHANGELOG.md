@@ -11,6 +11,9 @@ changes for code that uses it, newest first. The core's own changes are in the r
   constant in each language (`coreMinor` in `version.js`, `CORE_MINOR` beside the Python worker's check), and the
   core's `tools/bump.py` moves it, with the manifests and the READMEs, when the core begins a new line.
 - The examples call a success rule's `digest()`, a method from the core's 0.8.0.
+- Rust: `Options::memory`'s documentation says that a call's end counts the samples it has taken, whose number follows
+  the call's time, and that `every(Duration::MAX)` keeps them to two. The crate's memory test takes only those two: it
+  failed now and then when a slow first call took one sample more than the second.
 
 ## 0.5.0
 

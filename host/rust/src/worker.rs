@@ -247,7 +247,9 @@ impl Options {
     }
 
     /// The reader of the memory that samples and measures hold, called on the worker's thread:
-    /// a counting global allocator's bytes in use, for instance.
+    /// a counting global allocator's bytes in use, for instance. The samples a call has taken are
+    /// held when its end is read, so with such a reader its end counts them too, and how many there
+    /// are follows the call's time; [`Options::every`] with `Duration::MAX` keeps them to two.
     #[must_use]
     pub fn memory(mut self, reader: impl FnMut() -> u64 + Send + 'static) -> Self {
         self.memory = Some(Box::new(reader));
