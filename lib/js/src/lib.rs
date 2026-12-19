@@ -5774,6 +5774,160 @@ pub fn stat_two_way(table: JsValue) -> Out<JsTwoWay> {
     stat::two_way(&rows).map(JsTwoWay).map_err(refused)
 }
 
+/// A count going out: a number while it is a safe integer, a `BigInt` past 2⁵³ − 1, so it is
+/// never rounded.
+fn tally(n: u64) -> JsValue {
+    if n < (1 << 53) {
+        JsValue::from_f64(n as f64)
+    } else {
+        BigInt::from(n).into()
+    }
+}
+
+/// Two coders' agreement beyond chance (STAT-COHEN-KAPPA, STAT-SCOTT-PI): the items, the items
+/// agreed on, and as exact texts the agreement observed, the agreement expected by chance under
+/// each coder's own distribution (Cohen's) and under one distribution for both (Scott's), and
+/// Cohen's kappa and Scott's pi. A count is a number, or a `BigInt` past 2⁵³ − 1.
+#[wasm_bindgen(js_name = InterCoder)]
+pub struct JsInterCoder(stat::InterCoder);
+
+#[wasm_bindgen(js_class = InterCoder)]
+impl JsInterCoder {
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn items(&self) -> JsValue {
+        tally(self.0.items)
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn agreed(&self) -> JsValue {
+        tally(self.0.agreed)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn observed(&self) -> String {
+        self.0.observed.to_string()
+    }
+
+    #[wasm_bindgen(getter = cohenExpected)]
+    pub fn cohen_expected(&self) -> String {
+        self.0.cohen_expected.to_string()
+    }
+
+    #[wasm_bindgen(getter = cohenKappa)]
+    pub fn cohen_kappa(&self) -> String {
+        self.0.cohen_kappa.to_string()
+    }
+
+    #[wasm_bindgen(getter = scottExpected)]
+    pub fn scott_expected(&self) -> String {
+        self.0.scott_expected.to_string()
+    }
+
+    #[wasm_bindgen(getter = scottPi)]
+    pub fn scott_pi(&self) -> String {
+        self.0.scott_pi.to_string()
+    }
+
+    pub fn equals(&self, other: &JsInterCoder) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// Two coders' labels, folded an item at a time (STAT-COHEN-KAPPA, STAT-SCOTT-PI): `add` takes
+/// one item's two categories, `addCount` a cell of a confusion table, `addAll` two arrays of
+/// labels, `merge` another fold over the same categories, and `result()` kappa and pi. Its
+/// memory is in its categories, never in its items.
+#[wasm_bindgen(js_name = InterCoderFold)]
+pub struct JsInterCoderFold(stat::InterCoderFold);
+
+#[wasm_bindgen(js_class = InterCoderFold)]
+impl JsInterCoderFold {
+    #[wasm_bindgen(constructor)]
+    pub fn new(categories: JsValue) -> Out<JsInterCoderFold> {
+        stat::InterCoderFold::new(count(&categories)?)
+            .map(JsInterCoderFold)
+            .map_err(refused)
+    }
+
+    /// Adds one item, put in category `first` by the first coder and `second` by the second; a
+    /// refused item adds nothing.
+    pub fn add(&mut self, first: JsValue, second: JsValue) -> Out<()> {
+        self.0.add(count(&first)?, count(&second)?).map_err(refused)
+    }
+
+    /// Adds `count` items, each put in category `first` by the first coder and `second` by the
+    /// second: a cell of a confusion table. `count` may be a `BigInt`.
+    #[wasm_bindgen(js_name = addCount)]
+    pub fn add_count(&mut self, first: JsValue, second: JsValue, count: JsValue) -> Out<()> {
+        self.0
+            .add_count(
+                self::count(&first)?,
+                self::count(&second)?,
+                self::count(&count)?,
+            )
+            .map_err(refused)
+    }
+
+    /// Adds the items of two arrays of labels, item by item; a refused call adds nothing.
+    #[wasm_bindgen(js_name = addAll)]
+    pub fn add_all(&mut self, first: JsValue, second: JsValue) -> Out<()> {
+        self.0
+            .add_all(&indices(&first, "labels")?, &indices(&second, "labels")?)
+            .map_err(refused)
+    }
+
+    /// Adds every item of `other`, a fold over the same categories.
+    pub fn merge(&mut self, other: &JsInterCoderFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// Kappa and pi: refused for no items, and where both coders put every item in one category.
+    pub fn result(&self) -> Out<JsInterCoder> {
+        self.0.result().map(JsInterCoder).map_err(refused)
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn items(&self) -> JsValue {
+        tally(self.0.items())
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn agreed(&self) -> JsValue {
+        tally(self.0.agreed())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn categories(&self) -> usize {
+        self.0.categories()
+    }
+
+    #[wasm_bindgen(getter = firstCounts, unchecked_return_type = "ReadonlyArray<number | bigint>")]
+    pub fn first_counts(&self) -> JsValue {
+        frozen(self.0.first_counts().iter().map(|n| tally(*n)))
+    }
+
+    #[wasm_bindgen(getter = secondCounts, unchecked_return_type = "ReadonlyArray<number | bigint>")]
+    pub fn second_counts(&self) -> JsValue {
+        frozen(self.0.second_counts().iter().map(|n| tally(*n)))
+    }
+
+    pub fn equals(&self, other: &JsInterCoderFold) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// Kappa and pi of two arrays of labels, item by item, over `categories` categories.
+#[wasm_bindgen]
+pub fn stat_inter_coder(first: JsValue, second: JsValue, categories: JsValue) -> Out<JsInterCoder> {
+    stat::inter_coder(
+        &indices(&first, "labels")?,
+        &indices(&second, "labels")?,
+        count(&categories)?,
+    )
+    .map(JsInterCoder)
+    .map_err(refused)
+}
+
 /// The arrangements of a permutation test within blocks (STAT-PERMUTATION-TEST): `blocks` gives
 /// each block's number of units; every arrangement but the identity where they number at most
 /// `draws`, else `draws` drawn from `seed` on the stream `name`. `arrangement(k)` is an array of

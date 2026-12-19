@@ -1,6 +1,6 @@
 """The measure stratum from Python: the aim a programmer is handed, the exact re-score, and the statistics of a
 comparison: standard errors, the false gain of choosing the best, width against depth, the gains of a run, BM25,
-Fisher's two-way analysis of variance and the permutation test.
+Fisher's two-way analysis of variance, the permutation test, and Cohen's kappa and Scott's pi.
 
 Each closed form is checked against its formula computed here with `Fraction`, and each value is the one the npm
 package's tests pin, so the three languages are held to the same answers. The vectors are D5's reference, its hot unit
@@ -22,9 +22,9 @@ from fastwsp.make.data import from_rule, split
 from fastwsp.make.fault import plant
 from fastwsp.measure.oracle import Aim, Budget, Host, rescore_exact
 from fastwsp.measure.rank import Collection
-from fastwsp.measure.stat import (Gains, Permutations, PValue, TwoWay, TwoWayFold, depth, gains, offer, random_pick,
-                                  random_pick_cases, se, se_paired, se_paired_variance, se_variance, selection_gain,
-                                  two_way, width)
+from fastwsp.measure.stat import (Gains, InterCoder, InterCoderFold, Permutations, PValue, TwoWay, TwoWayFold, depth,
+                                  gains, inter_coder, offer, random_pick, random_pick_cases, se, se_paired,
+                                  se_paired_variance, se_variance, selection_gain, two_way, width)
 from fastwsp.search.arm import no_edit, reference
 
 SEED = 20261204
@@ -325,6 +325,117 @@ class TwoWayAnalysis(unittest.TestCase):
         self.assertEqual((f.rows, f.columns), (1, 2))
         with self.assertRaises(OutsideDomain):
             f.result()
+
+
+def kappa_pi(first, second, k):
+    """Cohen's kappa and Scott's pi as Artstein & Poesio (2008, §2.4) define them, with Fraction."""
+    n = len(first)
+    ao = F(sum(a == b for a, b in zip(first, second)), n)
+    ae_k = sum(F(first.count(c), n) * F(second.count(c), n) for c in range(k))
+    ae_p = sum(F(first.count(c) + second.count(c), 2 * n) ** 2 for c in range(k))
+    return ao, ae_k, (ao - ae_k) / (1 - ae_k), ae_p, (ao - ae_p) / (1 - ae_p)
+
+
+class InterCoderAgreement(unittest.TestCase):
+    """STAT-COHEN-KAPPA and STAT-SCOTT-PI: Cohen (1960) and Scott (1955), as Artstein & Poesio (2008) give them."""
+
+    # Artstein & Poesio (2008), Table 4: rows are coder B's category, columns coder A's.
+    TABLE_4 = [[46, 6, 0], [0, 32, 0], [0, 6, 10]]
+
+    def test_artstein_and_poesio_table_4(self):
+        f = InterCoderFold(3)
+        for b, row in enumerate(self.TABLE_4):
+            for a, n in enumerate(row):
+                f.add_count(a, b, n)
+        self.assertEqual((f.items, f.agreed, f.categories), (100, 88, 3))
+        self.assertEqual((f.first_counts, f.second_counts), ([46, 44, 10], [52, 32, 16]))
+        t = f.result()
+        self.assertIsInstance(t, InterCoder)
+        self.assertEqual((t.items, t.agreed, t.observed), (100, 88, F(22, 25)))
+        # As the paper prints them: 0.396 and 0.8013 for kappa, 0.4014 and 0.7995 for pi.
+        self.assertEqual((t.cohen_expected, t.cohen_kappa), (F(99, 250), F(121, 151)))
+        self.assertEqual((t.scott_expected, t.scott_pi), (F(2007, 5000), F(2393, 2993)))
+        self.assertEqual((round(float(t.cohen_kappa), 4), round(float(t.scott_pi), 4)), (0.8013, 0.7995))
+        first = [a for row in self.TABLE_4 for a, n in enumerate(row) for _ in range(n)]
+        second = [b for b, row in enumerate(self.TABLE_4) for n in row for _ in range(n)]
+        self.assertEqual(inter_coder(first, second, 3), t)
+
+    def test_every_table_against_the_definitions(self):
+        rng = random.Random(20261219)
+        checked = 0
+        for _ in range(400):
+            k, n = rng.randint(1, 5), rng.randint(1, 25)
+            first = [rng.randrange(k) for _ in range(n)]
+            second = [rng.randrange(k) for _ in range(n)]
+            if len(set(first + second)) == 1:
+                with self.assertRaises(OutsideDomain) as e:
+                    inter_coder(first, second, k)
+                self.assertEqual(e.exception.operation, "the agreement of two coders beyond chance")
+                continue
+            checked += 1
+            t = inter_coder(first, second, k)
+            self.assertEqual((t.observed, t.cohen_expected, t.cohen_kappa, t.scott_expected, t.scott_pi),
+                             kappa_pi(first, second, k))
+            self.assertLessEqual(t.scott_pi, t.cohen_kappa)
+            # Folded in two parts and merged, it is the one pass.
+            cut = rng.randint(0, n)
+            a, b = InterCoderFold(k), InterCoderFold(k)
+            a.add_all(first[:cut], second[:cut])
+            for x, y in zip(first[cut:], second[cut:]):
+                b.add(x, y)
+            b.merge(a)
+            self.assertEqual(b.result(), t)
+        self.assertGreater(checked, 250)
+
+    def test_refusals(self):
+        op = "the agreement of two coders beyond chance"
+        with self.assertRaises(OutsideDomain):
+            InterCoderFold(0)
+        for first, second, k in (([], [], 2), ([1, 1, 1], [1, 1, 1], 2), ([0], [0], 1), ([0, 1], [0], 2), ([0, 2], [0, 1], 2)):
+            with self.assertRaises(OutsideDomain) as e:
+                inter_coder(first, second, k)
+            self.assertEqual(e.exception.operation, op)
+        f = InterCoderFold(2)
+        f.add(0, 1)
+        before = InterCoderFold(2)
+        before.add(0, 1)
+        for call in (lambda: f.add(2, 0), lambda: f.add_count(0, 2, 5), lambda: f.add_all([0, 1], [0]),
+                     lambda: f.add_all([0, 1, 0], [0, 1, 2]), lambda: f.merge(InterCoderFold(3))):
+            with self.assertRaises(OutsideDomain):
+                call()
+        self.assertEqual(f, before)
+        with self.assertRaises(OutsideDomain):
+            f.add(-1, 0)
+
+    def test_the_extreme_counts(self):
+        def fold(cells):
+            f = InterCoderFold(2)
+            for a, b, n in cells:
+                f.add_count(a, b, n)
+            return f
+        t = fold([(0, 0, 2 ** 61), (1, 1, 2 ** 61)]).result()
+        self.assertEqual((t.items, t.cohen_kappa, t.scott_pi, t.cohen_expected), (2 ** 62, 1, 1, F(1, 2)))
+        cells = [(0, 0, 2 ** 62 - 1), (1, 1, 2 ** 61 + 5), (0, 1, 2 ** 60 + 3), (1, 0, 7)]
+        t = fold(cells).result()
+        r = [sum(n for a, _, n in cells if a == c) for c in (0, 1)]
+        c = [sum(n for _, b, n in cells if b == x) for x in (0, 1)]
+        n, d = sum(r), sum(x for a, b, x in cells if a == b)
+        m, q = sum(x * y for x, y in zip(r, c)), sum((x + y) ** 2 for x, y in zip(r, c))
+        self.assertEqual((t.items, t.agreed), (n, d))
+        self.assertEqual(t.cohen_kappa, F(n * d - m, n * n - m))
+        self.assertEqual(t.scott_pi, F(4 * n * d - q, 4 * n * n - q))
+        with self.assertRaises(fastwsp.Overflow) as e:
+            fold([(0, 0, 2 ** 62), (1, 1, 2 ** 62 - 1), (0, 1, 1)]).result()
+        self.assertEqual(e.exception.operation, "the agreement of two coders beyond chance")
+        f = fold([(0, 0, 2 ** 63), (1, 1, 2 ** 63 - 1)])
+        self.assertEqual(f.items, M64 - 1)
+        with self.assertRaises(fastwsp.Overflow):
+            f.result()
+        with self.assertRaises(fastwsp.Overflow):
+            f.add(1, 1)
+        with self.assertRaises(fastwsp.Overflow):
+            f.add_count(0, 0, M64)
+        self.assertEqual(f.items, M64 - 1)
 
 
 M64 = 2 ** 64

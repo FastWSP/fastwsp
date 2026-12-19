@@ -7,6 +7,22 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `measure::stat::inter_coder`, `InterCoder` and `InterCoderFold` (STAT-COHEN-KAPPA, STAT-SCOTT-PI): how far two
+  coders agree beyond chance, having each put the same items into one of `k` categories. `InterCoder` gives Cohen's
+  kappa and Scott's pi, with the agreement observed and the agreement each expects by chance, all exact; Artstein &
+  Poesio's (2008) worked example comes out as kappa 121/151 and pi 2393/2993. The fold takes an item, a cell of a
+  confusion table or two lists of labels at a time, keeps one count a category for each coder, and is the same in any
+  order and split. Where both coders put every item in one category, both values are 0/0, and that is refused as
+  `OutsideDomain`, never given as NaN or as 1. The credits to Cohen (1960) and Scott (1955) rest on Artstein &
+  Poesio's account and are not yet checked against the published papers ([§6.31 of the
+  design](FASTWSP-SPEC-LLD.md#631-two-coders-agreement-beyond-chance-stat-cohen-kappa-stat-scott-pi)).
+- Python `fastwsp.measure.stat.inter_coder`, `InterCoder` and `InterCoderFold`; JavaScript
+  `measure.stat.interCoder`, `InterCoder` and `InterCoderFold`, where a count past 2^53 − 1 is a `BigInt`.
+
 ## 0.6.23
 
 ### Fixed

@@ -28,7 +28,7 @@
 
 use crate::error::amount;
 use crate::ground::net::{self, Mode, Network, Outputs};
-use crate::ground::num::Rational;
+use crate::ground::num::{gcd_u128, Rational};
 use crate::ground::seed::Seed;
 use crate::ground::text::{field, hex, sha256, truth, Fields};
 use crate::law::table::{one_more, read_keep, reason, sum, Carried, Form, Keep, Outcome, Takes};
@@ -2368,6 +2368,283 @@ impl Permutations {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Two coders' agreement beyond chance (STAT-COHEN-KAPPA, STAT-SCOTT-PI), after Cohen (1960) and
+// Scott (1955), as Artstein & Poesio (2008, §2.4) set them out.
+
+const INTER_CODER: &str = "the agreement of two coders beyond chance";
+
+/// How far two coders agree beyond chance, having each put the same items into one of `k`
+/// categories: Cohen's kappa and Scott's pi, with the counts and shares they rest on.
+///
+/// Both are `(A_o − A_e)/(1 − A_e)`, where `A_o` is the share of items the two put in the same
+/// category. They differ in `A_e`, the agreement expected by chance. Cohen's takes each coder's
+/// own distribution: `A_e = Σ r_k c_k / N²`, with `r_k` and `c_k` the items the first and the
+/// second coder put in category `k`. Scott's takes one distribution for both, their labels
+/// pooled: `A_e = Σ (r_k + c_k)² / 4N²`. Over whole numbers, with `D` the items agreed on,
+/// `κ = (N·D − Σ r_k c_k)/(N² − Σ r_k c_k)` and `π = (4N·D − Σ n_k²)/(4N² − Σ n_k²)` with
+/// `n_k = r_k + c_k`, so each is exact, and `π ≤ κ`, equal where the two coders' counts are.
+/// An abstention is no category here: the caller declares it a category of its own or leaves
+/// the item out, so none is counted silently.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct InterCoder {
+    /// The items, `N`.
+    pub items: u64,
+    /// The items the two coders put in the same category, `D`.
+    pub agreed: u64,
+    /// `D/N`, the agreement observed.
+    pub observed: Rational,
+    /// The agreement expected by chance under Cohen's model, each coder's own distribution.
+    pub cohen_expected: Rational,
+    /// Cohen's kappa.
+    pub cohen_kappa: Rational,
+    /// The agreement expected by chance under Scott's model, one distribution for both.
+    pub scott_expected: Rational,
+    /// Scott's pi.
+    pub scott_pi: Rational,
+}
+
+/// Two coders' labels, folded an item at a time: it keeps each coder's count of each category
+/// and the count of items agreed on, so its memory is in its categories, never in its items.
+/// Items added and merged in any order and grouping give the same fold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InterCoderFold {
+    first: Vec<u64>,
+    second: Vec<u64>,
+    agreed: u64,
+    items: u64,
+}
+
+/// `a/b` exact, from the magnitudes `a` and `b > 0` and a sign, reduced on 128 bits before it
+/// must fit `i128`; `Overflow` where it does not.
+fn reduced(negative: bool, a: u128, b: u128) -> Result<Rational, Error> {
+    let over = || Error::Overflow {
+        operation: INTER_CODER,
+    };
+    let g = gcd_u128(a, b);
+    let n = i128::try_from(a / g).map_err(|_| over())?;
+    let d = i128::try_from(b / g).map_err(|_| over())?;
+    Rational::new(if negative { -n } else { n }, d)
+}
+
+impl InterCoderFold {
+    /// The empty fold over `categories` categories, numbered from 0. Refused for none, and
+    /// `Overflow` for more than memory can hold.
+    pub fn new(categories: usize) -> Result<Self, Error> {
+        if categories == 0 {
+            return Err(refuse(INTER_CODER, "no categories"));
+        }
+        let over = || Error::Overflow {
+            operation: INTER_CODER,
+        };
+        let mut first = Vec::new();
+        first.try_reserve_exact(categories).map_err(|_| over())?;
+        first.resize(categories, 0);
+        let mut second = Vec::new();
+        second.try_reserve_exact(categories).map_err(|_| over())?;
+        second.resize(categories, 0);
+        Ok(Self {
+            first,
+            second,
+            agreed: 0,
+            items: 0,
+        })
+    }
+
+    fn category(&self, label: usize) -> Result<(), Error> {
+        if label < self.first.len() {
+            Ok(())
+        } else {
+            Err(refuse(
+                INTER_CODER,
+                format!(
+                    "the label {label} is past the {}",
+                    amount(self.first.len(), "category")
+                ),
+            ))
+        }
+    }
+
+    /// Adds one item, put in category `first` by the first coder and `second` by the second.
+    /// Refused for a label past the categories, and `Overflow` past `u64::MAX` items; a refused
+    /// item leaves the fold unchanged.
+    pub fn add(&mut self, first: usize, second: usize) -> Result<(), Error> {
+        self.add_count(first, second, 1)
+    }
+
+    /// Adds `count` items, each put in category `first` by the first coder and `second` by the
+    /// second: a cell of a confusion table. Refused as `add` is.
+    pub fn add_count(&mut self, first: usize, second: usize, count: u64) -> Result<(), Error> {
+        self.category(first)?;
+        self.category(second)?;
+        let items = self.items.checked_add(count).ok_or(Error::Overflow {
+            operation: INTER_CODER,
+        })?;
+        // Each count is at most `items`, so none of these can overflow.
+        self.items = items;
+        self.first[first] += count;
+        self.second[second] += count;
+        if first == second {
+            self.agreed += count;
+        }
+        Ok(())
+    }
+
+    /// Adds the items of two lists of labels, item by item. Refused for lists of different
+    /// lengths or any label past the categories, and `Overflow` past `u64::MAX` items; a refused
+    /// call adds nothing.
+    pub fn add_all(&mut self, first: &[usize], second: &[usize]) -> Result<(), Error> {
+        if first.len() != second.len() {
+            return Err(refuse(
+                INTER_CODER,
+                format!(
+                    "the first coder has {} and the second {}",
+                    amount(first.len(), "label"),
+                    amount(second.len(), "label")
+                ),
+            ));
+        }
+        for label in first.iter().chain(second) {
+            self.category(*label)?;
+        }
+        let n = u64::try_from(first.len()).map_err(|_| Error::Overflow {
+            operation: INTER_CODER,
+        })?;
+        self.items.checked_add(n).ok_or(Error::Overflow {
+            operation: INTER_CODER,
+        })?;
+        for (a, b) in first.iter().zip(second) {
+            self.add_count(*a, *b, 1)?;
+        }
+        Ok(())
+    }
+
+    /// Adds every item of `other`, a fold over the same categories. Refused otherwise, and
+    /// `Overflow` past `u64::MAX` items; a refused merge leaves the fold unchanged.
+    pub fn merge(&mut self, other: &InterCoderFold) -> Result<(), Error> {
+        if other.first.len() != self.first.len() {
+            return Err(refuse(
+                INTER_CODER,
+                format!(
+                    "a fold of {} merged into one of {}",
+                    amount(other.first.len(), "category"),
+                    amount(self.first.len(), "category")
+                ),
+            ));
+        }
+        let items = self.items.checked_add(other.items).ok_or(Error::Overflow {
+            operation: INTER_CODER,
+        })?;
+        // Each count is at most its fold's items, so the sums are at most `items`.
+        self.items = items;
+        self.agreed += other.agreed;
+        for (a, b) in self.first.iter_mut().zip(&other.first) {
+            *a += b;
+        }
+        for (a, b) in self.second.iter_mut().zip(&other.second) {
+            *a += b;
+        }
+        Ok(())
+    }
+
+    /// The items added, `N`.
+    pub fn items(&self) -> u64 {
+        self.items
+    }
+
+    /// The items the two coders put in the same category, `D`.
+    pub fn agreed(&self) -> u64 {
+        self.agreed
+    }
+
+    /// The categories.
+    pub fn categories(&self) -> usize {
+        self.first.len()
+    }
+
+    /// The first coder's count of each category, `r_k`.
+    pub fn first_counts(&self) -> &[u64] {
+        &self.first
+    }
+
+    /// The second coder's count of each category, `c_k`.
+    pub fn second_counts(&self) -> &[u64] {
+        &self.second
+    }
+
+    /// Kappa and pi, exact. Refused where they are `0/0`: for no items, and where both coders
+    /// put every item in one and the same category, so that chance alone agrees on every item.
+    /// `Overflow` where `4N²` leaves 128 bits, as it does from `2⁶³` items, or a value reduced
+    /// to its lowest terms leaves `i128`.
+    pub fn result(&self) -> Result<InterCoder, Error> {
+        if self.items == 0 {
+            return Err(refuse(INTER_CODER, "no items"));
+        }
+        let over = || Error::Overflow {
+            operation: INTER_CODER,
+        };
+        let (n, d) = (u128::from(self.items), u128::from(self.agreed));
+        // N < 2⁶⁴, so N², N·D and Σ r_k c_k ≤ N² fit in 128 bits.
+        let nn = n * n;
+        let nd = n * d;
+        let mut m: u128 = 0;
+        let mut pooled: u128 = 0;
+        for (r, c) in self.first.iter().zip(&self.second) {
+            m += u128::from(*r) * u128::from(*c);
+            let nk = u128::from(*r) + u128::from(*c);
+            pooled = nk
+                .checked_mul(nk)
+                .and_then(|s| pooled.checked_add(s))
+                .ok_or_else(over)?;
+        }
+        if m == nn {
+            let k = self
+                .first
+                .iter()
+                .position(|r| *r == self.items)
+                .unwrap_or(0);
+            return Err(refuse(
+                INTER_CODER,
+                format!(
+                    "both coders put every item in category {k}, so chance agrees on every item \
+                     and kappa and pi are 0/0"
+                ),
+            ));
+        }
+        let nn4 = nn.checked_mul(4).ok_or_else(over)?;
+        let nd4 = nd.checked_mul(4).ok_or_else(over)?;
+        let chance = |agreed: u128, expected: u128, whole: u128| {
+            if agreed >= expected {
+                reduced(false, agreed - expected, whole - expected)
+            } else {
+                reduced(true, expected - agreed, whole - expected)
+            }
+        };
+        Ok(InterCoder {
+            items: self.items,
+            agreed: self.agreed,
+            observed: reduced(false, d, n)?,
+            cohen_expected: reduced(false, m, nn)?,
+            cohen_kappa: chance(nd, m, nn)?,
+            scott_expected: reduced(false, pooled, nn4)?,
+            scott_pi: chance(nd4, pooled, nn4)?,
+        })
+    }
+}
+
+/// Kappa and pi of two lists of labels, item by item, over `categories` categories:
+/// `InterCoderFold` over them. Refused as the fold's `add_all` and `result` are.
+pub fn inter_coder(
+    first: &[usize],
+    second: &[usize],
+    categories: usize,
+) -> Result<InterCoder, Error> {
+    let mut fold = InterCoderFold::new(categories)?;
+    fold.add_all(first, second)?;
+    fold.result()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4226,5 +4503,263 @@ mod two_way_and_permutation_tests {
             p.p_value(&Rational::ZERO, &ints(&[1, 2])),
             Err(Error::OutsideDomain { .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod inter_coder_tests {
+    use super::*;
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    /// Artstein & Poesio (2008), Table 4: two coders, three categories (Statement, Info-Request,
+    /// Check), 100 utterances; rows are coder B's category, columns coder A's.
+    const TABLE_4: [[u64; 3]; 3] = [[46, 6, 0], [0, 32, 0], [0, 6, 10]];
+
+    fn table_4() -> InterCoderFold {
+        let mut f = InterCoderFold::new(3).unwrap();
+        for (b, row) in TABLE_4.iter().enumerate() {
+            for (a, n) in row.iter().enumerate() {
+                f.add_count(a, b, *n).unwrap();
+            }
+        }
+        f
+    }
+
+    #[test]
+    fn artstein_and_poesio_table_4_exactly() {
+        let f = table_4();
+        assert_eq!((f.items(), f.agreed(), f.categories()), (100, 88, 3));
+        assert_eq!(f.first_counts(), [46, 44, 10]);
+        assert_eq!(f.second_counts(), [52, 32, 16]);
+        let t = f.result().unwrap();
+        assert_eq!((t.items, t.agreed), (100, 88));
+        assert_eq!(t.observed, q(22, 25));
+        assert_eq!(t.cohen_expected, q(99, 250)); // 0.396
+        assert_eq!(t.cohen_kappa, q(121, 151)); // ≈ 0.8013
+        assert_eq!(t.scott_expected, q(2007, 5000)); // 0.4014
+        assert_eq!(t.scott_pi, q(2393, 2993)); // ≈ 0.7995
+                                               // The same items as two lists of labels, and with the coders swapped.
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        for (b, row) in TABLE_4.iter().enumerate() {
+            for (a, n) in row.iter().enumerate() {
+                for _ in 0..*n {
+                    first.push(a);
+                    second.push(b);
+                }
+            }
+        }
+        assert_eq!(inter_coder(&first, &second, 3).unwrap(), t);
+        let swapped = inter_coder(&second, &first, 3).unwrap();
+        assert_eq!(
+            (swapped.cohen_kappa, swapped.scott_pi),
+            (t.cohen_kappa, t.scott_pi)
+        );
+    }
+
+    #[test]
+    fn a_small_table_by_hand() {
+        // N = 4, D = 3, first [2, 2], second [1, 3]: κ = (12 − 8)/(16 − 8), π = (48 − 34)/(64 − 34).
+        let t = inter_coder(&[0, 0, 1, 1], &[0, 1, 1, 1], 2).unwrap();
+        assert_eq!((t.items, t.agreed), (4, 3));
+        assert_eq!(t.observed, q(3, 4));
+        assert_eq!(t.cohen_expected, q(1, 2));
+        assert_eq!(t.cohen_kappa, q(1, 2));
+        assert_eq!(t.scott_expected, q(17, 32));
+        assert_eq!(t.scott_pi, q(7, 15));
+        // One coder in one category, the other not: κ is exactly 0, with no special case.
+        let t = inter_coder(&[0, 0, 0, 0, 0], &[0, 0, 1, 0, 1], 2).unwrap();
+        assert_eq!(t.cohen_kappa, Rational::ZERO);
+        assert_eq!(t.scott_pi, q(-1, 4));
+        // Every item agreed, over two categories: both are 1.
+        let t = inter_coder(&[0, 1, 1], &[0, 1, 1], 2).unwrap();
+        assert_eq!((t.cohen_kappa, t.scott_pi), (Rational::ONE, Rational::ONE));
+        // Always disagreeing, with equal margins: both are −1.
+        let t = inter_coder(&[0, 1], &[1, 0], 2).unwrap();
+        assert_eq!(
+            (t.cohen_kappa, t.scott_pi),
+            (Rational::integer(-1), Rational::integer(-1))
+        );
+    }
+
+    #[test]
+    fn the_laws_over_many_tables() {
+        // xorshift64, so the tables are the same on every run.
+        let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = |m: u64| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s % m
+        };
+        let mut checked = 0;
+        for _ in 0..3000 {
+            let k = 1 + next(5) as usize;
+            let n = 1 + next(30) as usize;
+            let first: Vec<usize> = (0..n).map(|_| next(k as u64) as usize).collect();
+            let second: Vec<usize> = (0..n).map(|_| next(k as u64) as usize).collect();
+            let Ok(t) = inter_coder(&first, &second, k) else {
+                // Refused only where every label of both coders is one category.
+                let c = first[0];
+                assert!(first.iter().chain(&second).all(|x| *x == c));
+                continue;
+            };
+            checked += 1;
+            let agreed = first.iter().zip(&second).filter(|(a, b)| a == b).count();
+            assert_eq!(t.observed, q(agreed as i128, n as i128));
+            assert!(t.scott_pi <= t.cohen_kappa, "π ≤ κ");
+            assert!(t.scott_expected >= t.cohen_expected);
+            for v in [t.cohen_kappa, t.scott_pi] {
+                assert!(v >= Rational::integer(-1) && v <= Rational::ONE);
+            }
+            let swapped = inter_coder(&second, &first, k).unwrap();
+            assert_eq!(swapped.cohen_kappa, t.cohen_kappa);
+            assert_eq!(swapped.scott_pi, t.scott_pi);
+            // Equal margins make the two the same.
+            let (mut sa, mut sb) = (first.clone(), second.clone());
+            sa.sort_unstable();
+            sb.sort_unstable();
+            if sa == sb {
+                assert_eq!(t.cohen_kappa, t.scott_pi);
+            }
+            // Folded in two parts and merged, in either order, it is the one pass.
+            let cut = next(n as u64 + 1) as usize;
+            let mut left = InterCoderFold::new(k).unwrap();
+            left.add_all(&first[..cut], &second[..cut]).unwrap();
+            let mut right = InterCoderFold::new(k).unwrap();
+            right.add_all(&first[cut..], &second[cut..]).unwrap();
+            let mut lr = left.clone();
+            lr.merge(&right).unwrap();
+            right.merge(&left).unwrap();
+            assert_eq!(lr, right);
+            assert_eq!(lr.result().unwrap(), t);
+        }
+        // One table in five has one category, which is always refused.
+        assert!(checked > 2000, "{checked}");
+    }
+
+    #[test]
+    fn the_agreement_refuses() {
+        let outside = |r: Result<InterCoder, Error>| matches!(r, Err(Error::OutsideDomain { operation, .. }) if operation == INTER_CODER);
+        assert!(matches!(
+            InterCoderFold::new(0),
+            Err(Error::OutsideDomain { .. })
+        ));
+        assert!(matches!(
+            InterCoderFold::new(usize::MAX),
+            Err(Error::Overflow { .. })
+        ));
+        // No items, and the 0/0: every label of both coders one category.
+        assert!(outside(InterCoderFold::new(2).unwrap().result()));
+        assert!(outside(inter_coder(&[], &[], 2)));
+        assert!(outside(inter_coder(&[1, 1, 1], &[1, 1, 1], 2)));
+        assert!(outside(inter_coder(&[0], &[0], 1)));
+        let Err(Error::OutsideDomain { reason, .. }) = inter_coder(&[1, 1], &[1, 1], 3) else {
+            panic!("refused");
+        };
+        assert!(reason.contains("category 1"), "{reason}");
+        // A label past the categories, or lists of different lengths, add nothing.
+        let mut f = InterCoderFold::new(2).unwrap();
+        f.add(0, 1).unwrap();
+        let before = f.clone();
+        assert!(matches!(f.add(2, 0), Err(Error::OutsideDomain { .. })));
+        assert!(matches!(
+            f.add_count(0, 2, 5),
+            Err(Error::OutsideDomain { .. })
+        ));
+        assert!(matches!(
+            f.add_all(&[0, 1], &[0]),
+            Err(Error::OutsideDomain { .. })
+        ));
+        assert!(matches!(
+            f.add_all(&[0, 1, 0], &[0, 1, 2]),
+            Err(Error::OutsideDomain { .. })
+        ));
+        assert!(matches!(
+            f.merge(&InterCoderFold::new(3).unwrap()),
+            Err(Error::OutsideDomain { .. })
+        ));
+        assert!(outside(inter_coder(&[0, 1], &[0], 2)));
+        assert_eq!(f, before);
+        f.add_count(1, 1, 0).unwrap();
+        assert_eq!(f, before);
+    }
+
+    #[test]
+    fn the_extreme_counts_are_exact_or_refused_as_an_overflow() {
+        let over = |r: Result<InterCoder, Error>| matches!(r, Err(Error::Overflow { operation }) if operation == INTER_CODER);
+        let fold = |cells: &[(usize, usize, u64)]| {
+            let mut f = InterCoderFold::new(2).unwrap();
+            for (a, b, n) in cells {
+                f.add_count(*a, *b, *n).unwrap();
+            }
+            f
+        };
+        // 2^62 items, agreed in two equal halves.
+        let t = fold(&[(0, 0, 1 << 61), (1, 1, 1 << 61)]).result().unwrap();
+        assert_eq!(t.items, 1 << 62);
+        assert_eq!((t.cohen_expected, t.scott_expected), (q(1, 2), q(1, 2)));
+        assert_eq!((t.cohen_kappa, t.scott_pi), (Rational::ONE, Rational::ONE));
+        // Near 2^63 items with disagreement: every value reduced exactly on 128-bit magnitudes.
+        let t = fold(&[
+            (0, 0, (1 << 62) - 1),
+            (1, 1, (1 << 61) + 5),
+            (0, 1, (1 << 60) + 3),
+            (1, 0, 7),
+        ])
+        .result()
+        .unwrap();
+        assert_eq!(
+            (t.items, t.agreed),
+            (8070450532247928846, 6917529027641081860)
+        );
+        assert_eq!(t.observed, q(3458764513820540930, 4035225266123964423));
+        assert_eq!(
+            t.cohen_expected,
+            q(
+                1234283138943136171402211392210899533,
+                2326148992623602785652112887738531847
+            )
+        );
+        assert_eq!(
+            t.cohen_kappa,
+            q(
+                759558854734237642565185216637005237,
+                1091865853680466614249901495527632314
+            )
+        );
+        assert_eq!(
+            t.scott_expected,
+            q(
+                8806135472075067682775534123404492829,
+                16283042948365219499564790214169722929
+            )
+        );
+        assert_eq!(
+            t.scott_pi,
+            q(
+                5150758483666549014996242138530840561,
+                7476907476290151816789256090765230100
+            )
+        );
+        // 2^63 items: 4N² leaves 128 bits, so π's terms are refused.
+        assert!(over(
+            fold(&[(0, 0, 1 << 62), (1, 1, (1 << 62) - 1), (0, 1, 1)]).result()
+        ));
+        // u64::MAX items: refused, and one more item is refused by the fold, which keeps its count.
+        let mut f = fold(&[(0, 0, 1 << 63), (1, 1, (1 << 63) - 1)]);
+        assert_eq!(f.items(), u64::MAX);
+        assert!(over(f.result()));
+        let before = f.clone();
+        assert!(matches!(f.add(1, 1), Err(Error::Overflow { .. })));
+        assert!(matches!(
+            f.add_count(0, 1, u64::MAX),
+            Err(Error::Overflow { .. })
+        ));
+        assert!(matches!(f.add_all(&[0], &[0]), Err(Error::Overflow { .. })));
+        assert!(matches!(f.merge(&before), Err(Error::Overflow { .. })));
+        assert_eq!(f, before);
     }
 }

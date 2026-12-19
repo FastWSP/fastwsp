@@ -1305,6 +1305,57 @@ test("Fisher's Table 45 from his Table 44, and a permutation test dealt as Pytho
   assert.throws(() => new Permutations([], 5, 1, "perm"), refusal("OutsideDomain"));
 });
 
+test("Cohen's kappa and Scott's pi on Artstein & Poesio's Table 4, as Python gives them", () => {
+  const { InterCoder, InterCoderFold, interCoder } = measure.stat;
+  const op = { operation: "the agreement of two coders beyond chance" };
+  // Rows are coder B's category, columns coder A's.
+  const table4 = [[46, 6, 0], [0, 32, 0], [0, 6, 10]];
+  const f = new InterCoderFold(3);
+  table4.forEach((row, b) => row.forEach((n, a) => f.addCount(a, b, n)));
+  assert.deepEqual([f.items, f.agreed, f.categories, f.firstCounts, f.secondCounts],
+    [100, 88, 3, [46, 44, 10], [52, 32, 16]]);
+  const t = f.result();
+  assert.ok(t instanceof InterCoder);
+  assert.deepEqual([t.items, t.agreed, t.observed], [100, 88, "22/25"]);
+  assert.deepEqual([t.cohenExpected, t.cohenKappa, t.scottExpected, t.scottPi],
+    ["99/250", "121/151", "2007/5000", "2393/2993"]);
+  const first = table4.flatMap((row) => row.flatMap((n, a) => Array(n).fill(a)));
+  const second = table4.flatMap((row, b) => row.flatMap((n) => Array(n).fill(b)));
+  assert.ok(interCoder(first, second, 3).equals(t));
+  const [left, right] = [new InterCoderFold(3), new InterCoderFold(3)];
+  left.addAll(first.slice(0, 40), second.slice(0, 40));
+  first.slice(40).forEach((a, i) => right.add(a, second[40 + i]));
+  right.merge(left);
+  assert.ok(right.result().equals(t));
+  // One coder in one category: kappa is exactly 0.
+  assert.deepEqual([interCoder([0, 0, 0, 0, 0], [0, 0, 1, 0, 1], 2).cohenKappa, interCoder([0, 0, 0, 0, 0], [0, 0, 1, 0, 1], 2).scottPi], ["0", "-1/4"]);
+  // The 0/0, no items, and labels past the categories are refused; a refused call adds nothing.
+  assert.throws(() => interCoder([1, 1, 1], [1, 1, 1], 2), refusal("OutsideDomain", op));
+  assert.throws(() => interCoder([], [], 2), refusal("OutsideDomain", op));
+  assert.throws(() => new InterCoderFold(0), refusal("OutsideDomain", op));
+  assert.throws(() => left.add(3, 0), refusal("OutsideDomain", op));
+  assert.throws(() => left.addAll([0, 1], [0]), refusal("OutsideDomain", op));
+  assert.throws(() => left.merge(new InterCoderFold(2)), refusal("OutsideDomain", op));
+  assert.equal(left.items, 40);
+  // The extreme counts cross as BigInts, exact.
+  const big = new InterCoderFold(2);
+  [[0, 0, (1n << 62n) - 1n], [1, 1, (1n << 61n) + 5n], [0, 1, (1n << 60n) + 3n], [1, 0, 7]].forEach(([a, b, n]) => big.addCount(a, b, n));
+  const r = big.result();
+  assert.deepEqual([r.items, r.agreed], [8070450532247928846n, 6917529027641081860n]);
+  assert.equal(r.cohenKappa, "759558854734237642565185216637005237/1091865853680466614249901495527632314");
+  assert.equal(r.scottPi, "5150758483666549014996242138530840561/7476907476290151816789256090765230100");
+  const edge = new InterCoderFold(2);
+  [[0, 0, 1n << 62n], [1, 1, (1n << 62n) - 1n], [0, 1, 1]].forEach(([a, b, n]) => edge.addCount(a, b, n));
+  assert.throws(() => edge.result(), refusal("Overflow", op));
+  const full = new InterCoderFold(2);
+  full.addCount(0, 0, 1n << 63n);
+  full.addCount(1, 1, (1n << 63n) - 1n);
+  assert.equal(full.items, (1n << 64n) - 1n);
+  assert.throws(() => full.add(1, 1), refusal("Overflow", op));
+  assert.throws(() => full.addCount(0, 0, 1n << 64n), refusal("Overflow"));
+  assert.equal(full.items, (1n << 64n) - 1n);
+});
+
 test("the perceptron and its average repair naive Bayes's network, and Winnow learns a disjunction, as Python does", () => {
   const { Learned, averagedPerceptron, perceptron, winnow } = search.repair;
   const docs = [[[3, 5, 4], 0], [[3, 0, 5, 2], 0], [[1, 0, 5, 0, 1], 1], [[1, 4, 3, 0], 2], [[4, 2], 2],
@@ -1600,8 +1651,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 118);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10252);
+  assert.equal(caps.length, 120);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10452);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",

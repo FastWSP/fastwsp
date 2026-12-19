@@ -5475,6 +5475,173 @@ fn stat_two_way(table: Vec<Vec<Exact>>) -> PyResult<PyTwoWay> {
     stat::two_way(&table).map(PyTwoWay).map_err(refused)
 }
 
+/// Two coders' agreement beyond chance (STAT-COHEN-KAPPA, STAT-SCOTT-PI): the items, the items
+/// agreed on, and as `Fraction`s the agreement observed, the agreement expected by chance under
+/// each coder's own distribution (Cohen's) and under one distribution for both (Scott's), and
+/// Cohen's kappa and Scott's pi.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "InterCoder")]
+struct PyInterCoder(stat::InterCoder);
+
+#[pymethods]
+impl PyInterCoder {
+    #[getter]
+    fn items(&self) -> u64 {
+        self.0.items
+    }
+
+    #[getter]
+    fn agreed(&self) -> u64 {
+        self.0.agreed
+    }
+
+    #[getter]
+    fn observed<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.observed)
+    }
+
+    #[getter]
+    fn cohen_expected<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.cohen_expected)
+    }
+
+    #[getter]
+    fn cohen_kappa<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.cohen_kappa)
+    }
+
+    #[getter]
+    fn scott_expected<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.scott_expected)
+    }
+
+    #[getter]
+    fn scott_pi<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.scott_pi)
+    }
+
+    fn __eq__(&self, other: &PyInterCoder) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "InterCoder(items={}, agreed={}, cohen_kappa={}, scott_pi={})",
+            self.0.items, self.0.agreed, self.0.cohen_kappa, self.0.scott_pi
+        )
+    }
+}
+
+/// Two coders' labels, folded an item at a time (STAT-COHEN-KAPPA, STAT-SCOTT-PI): `add` takes
+/// one item's two categories, `add_count` a cell of a confusion table, `add_all` two lists of
+/// labels, `merge` another fold over the same categories, and `result()` kappa and pi. Its
+/// memory is in its categories, never in its items.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "InterCoderFold")]
+struct PyInterCoderFold(std::sync::Mutex<stat::InterCoderFold>);
+
+#[pymethods]
+impl PyInterCoderFold {
+    #[new]
+    fn new(categories: Count<usize>) -> PyResult<Self> {
+        stat::InterCoderFold::new(categories.0)
+            .map(|f| Self(std::sync::Mutex::new(f)))
+            .map_err(refused)
+    }
+
+    /// Adds one item, put in category `first` by the first coder and `second` by the second; a
+    /// refused item adds nothing.
+    fn add(&self, first: Count<usize>, second: Count<usize>) -> PyResult<()> {
+        let added = locked(&self.0).add(first.0, second.0);
+        added.map_err(refused)
+    }
+
+    /// Adds `count` items, each put in category `first` by the first coder and `second` by the
+    /// second: a cell of a confusion table.
+    fn add_count(
+        &self,
+        first: Count<usize>,
+        second: Count<usize>,
+        count: Count<u64>,
+    ) -> PyResult<()> {
+        let added = locked(&self.0).add_count(first.0, second.0, count.0);
+        added.map_err(refused)
+    }
+
+    /// Adds the items of two lists of labels, item by item; a refused call adds nothing.
+    fn add_all(&self, first: Vec<Count<usize>>, second: Vec<Count<usize>>) -> PyResult<()> {
+        let first: Vec<usize> = first.into_iter().map(|c| c.0).collect();
+        let second: Vec<usize> = second.into_iter().map(|c| c.0).collect();
+        let added = locked(&self.0).add_all(&first, &second);
+        added.map_err(refused)
+    }
+
+    /// Adds every item of `other`, a fold over the same categories.
+    fn merge(&self, other: &PyInterCoderFold) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// Kappa and pi: refused for no items, and where both coders put every item in one category.
+    fn result(&self) -> PyResult<PyInterCoder> {
+        let got = locked(&self.0).result();
+        got.map(PyInterCoder).map_err(refused)
+    }
+
+    #[getter]
+    fn items(&self) -> u64 {
+        locked(&self.0).items()
+    }
+
+    #[getter]
+    fn agreed(&self) -> u64 {
+        locked(&self.0).agreed()
+    }
+
+    #[getter]
+    fn categories(&self) -> usize {
+        locked(&self.0).categories()
+    }
+
+    #[getter]
+    fn first_counts(&self) -> Vec<u64> {
+        locked(&self.0).first_counts().to_vec()
+    }
+
+    #[getter]
+    fn second_counts(&self) -> Vec<u64> {
+        locked(&self.0).second_counts().to_vec()
+    }
+
+    fn __eq__(&self, other: &PyInterCoderFold) -> bool {
+        let theirs = locked(&other.0).clone();
+        *locked(&self.0) == theirs
+    }
+
+    fn __repr__(&self) -> String {
+        let f = locked(&self.0);
+        format!(
+            "InterCoderFold(items={}, agreed={}, categories={})",
+            f.items(),
+            f.agreed(),
+            f.categories()
+        )
+    }
+}
+
+/// Kappa and pi of two lists of labels, item by item, over `categories` categories.
+#[pyfunction]
+fn stat_inter_coder(
+    first: Vec<Count<usize>>,
+    second: Vec<Count<usize>>,
+    categories: Count<usize>,
+) -> PyResult<PyInterCoder> {
+    let first: Vec<usize> = first.into_iter().map(|c| c.0).collect();
+    let second: Vec<usize> = second.into_iter().map(|c| c.0).collect();
+    stat::inter_coder(&first, &second, categories.0)
+        .map(PyInterCoder)
+        .map_err(refused)
+}
+
 /// The arrangements of a permutation test within blocks (STAT-PERMUTATION-TEST): `blocks` gives
 /// each block's number of units; every arrangement but the identity where they number at most
 /// `draws`, else `draws` drawn from `seed` on the stream `name`. `arrangement(k)` is a list of the
@@ -7102,6 +7269,9 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("stat_TwoWay", py.get_type::<PyTwoWay>())?;
     m.add("stat_TwoWayFold", py.get_type::<PyTwoWayFold>())?;
     m.add_function(wrap_pyfunction!(stat_two_way, m)?)?;
+    m.add("stat_InterCoder", py.get_type::<PyInterCoder>())?;
+    m.add("stat_InterCoderFold", py.get_type::<PyInterCoderFold>())?;
+    m.add_function(wrap_pyfunction!(stat_inter_coder, m)?)?;
     m.add("stat_Permutations", py.get_type::<PyPermutations>())?;
     m.add("stat_PValue", py.get_type::<PyPValue>())?;
     m.add("stat_SuccessRule", py.get_type::<PySuccessRule>())?;

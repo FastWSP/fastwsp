@@ -1,2 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
+registry_capabilities STAT-COHEN-KAPPA and STAT-SCOTT-PI are added after STAT-PERMUTATION-TEST: Cohen's kappa and Scott's pi, two coders' agreement beyond chance, exact (LLD §6.31)
+registry_records the registry holds 120 capabilities, with STAT-COHEN-KAPPA and STAT-SCOTT-PI

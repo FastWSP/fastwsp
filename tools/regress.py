@@ -852,6 +852,21 @@ def stat_two_way_and_permutations():
             run(lambda: drawn.p_value(0, [1])))
 
 
+@case("measure.stat.inter_coder", "measure.stat.InterCoder", "measure.stat.InterCoderFold")
+def stat_inter_coder():
+    from fastwsp.measure.stat import InterCoderFold, inter_coder
+    first, second = [0, 0, 1, 2, 2, 1, 0, 2, 1, 1], [0, 1, 1, 2, 0, 1, 0, 2, 2, 1]
+    fold = InterCoderFold(3)
+    for a, b, n in [(0, 0, 46), (1, 0, 6), (1, 1, 32), (1, 2, 6), (2, 2, 10)]:
+        fold.add_count(a, b, n)
+    big = InterCoderFold(2)
+    for a, b, n in [(0, 0, 2 ** 62 - 1), (1, 1, 2 ** 61 + 5), (0, 1, 2 ** 60 + 3), (1, 0, 7)]:
+        big.add_count(a, b, n)
+    return (show(inter_coder(first, second, 3)), show(fold.result()), fold.first_counts, fold.second_counts,
+            show(big.result()), run(lambda: inter_coder([1, 1], [1, 1], 2)), run(lambda: inter_coder([], [], 2)),
+            run(lambda: fold.add(3, 0)), run(lambda: InterCoderFold(0)))
+
+
 @case("measure.stat.SelectiveFold", "measure.stat.SelectivePairedFold", "measure.stat.SelectiveLeanFold",
       "measure.stat.Reply", needs=("measure.stat.SelectiveLeanFold.bytes",))
 def stat_folds():

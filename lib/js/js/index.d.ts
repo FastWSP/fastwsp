@@ -238,6 +238,10 @@ export declare namespace measure {
     type Evidence = m.Evidence;
     const Gains: typeof m.Gains;
     type Gains = m.Gains;
+    const InterCoder: typeof m.InterCoder;
+    type InterCoder = m.InterCoder;
+    const InterCoderFold: typeof m.InterCoderFold;
+    type InterCoderFold = m.InterCoderFold;
     const PValue: typeof m.PValue;
     type PValue = m.PValue;
     const Permutations: typeof m.Permutations;
@@ -265,6 +269,7 @@ export declare namespace measure {
     const above: typeof m.stat_above;
     const depth: typeof m.stat_depth;
     const gains: typeof m.stat_gains;
+    const interCoder: typeof m.stat_inter_coder;
     const judge: typeof m.stat_judge;
     const offer: typeof m.stat_offer;
     const randomPick: typeof m.stat_random_pick;

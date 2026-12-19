@@ -29,13 +29,13 @@
   **ground → law → make → know → measure → search → host**
 
   The 29 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **118 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 87 are exact, 12 certified, 7 bounded, 6 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 42 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 36 extend one with the departure named, and 72 are fastwsp's own (§7.4).
+- **120 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 89 are exact, 12 certified, 7 bounded, 6 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 44 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 38 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **86.9**.
-  - The bands are **Law 68 · Proof 26 · Bound 12 · Trial 6 · Frontier 6**.
+  - The mean is **87.1**.
+  - The bands are **Law 70 · Proof 26 · Bound 12 · Trial 6 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 74.6 and the host stratum 49.4. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -135,7 +135,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 25 | 91.6 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
-| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 19 | 90.3 |
+| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 21 | 91.2 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 12 | 74.6 |
 | 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 49.4 |
 
@@ -308,7 +308,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 68 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 70 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 26 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 12 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 6 |
@@ -373,11 +373,11 @@ It was not given this document, the notebook, the index, the READMEs or the bind
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 106 | 94 | 87 | 84 | 56 |
-| The final score agrees with the first | 112 | 101 | 93 | 80 | 62 |
-| The final score agrees with the second | 112 | 109 | 105 | 104 | 81 |
+| The second agrees with the first | 108 | 96 | 89 | 86 | 58 |
+| The final score agrees with the first | 114 | 103 | 95 | 82 | 64 |
+| The final score agrees with the second | 114 | 111 | 107 | 106 | 83 |
 
-The mean CDS is 88.9 by the first scoring, 85.4 by the second and 86.9 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 104, for 48.
+The mean CDS is 89.1 by the first scoring, 85.7 by the second and 87.1 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 106, for 50.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
@@ -579,7 +579,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | SHRINK-UNHEARD-INPUT | remove an input nobody listens to | `shrink::drop_unheard_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 
 === §5.5 measure
-### 5.5 measure: 19 capabilities, mean CDS 90.3
+### 5.5 measure: 21 capabilities, mean CDS 91.2
 
 | Code | Capability | Rust entry (`fastwsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -599,6 +599,8 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | STAT-SELECTIVE-LEAN | the lean of a classifier that may abstain, and answers that never came | `stat::selective_lean`, `stat::SelectiveLean`, `stat::SelectiveLeanFold`, `stat::selective_lean_paired`, `stat::SelectiveLeanPaired`, `stat::Reply`, `stat::reply` | E | 40·25·20·10 | **95** | ext of §8.1 | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
 | STAT-TWO-WAY-ANOVA | the two-way analysis of variance, one value a cell | `stat::two_way`, `stat::TwoWay`, `stat::TwoWayFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Fisher 1925 |
 | STAT-PERMUTATION-TEST | the permutation test within blocks, dealt and judged without a call | `stat::Permutations`, `stat::PValue` | S | 12·10·15·15 | **52** | ext of §8.1 | Phipson & Smyth 2010 |
+| STAT-COHEN-KAPPA | two coders' agreement beyond chance, each coder's own distribution | `stat::inter_coder`, `stat::InterCoder`, `stat::InterCoderFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Cohen 1960; Artstein & Poesio 2008 |
+| STAT-SCOTT-PI | two coders' agreement beyond chance, one distribution for both | `stat::inter_coder`, `stat::InterCoder`, `stat::InterCoderFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Scott 1955; Artstein & Poesio 2008 |
 | RANK-BM25 | BM25 relevance in fixed point, from a collection folded by its counts | `rank::Collection` | B | 24·25·20·10 | **79** | ext of §4.1 | Robertson & Zaragoza 2009 |
 | LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append`, `ledger::Chain`, `ledger::Record`, `ledger::sha256`, `ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
 | LEDGER-REPLAY | replay to identical bytes | `ledger::replay`, `ledger::Session` | E | 40·25·20·10 | **95** | §15.2 |  |
@@ -637,10 +639,10 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 118 capabilities, ordered by CDS.
+These are the same 120 capabilities, ordered by CDS.
 
-- **Law (68)**
-  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, LEDGER-HASH-CHAIN
+- **Law (70)**
+  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-COHEN-KAPPA, STAT-SCOTT-PI, LEDGER-HASH-CHAIN
   - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
 - **Proof (26)**
   - **92:** COUNT-ROUNDING
@@ -1493,7 +1495,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 37 of 37 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
-| **measure** | 47 of 47 | `oracle` `stat` `rank` `ledger` |
+| **measure** | 50 of 50 | `oracle` `stat` `rank` `ledger` |
 | **search** | 15 of 15 | `arm` `repair` `choose` |
 | **host** | 11 of 11 | `task` `protocol` `socket` |
 
@@ -2530,6 +2532,29 @@ The core takes values and gives values, synchronously: it reads no clock and no 
 
 `host/js/examples/worker` runs the same in a browser by hand. In it, D5's points are stored as two blocks and read back by digest for each of 500 batches of a fold, and the fold is stored and read back. Three runs at once share the files under their locks. A Worker that stays holds a fold across calls, each of which adds 500 batches read from the store, and a call that never ends is aborted.
 
+### 6.31 Two coders' agreement beyond chance (STAT-COHEN-KAPPA, STAT-SCOTT-PI)
+
+Two coders put the same items into one of `k` categories: a network and the reference, or two programmers. The share of items they agree on (TABLE-AGREEMENT counts it) says too much, as chance alone agrees on some. Cohen's kappa ([Cohen 1960](https://doi.org/10.1177/001316446002000104)) and Scott's pi ([Scott 1955](https://doi.org/10.1086/266577)) take chance out, as [Artstein & Poesio (2008)](https://doi.org/10.1162/coli.07-034-R2), §2.4, set them out. Both are `(A_o − A_e)/(1 − A_e)`, where `A_o` is the share agreed on and `A_e` the agreement expected by chance. With `N` items, `D` of them agreed on, `r_k` and `c_k` the items the first and the second coder put in category `k`, and `n_k = r_k + c_k`:
+
+```text
+A_e (Cohen) = Σ r_k c_k / N²          each coder's own distribution
+A_e (Scott) = Σ n_k² / 4N²            one distribution for both, their labels pooled
+κ = (N·D − Σ r_k c_k) / (N² − Σ r_k c_k)
+π = (4N·D − Σ n_k²) / (4N² − Σ n_k²)
+```
+
+- `stat::InterCoderFold::new(categories)` folds the items. `add(first, second)` takes one item's two categories, `add_count(first, second, count)` a cell of a confusion table, `add_all(first, second)` two lists of labels, and `merge` another fold over the same categories. It keeps each coder's count of each category and the count agreed on, so its memory is in its categories, never in its items, and items added and merged in any order and grouping give the same fold.
+- `result()`, and `stat::inter_coder(first, second, categories)` for two whole lists, give an `InterCoder`: `items`, `agreed`, `observed`, `cohen_expected`, `cohen_kappa`, `scott_expected` and `scott_pi`, each field named after its author. Every number is exact: the four sums are whole numbers on 128 bits, and each value is reduced to its lowest terms there before it must fit `i128`.
+- An abstention is no category here. The caller declares it a category of its own or leaves the item out, so none is counted silently.
+- Where both coders put every item in one and the same category, chance agrees on every item and both values are `0/0`. That is refused, never given as NaN or as 1. Over whole numbers it is the one test that the denominator is 0, so it costs nothing. Where only one coder uses one category, kappa is exactly 0, with no special case.
+- The coefficients alone are given, with no standard error or test. The significance is the permutation test's (§6.29): permute one coder's labels and compute kappa again at each arrangement.
+- Laws tested: `π ≤ κ`, equal where the two coders' counts are; both lie in `[−1, 1]`; swapping the coders changes neither; `observed` is `D/N`; a fold split anywhere and merged in either order is the one pass. Artstein & Poesio's worked example (§2.7, Table 4, 100 utterances in three categories) is given exactly: `A_e` 99/250 and κ = 121/151 (they print 0.396 and 0.8013), `A_e` 2007/5000 and π = 2393/2993 (0.4014 and 0.7995).
+- The credits to Cohen (1960) and Scott (1955) rest on Artstein & Poesio's account, which quotes Scott (pp. 322–323). The published papers themselves have not yet been read, and the credits will be checked against them.
+
+**Refusals.** `OutsideDomain` for no categories, no items, the `0/0` above, a label past the categories, and two lists of different lengths. `Overflow` past `u64::MAX` items, where `4N²` leaves 128 bits (from 2⁶³ items), where a value in its lowest terms leaves `i128`, or where a fold is more than memory can hold. `add`, `add_count`, `add_all` and `merge` refused leave the fold unchanged.
+
+**Across the bindings.** Python's `fastwsp.measure.stat` gives `inter_coder`, `InterCoder` and `InterCoderFold`, with exact numbers as `Fraction`s. JavaScript's `measure.stat` gives `interCoder`, `InterCoder` and `InterCoderFold`, with exact numbers as texts and each count a number, or a `BigInt` past 2⁵³ − 1. `tests/test_measure.py` checks every table against the definitions with `Fraction`, and `tests/test_js.mjs` pins Python's values, at the extreme counts too.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2668,6 +2693,8 @@ The method's name is the one its source gives it, or, where the source names non
 | STAT-SELECTIVE-LEAN | coverage and risk, with the class each rejection turned down | extended | a fourth case, nothing: an answer that never came, which neither source has | Chow 1957; Chow 1970; LeCun et al. 1990; El-Yaniv & Wiener 2010 |
 | STAT-TWO-WAY-ANOVA | the analysis of variance into more than two portions | extended | the ratio of each mean square to the remainder's given exactly, where Fisher takes z, half its natural logarithm, against his table; no ratio where the remainder is 0; folded a row at a time over running sums, so its memory is in the columns; fewer than two rows or two columns refused | Fisher 1925 |
 | STAT-PERMUTATION-TEST | the permutation p-value (b + 1)/(m + 1) | extended | arrangements within blocks: every one but the identity where they number at most the draws, the p-value then exact, else drawn with replacement, each dealt alone from a named seed stream; the caller computes each statistic and is never called; the larger statistic is the more extreme and a tie counts; arrangements are counted, not distinct values | Phipson & Smyth 2010 |
+| STAT-COHEN-KAPPA | the coefficient of agreement kappa | extended | the coefficient alone, exact, with the shares it rests on, folded an item at a time over each coder's count of each category; no standard error or test; where both coders put every item in one category it is 0/0, and refused | Cohen 1960; Artstein & Poesio 2008 |
+| STAT-SCOTT-PI | the index pi | extended | the coefficient alone, exact, with the shares it rests on, folded an item at a time over each coder's count of each category; no standard error or test; where both coders put every item in one category it is 0/0, and refused | Scott 1955; Artstein & Poesio 2008 |
 | RANK-BM25 | BM25 with the weight of no relevance information | extended | eq. 3.15 as printed, without (k1 + 1), summed over the query's terms, a repeated one again; the logarithm is in base 2 by log2_fixed and each term's weight floored at 2^f, so a score lies within 3 units a query term below the real one and a lead of that much orders the real scores in any base; a term the document lacks adds 0; a collection of no terms is refused where k1·b > 0; the collection is a fold of its counts; rank orders documents by their scores, highest first, a tie to the lower index, and keeps as many as asked | Robertson & Zaragoza 2009 |
 | LEDGER-HASH-CHAIN | the linking scheme | extended | no time-stamping service and no signature: each record of an append-only ledger carries the hash of the one before | Haber & Stornetta 1991 |
 | ARM-RANDOM-SEARCH | random search | as published |  | Anderson 1953; Brooks 1958 |

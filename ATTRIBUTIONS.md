@@ -82,6 +82,12 @@ In order of publication. The notebook cites each one in the section that uses it
 - Anderson, R. L. (1953). [Recent advances in finding best operating
   conditions](https://doi.org/10.1080/01621459.1953.10501200). Journal of the American Statistical Association,
   48(264), 789–798. Credited in `ARM-RANDOM-SEARCH`.
+- Scott, W. A. (1955). [Reliability of content analysis: The case of nominal scale
+  coding](https://doi.org/10.1086/266577). Public Opinion Quarterly, 19(3), 321–325. The index pi: two coders'
+  agreement beyond chance, the agreement expected by chance taken from one distribution of the categories for both
+  coders, their labels pooled. Credited in `STAT-SCOTT-PI`, extended: the index alone, exact, with no standard error
+  or test. Not yet checked against the published paper: credited from Artstein & Poesio's account of it (2008,
+  §2.4), which quotes it (pp. 322–323).
 - Chow, C. K. (1957). [An optimum character recognition system using decision
   functions](https://doi.org/10.1109/TEC.1957.5222035). IRE Transactions on Electronic Computers, EC-6(4), 247–254.
   The decision to reject, and a test that rejects when the second-highest output comes within a set fraction of the
@@ -92,6 +98,12 @@ In order of publication. The notebook cites each one in the section that uses it
 - Sunaga, T. (1958). Theory of an interval algebra and its application to numerical analysis. RAAG Memoirs, 2,
   29–46; [reprinted in the Japan Journal of Industrial and Applied Mathematics, 26 (2009)](https://doi.org/10.1007/BF03186528).
   Credited in `NUM-INTERVAL`.
+- Cohen, J. (1960). [A coefficient of agreement for nominal
+  scales](https://doi.org/10.1177/001316446002000104). Educational and Psychological Measurement, 20(1), 37–46. The
+  coefficient kappa: two coders' agreement beyond chance, the agreement expected by chance taken from each coder's own
+  distribution of the categories. Credited in `STAT-COHEN-KAPPA`, extended: the coefficient alone, exact, with no
+  standard error or test. Not yet checked against the published paper: credited from Artstein & Poesio's account of
+  it (2008, §2.4).
 - Land, A. H., & Doig, A. G. (1960). [An automatic method of solving discrete programming
   problems](https://www.jstor.org/stable/1910129). Econometrica, 28(3), 497–520. Credited in `BOUND-BRANCH-AND-BOUND`.
   [Cook (2012)](https://emis.univie.ac.at/journals/DMJDMV/vol-ismp/38_cook-bill.html), "Markowitz and Manne +
@@ -154,6 +166,11 @@ In order of publication. The notebook cites each one in the section that uses it
   average smoothing, and the cutoffs s̄ − σ and s̄ − σ/2. Credited in `LEX-TEXTTILING` and `LEX-TEXTTILING-DEPTH`, each
   extended: the cosine is exact in fixed point, and the cutoff is decided by comparing squares or given as a fixed
   depth, on any exact gap scores.
+- Artstein, R., & Poesio, M. (2008). [Inter-coder agreement for computational
+  linguistics](https://doi.org/10.1162/coli.07-034-R2). Computational Linguistics, 34(4), 555–596. The account of
+  Cohen's kappa and Scott's pi that their two credits rest on (§2.4), and its worked example (§2.7, Tables 4 and 5),
+  which the crate, Python and JavaScript give exactly: kappa 121/151 and pi 2393/2993. Credited in
+  `STAT-COHEN-KAPPA` and `STAT-SCOTT-PI`.
 - Robertson, S., & Zaragoza, H. (2009). [The Probabilistic Relevance Framework: BM25 and
   Beyond](https://doi.org/10.1561/1500000019). Foundations and Trends in Information Retrieval, 3(4), 333–389. BM25:
   the weight with no relevance information (eq. 3.3) and the saturated, length-normalised term frequency (eq. 3.12–3.15),
