@@ -16,7 +16,7 @@
 //! [`Block::read`] refuses bytes in any other.
 
 use crate::error::amount;
-use crate::ground::num::Rational;
+use crate::ground::num::{gcd_u128, Rational};
 use crate::ground::text::{hex, Sha256};
 use crate::Error;
 
@@ -516,14 +516,6 @@ impl Block {
         }
         Ok(block)
     }
-}
-
-fn gcd_u128(a: u128, b: u128) -> u128 {
-    let (mut a, mut b) = (a, b);
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a
 }
 
 #[cfg(test)]

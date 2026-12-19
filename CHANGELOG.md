@@ -7,6 +7,21 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Fixed
+
+- `canonical` could panic, in a release build too, on a ReLU unit whose weights and bias hold the least 128-bit
+  number, −2^127: it took the greatest common divisor by negating its numbers, and the magnitude of −2^127 is no
+  128-bit number. A row such as (−2^127, −1) panicked in a release wheel and trapped in WebAssembly; a row of 0 and
+  −2^127 alone panicked in a debug build and was refused in a release build only because the negation wrapped. The
+  greatest common divisor is now taken on magnitudes, as `Rational` already took it, and the whole crate uses that one.
+  A row whose divisor is 2^127 is refused as an `Overflow` of "the canonical form"; every other row is reduced exactly,
+  and every result that did not panic is the same.
+- `repair::visible` and the structure reader took a row's common factor the same way and could panic in a debug build.
+  `visible` now refuses a common factor of 2^127, which its edit program cannot write, as an `Overflow` of "a visible
+  repair"; the structure reader reads such a network as having no reading, as it did a row whose factor overflowed.
+
 ## 0.6.22
 
 No change for code that uses fastwsp.

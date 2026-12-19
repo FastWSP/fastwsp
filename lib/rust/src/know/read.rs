@@ -23,7 +23,7 @@ use std::fmt;
 
 use crate::error::amount;
 use crate::ground::net::{decide, grid, Act, Layer, Network};
-use crate::ground::num::Rational;
+use crate::ground::num::{gcd, gcd_u128, Rational};
 use crate::law::table::Point;
 use crate::make::build::{parse_rules, rules_text, Comparison, Relation, Rule};
 use crate::Error;
@@ -454,15 +454,8 @@ pub fn by_position(net: &Network<Rational>) -> Option<RuleList> {
     })
 }
 
-fn gcd(mut a: i128, mut b: i128) -> i128 {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a.abs()
-}
-
 /// A first-layer unit as `s · relu(d · x − t)`: `d` the whole direction with no common factor,
-/// `s > 0`. A zero row has none.
+/// `s > 0`. A zero row has none, nor a row whose numbers need more than 128 bits to reduce.
 #[derive(Clone, Debug)]
 struct Unit {
     d: Vec<Rational>,
@@ -475,13 +468,14 @@ fn unit(w: &[Rational], b: Rational) -> Option<Unit> {
         return None;
     }
     let mut l: i128 = 1;
-    let mut g: i128 = 0;
+    let mut g: u128 = 0;
     for v in w {
         let den = v.denominator();
-        l = (l / gcd(l, den)).checked_mul(den)?;
-        g = gcd(g, v.numerator());
+        // l and den are positive, so their gcd is at most either and fits an i128.
+        l = (l / gcd(l, den) as i128).checked_mul(den)?;
+        g = gcd_u128(g, v.numerator().unsigned_abs());
     }
-    let f = Rational::new(l, g).ok()?;
+    let f = Rational::new(l, i128::try_from(g).ok()?).ok()?;
     let d = w
         .iter()
         .map(|v| v.checked_mul(&f))
@@ -941,8 +935,8 @@ pub struct Smallest {
     pub exact: bool,
 }
 
-fn gcd_all(a: &[i128]) -> i128 {
-    a.iter().fold(0, |g, &x| gcd(g, x.abs()))
+fn gcd_all(a: &[i128]) -> u128 {
+    a.iter().fold(0, |g, &x| gcd_u128(g, x.unsigned_abs()))
 }
 
 /// The smallest reading in a declared class: first-match lists whose comparisons are `a · x ≥ c`
@@ -1143,6 +1137,35 @@ mod tests {
             Layout::Weighted,
         )
         .unwrap()
+    }
+
+    /// A first-layer row holding `i128::MIN`: its direction is reduced exactly when the gcd of
+    /// its numerators fits an `i128`, and is no unit when the gcd is 2^127; never a panic, in any
+    /// build. The structure reader then reads such a network or says it has no reading.
+    #[test]
+    fn a_row_holding_i128_min_is_a_unit_or_none_and_never_a_panic() {
+        let min = i128::MIN;
+        let u = unit(&[int(min), int(-1)], ZERO).unwrap();
+        assert_eq!((u.d, u.s), (vec![int(min), int(-1)], ONE));
+        let u = unit(&[int(min), int(2)], ZERO).unwrap();
+        assert_eq!((u.d, u.s), (vec![int(min / 2), ONE], int(2)));
+        assert!(unit(&[int(min)], ZERO).is_none());
+        assert!(unit(&[int(min), ZERO], ZERO).is_none());
+        assert_eq!(gcd_all(&[min, -1]), 1);
+        assert_eq!(gcd_all(&[min, 0]), 1 << 127);
+        let l1 = Layer::new(
+            "L1",
+            2,
+            2,
+            vec![int(min), int(-1), ONE, ONE],
+            vec![ZERO, ZERO],
+            Act::Relu,
+        )
+        .unwrap();
+        let l2 = Layer::new("L2", 1, 2, vec![ONE, ONE], vec![ZERO], Act::Relu).unwrap();
+        let l3 = Layer::new("L3", 1, 1, vec![ONE], vec![ZERO], Act::Linear).unwrap();
+        let net = Network::new(vec![l1, l2, l3]).unwrap();
+        assert_eq!(by_structure(&net).unwrap(), None);
     }
 
     #[test]

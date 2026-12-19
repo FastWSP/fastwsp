@@ -22,7 +22,7 @@
 
 use crate::ground::edit::{diff, Edit};
 use crate::ground::net::{Act, Layer, Network};
-use crate::ground::num::Rational;
+use crate::ground::num::{gcd_u128, Rational};
 use crate::know::read::{by_structure, grade, RuleList};
 use crate::law::table::Point;
 use crate::make::build::{Comparison, Rule};
@@ -230,14 +230,6 @@ pub fn from_reading(
     Ok(None)
 }
 
-fn gcd(a: i128, b: i128) -> i128 {
-    if b == 0 {
-        a.abs()
-    } else {
-        gcd(b, a % b)
-    }
-}
-
 /// The repair of a visible fault by structure. A network that agrees is left as it is. Else it
 /// makes two kinds of change, and keeps them only if the result agrees fully:
 /// - every first-layer unit whose weights and bias are whole, with a common factor `g > 1`, is
@@ -245,7 +237,9 @@ fn gcd(a: i128, b: i128) -> i128 {
 /// - every output bias is set to the margin law's value (NB §3.4): 1 on the specification's
 ///   default, 0 elsewhere.
 ///
-/// The move is the edit program of the changes made.
+/// The move is the edit program of the changes made. Refused with `Overflow` when a unit's common
+/// factor is beyond 128 bits (2^127, for a row whose every number is 0 or `i128::MIN`), since
+/// `1/g` cannot be written.
 pub fn visible(
     net: &Network<Rational>,
     spec: &RuleList,
@@ -263,8 +257,13 @@ pub fn visible(
             .map(|c| *first.w(r, c))
             .chain([*first.b(r)]);
         let whole: Option<Vec<i128>> = row.map(|v| v.is_integer().then(|| v.numerator())).collect();
-        let g = whole.map_or(1, |v| v.iter().fold(0, |g, &x| gcd(g, x)));
+        let g = whole.map_or(1, |v| {
+            v.iter().fold(0, |g, &x| gcd_u128(g, x.unsigned_abs()))
+        });
         if g > 1 {
+            let g = i128::try_from(g).map_err(|_| Error::Overflow {
+                operation: "a visible repair",
+            })?;
             let by = Rational::new(1, g)?;
             for c in 0..first.cols() {
                 w[r * first.cols() + c] = w[r * first.cols() + c].checked_mul(&by)?;
@@ -861,6 +860,33 @@ mod tests {
         assert_eq!(invisible(&cycle, &spec, &t.domain).unwrap(), None);
         let (repaired, how) = r(&cycle).unwrap();
         assert_eq!((repaired == *d5, how.is_some()), (true, true));
+    }
+
+    /// A first-layer row of whole numbers holding `i128::MIN`: its common factor is taken without
+    /// negating `i128::MIN`, so the repair never panics, in any build. A factor of 2 is taken; a
+    /// factor of 2^127 cannot be written in the edit program (`1/2^127` is beyond 128 bits), so
+    /// the repair is refused as an overflow.
+    #[test]
+    fn visible_takes_a_row_holding_i128_min_exactly_or_refuses_it() {
+        let rules = RuleList::parse("if x0 >= 1: 1\nelse: 0", 1, 2).unwrap();
+        let domain = vec![vec![Rational::ZERO, Rational::ONE]];
+        let net = compile_rules(rules.rules(), 0, 2, &domain, Layout::Weighted).unwrap();
+        let first = &net.layers()[0];
+        let with = |w: i128, b: i128| {
+            let mut ws: Vec<Rational> = first.w_iter().copied().collect();
+            let mut bs = first.b_all().to_vec();
+            ws[0] = Rational::integer(w);
+            bs[0] = Rational::integer(b);
+            rebuilt(&net, 0, ws, bs).unwrap()
+        };
+        // The row's factor 2 is taken (it panicked before); halved, it still disagrees, so none.
+        assert_eq!(visible(&with(i128::MIN, 2), &rules, &domain).unwrap(), None);
+        assert_eq!(
+            visible(&with(i128::MIN, 0), &rules, &domain).unwrap_err(),
+            Error::Overflow {
+                operation: "a visible repair"
+            }
+        );
     }
 
     #[test]

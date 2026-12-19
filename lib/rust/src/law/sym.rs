@@ -21,7 +21,7 @@
 //! function.
 
 use crate::ground::net::{Act, Layer, Network};
-use crate::ground::num::Rational;
+use crate::ground::num::{gcd, gcd_u128, Rational};
 use crate::ground::seed::Seed;
 use crate::Error;
 use std::cmp::Ordering;
@@ -206,27 +206,25 @@ pub fn flip(net: &Network<Rational>, layer: &str, unit: usize) -> Result<Network
     p.put(net)
 }
 
-fn gcd(mut a: i128, mut b: i128) -> i128 {
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a.abs()
-}
-
 /// The factor that makes a non-zero row whole numbers with no common factor: the least common
 /// multiple of its denominators over the greatest common divisor of its numerators. Positive.
+/// Refused as an overflow when either is beyond 128 bits: the gcd is 2^127 for a row whose every
+/// numerator is 0 or `i128::MIN`.
 fn integer_factor(row: &[Rational]) -> Result<Rational, Error> {
     let overflow = || Error::Overflow {
         operation: "the canonical form",
     };
     let mut l: i128 = 1;
-    let mut g: i128 = 0;
+    let mut g: u128 = 0;
     for v in row {
         let d = v.denominator();
-        l = (l / gcd(l, d)).checked_mul(d).ok_or_else(overflow)?;
-        g = gcd(g, v.numerator());
+        // l and d are positive, so their gcd is at most either and fits an i128.
+        l = (l / gcd(l, d) as i128)
+            .checked_mul(d)
+            .ok_or_else(overflow)?;
+        g = gcd_u128(g, v.numerator().unsigned_abs());
     }
-    Rational::new(l, g)
+    Rational::new(l, i128::try_from(g).map_err(|_| overflow())?)
 }
 
 fn compare(a: &[Rational], b: &[Rational]) -> Ordering {
@@ -253,6 +251,8 @@ fn compare(a: &[Rational], b: &[Rational]) -> Ordering {
 /// hidden unit whose row is zero, which outputs 0 at every scale, and two units of one layer with
 /// one row once normalized, which only the next layer's order could tell apart. Merging the
 /// second (`merge_duplicates`) leaves the network's function and gives it a canonical form.
+/// Refused with [`Error::Overflow`] when a row's normalizing factor is beyond 128 bits: the gcd of
+/// its numerators is 2^127 when every one is 0 or `i128::MIN`.
 pub fn canonical(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
     normal_form(net, true)
 }
@@ -416,6 +416,33 @@ mod tests {
         assert!(scaled != n0 && same_function(&scaled, &n0, &cube()).unwrap());
         let swapped = permute(&n0, "L1", &[1, 0, 2, 3]).unwrap();
         assert_eq!(crate::law::count::edit_size(&n0, &swapped).unwrap(), 16);
+    }
+
+    /// A relu unit whose row holds `i128::MIN`: the row's numerators have a greatest common
+    /// divisor of 2^127 when every one is 0 or `i128::MIN`, which no `i128` holds, so its factor
+    /// is refused as an overflow; any other row is reduced exactly. Neither panics, in any build:
+    /// the magnitude of `i128::MIN` is taken without negating it.
+    #[test]
+    fn a_row_holding_i128_min_is_reduced_exactly_or_refused_as_an_overflow() {
+        let net = |w: i128, b: i128, out: i128| {
+            let l1 = Layer::new("L1", 1, 1, vec![q(w, 1)], vec![q(b, 1)], Act::Relu).unwrap();
+            let l2 = Layer::new("L2", 1, 1, vec![q(out, 1)], vec![q(0, 1)], Act::Linear).unwrap();
+            Network::new(vec![l1, l2]).unwrap()
+        };
+        let min = i128::MIN;
+        // gcd(2^127, 1) = 1: the row is coprime whole numbers already.
+        assert_eq!(canonical(&net(min, -1, 1)).unwrap(), net(min, -1, 1));
+        assert_eq!(canonical(&net(-1, min, 1)).unwrap(), net(-1, min, 1));
+        // gcd(2^127, 2) = 2: the row is halved and the outgoing weight doubled.
+        assert_eq!(canonical(&net(min, 2, 1)).unwrap(), net(min / 2, 1, 2));
+        for (w, b) in [(min, 0), (0, min), (min, min)] {
+            assert_eq!(
+                canonical(&net(w, b, 1)).unwrap_err(),
+                Error::Overflow {
+                    operation: "the canonical form"
+                }
+            );
+        }
     }
 
     #[test]

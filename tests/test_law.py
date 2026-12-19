@@ -9,6 +9,7 @@ import unittest
 from fractions import Fraction as F
 
 import fastwsp
+from fastwsp.ground.net import Network
 from fastwsp.ground.text import render
 from fastwsp.law.count import compiled_size, edit_share, edit_size, params, rounding_shift, signature
 from fastwsp.law.sym import canonical, flip, permute, rescale, symmetric_copy
@@ -70,6 +71,18 @@ class Symmetries(unittest.TestCase):
         self.assertEqual(symmetric_copy(self.ref, SEED), copy)
         self.assertEqual(canonical(copy), canonical(self.ref))
         self.assertEqual(digest(canonical(self.ref)), "5e02eb638fef0a4afc0ad88ea9289ef79b0f392b5d0a95c6bfa4d902ab71b52d")
+
+    def test_a_unit_holding_the_least_i128_is_reduced_exactly_or_refused_as_an_overflow(self):
+        """A relu unit's row is made coprime by the gcd of its numerators. Seed 0 draws the row (-2^127, -1), whose gcd
+        is 1, so the row stays as it is (a release build once panicked on it); seed 2 draws (-2^127, -2^127), whose gcd
+        2^127 no 128-bit number holds, so it is refused as an overflow of the canonical form."""
+        least = -(2**127)
+        coprime = Network.random([1, 1, 1], 0, [least, -1], [1])
+        self.assertEqual(coprime.weights("L1"), [least, -1])
+        self.assertEqual(canonical(coprime), coprime)
+        with self.assertRaises(fastwsp.Overflow) as caught:
+            canonical(Network.random([1, 1, 1], 2, [least, -1], [1]))
+        self.assertEqual(caught.exception.operation, "the canonical form")
 
     def test_a_permutation_and_a_positive_rescaling_keep_the_function(self):
         self.assertTrue(self.same(permute(self.ref, "L1", [5, 4, 3, 2, 1, 0])))

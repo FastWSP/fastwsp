@@ -53,12 +53,19 @@ pub struct Rational {
     den: i128,
 }
 
-fn gcd(a: i128, b: i128) -> u128 {
-    let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
+/// Euclid's algorithm on magnitudes: the greatest common divisor of `a` and `b`. Every gcd in the
+/// crate is this one. The magnitude of `i128::MIN` is 2^127, which only a `u128` holds, so a gcd is
+/// taken on `unsigned_abs` and never by negating an `i128`.
+pub(crate) fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
     while b != 0 {
         (a, b) = (b, a % b);
     }
     a
+}
+
+/// The greatest common divisor of `|a|` and `|b|`, which is 2^127 for `gcd(i128::MIN, 0)`.
+pub(crate) fn gcd(a: i128, b: i128) -> u128 {
+    gcd_u128(a.unsigned_abs(), b.unsigned_abs())
 }
 
 fn overflow(operation: &'static str) -> Error {

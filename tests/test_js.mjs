@@ -446,6 +446,17 @@ test("a table gives its rules as a rule list gives them, and null when it is not
   for (const name of ["D4", "D8"]) assert.equal(make.data.fromRule(name, SEED).rules, null);
 });
 
+test("a unit holding the least i128 is reduced exactly, or refused as an overflow", () => {
+  // Seed 0 draws the row (-2^127, -1), gcd 1, left as it is (a release build once trapped on it); seed 2 draws
+  // (-2^127, -2^127), whose gcd 2^127 no 128-bit number holds.
+  const least = -(2n ** 127n);
+  const coprime = ground.net.Network.random([1, 1, 1], 0, [least, -1n], [1n]);
+  assert.deepEqual(coprime.weights("L1"), [least.toString(), "-1"]);
+  assert.ok(law.sym.canonical(coprime).equals(coprime));
+  const both = ground.net.Network.random([1, 1, 1], 2, [least, -1n], [1n]);
+  assert.throws(() => law.sym.canonical(both), refusal("Overflow", { operation: "the canonical form" }));
+});
+
 test("a symmetric copy computes the same function, and its canonical form is the network's", () => {
   const { canonical, flip, permute, rescale, symmetricCopy } = law.sym;
   const copy = symmetricCopy(ref, SEED);
