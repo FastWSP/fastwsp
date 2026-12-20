@@ -12,6 +12,10 @@ seeds 0 … 99.
 
 Every document that says how many checks the notebook holds, the READMEs, the specification and the notebook itself,
 says the registry's number.
+
+FASTWSP-SCAFFOLD.ipynb, beside it, states laws instead of checks: how the capabilities rest on one another. Each law
+names the test that holds it in the gate, in Rust or Python, and is held here the same way: run from the top, its
+imports read as source.
 """
 import ast
 import importlib.util
@@ -24,6 +28,7 @@ import fastwsp.registry
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOK = ROOT / "FASTWSP-NOTEBOOK.ipynb"
+SCAFFOLD = ROOT / "FASTWSP-SCAFFOLD.ipynb"
 RUST_TESTS = ROOT / "lib" / "rust" / "tests"
 COUNTED = ["README.md", "lib/rust/README.md", "lib/python/README.md", "lib/js/README.md", "FASTWSP-SPEC-LLD.md",
            "FASTWSP-NOTEBOOK.ipynb"]
@@ -174,6 +179,109 @@ class Notebook(unittest.TestCase):
                     self.assertIn(node.module, allowed, "not the home of a capability the check names")
                     self.assertLessEqual({a.name for a in node.names}, allowed[node.module],
                                          "not an entry of a capability the check names")
+
+
+def declared_laws(nb, tool):
+    """Every `@law(...)`-decorated function of the scaffold notebook: its codes, where it is held, its claim and its
+    imports."""
+    laws = []
+    for index, cell in enumerate(nb["cells"]):
+        if cell["cell_type"] != "code":
+            continue
+        for node in ast.walk(ast.parse(tool.source(cell))):
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            for deco in node.decorator_list:
+                if isinstance(deco, ast.Call) and getattr(deco.func, "id", None) == "law":
+                    keywords = {k.arg: k.value.value for k in deco.keywords}
+                    imports = [n for n in ast.walk(node) if isinstance(n, (ast.Import, ast.ImportFrom))]
+                    laws.append({"cell": index + 1, "codes": [a.value for a in deco.args],
+                                 "held_by": keywords["held_by"], "claim": keywords["claim"], "imports": imports})
+    return laws
+
+
+def tests_in(path):
+    """The names of the tests a file holds: a Rust function under `#[test]`, attributes allowed between, or a Python
+    method named `test_...`."""
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".py":
+        return set(re.findall(r"^\s*def (test_\w+)\(", text, re.M))
+    names, test = set(), False
+    for line in text.splitlines():
+        line = line.strip()
+        if line == "#[test]":
+            test = True
+        elif test and not line.startswith(("#[", "///")):
+            name = re.match(r"(?:pub(?:\(\w+\))? )?fn (\w+)", line)
+            if name:
+                names.add(name.group(1))
+            test = False
+    return names
+
+
+def held_by_list(text, name):
+    """The `(A, B, reading)` triples of the Rust constant `name`."""
+    body = re.search(rf"const {name}: &\[\(&str, &str, &str\)\] = &\[(.*?)\n\];", text, re.S).group(1)
+    return re.findall(r'\(\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]+)",?\s*\)', body)
+
+
+@unittest.skipUnless(SCAFFOLD.is_file(), "the scaffold notebook is not in the repository yet")
+class Scaffold(unittest.TestCase):
+    """FASTWSP-SCAFFOLD.ipynb states how the capabilities rest on one another, as laws. Each law runs through fastwsp
+    once fastwsp implements every capability it names, and names the test that holds the same law in the gate. A law
+    is not one of the registry's checks: no count of the checks includes it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tool = load_tool()
+        cls.nb = cls.tool.load(SCAFFOLD)
+        cls.namespace, cls.printed = cls.tool.execute(cls.nb, SCAFFOLD.name)
+        cls.laws = declared_laws(cls.nb, cls.tool)
+        cls.caps = {c.code: c for c in fastwsp.registry.capabilities()}
+
+    def test_the_stored_output_is_what_a_fresh_run_prints(self):
+        self.assertEqual(self.tool.stored(self.nb), self.printed,
+                         "stale: run python tools/notebook.py --run " + SCAFFOLD.name)
+
+    def test_every_law_ran_and_is_green_exactly_when_its_capabilities_are_implemented(self):
+        ran = self.namespace["LAWS"]
+        self.assertEqual([k["claim"] for k in ran], [k["claim"] for k in self.laws])
+        for k in ran:
+            ready = all(self.caps[code].status == "implemented" for code in k["codes"])
+            with self.subTest(claim=k["claim"]):
+                self.assertEqual(k["state"] == "green", ready)
+
+    def test_a_law_names_a_test_that_holds_it_in_the_gate(self):
+        for k in self.laws:
+            path, _, name = k["held_by"].partition("::")
+            with self.subTest(claim=k["claim"]):
+                self.assertTrue((ROOT / path).is_file(), path)
+                self.assertIn(name, tests_in(ROOT / path))
+
+    def test_a_law_imports_only_the_entries_of_the_capabilities_it_names(self):
+        for k in self.laws:
+            allowed = {}
+            for code in k["codes"]:
+                c = self.caps[code]
+                allowed.setdefault(f"fastwsp.{c.stratum}.{c.module}", set()).update(entry_names(c))
+            for node in k["imports"]:
+                with self.subTest(cell=k["cell"], claim=k["claim"], line=node.lineno):
+                    self.assertIsInstance(node, ast.ImportFrom, "a law imports from fastwsp's modules only")
+                    self.assertIn(node.module, allowed, "not the home of a capability the law names")
+                    self.assertLessEqual({a.name for a in node.names}, allowed[node.module],
+                                         "not an entry of a capability the law names")
+
+    def test_the_composition_exceptions_are_the_ones_the_rust_test_names_with_their_readings(self):
+        rust = (RUST_TESTS / "registry.rs").read_text(encoding="utf-8")
+        for name in ("GUARANTEE_HELD_BY", "COST_HELD_BY", "SCOPE_HELD_BY"):
+            with self.subTest(list=name):
+                self.assertEqual([tuple(e) for e in self.namespace[name]], held_by_list(rust, name))
+
+    def test_its_test_finder_tells_a_test_from_a_helper(self):
+        found = tests_in(RUST_TESTS / "registry.rs")
+        self.assertIn("rests_on_has_no_loop", found)
+        self.assertNotIn("composition", found)
+        self.assertIn("test_the_stored_output_is_what_a_fresh_run_prints", tests_in(Path(__file__)))
 
 
 if __name__ == "__main__":

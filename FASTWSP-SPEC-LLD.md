@@ -180,6 +180,7 @@ fastwsp/                               the repository; no Cargo workspace
 ├── README.md                          the public page; its index section is generated (tools/cds.py)
 ├── FASTWSP-SPEC-LLD.md              this document
 ├── FASTWSP-NOTEBOOK.ipynb        the mathematics, proven through fastwsp: its 165 checks are cells
+├── FASTWSP-SCAFFOLD.ipynb        how the capabilities rest on one another: laws, each held by a test
 ├── ATTRIBUTIONS.md                    the sources
 ├── FASTWSP-DETERMINISM-SCORE-INDEX.csv  the index as data, generated (tools/cds.py --csv)
 ├── .github/workflows/check.yml        every pull request and push to main: the gate, and a version built once
@@ -728,6 +729,20 @@ and level i on something of level i − 1 and nothing higher. The tree is rests-
 implies. For a relation without loops it is unique, the transitive reduction: A. V. Aho, M. R. Garey and J. D.
 Ullman, "The transitive reduction of a directed graph", SIAM J. Comput. 1(2) (1972), Theorem 1, p. 132.
 `tools/cds.py` computes both from the registry.
+
+[FASTWSP-SCAFFOLD.ipynb](FASTWSP-SCAFFOLD.ipynb) runs these laws through the installed package (0.8.8). It covers T1,
+T2, T7, the tree, and T3 to T5 with each named exception and its reading, read from the registry. It also runs five
+chains of the mathematics, each a law that holds two capabilities together and, where one exists, a broken part that
+breaks it:
+- a reduced rational, then the canonical form unchanged by each move alone, while a relu unit rescaled by −2 is
+  refused;
+- interval enclosure, then the dead units dropped with the function kept on the box, while the unstable unit dropped
+  by hand changes it;
+- the four grow moves, each undone by its shrink move, text for text;
+- XOR as parity of two bits, and parity as the symmetric function s mod 2;
+- the fold law on two folds.
+
+Each law names the test that holds it in the gate, and `tests/test_notebook.py` holds that each named test exists.
 
 The 121 capabilities declare 296 edges they rest on, 171 of them in the tree; 113 they carry; and 48 to a capability that checks them. They fall into 8 levels.
 
@@ -3031,7 +3046,7 @@ Every capability in the index is implemented, every notebook check is green, and
 - `test_docs.py`: the changelog holds an Unreleased section only at its top and each version once, newest first, and the entry of the version the packages carry unless an Unreleased section is being written above it. Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here, and a heading there when it names one. Every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository.
 - `test_index.py`: FASTWSP-DETERMINISM-SCORE-INDEX.csv is what `tools/cds.py --csv` renders from the crate. Each capability names a method exactly when it is not fastwsp's own, and a departure exactly when it is extended.
 - `test_deps.py`: every public function, type and constant of the crate has an owner (T0), no capability reaches one of a later stratum (T1), no capabilities rest on one another (T2), and each capability's code reaches exactly what it declares it rests on or carries, less what it rests on and re-derives (T6), as `tools/deps.py` measures them (§5, §5.9). On small cores, each planted with one fault, it finds the item no capability names, the name that is no item of its module, the reach into a later stratum, a reach declared neither way, a carry the code does not make and a loop of resting on; it tells a call from a type only, and finds the strongly connected components as Tarjan finds them (SIAM J. Comput. 1(2), 1972, §4), on a chain of 50,000 without deep recursion.
-- `test_notebook.py`: the notebook's stored outputs are what a fresh run prints, and it holds each group's checks in the registry's number. Each check imports only the entries of the capabilities it names, from their own modules. Each group is ported to Rust in `lib/rust/tests/<group>.rs`, with one test for each of its checks, in order, under a doc comment that states the check's claim word for word, and no two ported checks share a name.
+- `test_notebook.py`: the notebook's stored outputs are what a fresh run prints, and it holds each group's checks in the registry's number. Each check imports only the entries of the capabilities it names, from their own modules. Each group is ported to Rust in `lib/rust/tests/<group>.rs`, with one test for each of its checks, in order, under a doc comment that states the check's claim word for word, and no two ported checks share a name. The scaffold notebook's stored outputs are what a fresh run prints, and each of its laws ran, green exactly when fastwsp implements the capabilities it names. Each law imports only the entries of those capabilities, and names a test that the file it names holds. Its exceptions to the composition laws, readings included, are the ones `lib/rust/tests/registry.rs` names.
 
 **The strata, through Python.**
 - `test_ground.py`: an interval of doubles holds its exact value; the float error bound is 0 where every value is a double, and refuses tanh; a seed's stream draws the same every time; an edit is the difference and applies whole; a projection removes a direction exactly; the gates name what fails; the spot check names each case got wrong; a network scaled to whole weights gives $C$ times the outputs, and floats the exact ones, at every point of D1 to D8 under seeds 0 … 99 and of the timing run's five networks, and its bound refuses the float path where a double could round. int8 codes are checked against their definition with Fractions at every exponent a double has: the least scale that holds the peak, each code rounded half to even, and the similarity within its bound of the exact dot product. A rational's, a network's and an edit's text read back at both ends of `i128`, and a number past either end is refused. Random networks whose layers are saturated, wider than 64 units, keyed alike or valued at the ends of `i128`, and one drawn from 160,000 pairs, have the digests 0.8.6 gave them, every unit of a layer distinct; a layer past what twelve values give is refused with their exact count.
@@ -3179,6 +3194,7 @@ None of these touches a name or a type: 0.5.0 decided the ones that did, below t
 | [FASTWSP-SPEC-LLD.md](FASTWSP-SPEC-LLD.md) | The design: laws, naming, scoring, the low-level design, the road to 1.0, conformance and CI. | `tests/test_spec.py` for every generated block and the list of tests (§9.2); review for the rest |
 | [README.md](README.md) | The public page, on GitHub, crates.io, PyPI and npm. Its index section is generated. | `tests/test_readme.py` |
 | [FASTWSP-NOTEBOOK.ipynb](FASTWSP-NOTEBOOK.ipynb) | The mathematics, proven through fastwsp: each check is a cell that runs through the installed package, and each group of checks is ported to Rust (§9.1). | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
+| [FASTWSP-SCAFFOLD.ipynb](FASTWSP-SCAFFOLD.ipynb) | How the capabilities rest on one another (§5.9): the composition laws over the registry, and five chains of the mathematics, each with the broken part that breaks it. Each law is a cell that runs through the installed package and names the test that holds it in the gate. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor, status, credit and published method. Generated. | `tests/test_index.py` |
 | [FASTWSP-DETERMINISM-SECOND-SCORING.csv](FASTWSP-DETERMINISM-SECOND-SCORING.csv) | The second, independent scoring as data: for each capability the first and the second scores, the second scorer's reasons, and how each disagreement was settled (§4.5). Written once, not generated. | `tests/test_index.py`, which checks it against the registry; `tests/test_spec.py` for the tables §4.5 renders from it |
 | [ATTRIBUTIONS.md](ATTRIBUTIONS.md) | Every source the notebook names, and every work a capability's credit names, credited. | `tests/test_docs.py` for the names and years in the credits; review for the rest |

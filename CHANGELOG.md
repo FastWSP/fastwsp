@@ -7,6 +7,25 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- **`FASTWSP-SCAFFOLD.ipynb`, how the capabilities rest on one another.** A second notebook beside the main one, in
+  Python against the installed package. It runs the laws over the registry: layers, no loop, the tree as the
+  transitive reduction, no checker resting on what it checks, and the guarantee, cost and scope laws with each named
+  exception and its reading. Then five chains of the mathematics, each with the broken part that breaks it where one
+  exists: a reduced rational to the canonical form, intervals to dead units, each grow move undone by its shrink move,
+  XOR as parity and parity as a symmetric function, and the fold law. Each law names the test that holds it in the
+  gate. Nothing in the packages changes. See
+  [LLD §5.9](FASTWSP-SPEC-LLD.md#59-how-the-capabilities-rest-on-one-another).
+
+### Tests
+
+- **The scaffold notebook in the gate.** `tests/test_notebook.py` runs it from the top and holds its stored output to
+  the run, each law's imports to the entries of the capabilities it names, each law's named test to the file it names,
+  and its exceptions, readings included, to the ones `lib/rust/tests/registry.rs` names.
+
 ## 0.8.7
 
 ### Changed

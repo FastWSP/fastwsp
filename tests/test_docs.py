@@ -1,10 +1,10 @@
 """The repository's documents refer only to the repository, and only to capabilities that exist.
 
-The README, the design specification, the notebook, the attributions and the changelog are read on GitHub, and the
-README also on crates.io, PyPI and npm. Each link into the repository, relative or by its GitHub URL, must name a file that is here, and a
-heading there when it names one; each capability code must be one the registry holds; and no document may point at a
-file outside the repository. The changelog holds each version once, newest first, under an Unreleased section being
-written for the next.
+The README, the design specification, the two notebooks, the attributions and the changelog are read on GitHub, and the
+README also on crates.io, PyPI and npm. Each link into the repository, relative or by its GitHub URL, must name a file
+that is here, and a heading there when it names one; each capability code must be one the registry holds; and no
+document may point at a file outside the repository. The changelog holds each version once, newest first, under an
+Unreleased section being written for the next.
 """
 import json
 import re
@@ -15,7 +15,8 @@ import fastwsp
 import fastwsp.registry
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCS = ["README.md", "FASTWSP-SPEC-LLD.md", "FASTWSP-NOTEBOOK.ipynb", "ATTRIBUTIONS.md", "CHANGELOG.md"]
+DOCS = ["README.md", "FASTWSP-SPEC-LLD.md", "FASTWSP-NOTEBOOK.ipynb", "FASTWSP-SCAFFOLD.ipynb", "ATTRIBUTIONS.md",
+        "CHANGELOG.md"]
 REPO_URL = "https://github.com/FastWSP/fastwsp/blob/main/"
 
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
