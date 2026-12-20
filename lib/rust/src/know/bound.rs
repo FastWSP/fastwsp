@@ -14,8 +14,8 @@
 //! the ends exactly. tanh, which exact arithmetic refuses, is refused.
 
 use crate::ground::lp::{maximize, Row, Solution};
-use crate::ground::net::{decide, forward, Act, Network};
-use crate::ground::num::Rational;
+use crate::ground::net::{decide, forward, Act, Layer, Network};
+use crate::ground::num::{Interval, Rational};
 use crate::Error;
 
 /// A closed range `(lo, hi)` of exact numbers.
@@ -46,11 +46,21 @@ pub(crate) fn check(net: &Network<Rational>, domain: &[Range]) -> Result<(), Err
     Ok(())
 }
 
-fn activate(act: Act, (lo, hi): &Range) -> Range {
+fn activate(act: Act, range: &Range) -> Range {
     match act {
-        Act::Relu => (*lo.max(&Rational::ZERO), *hi.max(&Rational::ZERO)),
-        _ => (*lo, *hi),
+        Act::Relu => Interval::rectify(*range),
+        _ => *range,
     }
+}
+
+/// The range of row `r`'s pre-activation in layer `l` when its inputs lie in `h`: the bias plus,
+/// for each input, the weight times the end of that input's range its sign picks. The interval
+/// step, in exact rationals.
+fn unit_range(l: &Layer<Rational>, r: usize, h: &[Range]) -> Result<Range, Error> {
+    let b = *l.b(r);
+    h.iter().enumerate().try_fold((b, b), |acc, (c, x)| {
+        Interval::add_scaled(acc, *l.w(r, c), *x)
+    })
 }
 
 /// The bounds of every layer's pre-activation on the box, layer by layer.
@@ -64,14 +74,7 @@ pub fn interval_layers(
     for l in net.layers() {
         let mut pre = Vec::with_capacity(l.rows());
         for r in 0..l.rows() {
-            let (mut lo, mut hi) = (*l.b(r), *l.b(r));
-            for (c, (a, b)) in h.iter().enumerate() {
-                let w = l.w(r, c);
-                let (low, high) = if *w >= Rational::ZERO { (a, b) } else { (b, a) };
-                lo = lo.checked_add(&w.checked_mul(low)?)?;
-                hi = hi.checked_add(&w.checked_mul(high)?)?;
-            }
-            pre.push((lo, hi));
+            pre.push(unit_range(l, r, &h)?);
         }
         h = pre.iter().map(|r| activate(l.act(), r)).collect();
         out.push(pre);
@@ -239,13 +242,7 @@ pub fn linear_layers(net: &Network<Rational>, domain: &[Range]) -> Result<Vec<Ve
             let lo = back(net, &relaxed, k, row.clone(), *l.b(r), false, domain)?;
             let hi = back(net, &relaxed, k, row, *l.b(r), true, domain)?;
             // The interval step from the previous layer's bounds.
-            let (mut ilo, mut ihi) = (*l.b(r), *l.b(r));
-            for (c, (a, b)) in h.iter().enumerate() {
-                let w = l.w(r, c);
-                let (low, high) = if *w >= Rational::ZERO { (a, b) } else { (b, a) };
-                ilo = ilo.checked_add(&w.checked_mul(low)?)?;
-                ihi = ihi.checked_add(&w.checked_mul(high)?)?;
-            }
+            let (ilo, ihi) = unit_range(l, r, &h)?;
             pre.push((lo.max(ilo), hi.min(ihi)));
         }
         relaxed.push(
@@ -297,13 +294,7 @@ pub fn decision_safe(
         let spread = delta.checked_mul(&norm)?;
         let mut next = Vec::with_capacity(l.rows());
         for r in 0..l.rows() {
-            let (mut lo, mut hi) = (*l.b(r), *l.b(r));
-            for (c, (a, b)) in h.iter().enumerate() {
-                let w = l.w(r, c);
-                let (low, high) = if *w >= Rational::ZERO { (a, b) } else { (b, a) };
-                lo = lo.checked_add(&w.checked_mul(low)?)?;
-                hi = hi.checked_add(&w.checked_mul(high)?)?;
-            }
+            let (lo, hi) = unit_range(l, r, &h)?;
             next.push(activate(
                 l.act(),
                 &(lo.checked_sub(&spread)?, hi.checked_add(&spread)?),
@@ -914,6 +905,37 @@ mod tests {
             &parse(&N0.replace("relu relu", "tanh tanh")).unwrap(),
             &cube(-2, 2, 3)
         )));
+    }
+
+    #[test]
+    fn an_overflow_is_refused_by_the_operation_that_overflows_low_end_first() {
+        // 2x + (2^126 − 1) on x in [2^125 + 1, 2^126]: the low end's sum overflows, and so would
+        // the high end's product; the low end is taken first, so the sum is named.
+        let net = parse(&format!(
+            "arch 1-1 linear\nL1.W[:, :] = [2]\nL1.b[:] = [{}]",
+            i128::MAX / 2
+        ))
+        .unwrap();
+        let x = [(
+            Rational::integer((1 << 125) + 1),
+            Rational::integer(1 << 126),
+        )];
+        fn overflow<T>(operation: &'static str) -> Result<T, Error> {
+            Err(Error::Overflow { operation })
+        }
+        assert_eq!(interval(&net, &x), overflow("rational addition"));
+        assert_eq!(unit_status(&net, &x), overflow("rational addition"));
+        // At a point the same unit's sum overflows, in the decision as in its safety.
+        let at = [Rational::integer((1 << 125) + 1)];
+        assert_eq!(
+            decision_safe(&net, &at, &Rational::ZERO),
+            overflow("rational addition")
+        );
+        // One below the edge it is exact: 2^127 − 1 = i128::MAX.
+        let edge = [(Rational::integer(1 << 125), Rational::integer(1 << 125))];
+        let max = Rational::integer(i128::MAX);
+        assert_eq!(interval(&net, &edge), Ok(vec![(max, max)]));
+        assert_eq!(linear(&net, &edge), Ok(vec![(max, max)]));
     }
 
     fn eighths(lo: i128, hi: i128, n: usize) -> Vec<Vec<Rational>> {

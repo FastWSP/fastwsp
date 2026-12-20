@@ -718,7 +718,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [293, 113, 48]
+        [296, 113, 48]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));

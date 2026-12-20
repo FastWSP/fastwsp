@@ -122,6 +122,14 @@ test("an exact number is a safe integer, a BigInt or a text, and any other numbe
     { operation: "an exact number", reason: "true is not a number, a BigInt or a text" }));
   const { lo, hi } = ground.net.forward(ref, [1, 2, 3], "interval", "1/1000")[0];
   assert.ok(lo <= 1 && 1 <= hi);
+  // Each layer multiplies by 2^125: eight reach 2^1000, inside the doubles; a ninth leaves them.
+  const chain = (layers) => ground.text.parse(`arch ${Array(layers + 1).fill(1).join("-")} ` +
+    `${Array(layers).fill("relu").join(" ")}\n` +
+    Array.from({ length: layers }, (_, k) => `L${k + 1}.W[:, :] = [${2n ** 125n}]`).join("\n"));
+  const [y] = ground.net.forward(chain(8), [1], "interval", 0);
+  assert.ok(y.lo <= 2 ** 1000 && 2 ** 1000 <= y.hi && y.hi < 2 ** 1001);
+  assert.throws(() => ground.net.forward(chain(9), [1], "interval", 0),
+    refusal("Overflow", { operation: "interval multiplication" }));
 });
 
 test("a count is a whole number of at least 0", () => {
@@ -621,6 +629,13 @@ test("exact bounds and a certificate are Python's, and the checker reads a forge
     [["-19/4", "97/8"], ["-119/16", "17/2"], ["-17", "49/8"], ["-47/4", "41/4"]],
     [["-133/8", "243/16"], ["-235/32", "193/8"]]]);
   assert.deepEqual(interval(n0, box), [["-133/8", "243/16"], ["-235/32", "193/8"]]);
+  // 2x + (2^126 - 1) on [2^125 + 1, 2^126]: the low end's sum overflows before the high end's product would.
+  const edgy = ground.text.parse(`arch 1-1 linear\nL1.W[:, :] = [2]\nL1.b[:] = [${2n ** 126n - 1n}]`);
+  assert.throws(() => interval(edgy, [[2n ** 125n + 1n, 2n ** 126n]]),
+    refusal("Overflow", { operation: "rational addition" }));
+  const top = String(2n ** 127n - 1n);
+  assert.deepEqual(interval(edgy, [[2n ** 125n, 2n ** 125n]]), [[top, top]]);
+  assert.deepEqual(linear(edgy, [[2n ** 125n, 2n ** 125n]]), [[top, top]]);
   assert.deepEqual(linear(n0, box), [["-133/8", "1297/112"], ["-1241/224", "193/8"]]);
   assert.deepEqual(linear(n0, box, true)[1], [["-19/4", "477/56"], ["-871/144", "17/2"], ["-467/28", "49/8"],
     ["-47/4", "41/4"]]);
@@ -1758,7 +1773,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 293);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 296);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);

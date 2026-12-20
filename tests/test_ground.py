@@ -64,6 +64,17 @@ class Ground(unittest.TestCase):
             with self.assertRaisesRegex(fastwsp.OutsideDomain, "is not a finite interval with lo ≤ hi"):
                 Interval(lo, hi)
 
+    def test_interval_mode_holds_up_to_the_largest_double_and_refuses_past_it(self):
+        # Each layer multiplies by 2^125: eight reach 2^1000, inside the doubles; a ninth leaves them.
+        def chain(layers):
+            return parse(f"arch {'-'.join(['1'] * (layers + 1))} {' '.join(['relu'] * layers)}\n"
+                         + "\n".join(f"L{k}.W[:, :] = [{2**125}]" for k in range(1, layers + 1)))
+        (y,) = forward(chain(8), [1], "interval", 0)
+        self.assertTrue(y.lo <= 2.0**1000 <= y.hi and y.hi < 2.0**1001)
+        with self.assertRaises(Overflow) as e:
+            forward(chain(9), [1], "interval", 0)
+        self.assertEqual(e.exception.operation, "interval multiplication")
+
     def test_float_mode_error_is_bounded_and_zero_where_every_value_is_a_double(self):
         self.assertEqual(float_error(self.ref, self.table.domain), 0)
         third = parse("arch 1-1 linear\nL1.W[:, :] = [1/3]\nL1.b[:] = [1/10]")

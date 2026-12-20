@@ -586,6 +586,83 @@ impl Scalar for Float {
     }
 }
 
+/// An end of an interval: a double, rounded to the nearest and then stepped outward by one unit in
+/// the last place, or an exact rational, which needs no step. The arithmetic of intervals is
+/// written once over it, in [`Interval`]'s crate-private functions: [`Interval`] is its double
+/// instance, and a range of exact rationals, a bound's, its rational one.
+pub(crate) trait End: Copy + PartialOrd {
+    /// Zero.
+    const ZERO: Self;
+    /// `a + b`, to the nearest double or exact; refused only where an exact sum overflows.
+    fn plus(a: Self, b: Self) -> Result<Self, Error>;
+    /// `a × b`, to the nearest double or exact; refused only where an exact product overflows.
+    fn times(a: Self, b: Self) -> Result<Self, Error>;
+    /// The next end below: one unit in the last place down for a double, itself when exact.
+    fn down(self) -> Self;
+    /// The next end above.
+    fn up(self) -> Self;
+    /// The lesser of two ends.
+    fn least(a: Self, b: Self) -> Self;
+    /// The greater of two ends.
+    fn most(a: Self, b: Self) -> Self;
+}
+
+impl End for f64 {
+    const ZERO: Self = 0.0;
+
+    fn plus(a: Self, b: Self) -> Result<Self, Error> {
+        Ok(a + b)
+    }
+
+    fn times(a: Self, b: Self) -> Result<Self, Error> {
+        Ok(a * b)
+    }
+
+    fn down(self) -> Self {
+        next_down(self)
+    }
+
+    fn up(self) -> Self {
+        next_up(self)
+    }
+
+    fn least(a: Self, b: Self) -> Self {
+        a.min(b)
+    }
+
+    fn most(a: Self, b: Self) -> Self {
+        a.max(b)
+    }
+}
+
+impl End for Rational {
+    const ZERO: Self = Self::ZERO;
+
+    fn plus(a: Self, b: Self) -> Result<Self, Error> {
+        a.checked_add(&b)
+    }
+
+    fn times(a: Self, b: Self) -> Result<Self, Error> {
+        a.checked_mul(&b)
+    }
+
+    fn down(self) -> Self {
+        self
+    }
+
+    fn up(self) -> Self {
+        self
+    }
+
+    fn least(a: Self, b: Self) -> Self {
+        a.min(b)
+    }
+
+    fn most(a: Self, b: Self) -> Self {
+        a.max(b)
+    }
+}
+
 /// An interval `[lo, hi]` of doubles that contains a true value: after every operation that can
 /// round (`+`, `×`), its ends move outward by one unit in the last place, so the true result
 /// stays inside. `relu` maps ends to ends exactly and never widens (Moore 1966).
@@ -638,13 +715,47 @@ impl Interval {
         self.lo <= lo && hi <= self.hi
     }
 
-    fn outward(lo: f64, hi: f64, operation: &'static str) -> Result<Self, Error> {
-        let (lo, hi) = (next_down(lo), next_up(hi));
+    /// Ends a double operation gave, refused when either has left the finite range.
+    fn finite((lo, hi): (f64, f64), operation: &'static str) -> Result<Self, Error> {
         if lo.is_finite() && hi.is_finite() {
             Ok(Self { lo, hi })
         } else {
             Err(overflow(operation))
         }
+    }
+
+    /// `[a] + [b]`: the sums of the ends, stepped outward.
+    pub(crate) fn sum<T: End>(a: (T, T), b: (T, T)) -> Result<(T, T), Error> {
+        Ok((T::plus(a.0, b.0)?.down(), T::plus(a.1, b.1)?.up()))
+    }
+
+    /// `[a] × [b]`: the least and greatest of the four products of ends, stepped outward.
+    pub(crate) fn product<T: End>(a: (T, T), b: (T, T)) -> Result<(T, T), Error> {
+        let p = [
+            T::times(a.0, b.0)?,
+            T::times(a.0, b.1)?,
+            T::times(a.1, b.0)?,
+            T::times(a.1, b.1)?,
+        ];
+        let lo = p[1..].iter().fold(p[0], |m, &x| T::least(m, x));
+        let hi = p[1..].iter().fold(p[0], |m, &x| T::most(m, x));
+        Ok((lo.down(), hi.up()))
+    }
+
+    /// `acc + w × [lo, hi]` for a point `w`: the sign of `w` picks which end of `[lo, hi]` each end
+    /// of the sum takes, so two products do what four would. The low end is computed first, its
+    /// product then its sum, so a refusal names the first operation that overflows.
+    pub(crate) fn add_scaled<T: End>(acc: (T, T), w: T, (lo, hi): (T, T)) -> Result<(T, T), Error> {
+        let (low, high) = if w >= T::ZERO { (lo, hi) } else { (hi, lo) };
+        let lo = T::plus(acc.0, T::times(w, low)?.down())?.down();
+        let hi = T::plus(acc.1, T::times(w, high)?.up())?.up();
+        Ok((lo, hi))
+    }
+
+    /// `relu[lo, hi]`: each end through `max(0, ·)`, exactly, so it never widens.
+    pub(crate) fn rectify<T: End>((lo, hi): (T, T)) -> (T, T) {
+        let r = |x: T| if x > T::ZERO { x } else { T::ZERO };
+        (r(lo), r(hi))
     }
 }
 
@@ -679,28 +790,26 @@ impl Scalar for Interval {
     }
 
     fn add(&self, o: &Self) -> Result<Self, Error> {
-        Self::outward(self.lo + o.lo, self.hi + o.hi, "interval addition")
+        Self::finite(
+            Self::sum((self.lo, self.hi), (o.lo, o.hi))?,
+            "interval addition",
+        )
     }
 
     fn mul(&self, o: &Self) -> Result<Self, Error> {
-        let p = [
-            self.lo * o.lo,
-            self.lo * o.hi,
-            self.hi * o.lo,
-            self.hi * o.hi,
-        ];
-        let lo = p.iter().copied().fold(f64::INFINITY, f64::min);
-        let hi = p.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        Self::outward(lo, hi, "interval multiplication")
+        Self::finite(
+            Self::product((self.lo, self.hi), (o.lo, o.hi))?,
+            "interval multiplication",
+        )
     }
 
     /// Exact on the ends, so it never widens: `relu[−2, −1] = [0, 0]`.
+    // Inlined across crates, as it was when its body had no call: two instructions behind a call
+    // cost more than they do (measured, 0.8.5).
+    #[inline]
     fn relu(&self) -> Self {
-        let r = |x: f64| if x > 0.0 { x } else { 0.0 };
-        Self {
-            lo: r(self.lo),
-            hi: r(self.hi),
-        }
+        let (lo, hi) = Self::rectify((self.lo, self.hi));
+        Self { lo, hi }
     }
 
     /// Refused: the crate's tanh has no proven error bound yet, so an interval through it would
@@ -1472,6 +1581,105 @@ mod tests {
         }
         assert_eq!(Interval::new(1.0, 0.0).unwrap_err().name(), "OutsideDomain");
         assert_eq!(one.tanh().unwrap_err().name(), "OutsideDomain");
+    }
+
+    #[test]
+    fn the_interval_arithmetic_is_one_at_both_end_types() {
+        // Exact ends: the operations are the exact ones, nothing stepped.
+        let (a, b) = ((q(-1, 3), q(2, 5)), (q(-7, 2), q(1, 9)));
+        assert_eq!(Interval::sum(a, b), Ok((q(-23, 6), q(23, 45))));
+        assert_eq!(Interval::product(a, b), Ok((q(-7, 5), q(7, 6))));
+        let w = q(-3, 1);
+        assert_eq!(Interval::add_scaled(a, w, b), Ok((q(-2, 3), q(109, 10))));
+        assert_eq!(
+            Interval::add_scaled(a, w, b),
+            Interval::sum(a, Interval::product((w, w), b).unwrap())
+        );
+        assert_eq!(Interval::rectify(a), (Rational::ZERO, q(2, 5)));
+        assert_eq!(Interval::rectify((q(1, 7), q(2, 7))), (q(1, 7), q(2, 7)));
+        // Double ends: Interval's own operations are these, bit for bit, and each end is rounded
+        // to the nearest and stepped outward, so the result holds the exact one.
+        let (x, y) = (Interval::of(&q(1, 3)), Interval::of(&q(-2, 7)));
+        let ends = |i: Interval| (i.lo, i.hi);
+        let m = x.mul(&y).unwrap();
+        assert_eq!(
+            (m.lo.to_bits(), m.hi.to_bits()),
+            (0xbfb8_6186_1861_861b, 0xbfb8_6186_1861_8617)
+        );
+        assert_eq!(Interval::product(ends(x), ends(y)), Ok(ends(m)));
+        assert_eq!(
+            Interval::sum(ends(x), ends(y)),
+            Ok(ends(x.add(&y).unwrap()))
+        );
+        let (lo, hi) =
+            Interval::add_scaled(ends(x), 0.75, (y.lo, Interval::of(&q(1, 5)).hi)).unwrap();
+        assert_eq!(
+            (lo, hi),
+            (0.119_047_619_047_618_97, 0.483_333_333_333_333_45)
+        );
+        let held = Interval::new(lo, hi).unwrap();
+        assert!(held.contains(&q(5, 42)) && held.contains(&q(29, 60)));
+        for (r, s) in [
+            (q(1, 3), q(2, 7)),
+            (q(-5, 11), q(13, 17)),
+            (q(22, 7), q(-1, 9)),
+        ] {
+            let (i, j) = (ends(Interval::of(&r)), ends(Interval::of(&s)));
+            let (e, f) = ((r, r), (s, s));
+            for (double, exact) in [
+                (Interval::sum(i, j), Interval::sum(e, f)),
+                (Interval::product(i, j), Interval::product(e, f)),
+            ] {
+                let ((dl, dh), (el, eh)) = (double.unwrap(), exact.unwrap());
+                let d = Interval::new(dl, dh).unwrap();
+                assert!(d.contains(&el) && d.contains(&eh), "{d} {el} {eh}");
+            }
+        }
+        // relu sends −0 to +0, as Interval's does.
+        let (z0, z1) = Interval::rectify((-0.0_f64, -0.0));
+        assert_eq!((z0.to_bits(), z1.to_bits()), (0, 0));
+        // Extremes. Exact ends refuse by the operation that overflows, the low end before the
+        // high one: here the low end's sum overflows before the high end's product would.
+        let (half, quarter) = (
+            Rational::integer(1 << 126),
+            Rational::integer((1 << 125) + 1),
+        );
+        let big = (
+            Rational::integer(i128::MAX / 2),
+            Rational::integer(i128::MAX / 2),
+        );
+        assert_eq!(
+            Interval::add_scaled(big, Rational::integer(2), (quarter, half)),
+            Err(overflow("rational addition"))
+        );
+        assert_eq!(
+            Interval::product((half, half), (Rational::integer(2), Rational::integer(2))),
+            Err(overflow("rational multiplication"))
+        );
+        // An i128::MIN end: negating it overflows, adding to it does not, and relu sends it to 0.
+        let min = (Rational::integer(i128::MIN), Rational::integer(i128::MIN));
+        let (zero, minus_one) = ((Rational::ZERO, Rational::ZERO), q(-1, 1));
+        assert_eq!(
+            Interval::add_scaled(zero, minus_one, min),
+            Err(overflow("rational multiplication"))
+        );
+        assert_eq!(Interval::add_scaled(zero, Rational::ONE, min), Ok(min));
+        assert_eq!(
+            Interval::sum(min, (Rational::ZERO, Rational::ONE)),
+            Ok((min.0, Rational::integer(i128::MIN + 1)))
+        );
+        assert_eq!(Interval::sum(min, min), Err(overflow("rational addition")));
+        assert_eq!(Interval::rectify(min), zero);
+        // Double ends past the largest double are left infinite, for Interval to refuse.
+        let top = (1e308, 1e308);
+        let (lo, hi) = Interval::sum(top, top).unwrap();
+        assert_eq!((lo, hi), (f64::MAX, f64::INFINITY));
+        assert!(Interval::new(lo, hi).is_err());
+        // A product past it leaves the low end at −∞; the high end, stepped up from −∞ to
+        // −f64::MAX before its sum, stays finite and above the true value.
+        let (lo, hi) = Interval::add_scaled(top, -1e308, (1e308, 1e308)).unwrap();
+        assert_eq!((lo, hi), (f64::NEG_INFINITY, next_up(1e308 - f64::MAX)));
+        assert!(Interval::new(lo, hi).is_err());
     }
 
     #[test]

@@ -89,6 +89,17 @@ class Bounds(unittest.TestCase):
         with self.assertRaises(fastwsp.InexactRefused):
             interval(self.n0, [(-2.0, 2.0)] * 3)
 
+    def test_an_overflow_names_the_operation_that_overflows_low_end_first(self):
+        # 2x + (2^126 - 1) on [2^125 + 1, 2^126]: the low end's sum overflows before the high end's product would.
+        net = parse(f"arch 1-1 linear\nL1.W[:, :] = [2]\nL1.b[:] = [{2**126 - 1}]")
+        for bound in (interval, unit_status):
+            with self.assertRaises(fastwsp.Overflow) as e:
+                bound(net, [(2**125 + 1, 2**126)])
+            self.assertEqual(e.exception.operation, "rational addition")
+        edge = [(2**125, 2**125)]
+        self.assertEqual(interval(net, edge), [(2**127 - 1, 2**127 - 1)])
+        self.assertEqual(linear(net, edge), [(2**127 - 1, 2**127 - 1)])
+
 
 class Shrinks(unittest.TestCase):
     def setUp(self):

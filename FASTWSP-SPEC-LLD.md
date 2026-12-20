@@ -729,7 +729,7 @@ implies. For a relation without loops it is unique, the transitive reduction: A.
 Ullman, "The transitive reduction of a directed graph", SIAM J. Comput. 1(2) (1972), Theorem 1, p. 132.
 `tools/cds.py` computes both from the registry.
 
-The 121 capabilities declare 293 edges they rest on, 168 of them in the tree; 113 they carry; and 48 to a capability that checks them. They fall into 8 levels.
+The 121 capabilities declare 296 edges they rest on, 171 of them in the tree; 113 they carry; and 48 to a capability that checks them. They fall into 8 levels.
 
 - **Level 0 (15):** NUM-RATIONAL, NUM-LOG2-FIXED, NUM-COS-FIXED, SEED-STREAMS, LEX-SPLIT, LEX-PORTER, LEX-HASHING, COUNT-PARAMS, TABLE-KEEP, ORACLE-BUDGET, LEDGER-HASH-CHAIN, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-HEALTHY
 - **Level 1 (22):** NUM-INTERVAL, NET-VALUE, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, VEC-INT8, LP-SIMPLEX, COUNT-COMPILED, COUNT-ROUNDING, DATA-SPLIT, READ-DECISION-LIST, ORACLE-BATCH, STAT-STANDARD-ERROR, STAT-OFFER, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-PERMUTATION-TEST, STAT-COHEN-KAPPA, STAT-SCOTT-PI, RANK-BM25
@@ -807,10 +807,10 @@ The 121 capabilities declare 293 edges they rest on, 168 of them in the tree; 11
 | DATA-NAIVE-BAYES | 2 | NUM-LOG2-FIXED, NET-VALUE | NUM-RATIONAL |  |  |
 | FAULT-VARAM | 2 | NET-VALUE | NUM-RATIONAL |  |  |
 | FAULT-INVISIBLE | 2 | NET-VALUE |  | NUM-RATIONAL, FAULT-VARAM |  |
-| BOUND-INTERVAL | 2 | NET-VALUE | NUM-RATIONAL |  |  |
-| BOUND-LINEAR-RELAXATION | 2 | NET-VALUE | NUM-RATIONAL | BOUND-INTERVAL |  |
+| BOUND-INTERVAL | 2 | NUM-INTERVAL, NET-VALUE | NUM-RATIONAL |  |  |
+| BOUND-LINEAR-RELAXATION | 2 | NUM-INTERVAL, NET-VALUE | NUM-RATIONAL | BOUND-INTERVAL |  |
 | BOUND-BRANCH-AND-BOUND | 3 | NET-FORWARD, LP-SIMPLEX | NUM-RATIONAL, NET-VALUE | BOUND-INTERVAL |  |
-| BOUND-SAFE-DECISION | 3 | NET-FORWARD | NUM-RATIONAL, NET-VALUE | BOUND-INTERVAL |  |
+| BOUND-SAFE-DECISION | 3 | NUM-INTERVAL, NET-FORWARD | NUM-RATIONAL, NET-VALUE | BOUND-INTERVAL |  |
 | BOUND-UNIT-STATUS | 3 | BOUND-INTERVAL | NET-VALUE | NUM-RATIONAL |  |
 | READ-DECISION-LIST | 1 | NUM-RATIONAL |  | TABLE-AGREEMENT, BUILD-DECISION-LIST |  |
 | READ-GRADE | 3 | NET-FORWARD, READ-DECISION-LIST | NUM-RATIONAL, NET-VALUE |  |  |
@@ -902,6 +902,7 @@ pub trait Scalar: Clone + PartialOrd {
 - `Interval::of(r)` is the tightest pair of doubles around an exact `r`: one point when `r` is a double, otherwise its two neighbours. `Interval::around(r, ρ)` encloses `[r − ρ, r + ρ]`.
 - A unit's sum **starts at `[0, 0]`**: the first product is added to it, and that addition widens once more, like every other. A second implementation matches the bits only with this start.
 - `relu` maps ends to ends exactly and **never widens**: it is a maximum with 0, and that rounds nothing. `[1, 1] + [2, 2]` widens to `[3 − 2^{-51}, 3 + 2^{-51}]`; `relu([−1, 2])` stays `[0, 2]`.
+- **One arithmetic, two kinds of end.** The sum, the product, a point times an interval added to another, and relu are written once, over the kind of end: a double, rounded to the nearest and then stepped outward, or an exact rational, which is never stepped. `Interval` is the double kind. The bounds of §6.5 are the rational kind, so their interval step is this arithmetic, and BOUND-INTERVAL, BOUND-LINEAR-RELAXATION and BOUND-SAFE-DECISION rest on NUM-INTERVAL. The end type and the four operations are crate-private, so neither the public API nor `Interval`'s bits changed (0.8.5).
 - `tanh` is **refused** with `OutsideDomain`: the in-crate tanh has no proven error bound yet, and an interval must not claim to hold a value it may miss.
 - Two intervals are ordered only when they do not overlap, or are one and the same point.
 
@@ -1212,6 +1213,9 @@ The domain is a box of reals, or a finite integer grid inside one.
 **Intervals and unit status, as built.** `interval(net, box)` gives each output's exact $[lo, hi]$ over the box, one `(lo, hi)` per input; `interval_layers(net, box)` (in Python, `interval(net, box, layers=True)`) gives every layer's pre-activation interval, the last after its activation. The endpoints are exact rationals, never rounded, so a unit whose upper bound is exactly 0 is dead and not a false alarm. A box of the wrong length or with $lo > hi$ is refused as `OutsideDomain`. A tanh network is refused: its bounds are not exact. `unit_status(net, box)` gives each relu layer's units as dead, active or unstable, and nothing for a layer that is not relu.
 - N0 on $[-2, 2]^3$: outputs $[-133/8, 243/16]$ and $[-235/32, 193/8]$; every hidden unit is unstable. At the single point 0 no unit is unstable.
 - The compiled list of §6.4 on $[0, 7]^3$: outputs $[1, 1]$, $[0, 62]$ and $[0, 52]$; the third first-layer unit is active and the rest are unstable.
+
+**The interval step.** A unit's range from its inputs' ranges is NUM-INTERVAL's arithmetic at exact ends (§6.1): it starts at the bias, and for each input adds the weight times the end of that input's range the weight's sign picks. It is one step, used by `interval`, by `linear`'s intersection, and by `decision_safe`. The low end is computed before the high one, each by its product and then its sum, so an overflow is refused by the first operation that overflows.
+- $2x + (2^{126} - 1)$ on $[2^{125} + 1, 2^{126}]$: the low end's sum overflows before the high end's product would, so `interval` and `unit_status` are refused by "rational addition". At $x = 2^{125}$ the bound is exactly $2^{127} - 1$, `i128::MAX`.
 
 **Linear relaxation and decision safety, as built.** `linear(net, box)` and `linear_layers(net, box)` (in Python, `linear(net, box, layers=True)`) have the shapes of `interval` and `interval_layers`. Each layer's bounds are back-substituted to the input and then intersected with the interval step from the layer before, so they are never looser than the intervals and equal them on the first layer.
 - N0 on $[-2, 2]^3$: outputs $[-133/8, 1297/112]$ and $[-1241/224, 193/8]$.

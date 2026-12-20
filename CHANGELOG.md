@@ -7,6 +7,17 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Changed
+
+- **One interval arithmetic.** The bounds' interval step, in `interval`, in `linear`'s intersection and in
+  `decision_safe`, is now NUM-INTERVAL's arithmetic at exact ends, written once with `Interval`'s own. In the index,
+  BOUND-INTERVAL, BOUND-LINEAR-RELAXATION and BOUND-SAFE-DECISION rest on NUM-INTERVAL. Every answer and every
+  refusal is what it was, `Interval`'s bits included, and nothing public is added or removed. See
+  [LLD §6.1](FASTWSP-SPEC-LLD.md#61-numbers-rational-float-interval-and-the-scalar-trait-num-rational-num-interval-num-float)
+  and [§6.5](FASTWSP-SPEC-LLD.md#65-bounds-on-a-box-bound-interval-bound-linear-relaxation-bound-branch-and-bound-bound-safe-decision-bound-unit-status).
+
 ## 0.8.4
 
 ### Added
