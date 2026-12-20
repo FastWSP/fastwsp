@@ -1,3 +1,5 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities PROTOCOL-RUN's cost is polynomial; ORACLE-BATCH names Batch::draw and rests on SEED-STREAMS; ORACLE-HOST rests on ORACLE-BATCH instead of carrying it
+registry_capabilities LP-SIMPLEX is added after VEC-INT8, and BOUND-BRANCH-AND-BOUND rests on it
+registry_strata_bands_and_checks the ground stratum holds lp and 25 capabilities at mean CDS 94.2, and Proof holds 28
+registry_records the registry holds 121 capabilities

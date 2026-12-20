@@ -28,14 +28,14 @@
 
   **ground → law → make → know → measure → search → host**
 
-  The 29 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **120 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 89 are exact, 12 certified, 7 bounded, 6 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 44 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 38 extend one with the departure named, and 72 are fastwsp's own (§7.4).
+  The 30 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
+- **121 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 90 are exact, 12 certified, 7 bounded, 6 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 45 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 39 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
   - The mean is **87.1**.
-  - The bands are **Law 69 · Proof 27 · Bound 12 · Trial 6 · Frontier 6**.
+  - The bands are **Law 69 · Proof 28 · Bound 12 · Trial 6 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 74.6 and the host stratum 48.8. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -131,7 +131,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` | 24 | 94.4 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` `lp` | 25 | 94.2 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 25 | 91.6 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
@@ -309,7 +309,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
 | **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 69 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 27 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 28 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 12 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 6 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
@@ -367,17 +367,17 @@ Every capability was scored a second time, independently of the first, before 1.
 
 It was not given this document, the notebook, the index, the READMEs or the bindings, and it was told to run nothing. It gave each component one value and a reason citing the code; the data file carries each reason.
 
-**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8, DATA-NAIVE-BAYES in 0.6.9, REPAIR-PERCEPTRON and REPAIR-WINNOW in 0.6.10, STAT-TWO-WAY-ANOVA and STAT-PERMUTATION-TEST in 0.6.11) was scored so by an agent of its own.
+**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8, DATA-NAIVE-BAYES in 0.6.9, REPAIR-PERCEPTRON and REPAIR-WINNOW in 0.6.10, STAT-TWO-WAY-ANOVA and STAT-PERMUTATION-TEST in 0.6.11, LP-SIMPLEX in 0.8.4) was scored so by an agent of its own.
 
 **What it could see besides.** Each agent's context held the five most recent commit subjects of the repository. One of them, the subject of the 0.5.0 change that re-scored fourteen capabilities, says in words how that change read them. Those fourteen are marked `exposed` in the data file, and the agreement below is given with and without them.
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 108 | 96 | 89 | 86 | 58 |
-| The final score agrees with the first | 114 | 103 | 94 | 82 | 64 |
-| The final score agrees with the second | 114 | 111 | 107 | 106 | 83 |
+| The second agrees with the first | 109 | 97 | 90 | 87 | 59 |
+| The final score agrees with the first | 115 | 104 | 95 | 83 | 65 |
+| The final score agrees with the second | 115 | 112 | 108 | 107 | 84 |
 
-The mean CDS is 89.1 by the first scoring, 85.7 by the second and 87.1 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 106, for 50.
+The mean CDS is 89.1 by the first scoring, 85.7 by the second and 87.1 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 107, for 51.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
@@ -491,7 +491,7 @@ the network over a domain. Each measured edge is declared, as one the capability
 
 The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
 
-### 5.1 ground: 24 capabilities, mean CDS 94.4
+### 5.1 ground: 25 capabilities, mean CDS 94.2
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -519,6 +519,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | LEX-TEXTTILING | TextTiling's block comparison: gap scores in fixed point | `lex::block_scores` | E | 40·25·20·10 | **95** | ext of §4.1 | Hearst 1997 |
 | LEX-TEXTTILING-DEPTH | TextTiling's depths and boundaries, on any exact gap scores | `lex::tile`, `lex::Tiling`, `lex::Cutoff` | E | 40·25·15·15 | **95** | ext of §4.1 | Hearst 1997 |
 | VEC-INT8 | int8 codes of vectors, with an exact similarity and a certified bound | `vec::Int8Vectors` | C | 32·25·20·10 | **87** | ext of §4.1 | Dettmers et al. 2022 |
+| LP-SIMPLEX | linear programs, exact and certified | `lp::maximize`, `lp::verify` | E | 40·25·8·15 | **88** | ext of §9.4 | Dantzig 1951; Dantzig 1963; Bland 1977 |
 
 ### 5.2 law: 15 capabilities, mean CDS 92.2
 
@@ -655,14 +656,15 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 ### 5.8 From deterministic to open
 
-These are the same 120 capabilities, ordered by CDS.
+These are the same 121 capabilities, ordered by CDS.
 
 - **Law (69)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-COHEN-KAPPA, STAT-SCOTT-PI, LEDGER-HASH-CHAIN
   - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS
-- **Proof (27)**
+- **Proof (28)**
   - **92:** COUNT-ROUNDING
   - **90:** LEX-PORTER, COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES, REPAIR-PERCEPTRON, REPAIR-WINNOW, PROTOCOL-RUN
+  - **88:** LP-SIMPLEX
   - **87:** NUM-INTERVAL, VEC-INT8, BOUND-INTERVAL, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, SHRINK-DEAD
   - **85:** READ-POSITION
   - **84:** TABLE-KEEP, GROW-DEEPER-TANH
@@ -727,10 +729,10 @@ implies. For a relation without loops it is unique, the transitive reduction: A.
 Ullman, "The transitive reduction of a directed graph", SIAM J. Comput. 1(2) (1972), Theorem 1, p. 132.
 `tools/cds.py` computes both from the registry.
 
-The 120 capabilities declare 291 edges they rest on, 166 of them in the tree; 113 they carry; and 48 to a capability that checks them. They fall into 8 levels.
+The 121 capabilities declare 293 edges they rest on, 168 of them in the tree; 113 they carry; and 48 to a capability that checks them. They fall into 8 levels.
 
 - **Level 0 (15):** NUM-RATIONAL, NUM-LOG2-FIXED, NUM-COS-FIXED, SEED-STREAMS, LEX-SPLIT, LEX-PORTER, LEX-HASHING, COUNT-PARAMS, TABLE-KEEP, ORACLE-BUDGET, LEDGER-HASH-CHAIN, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-HEALTHY
-- **Level 1 (21):** NUM-INTERVAL, NET-VALUE, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, VEC-INT8, COUNT-COMPILED, COUNT-ROUNDING, DATA-SPLIT, READ-DECISION-LIST, ORACLE-BATCH, STAT-STANDARD-ERROR, STAT-OFFER, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-PERMUTATION-TEST, STAT-COHEN-KAPPA, STAT-SCOTT-PI, RANK-BM25
+- **Level 1 (22):** NUM-INTERVAL, NET-VALUE, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, VEC-INT8, LP-SIMPLEX, COUNT-COMPILED, COUNT-ROUNDING, DATA-SPLIT, READ-DECISION-LIST, ORACLE-BATCH, STAT-STANDARD-ERROR, STAT-OFFER, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-PERMUTATION-TEST, STAT-COHEN-KAPPA, STAT-SCOTT-PI, RANK-BM25
 - **Level 2 (35):** NET-FORWARD, TEXT-GRAMMAR, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SOFT-STEP, BUILD-SYMMETRIC, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-DEEPER-TANH, GROW-SILENT-INPUT, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-NAIVE-BAYES, FAULT-VARAM, FAULT-INVISIBLE, BOUND-INTERVAL, BOUND-LINEAR-RELAXATION, READ-STRUCTURE, READ-POSITION, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, STAT-OPTIMIZERS-CURSE, STAT-WIDTH-DEPTH
 - **Level 3 (19):** NUM-FLOAT, NET-REJECT-OPTION, NET-SCALED, TEXT-LENGTH, EDIT-PROGRAM, GATE-VALIDITY, GATE-SPOT-CHECK, SYM-COPY, TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT, TABLE-SUPPORT, BUILD-DECISION-LIST, DATA-TABLE-BYTES, BOUND-BRANCH-AND-BOUND, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, READ-GRADE, ORACLE-RUN-BYTES
 - **Level 4 (13):** EDIT-DIFF, EDIT-PROJECT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, DATA-EVERY-DRAW, SHRINK-DEAD, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-RESCORE, STAT-SELECTIVE-LEAN, REPAIR-VISIBLE, REPAIR-INVISIBLE, TASK-PROBLEMS
@@ -764,6 +766,7 @@ The 120 capabilities declare 291 edges they rest on, 166 of them in the tree; 11
 | LEX-TEXTTILING | 1 | NUM-COS-FIXED |  |  |  |
 | LEX-TEXTTILING-DEPTH | 1 | NUM-RATIONAL |  |  |  |
 | VEC-INT8 | 1 | NUM-RATIONAL, NUM-COS-FIXED |  |  |  |
+| LP-SIMPLEX | 1 | NUM-RATIONAL |  |  |  |
 | COUNT-PARAMS | 0 |  |  |  |  |
 | COUNT-EDIT | 2 | NET-VALUE | NUM-RATIONAL |  |  |
 | COUNT-COMPILED | 1 | COUNT-PARAMS |  |  |  |
@@ -806,7 +809,7 @@ The 120 capabilities declare 291 edges they rest on, 166 of them in the tree; 11
 | FAULT-INVISIBLE | 2 | NET-VALUE |  | NUM-RATIONAL, FAULT-VARAM |  |
 | BOUND-INTERVAL | 2 | NET-VALUE | NUM-RATIONAL |  |  |
 | BOUND-LINEAR-RELAXATION | 2 | NET-VALUE | NUM-RATIONAL | BOUND-INTERVAL |  |
-| BOUND-BRANCH-AND-BOUND | 3 | NET-FORWARD | NUM-RATIONAL, NET-VALUE | BOUND-INTERVAL |  |
+| BOUND-BRANCH-AND-BOUND | 3 | NET-FORWARD, LP-SIMPLEX | NUM-RATIONAL, NET-VALUE | BOUND-INTERVAL |  |
 | BOUND-SAFE-DECISION | 3 | NET-FORWARD | NUM-RATIONAL, NET-VALUE | BOUND-INTERVAL |  |
 | BOUND-UNIT-STATUS | 3 | BOUND-INTERVAL | NET-VALUE | NUM-RATIONAL |  |
 | READ-DECISION-LIST | 1 | NUM-RATIONAL |  | TABLE-AGREEMENT, BUILD-DECISION-LIST |  |
@@ -1203,7 +1206,7 @@ The domain is a box of reals, or a finite integer grid inside one.
 | BOUND-INTERVAL interval | exact rational endpoints through the network: $W$'s positive part takes the upper end, its negative part the lower | sound, loose | linear |
 | BOUND-UNIT-STATUS unit status | from the pre-activation bounds $[l, u]$: **dead** if $u \le 0$, **active** if $l \ge 0$, **unstable** otherwise | sound: "dead" and "active" are proofs; "unstable" may be a false alarm | linear |
 | BOUND-LINEAR-RELAXATION linear relaxation | for an unstable unit, $\alpha z \le \operatorname{relu}(z) \le \frac{u}{u - l}(z - l)$, with $\alpha = 1$ when $u > -l$ and $\alpha = 0$ otherwise, a tie going to 0 (Singh et al. 2019). Substituting these back, layer by layer, makes each output's bounds linear functions of the input, maximized over the box in closed form (each coefficient's sign picks a corner) | sound; much tighter than intervals | polynomial |
-| BOUND-BRANCH-AND-BOUND complete | decide every relu unit in a fixed order: fixed when an exact LP shows it inactive or active on the node, split otherwise (each side adds one row). A leaf is linear; its exact maximum over the leaf's polyhedron is **an exact rational linear program solved in the crate** | exact. The answer is a `Certificate { bound, x, tree }`: the maximum, a point attaining it, and the multipliers that prove it | exponential in the number of unstable units, with a declared cap; beyond it the call is refused |
+| BOUND-BRANCH-AND-BOUND complete | decide every relu unit in a fixed order: fixed when an exact LP shows it inactive or active on the node, split otherwise (each side adds one row). A leaf is linear; its exact maximum over the leaf's polyhedron is **an exact rational linear program solved in the crate** (LP-SIMPLEX, §6.32) | exact. The answer is a `Certificate { bound, x, tree }`: the maximum, a point attaining it, and the multipliers that prove it | exponential in the number of unstable units, with a declared cap; beyond it the call is refused |
 | BOUND-SAFE-DECISION decision safety | NB §9.4: rounding each weight by at most δ moves a unit by at most $\delta(\lVert x\rVert_1 + 1)$. This is carried as an interval through the remaining layers; the decision is safe when the best output's lower bound exceeds every other output's upper bound | sound | linear |
 
 **Intervals and unit status, as built.** `interval(net, box)` gives each output's exact $[lo, hi]$ over the box, one `(lo, hi)` per input; `interval_layers(net, box)` (in Python, `interval(net, box, layers=True)`) gives every layer's pre-activation interval, the last after its activation. The endpoints are exact rationals, never rounded, so a unit whose upper bound is exactly 0 is dead and not a false alarm. A box of the wrong length or with $lo > hi$ is refused as `OutsideDomain`. A tanh network is refused: its bounds are not exact. `unit_status(net, box)` gives each relu layer's units as dead, active or unstable, and nothing for a layer that is not relu.
@@ -1221,7 +1224,7 @@ The domain is a box of reals, or a finite integer grid inside one.
 
 **Branch and bound, as built.** `complete(net, box, (g, g0), cap = 4096)` gives the exact maximum of $g \cdot y + g_0$ over the box, where $y$ is the network's output.
 - **The order.** Every relu unit is decided in a fixed order, layer by layer and unit by unit; a linear layer is never split. At a node, P is the box and the rows added above it. A unit is fixed inactive when the exact LP maximum of its pre-activation over P is at most 0. Otherwise it is fixed active when its minimum is at least 0. Otherwise it is split: the active side adds the row $z \ge 0$, then the inactive side adds $z \le 0$. Each side holds the point where z reaches its maximum or its minimum, so no node is empty, and no proof of infeasibility is ever needed.
-- **The LP.** $\max g \cdot x$ subject to $a_r \cdot x \le \beta_r$ is solved on its dual, $\min \sum_r \beta_r u_r$ subject to $\sum_r u_r a_r = g$, $u \ge 0$. It uses two-phase simplex with Bland's rule, in exact rationals. The box rows give the rows full column rank, so the final basis fixes a point, and that point attains the maximum.
+- **The LP.** $\max g \cdot x$ subject to $a_r \cdot x \le \beta_r$ is LP-SIMPLEX's `lp::maximize` (§6.32): solved on its dual, $\min \sum_r \beta_r u_r$ subject to $\sum_r u_r a_r = g$, $u \ge 0$, by two-phase simplex with Bland's rule, in exact rationals. The box rows give the rows full column rank, so the tight rows fix a point, and that point attains the maximum.
 - **The certificate.** A leaf, and each fixed unit, carries multipliers $u \ge 0$, one per row. The rows are the box's uppers $x_i \le hi_i$, then its lowers $-x_i \le -lo_i$, then the split rows in path order. A node does not name its unit, because the order does.
 - **The answer.** `bound` is the largest leaf maximum, and `x` is the point attaining it at the first such leaf. `query(net, box, objective, c)` gives `Proven(bound)` when the bound is at most c, the boundary included, and otherwise `Counterexample(x)`. Past `cap` leaves the call is refused, never answered in part.
 
@@ -1697,7 +1700,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
-| **ground** | 35 of 35 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` |
+| **ground** | 37 of 37 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` `lp` |
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 37 of 37 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
@@ -2768,6 +2771,39 @@ A_e (Scott) = Σ n_k² / 4N²            one distribution for both, their labels
 
 **Across the bindings.** Python's `fastwsp.measure.stat` gives `inter_coder`, `InterCoder` and `InterCoderFold`, with exact numbers as `Fraction`s. JavaScript's `measure.stat` gives `interCoder`, `InterCoder` and `InterCoderFold`, with exact numbers as texts and each count a number, or a `BigInt` past 2⁵³ − 1. `tests/test_measure.py` checks every table against the definitions with `Fraction`, and `tests/test_js.mjs` pins Python's values, at the extreme counts too.
 
+### 6.32 Linear programs, exact and certified (LP-SIMPLEX)
+
+A linear program here is `max g · x` subject to rows `a_r · x ≤ β_r`, with `x` free in Qⁿ. Its dual is `min Σ u_r β_r` subject to `Σ u_r a_r = g`, `u ≥ 0`. Either may be infeasible, and both may be ([Dantzig 1963](http://www.rand.org/pubs/reports/R366.html), §6-3). Until 0.8.4 the program was part of BOUND-BRANCH-AND-BOUND, which needs only its maximum over a node of the box (§6.5). It is now a capability of its own in `ground::lp`, and the complete bound rests on it.
+
+- `lp::maximize(rows, g)` gives one of three answers, each with what proves it:
+  - `Optimal { value, x, u }`: `x` meets every row, and `u ≥ 0` with `Σ u_r a_r = g` and `g · x = Σ u_r β_r = value`. By weak duality no point that meets the rows does better.
+  - `Unbounded { x, ray }`: `x` meets every row, `a_r · ray ≤ 0` for each row, and `g · ray > 0`.
+  - `Infeasible { y }`: `y ≥ 0` with `Σ y_r a_r = 0` and `Σ y_r β_r < 0`, so the rows added with `y` say `0 ≤ Σ y_r β_r < 0` (Farkas), whether or not the dual is feasible.
+- `lp::verify(rows, g, &solution)` checks an answer against the rows alone, exactly, and gives the reasons it fails, empty when it holds. A vector of the wrong length is a reason. It never runs the simplex.
+- **The method** is the simplex method of Dantzig (1951), solved on the dual, in two phases as Dantzig (1963, §5-2) sets them out. Each right side is made non-negative, with one artificial variable a row, and Phase I minimizes their sum. An artificial left in the basis at zero is pivoted out, and a row with no real entry is deleted as redundant. The pivot is Rule I of [Bland (1977)](https://doi.org/10.1287/moor.2.2.103). The entering column is the first with a negative reduced cost. Among the rows tied at the least ratio, the leaving one is that whose basic variable has the least index. Under this rule the method cannot cycle. Every pivot is exact, so the ties are exact and the theorem holds as stated.
+- **How each answer is reached.**
+  - When the dual's Phase II ends, its basis names the primal rows held tight, and `x` solves them. Where they do not fix every coordinate the free ones are 0, and that point is optimal too.
+  - When Phase II finds a column that grows without end, the dual is unbounded, and that column gives `y`.
+  - When Phase I ends above 0 the dual is infeasible, and the artificial columns give the ray. Whether the primal has a point at all is then the same solver run with `g = 0`, whose dual `u = 0` always meets. That run answers optimal, which gives `x`, or infeasible, which gives `y`.
+- **Both infeasible.** Inside the complete bound the program answered "unbounded" when the primal and the dual were both infeasible. No released path reached that case, because every node of the bound holds a point of the box (§6.5). LP-SIMPLEX answers it as infeasible, with `y`.
+- **Cost.** Each pivot is polynomial in the rows and the variables. The number of pivots is bounded only by the number of bases, and Bland's rule has exponential worst cases.
+- **Laws tested.**
+  - The four cases of primal and dual are told apart.
+  - A minimum is the maximum of the negated objective.
+  - A coordinate no row fixes is 0 at the optimum.
+  - No variables, or no rows, still gives one of the three answers.
+  - Over 3,000 seeded programs, each answer appears more than 100 times, and every certificate holds.
+  - Python checks 600 more programs and JavaScript 300, each against `verify`; Python also checks every certificate with `Fraction`, apart from `verify`.
+
+**Refusals.** `OutsideDomain` for a row whose width is not `g`'s. `Overflow` where a number of the answer, or of a step to it, needs more than 128 bits. The largest `i128` itself is answered exactly.
+
+**Across the bindings.** Python's `fastwsp.ground.lp` gives `maximize(rows, g)` and `verify(rows, g, answer)`.
+- A row is a pair `(a, beta)` of exact numbers.
+- An answer is a tuple: `("optimal", value, x, u)`, `("unbounded", x, ray)` or `("infeasible", y)`, every number a `Fraction`.
+- `verify` reads the tuple back. An answer that does not read is a reason, not an exception.
+
+JavaScript's `ground.lp` gives `maximize` and `verify`, with the same answers as arrays and every number as exact text. `tests/test_ground.py` and `tests/test_js.mjs` pin the crate's cases, the same in both.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2878,6 +2914,7 @@ The method's name is the one its source gives it, or, where the source names non
 | LEX-TEXTTILING | TextTiling's lexical score by block comparison | extended | the cosine of the blocks' counts is exact in fixed point, by integers alone, and a gap whose block holds no term scores 0; the stop words and the terms are the caller's, as tokens left out and term indices | Hearst 1997 |
 | LEX-TEXTTILING-DEPTH | TextTiling's smoothing, depth scores and cutoff | extended | on any exact gap scores, every step exact: a boundary is a gap the scores climb from on both sides (on its one side at an end), the cutoff s̄ − σ or s̄ − σ/2 is decided by comparing squares or is a fixed depth, and the spacing takes the deepest first, the earlier among equals | Hearst 1997 |
 | VEC-INT8 | absmax quantization into [-127, 127], a scale a vector | extended | the scale is the least 24-bit dyadic number that holds the peak, so the codes, the similarity and its bound are exact numbers, the same on every platform | Dettmers et al. 2022 |
+| LP-SIMPLEX | the simplex method | extended | two phases as Dantzig 1963 sets them out and the pivot by Bland's Rule I, solved on the dual in exact rationals, every answer, optimal, unbounded or infeasible, given with its certificate | Dantzig 1951; Dantzig 1963; Bland 1977 |
 | COUNT-SIGNATURE | the share of exact zeros and the number of distinct values | as published |  | Lindholz et al. 2026 |
 | SYM-PERMUTE | the permutation of a hidden layer's units | as published |  | Hecht-Nielsen 1990; Chen, Lu & Hecht-Nielsen 1993 |
 | SYM-RESCALE | the positive rescaling of a ReLU unit | as published |  | Neyshabur, Salakhutdinov & Srebro 2015; Dinh, Pascanu, Bengio & Bengio 2017 |
@@ -3108,7 +3145,7 @@ The memory run measures what a fixed set of cases takes in memory, the same way 
 None of these touches a name or a type: 0.5.0 decided the ones that did, below them. Each is research, and an answer that changed the API would wait for a major version.
 
 1. **Edits against stable names.** A grown network prints its stable names, in an optional `layers` clause of the `arch` line (§6.2, "Layer names"). Whether a model writes edits as well against that clause as against renumbered names is not yet measured.
-2. **The in-crate exact linear program** behind BOUND-BRANCH-AND-BOUND. How large can a problem get before the certificate costs more than enumerating the table?
+2. **The in-crate exact linear program** (LP-SIMPLEX, §6.32) behind BOUND-BRANCH-AND-BOUND. How large can a problem get before the certificate costs more than enumerating the table?
 3. **A wider core class.** Convolution, and NB §1.2's count. Adding it would re-score S for every capability, so it belongs in a major version.
 4. **An array backend** for networks beyond a few hundred weights (NB §14.5). It would be a feature with its own crate, never a dependency of the core.
 5. **The general reader's candidates.** They are first-layer steps only. A rule over features the network builds deeper would be missed, and that should be measured on grown and shrunk networks.

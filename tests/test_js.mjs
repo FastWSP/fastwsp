@@ -645,6 +645,72 @@ test("exact bounds and a certificate are Python's, and the checker reads a forge
     reason: "the objective has 1 coefficients for 2 outputs" }));
 });
 
+test("a linear program's answers and certificates are Python's, and a forged or unread one is given its reasons", () => {
+  const { maximize, verify } = ground.lp;
+  const rows = [[[1, 2], 4], [[3, 1], 6], [[-1, 0], 0], [[0, -1], 0]];
+  const best = maximize(rows, [1, 1]);
+  const cases = [
+    [rows, [1, 1], ["optimal", "14/5", ["8/5", "6/5"], ["2/5", "1/5", "0", "0"]]],
+    [[[[-1], 0]], [1], ["unbounded", ["0"], ["1"]]],
+    [[[[1], -1], [[-1], 0]], [1], ["infeasible", ["1", "1"]]],
+    [[[[1, 0], -1], [[-1, 0], 0]], [0, 1], ["infeasible", ["1", "1"]]],
+    [[[[], 0], [[], 3]], [], ["optimal", "0", [], ["0", "0"]]],
+    [[[[], 3], [[], -1]], [], ["infeasible", ["0", "1"]]],
+    [[], [2, -3, 0], ["unbounded", ["0", "0", "0"], ["1", "-1", "1"]]],
+    [[[["1/2", 1n], "7/3"], [[-1, 0], 0], [[0, -1], 0]], ["1/2", 1], ["optimal", "7/3", ["0", "7/3"], ["1", "0", "0"]]],
+  ];
+  for (const [r, g, want] of cases) {
+    assert.deepEqual(maximize(r, g), want);
+    assert.deepEqual(verify(r, g, want), []);
+  }
+  const top = (1n << 127n) - 1n;
+  assert.deepEqual(maximize([[[1], top], [[-1], 0]], [1]), ["optimal", `${top}`, [`${top}`], ["1", "0"]]);
+  const wide = [[[top, 1], top], [[1, top], top], [[-1, 0], 0], [[0, -1], 0]];
+  try {
+    assert.deepEqual(verify(wide, [-top, top], maximize(wide, [-top, top])), []);
+  } catch (e) {
+    assert.equal(e.name, "Overflow");
+  }
+  // Seeded programs, the same three answers each with a certificate that holds.
+  let state = 84n;
+  const draw = (lo, hi) => {
+    state = (state * 6364136223846793005n + 1442695040888963407n) % (1n << 64n);
+    return lo + Number((state >> 33n) % BigInt(hi - lo + 1));
+  };
+  const seen = { optimal: 0, unbounded: 0, infeasible: 0 };
+  for (let k = 0; k < 300; k++) {
+    const n = draw(1, 3);
+    const r = Array.from({ length: draw(0, 5) }, () => [Array.from({ length: n }, () => draw(-3, 3)), draw(-4, 4)]);
+    const g = Array.from({ length: n }, () => draw(-3, 3));
+    const answer = maximize(r, g);
+    seen[answer[0]] += 1;
+    assert.deepEqual(verify(r, g, answer), [], JSON.stringify([r, g, answer]));
+  }
+  assert.ok(Object.values(seen).every((k) => k > 20), JSON.stringify(seen));
+  assert.deepEqual(verify(rows, [1, 1], ["optimal", 3, best[2], best[3]]),
+    ["g · x = 14/5, not the value 3", "Σ u_r β_r = 14/5, not the value 3"]);
+  assert.deepEqual(verify(rows, [1, 1], ["optimal", best[1], best[2].slice(0, 1), best[3]]),
+    ["x has 1 entries for 2 variables"]);
+  assert.deepEqual(verify(rows, [1, 1], ["infeasible", [0, 0, 0, 0]]), ["Σ y_r β_r = 0, not negative"]);
+  for (const [unread, reason] of [
+    [["nope"], "an answer tagged \"nope\""],
+    ["optimal", "the answer is not an array"],
+    [[], "the answer is empty"],
+    [[1, 2], "the answer's tag is not text"],
+    [["optimal", 1], "an optimal answer has 2 parts, not 4"],
+    [["unbounded", best[2], [0.5, 1]], "the ray of an unbounded answer is not a list of exact numbers"],
+    [["optimal", 1.5, best[2], best[3]], "the value of an optimal answer is not an exact number"],
+  ]) {
+    assert.deepEqual(verify(rows, [1, 1], unread), [`the answer does not read: ${reason}`]);
+  }
+  assert.throws(() => maximize([[[1], 1]], [1, 1]), refusal("OutsideDomain", { operation: "a linear program",
+    reason: "row 0 has 1 coefficients for 2 variables" }));
+  assert.throws(() => verify([[[1], 1]], [1, 1], ["infeasible", [1]]), refusal("OutsideDomain"));
+  assert.throws(() => maximize([[[1]]], [1]), refusal("OutsideDomain", { operation: "a row" }));
+  assert.throws(() => maximize([[[1n << 127n], 1]], [1]), refusal("Overflow"));
+  assert.throws(() => maximize([[[1], 1.5]], [1]), refusal("InexactRefused"));
+});
+
 test("a decision abstains within its margin, and answers as decide does when it answers", () => {
   const d1 = ground.text.parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n" +
     "L2.W[:, :] = [1, -1]\nL2.b[:] = [0]\nL3.W[:, :] = [0, 2]\nL3.b[:] = [1, 0]");
@@ -1678,8 +1744,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 120);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10447);
+  assert.equal(caps.length, 121);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10535);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -1692,7 +1758,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 291);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 293);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);
@@ -1714,7 +1780,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
   const strata = registry.strata();
   assert.deepEqual(strata.map((s) => [s.name, s.rank]),
     [["ground", 1], ["law", 2], ["make", 3], ["know", 4], ["measure", 5], ["search", 6], ["host", 7]]);
-  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex", "vec"],
+  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex", "vec", "lp"],
     question: "What is a number, a network, a text and an edit, and is a given value admissible?" });
   for (const c of caps) assert.ok(strata.find((s) => s.name === c.stratum).modules.includes(c.module), c.code);
   assert.deepEqual(registry.bands(), [{ name: "Law", low: 95 }, { name: "Proof", low: 80 }, { name: "Bound", low: 60 },

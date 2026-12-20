@@ -6,7 +6,7 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
-use fastwsp::ground::{block, edit, gate, lex, net, num, seed, text, vec};
+use fastwsp::ground::{block, edit, gate, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -2629,6 +2629,127 @@ impl PyInt8Vectors {
     fn __repr__(&self) -> String {
         format!("Int8Vectors(len={}, dim={})", self.0.len(), self.0.dim())
     }
+}
+
+/// A linear program's row `(a, beta)`, for `a · x ≤ beta`: one exact coefficient a variable, and
+/// an exact right side.
+type PyRow = (Vec<Exact>, Exact);
+
+fn lp_rows(rows: Vec<PyRow>) -> Vec<lp::Row> {
+    rows.into_iter()
+        .map(|(a, b)| (a.into_iter().map(|v| v.0).collect(), b.0))
+        .collect()
+}
+
+/// The exact answer to `max g · x` subject to rows `a_r · x ≤ beta_r`, `x` free (LP-SIMPLEX:
+/// the simplex method on the dual, Bland's rule, every step exact), with its certificate:
+/// `("optimal", value, x, u)`, `x` meeting every row and `u ≥ 0` with `Σ u_r a_r = g` and
+/// `g · x = Σ u_r beta_r = value`; `("unbounded", x, ray)`, `x` meeting every row, `a_r · ray ≤ 0`
+/// for each row and `g · ray > 0`; or `("infeasible", y)`, `y ≥ 0` with `Σ y_r a_r = 0` and
+/// `Σ y_r beta_r < 0`. Every number is a `Fraction`. A row whose width is not `len(g)` is refused
+/// with `OutsideDomain`, and a number past 128 bits with `Overflow`.
+#[pyfunction]
+fn lp_maximize<'py>(
+    py: Python<'py>,
+    rows: Vec<PyRow>,
+    g: Vec<Exact>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let g: Vec<num::Rational> = g.into_iter().map(|v| v.0).collect();
+    Ok(match lp::maximize(&lp_rows(rows), &g).map_err(refused)? {
+        lp::Solution::Optimal { value, x, u } => (
+            "optimal",
+            fraction(py, &value)?,
+            fractions(py, &x)?,
+            fractions(py, &u)?,
+        )
+            .into_pyobject(py)?
+            .into_any(),
+        lp::Solution::Unbounded { x, ray } => {
+            ("unbounded", fractions(py, &x)?, fractions(py, &ray)?)
+                .into_pyobject(py)?
+                .into_any()
+        }
+        lp::Solution::Infeasible { y } => ("infeasible", fractions(py, &y)?)
+            .into_pyobject(py)?
+            .into_any(),
+        other => {
+            return Err(outside(
+                "a linear program",
+                format!("this release does not know the answer {other:?}"),
+            ))
+        }
+    })
+}
+
+/// An answer of `lp_maximize` read back from its tuple; what does not read is a reason, not an
+/// exception.
+fn lp_solution_in(ob: &Bound<'_, PyAny>) -> Result<lp::Solution, String> {
+    let parts = items(ob).ok_or("the answer is not a tuple")?;
+    let tag: String = parts
+        .first()
+        .ok_or("the answer is empty")?
+        .extract()
+        .map_err(|_| "the answer's tag is not text")?;
+    let want = |n: usize| {
+        if parts.len() == n {
+            Ok(())
+        } else {
+            Err(format!(
+                "an {tag} answer has {} parts, not {n}",
+                parts.len()
+            ))
+        }
+    };
+    let exacts = |i: usize, what: &str| -> Result<Vec<num::Rational>, String> {
+        let v: Vec<Exact> = parts[i]
+            .extract()
+            .map_err(|_| format!("the {what} of an {tag} answer is not a list of exact numbers"))?;
+        Ok(v.into_iter().map(|v| v.0).collect())
+    };
+    match tag.as_str() {
+        "optimal" => {
+            want(4)?;
+            let value: Exact = parts[1]
+                .extract()
+                .map_err(|_| "the value of an optimal answer is not an exact number")?;
+            Ok(lp::Solution::Optimal {
+                value: value.0,
+                x: exacts(2, "point")?,
+                u: exacts(3, "multipliers")?,
+            })
+        }
+        "unbounded" => {
+            want(3)?;
+            Ok(lp::Solution::Unbounded {
+                x: exacts(1, "point")?,
+                ray: exacts(2, "ray")?,
+            })
+        }
+        "infeasible" => {
+            want(2)?;
+            Ok(lp::Solution::Infeasible {
+                y: exacts(1, "multipliers")?,
+            })
+        }
+        other => Err(format!("an answer tagged {other:?}")),
+    }
+}
+
+/// The reasons an answer of `maximize` does not hold for `max g · x` subject to `rows`, checked
+/// exactly against the rows alone; empty when it holds. An answer that does not read, or a vector
+/// of the wrong length, is a reason. Refused as `maximize` refuses the program.
+#[pyfunction]
+fn lp_verify(
+    rows: Vec<PyRow>,
+    g: Vec<Exact>,
+    solution: &Bound<'_, PyAny>,
+) -> PyResult<Vec<String>> {
+    let g: Vec<num::Rational> = g.into_iter().map(|v| v.0).collect();
+    let solution = match lp_solution_in(solution) {
+        Ok(s) => s,
+        Err(reason) => return Ok(vec![format!("the answer does not read: {reason}")]),
+    };
+    lp::verify(&lp_rows(rows), &g, &solution).map_err(refused)
 }
 
 /// An interval `[lo, hi]` of doubles holding a true value. Interval mode rounds every `+` and `×`
@@ -7338,6 +7459,8 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lex_tile, m)?)?;
     m.add("lex_Tiling", py.get_type::<PyTiling>())?;
     m.add("vec_Int8Vectors", py.get_type::<PyInt8Vectors>())?;
+    m.add_function(wrap_pyfunction!(lp_maximize, m)?)?;
+    m.add_function(wrap_pyfunction!(lp_verify, m)?)?;
     m.add("rank_Collection", py.get_type::<PyCollection>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;

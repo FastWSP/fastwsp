@@ -1,8 +1,10 @@
 """The ground stratum from Python: an interval of doubles that holds its exact value, the bound on float mode's error,
 a seed's stream, an edit as a difference and as a projection, the validity gates and the spot check, a block of exact
 numbers in its canonical form, read in place, a binary logarithm and a cosine in fixed point checked exactly against
-their definitions with Fractions, int8 codes of vectors with their scales, similarity and bound checked the same way, and a network scaled to whole weights, exact in floats under its bound: at every point of D1 to D8 under seeds 0 to 99, and of the
-timing run's five networks (tools/timing.py).
+their definitions with Fractions, int8 codes of vectors with their scales, similarity and bound checked the same way,
+linear programs answered with certificates that Fractions check apart from verify, and a network scaled to whole
+weights, exact in floats under its bound: at every point of D1 to D8 under seeds 0 to 99, and of the timing run's five
+networks (tools/timing.py).
 
 The vectors are D5's reference and its hot unit (unit 3). Each value is the one the npm package's tests pin, so the
 three languages are held to the same answers.
@@ -10,6 +12,7 @@ three languages are held to the same answers.
 import ctypes
 import hashlib
 import math
+import random
 import struct
 import sys
 import unittest
@@ -22,8 +25,9 @@ from fastwsp import OutsideDomain, Overflow
 from fastwsp.ground.block import Block
 from fastwsp.ground.edit import Edit, apply, diff, project_out
 from fastwsp.ground.gate import check, spot_check
+from fastwsp.ground.lp import maximize, verify
 from fastwsp.ground.net import Network, Scaled, forward, scaled
-from fastwsp.ground.num import Interval, cos_fixed, float_error, log2_fixed
+from fastwsp.ground.num import Interval, Rational, cos_fixed, float_error, log2_fixed
 from fastwsp.ground.seed import Seed
 from fastwsp.ground.text import parse, render
 from fastwsp.ground.vec import Int8Vectors
@@ -366,6 +370,111 @@ class Int8Codes(unittest.TestCase):
         tiny = Int8Vectors.from_f64(1, [1e-30])
         with self.assertRaises(Overflow):
             tiny.similarity(0, tiny, 0)
+
+
+def _dot(a, x):
+    return sum((F(p) * F(q) for p, q in zip(a, x, strict=True)), F(0))
+
+
+def _combined(rows, w, n):
+    return [sum((F(wr) * F(a[j]) for wr, (a, _) in zip(w, rows, strict=True)), F(0)) for j in range(n)]
+
+
+def _holds(rows, g, answer):
+    """Whether an answer's certificate holds, checked with Fractions apart from verify."""
+    tag, *parts = answer
+    meets = lambda x: all(_dot(a, x) <= b for a, b in rows)  # noqa: E731
+    if tag == "optimal":
+        value, x, u = parts
+        return (meets(x) and min(u, default=0) >= 0 and _combined(rows, u, len(g)) == g
+                and _dot(g, x) == value == _dot(u, [b for _, b in rows]))
+    if tag == "unbounded":
+        x, ray = parts
+        return meets(x) and all(_dot(a, ray) <= 0 for a, _ in rows) and _dot(g, ray) > 0
+    (y,) = parts
+    return min(y, default=0) >= 0 and set(_combined(rows, y, len(g))) <= {0} and _dot(y, [b for _, b in rows]) < 0
+
+
+class LinearPrograms(unittest.TestCase):
+    """The programs are those of the crate's tests, so the three languages are held to the same answers."""
+
+    ROWS = [([1, 2], 4), ([3, 1], 6), ([-1, 0], 0), ([0, -1], 0)]
+
+    def test_optimal_unbounded_and_infeasible_are_told_apart_each_with_its_certificate(self):
+        cases = [
+            (self.ROWS, [1, 1], ("optimal", F(14, 5), [F(8, 5), F(6, 5)], [F(2, 5), F(1, 5), 0, 0])),
+            ([([-1], 0)], [1], None),
+            ([([1], -1), ([-1], 0)], [1], ("infeasible", [1, 1])),
+            # Both infeasible: g's second coordinate is in no row, so no multipliers give it.
+            ([([1, 0], -1), ([-1, 0], 0)], [0, 1], ("infeasible", [1, 1])),
+        ]
+        for rows, g, want in cases:
+            answer = maximize(rows, g)
+            self.assertEqual(answer[0], want[0] if want else "unbounded")
+            if want:
+                self.assertEqual(answer, want)
+            self.assertEqual(verify(rows, g, answer), [])
+            self.assertTrue(_holds(rows, g, answer), answer)
+            numbers = [v for part in answer[1:] for v in (part if isinstance(part, list) else [part])]
+            self.assertTrue(all(isinstance(v, F) for v in numbers), answer)
+
+    def test_no_variables_or_no_rows_is_still_one_of_the_three(self):
+        self.assertEqual(maximize([([], 0), ([], 3)], []), ("optimal", 0, [], [0, 0]))
+        self.assertEqual(maximize([([], 3), ([], -1)], []), ("infeasible", [0, 1]))
+        self.assertEqual(maximize([], [2, -3, 0]), ("unbounded", [0, 0, 0], [1, -1, 1]))
+        self.assertEqual(maximize([], [0, 0]), ("optimal", 0, [0, 0], []))
+
+    def test_fractions_and_rationals_in_give_the_exact_answer(self):
+        rows = [([F(1, 2), Rational(1)], Rational(7, 3)), ([-1, 0], 0), ([0, -1], 0)]
+        answer = maximize(rows, [F(1, 2), 1])
+        self.assertEqual(answer, ("optimal", F(7, 3), [0, F(7, 3)], [1, 0, 0]))
+        self.assertEqual(verify(rows, [F(1, 2), 1], answer), [])
+
+    def test_every_answer_over_random_programs_carries_a_certificate_that_holds(self):
+        rng = random.Random(84)
+        seen = {"optimal": 0, "unbounded": 0, "infeasible": 0}
+        for _ in range(600):
+            n, m = rng.randint(1, 3), rng.randint(0, 5)
+            rows = [([rng.randint(-3, 3) for _ in range(n)], rng.randint(-4, 4)) for _ in range(m)]
+            g = [rng.randint(-3, 3) for _ in range(n)]
+            answer = maximize(rows, g)
+            seen[answer[0]] += 1
+            self.assertEqual(verify(rows, g, answer), [], (rows, g, answer))
+            self.assertTrue(_holds(rows, g, answer), (rows, g, answer))
+        self.assertTrue(all(k > 50 for k in seen.values()), seen)
+
+    def test_a_certificate_that_does_not_hold_or_does_not_read_is_given_its_reasons(self):
+        tag, value, x, u = maximize(self.ROWS, [1, 1])
+        self.assertEqual(verify(self.ROWS, [1, 1], (tag, 3, x, u)),
+                         ["g · x = 14/5, not the value 3", "Σ u_r β_r = 14/5, not the value 3"])
+        self.assertEqual(verify(self.ROWS, [1, 1], ("optimal", value, x[:1], u)), ["x has 1 entries for 2 variables"])
+        self.assertEqual(verify(self.ROWS, [1, 1], ["infeasible", [0, 0, 0, 0]]), ["Σ y_r β_r = 0, not negative"])
+        for unread, reason in ((("nope",), 'an answer tagged "nope"'), ("optimal", "the answer is not a tuple"),
+                               ((), "the answer is empty"), ((1, 2), "the answer's tag is not text"),
+                               (("optimal", 1), "an optimal answer has 2 parts, not 4"),
+                               (("unbounded", x, [0.5, 1]),
+                                "the ray of an unbounded answer is not a list of exact numbers"),
+                               (("optimal", 1.5, x, u), "the value of an optimal answer is not an exact number")):
+            self.assertEqual(verify(self.ROWS, [1, 1], unread), [f"the answer does not read: {reason}"])
+
+    def test_what_a_linear_program_refuses(self):
+        with self.assertRaises(OutsideDomain):
+            maximize([([1], 1)], [1, 1])
+        with self.assertRaises(OutsideDomain):
+            verify([([1], 1)], [1, 1], ("infeasible", [1]))
+        for rows, g in (([([1 << 127], 1)], [1]), ([([1], 1)], [-(1 << 127) - 1])):
+            with self.assertRaises(Overflow):
+                maximize(rows, g)
+
+    def test_extreme_numbers_are_exact_or_refused_as_overflow(self):
+        top = (1 << 127) - 1
+        self.assertEqual(maximize([([1], top), ([-1], 0)], [1]), ("optimal", top, [top], [1, 0]))
+        rows = [([top, 1], top), ([1, top], top), ([-1, 0], 0), ([0, -1], 0)]
+        try:
+            answer = maximize(rows, [-top, top])
+        except Overflow:
+            return
+        self.assertEqual(verify(rows, [-top, top], answer), [])
 
 
 class ScaledNetwork(unittest.TestCase):

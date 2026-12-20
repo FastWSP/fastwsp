@@ -79,6 +79,10 @@ In order of publication. The notebook cites each one in the section that uses it
   activity](https://doi.org/10.1007/BF02478259). Bulletin of Mathematical Biophysics, 5(4), 115–133. Threshold units
   for conjunction, disjunction and conjoined negation. `BUILD-MCCULLOCH-PITTS` is named after them; its stand-alone
   NOT, with a negative weight and a bias, is the later relative form of their absolute inhibition.
+- Dantzig, G. B. (1951). Maximization of a linear function of variables subject to linear inequalities. Chapter XXI
+  of Koopmans (ed.), Activity Analysis of Production and Allocation, Cowles Commission Monograph 13, John Wiley &
+  Sons, 339–347. The simplex method. Credited in `LP-SIMPLEX`, extended: solved on the dual in exact rationals, every
+  answer, optimal, unbounded or infeasible, given with its certificate.
 - Anderson, R. L. (1953). [Recent advances in finding best operating
   conditions](https://doi.org/10.1080/01621459.1953.10501200). Journal of the American Statistical Association,
   48(264), 789–798. Credited in `ARM-RANDOM-SEARCH`.
@@ -109,6 +113,9 @@ In order of publication. The notebook cites each one in the section that uses it
   [Cook (2012)](https://emis.univie.ac.at/journals/DMJDMV/vol-ismp/38_cook-bill.html), "Markowitz and Manne +
   Eastman + Land and Doig = Branch and Bound", Documenta Mathematica, Extra Volume: Optimization Stories, 227–238,
   shares the credit for branch and bound among Markowitz and Manne, Eastman, and Land and Doig.
+- Dantzig, G. B. (1963). [Linear Programming and Extensions](http://www.rand.org/pubs/reports/R366.html). RAND
+  Corporation, R-366-PR. The simplex method in two phases (§5-2), and a program and its dual, either of which may be
+  infeasible, and both (§6-3). Credited in `LP-SIMPLEX`.
 - Moore, R. E. (1966). Interval Analysis. Prentice-Hall. Interval arithmetic, with outward rounding, for computing on
   a machine. Credited in `NUM-INTERVAL` and `BOUND-INTERVAL`.
 - Lovins, J. B. (1968). [Development of a stemming
@@ -126,6 +133,10 @@ In order of publication. The notebook cites each one in the section that uses it
   techniques then proposed for the binary logarithm with an iterative method of a fixed number of iterations.
   Credited in `NUM-LOG2-FIXED`, extended: each iteration squares a 62-bit fixed-point value and is truncated, so the
   result is never above the floor and at most one unit below it.
+- Bland, R. G. (1977). [New finite pivoting rules for the simplex method](https://doi.org/10.1287/moor.2.2.103).
+  Mathematics of Operations Research, 2(2), 103–107. Rule I: the entering variable is the first whose reduced cost is
+  negative, and among the rows tied for leaving, the one whose basic variable has the least index; under it the
+  simplex method cannot cycle. Credited in `LP-SIMPLEX`.
 - Porter, M. F. (1980). [An algorithm for suffix stripping](https://doi.org/10.1108/eb046814). Program, 14(3),
   130–137. Suffix rules in steps, each written `(condition) S1 -> S2` over the measure m of the stem, the longest
   matching suffix tried in each step. Credited in `LEX-PORTER`, extended: the rules, their alphabet and the shortest

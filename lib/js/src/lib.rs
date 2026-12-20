@@ -14,7 +14,7 @@
 //! as a `BigInt`, a `u128` or an `i128` as its decimal text, which a `u128` going in may also be;
 //! counts and indices as numbers.
 
-use fastwsp::ground::{block, edit, gate, lex, net, num, seed, text, vec};
+use fastwsp::ground::{block, edit, gate, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -1873,6 +1873,121 @@ impl JsInt8Vectors {
             .map(JsInt8Vectors)
             .map_err(refused)
     }
+}
+
+// ground.lp
+
+/// A linear program's rows, each `[a, beta]` for `a · x ≤ beta`: one exact coefficient a
+/// variable, and an exact right side.
+fn lp_rows(v: &JsValue) -> Out<Vec<lp::Row>> {
+    list(v, "a linear program's rows")?
+        .iter()
+        .map(|r| match list(r, "a row")?.as_slice() {
+            [a, b] => Ok((exacts(a)?, exact(b)?)),
+            _ => Err(outside(
+                "a row",
+                format!("{} is not [coefficients, right side]", show(r)),
+            )),
+        })
+        .collect()
+}
+
+/// The exact answer to `max g · x` subject to rows `a_r · x ≤ beta_r`, `x` free (LP-SIMPLEX:
+/// the simplex method on the dual, Bland's rule, every step exact), with its certificate:
+/// `["optimal", value, x, u]`, `x` meeting every row and `u ≥ 0` with `Σ u_r a_r = g` and
+/// `g · x = Σ u_r beta_r = value`; `["unbounded", x, ray]`, `x` meeting every row,
+/// `a_r · ray ≤ 0` for each row and `g · ray > 0`; or `["infeasible", y]`, `y ≥ 0` with
+/// `Σ y_r a_r = 0` and `Σ y_r beta_r < 0`. Every number is exact text. A row whose width is not
+/// `g`'s is refused with `OutsideDomain`, and a number past 128 bits with `Overflow`.
+#[wasm_bindgen]
+pub fn lp_maximize(rows: JsValue, g: JsValue) -> Out<JsValue> {
+    Ok(
+        match lp::maximize(&lp_rows(&rows)?, &exacts(&g)?).map_err(refused)? {
+            lp::Solution::Optimal { value, x, u } => tuple(&[
+                s("optimal"),
+                exact_out(&value),
+                exacts_out(&x),
+                exacts_out(&u),
+            ]),
+            lp::Solution::Unbounded { x, ray } => {
+                tuple(&[s("unbounded"), exacts_out(&x), exacts_out(&ray)])
+            }
+            lp::Solution::Infeasible { y } => tuple(&[s("infeasible"), exacts_out(&y)]),
+            other => {
+                return Err(outside(
+                    "a linear program",
+                    format!("this release does not know the answer {other:?}"),
+                ))
+            }
+        },
+    )
+}
+
+/// An answer of `lp_maximize` read back from its array; what does not read is a reason, not an
+/// exception.
+fn lp_solution_in(v: &JsValue) -> Result<lp::Solution, String> {
+    if !Array::is_array(v) {
+        return Err("the answer is not an array".into());
+    }
+    let parts: Vec<JsValue> = v.unchecked_ref::<Array>().iter().collect();
+    let tag = parts
+        .first()
+        .ok_or("the answer is empty")?
+        .as_string()
+        .ok_or("the answer's tag is not text")?;
+    let want = |n: usize| {
+        if parts.len() == n {
+            Ok(())
+        } else {
+            Err(format!(
+                "an {tag} answer has {} parts, not {n}",
+                parts.len()
+            ))
+        }
+    };
+    let exacts_at = |i: usize, what: &str| {
+        exacts(&parts[i])
+            .map_err(|_| format!("the {what} of an {tag} answer is not a list of exact numbers"))
+    };
+    match tag.as_str() {
+        "optimal" => {
+            want(4)?;
+            let value = exact(&parts[1])
+                .map_err(|_| "the value of an optimal answer is not an exact number")?;
+            Ok(lp::Solution::Optimal {
+                value,
+                x: exacts_at(2, "point")?,
+                u: exacts_at(3, "multipliers")?,
+            })
+        }
+        "unbounded" => {
+            want(3)?;
+            Ok(lp::Solution::Unbounded {
+                x: exacts_at(1, "point")?,
+                ray: exacts_at(2, "ray")?,
+            })
+        }
+        "infeasible" => {
+            want(2)?;
+            Ok(lp::Solution::Infeasible {
+                y: exacts_at(1, "multipliers")?,
+            })
+        }
+        other => Err(format!("an answer tagged {other:?}")),
+    }
+}
+
+/// The reasons an answer of `maximize` does not hold for `max g · x` subject to `rows`, checked
+/// exactly against the rows alone; empty when it holds. An answer that does not read, or a vector
+/// of the wrong length, is a reason. Refused as `maximize` refuses the program.
+#[wasm_bindgen]
+pub fn lp_verify(rows: JsValue, g: JsValue, solution: JsValue) -> Out<Vec<String>> {
+    let (rows, g) = (lp_rows(&rows)?, exacts(&g)?);
+    let solution = match lp_solution_in(&solution) {
+        Ok(s) => s,
+        Err(reason) => return Ok(vec![format!("the answer does not read: {reason}")]),
+    };
+    lp::verify(&rows, &g, &solution).map_err(refused)
 }
 
 // ground.gate

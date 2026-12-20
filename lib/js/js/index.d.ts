@@ -51,6 +51,10 @@ export declare namespace ground {
     const hashedCounts: typeof m.lex_hashed_counts;
     const tile: typeof m.lex_tile;
   }
+  namespace lp {
+    const maximize: typeof m.lp_maximize;
+    const verify: typeof m.lp_verify;
+  }
   namespace net {
     const Address: typeof m.Address;
     type Address = m.Address;

@@ -7,6 +7,21 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- **Linear programs, exact and certified.** Rust's `ground::lp` (LP-SIMPLEX): `lp::maximize(rows, g)` answers
+  `max g · x` subject to rows `a_r · x ≤ β_r`, `x` free, in exact rationals, by the simplex method on the dual with
+  Bland's rule. The answer is `Solution::Optimal { value, x, u }`, `Unbounded { x, ray }` or `Infeasible { y }`, each
+  with its certificate, and `lp::verify(rows, g, &solution)` gives the reasons a certificate fails, empty when it
+  holds. Python's `fastwsp.ground.lp` gives `maximize` and `verify`, an answer a tuple tagged `"optimal"`,
+  `"unbounded"` or `"infeasible"` with `Fraction`s; JavaScript's `ground.lp` gives them with arrays of exact texts.
+  BOUND-BRANCH-AND-BOUND's program is now this one, and the bound rests on it; its answers are what they were. The
+  program it had answered "unbounded" where the primal and the dual are both infeasible, a case no released path
+  reached; LP-SIMPLEX answers it as infeasible. See
+  [LLD §6.32](FASTWSP-SPEC-LLD.md#632-linear-programs-exact-and-certified-lp-simplex).
+
 ## 0.8.3
 
 ### Added

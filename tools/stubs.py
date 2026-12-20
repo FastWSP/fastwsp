@@ -45,6 +45,9 @@ PAIRS = "list[tuple[Fraction, Fraction]]"
 VERDICT = "tuple[Any, ...]"  # a verdict: its figures in the order of the task's kind, or ("refused", [reasons])
 JUDGED = "tuple[str, list[tuple[str, str]], tuple[Fraction, ...] | None]"
 FRACTION = "Fraction"
+LP = ('tuple[Literal["optimal"], Fraction, list[Fraction], list[Fraction]]'
+      ' | tuple[Literal["unbounded"], list[Fraction], list[Fraction]]'
+      ' | tuple[Literal["infeasible"], list[Fraction]]')  # an answer of a linear program, with its certificate
 BUILT = {
     # the type aliases of lib.rs
     "Row": f"tuple[{POINT}, list[Fraction]]",
@@ -67,6 +70,8 @@ BUILT = {
     "fastwsp.ground.vec.Int8Vectors.similarity ->": FRACTION,
     "fastwsp.ground.vec.Int8Vectors.bound ->": FRACTION,
     "fastwsp.ground.vec.Int8Vectors.__array_interface__ ->": "dict[str, Any]",
+    "fastwsp.ground.lp.maximize ->": LP,
+    "fastwsp.ground.lp.verify(solution)": "tuple[Any, ...]",
     "fastwsp.ground.lex.tile(cutoff)": f'Literal["liberal", "conservative"] | {EXACT}',
     "fastwsp.ground.lex.Tiling.smoothed ->": f"list[{FRACTION}]",
     "fastwsp.ground.lex.Tiling.depths ->": f"list[{FRACTION}]",

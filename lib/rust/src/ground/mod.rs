@@ -6,6 +6,7 @@ pub mod block;
 pub mod edit;
 pub mod gate;
 pub mod lex;
+pub mod lp;
 pub mod net;
 pub mod num;
 pub mod seed;

@@ -13,6 +13,7 @@
 //! plus, for each input, the weight times the end of that input's range its sign picks. relu maps
 //! the ends exactly. tanh, which exact arithmetic refuses, is refused.
 
+use crate::ground::lp::{maximize, Row, Solution};
 use crate::ground::net::{decide, forward, Act, Network};
 use crate::ground::num::Rational;
 use crate::Error;
@@ -316,203 +317,6 @@ pub fn decision_safe(
         .all(|(j, (_, hi))| j == best || floor > *hi))
 }
 
-// ---- An exact linear program -------------------------------------------------------------
-
-/// A row `a · x ≤ β`.
-type Row = (Vec<Rational>, Rational);
-
-/// What a linear program `max g · x` subject to rows `a_r · x ≤ β_r` gives.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Lp {
-    /// The maximum, the multipliers `u ≥ 0` with `Σ u_r a_r = g` whose `Σ u_r β_r` is it, and a
-    /// point `x` attaining it.
-    Optimal {
-        value: Rational,
-        u: Vec<Rational>,
-        x: Vec<Rational>,
-    },
-    /// No point satisfies the rows.
-    Infeasible,
-    /// No multipliers combine to `g`: unbounded when a point exists.
-    Unbounded,
-}
-
-/// One pivot of the tableau on `(row, col)`.
-fn pivot(
-    t: &mut [Vec<Rational>],
-    basis: &mut [usize],
-    row: usize,
-    col: usize,
-) -> Result<(), Error> {
-    let p = t[row][col];
-    for v in t[row].iter_mut() {
-        *v = v.checked_div(&p)?;
-    }
-    let pivot_row = t[row].clone();
-    for (i, r) in t.iter_mut().enumerate() {
-        let f = r[col];
-        if i == row || f == Rational::ZERO {
-            continue;
-        }
-        for (v, q) in r.iter_mut().zip(&pivot_row) {
-            *v = v.checked_sub(&f.checked_mul(q)?)?;
-        }
-    }
-    basis[row] = col;
-    Ok(())
-}
-
-/// Minimizes `cost · v` over the tableau's columns `allowed`, from a feasible basis, by Bland's
-/// rule. `Ok(false)` when the minimum is unbounded below.
-fn simplex(
-    t: &mut [Vec<Rational>],
-    basis: &mut [usize],
-    cost: &[Rational],
-    allowed: usize,
-) -> Result<bool, Error> {
-    let rhs = t[0].len() - 1;
-    loop {
-        let mut enter = None;
-        for j in 0..allowed {
-            if basis.contains(&j) {
-                continue;
-            }
-            let mut d = cost[j];
-            for (i, b) in basis.iter().enumerate() {
-                d = d.checked_sub(&cost[*b].checked_mul(&t[i][j])?)?;
-            }
-            if d < Rational::ZERO {
-                enter = Some(j);
-                break;
-            }
-        }
-        let Some(j) = enter else { return Ok(true) };
-        let mut leave: Option<(usize, Rational)> = None;
-        for i in 0..t.len() {
-            if t[i][j] > Rational::ZERO {
-                let ratio = t[i][rhs].checked_div(&t[i][j])?;
-                let better = match &leave {
-                    None => true,
-                    Some((k, r)) => ratio < *r || (ratio == *r && basis[i] < basis[*k]),
-                };
-                if better {
-                    leave = Some((i, ratio));
-                }
-            }
-        }
-        let Some((i, _)) = leave else {
-            return Ok(false);
-        };
-        pivot(t, basis, i, j)?;
-    }
-}
-
-/// Solves `x` in `a_r · x = β_r` for the `n` rows `rows`, by exact elimination.
-fn solve(rows: &[&Row]) -> Result<Vec<Rational>, Error> {
-    let n = rows.len();
-    let mut m: Vec<Vec<Rational>> = rows
-        .iter()
-        .map(|(a, b)| [a.clone(), vec![*b]].concat())
-        .collect();
-    for c in 0..n {
-        let p = (c..n)
-            .find(|&r| m[r][c] != Rational::ZERO)
-            .ok_or_else(|| refuse("the rows do not fix a point"))?;
-        m.swap(c, p);
-        let pv = m[c][c];
-        for v in m[c].iter_mut() {
-            *v = v.checked_div(&pv)?;
-        }
-        let pr = m[c].clone();
-        for (r, row) in m.iter_mut().enumerate() {
-            let f = row[c];
-            if r != c && f != Rational::ZERO {
-                for (v, q) in row.iter_mut().zip(&pr) {
-                    *v = v.checked_sub(&f.checked_mul(q)?)?;
-                }
-            }
-        }
-    }
-    Ok(m.into_iter().map(|r| r[n]).collect())
-}
-
-/// `max g · x` subject to `rows`, solved on its dual `min Σ β_r u_r` subject to `Σ u_r a_r = g`,
-/// `u ≥ 0`, by two-phase simplex in exact rationals. The point is read from the final basis, whose
-/// rows hold with equality: the rows must have full column rank, as a box gives them.
-fn lp_max(rows: &[Row], g: &[Rational]) -> Result<Lp, Error> {
-    let (n, m) = (g.len(), rows.len());
-    // n equations over m multipliers and n artificials, each right side made non-negative.
-    let mut t: Vec<Vec<Rational>> = Vec::with_capacity(n);
-    for (i, gi) in g.iter().enumerate() {
-        let sign = if *gi < Rational::ZERO {
-            Rational::integer(-1)
-        } else {
-            Rational::ONE
-        };
-        let mut r: Vec<Rational> = rows
-            .iter()
-            .map(|(a, _)| a[i].checked_mul(&sign))
-            .collect::<Result<_, _>>()?;
-        r.extend((0..n).map(|k| {
-            if k == i {
-                Rational::ONE
-            } else {
-                Rational::ZERO
-            }
-        }));
-        r.push(gi.checked_mul(&sign)?);
-        t.push(r);
-    }
-    let mut basis: Vec<usize> = (m..m + n).collect();
-    let phase1: Vec<Rational> = (0..m + n)
-        .map(|j| if j < m { Rational::ZERO } else { Rational::ONE })
-        .collect();
-    simplex(&mut t, &mut basis, &phase1, m + n)?;
-    if t.iter()
-        .zip(&basis)
-        .any(|(r, b)| *b >= m && r[m + n] != Rational::ZERO)
-    {
-        return Ok(Lp::Unbounded);
-    }
-    // Artificials left at zero leave the basis; a row with no real column is redundant.
-    let mut i = 0;
-    while i < t.len() {
-        if basis[i] >= m {
-            match (0..m).find(|&j| t[i][j] != Rational::ZERO) {
-                Some(j) => pivot(&mut t, &mut basis, i, j)?,
-                None => {
-                    t.remove(i);
-                    basis.remove(i);
-                    continue;
-                }
-            }
-        }
-        i += 1;
-    }
-    let cost: Vec<Rational> = rows
-        .iter()
-        .map(|(_, b)| *b)
-        .chain((0..n).map(|_| Rational::ZERO))
-        .collect();
-    if !simplex(&mut t, &mut basis, &cost, m)? {
-        return Ok(Lp::Infeasible);
-    }
-    let mut u = vec![Rational::ZERO; m];
-    for (r, b) in t.iter().zip(&basis) {
-        u[*b] = r[m + n];
-    }
-    let mut value = Rational::ZERO;
-    for (ur, (_, b)) in u.iter().zip(rows) {
-        value = value.checked_add(&ur.checked_mul(b)?)?;
-    }
-    if basis.len() < n {
-        return Err(refuse("the rows do not fix a point"));
-    }
-    let tight: Vec<&Row> = basis.iter().map(|b| &rows[*b]).collect();
-    let x = solve(&tight)?;
-    Ok(Lp::Optimal { value, u, x })
-}
-
 // ---- Branch and bound ----------------------------------------------------------------------
 
 /// An affine function `c · x + d` of the input.
@@ -663,8 +467,8 @@ fn optimal(
     rows: &[Row],
     c: &[Rational],
 ) -> Result<(Rational, Vec<Rational>, Vec<Rational>), Error> {
-    match lp_max(rows, c)? {
-        Lp::Optimal { value, u, x } => Ok((value, u, x)),
+    match maximize(rows, c)? {
+        Solution::Optimal { value, u, x } => Ok((value, u, x)),
         _ => Err(refuse(
             "a node of the search has no point, which cannot happen",
         )),
@@ -1205,8 +1009,8 @@ mod tests {
 
     #[test]
     fn the_linear_program_is_exact() {
-        let opt = |r: &[Row], g: &[i128]| match lp_max(r, &ints(g)).unwrap() {
-            Lp::Optimal { value, x, u } => {
+        let opt = |r: &[Row], g: &[i128]| match maximize(r, &ints(g)).unwrap() {
+            Solution::Optimal { value, x, u } => {
                 let mut sum = vec![Rational::ZERO; g.len()];
                 for (ur, (a, _)) in u.iter().zip(r) {
                     assert!(*ur >= Rational::ZERO);
@@ -1223,14 +1027,14 @@ mod tests {
         assert_eq!(opt(&r, &[1, 1]), (q(14, 5), vec![q(8, 5), q(6, 5)]));
         let r = rows(&[(&[-1, -1], -2), (&[1, 0], 3), (&[-1, 0], 0), (&[0, -1], 0)]);
         assert_eq!(opt(&r, &[-1, -2]), (q(-2, 1), ints(&[2, 0])));
-        assert_eq!(
-            lp_max(&rows(&[(&[1], -1), (&[-1], 0)]), &ints(&[1])).unwrap(),
-            Lp::Infeasible
-        );
-        assert_eq!(
-            lp_max(&rows(&[(&[-1], 0)]), &ints(&[1])).unwrap(),
-            Lp::Unbounded
-        );
+        assert!(matches!(
+            maximize(&rows(&[(&[1], -1), (&[-1], 0)]), &ints(&[1])).unwrap(),
+            Solution::Infeasible { .. }
+        ));
+        assert!(matches!(
+            maximize(&rows(&[(&[-1], 0)]), &ints(&[1])).unwrap(),
+            Solution::Unbounded { .. }
+        ));
         // max 2x - y on [0, 1]^2 with x + y <= 1: rows are upper x, upper y, lower x, lower y, given.
         let mut r = box_rows(&cube(0, 1, 2)).unwrap();
         r.extend(rows(&[(&[1, 1], 1)]));
@@ -1387,22 +1191,11 @@ mod tests {
     }
 
     #[test]
-    fn a_variable_no_row_holds_has_a_maximum_but_no_point() {
-        // max x0 with 0 <= x0 <= 1 and x1 in no row: the maximum is 1, at no one point.
-        let free = rows(&[(&[1, 0], 1), (&[-1, 0], 0)]);
-        match lp_max(&free, &ints(&[1, 0])) {
-            Err(Error::OutsideDomain { operation, reason }) => {
-                assert_eq!(
-                    (operation, reason.as_str()),
-                    ("a bound", "the rows do not fix a point")
-                );
-            }
-            other => panic!("{other:?}"),
-        }
-        // A box holds every variable, so the same objective is attained at a vertex.
+    fn a_box_holds_every_variable_so_a_maximum_is_at_a_vertex() {
+        // max x0 over [0, 1]^2: the box fixes x1 too, at a vertex.
         let boxed = box_rows(&cube(0, 1, 2)).unwrap();
-        match lp_max(&boxed, &ints(&[1, 0])).unwrap() {
-            Lp::Optimal { value, x, .. } => {
+        match maximize(&boxed, &ints(&[1, 0])).unwrap() {
+            Solution::Optimal { value, x, .. } => {
                 assert_eq!(value, Rational::ONE);
                 assert_eq!(x[0], Rational::ONE);
             }

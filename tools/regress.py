@@ -323,6 +323,21 @@ def vec_int8_cosines():
             run(lambda: v.cosines(0, other, 63)), run(lambda: v.cosines(0, Int8Vectors.from_i64(2, [1, 1]), 16)))
 
 
+@case("ground.lp.maximize", "ground.lp.verify")
+def lp_simplex():
+    from fastwsp.ground.lp import maximize, verify
+    top = (1 << 127) - 1
+    programs = [([([1, 2], 4), ([3, 1], 6), ([-1, 0], 0), ([0, -1], 0)], [1, 1]), ([([-1], 0)], [1]),
+                ([([1], -1), ([-1], 0)], [1]), ([([1, 0], -1), ([-1, 0], 0)], [0, 1]), ([([], 3), ([], -1)], []),
+                ([], [2, -3, 0]), ([([F(1, 2), 1], F(7, 3)), ([-1, 0], 0), ([0, -1], 0)], [F(1, 2), 1]),
+                ([([1], top), ([-1], 0)], [1]), ([([-1, -1], -2), ([1, 0], 3), ([-1, 0], 0), ([0, -1], 0)], [-1, -2])]
+    answers = [maximize(rows, g) for rows, g in programs]
+    rows = programs[0][0]
+    return (answers, [verify(r, g, a) for (r, g), a in zip(programs, answers)],
+            verify(rows, [1, 1], ("optimal", 3, *answers[0][2:])), verify(rows, [1, 1], ("nope",)),
+            run(lambda: maximize([([1], 1)], [1, 1])), run(lambda: maximize([([1 << 127], 1)], [1])))
+
+
 @case("ground.edit.Edit")
 def edit_text():
     from fastwsp.ground.edit import Edit
