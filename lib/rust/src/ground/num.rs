@@ -433,38 +433,42 @@ impl FromStr for Rational {
             Some(rest) => (true, rest),
             None => (false, text),
         };
-        let parse = |s: &str| {
-            s.parse::<i128>()
-                .map_err(|_| overflow("reading a rational"))
+        let overflowed = || overflow("reading a rational");
+        let magnitude = |s: &str| s.parse::<u128>().map_err(|_| overflowed());
+        // The sign goes on before the numerator becomes an i128, so −2^127, a numerator a
+        // rational holds, reads as it is written; a magnitude past either end is refused.
+        let numerator = |m: u128| {
+            if negative {
+                0i128.checked_sub_unsigned(m)
+            } else {
+                i128::try_from(m).ok()
+            }
+            .ok_or_else(overflowed)
         };
-        let value = if let Some((p, q)) = body.split_once('/') {
+        let denominator = |m: u128| i128::try_from(m).map_err(|_| overflowed());
+        if let Some((p, q)) = body.split_once('/') {
             if !digits(p) || !digits(q) {
                 return Err(refuse());
             }
-            Self::new(parse(p)?, parse(q)?)?
+            Self::new(numerator(magnitude(p)?)?, denominator(magnitude(q)?)?)
         } else if let Some((whole, frac)) = body.split_once('.') {
             if !digits(whole) || !digits(frac) {
                 return Err(refuse());
             }
             let scale = u32::try_from(frac.len())
                 .ok()
-                .and_then(|n| 10i128.checked_pow(n))
-                .ok_or(overflow("reading a rational"))?;
-            let num = parse(whole)?
+                .and_then(|n| 10u128.checked_pow(n))
+                .ok_or_else(overflowed)?;
+            let m = magnitude(whole)?
                 .checked_mul(scale)
-                .and_then(|w| parse(frac).ok().and_then(|f| w.checked_add(f)))
-                .ok_or(overflow("reading a rational"))?;
-            Self::new(num, scale)?
+                .and_then(|w| magnitude(frac).ok().and_then(|f| w.checked_add(f)))
+                .ok_or_else(overflowed)?;
+            Self::new(numerator(m)?, denominator(scale)?)
         } else {
             if !digits(body) {
                 return Err(refuse());
             }
-            Self::integer(parse(body)?)
-        };
-        if negative {
-            value.checked_neg()
-        } else {
-            Ok(value)
+            Ok(Self::integer(numerator(magnitude(body)?)?))
         }
     }
 }
@@ -1501,6 +1505,47 @@ mod tests {
             "1/0".parse::<Rational>().unwrap_err().name(),
             "OutsideDomain"
         );
+    }
+
+    /// i128's ends read back as Display writes them: −2^127 is a numerator a rational holds, so
+    /// its text is read with its sign, never as 2^127 negated after. A magnitude one past either
+    /// end is refused as an overflow, as before.
+    #[test]
+    fn the_ends_of_i128_read_back_as_they_are_written() {
+        let (min, max) = (i128::MIN, i128::MAX);
+        for r in [
+            Rational::integer(min),
+            Rational::integer(max),
+            Rational::integer(min + 1),
+            q(min, max),
+            q(min, 3),
+            q(max, 2),
+            q(-1, max),
+            q(1, max),
+        ] {
+            let text = r.to_string();
+            assert_eq!(text.parse::<Rational>(), Ok(r), "{text}");
+        }
+        assert_eq!(
+            "-170141183460469231731687303715884105728".parse::<Rational>(),
+            Ok(Rational::integer(min))
+        );
+        // A decimal whose magnitude is 2^127 tenths: −2^127 / 10, reduced to −2^126 / 5.
+        assert_eq!(
+            "-17014118346046923173168730371588410572.8".parse::<Rational>(),
+            Ok(q(min / 2, 5))
+        );
+        let overflow = Err(overflow("reading a rational"));
+        for text in [
+            "-170141183460469231731687303715884105729",
+            "170141183460469231731687303715884105728",
+            "-170141183460469231731687303715884105729/2",
+            "1/170141183460469231731687303715884105728",
+            "-17014118346046923173168730371588410572.9",
+            "-340282366920938463463374607431768211456",
+        ] {
+            assert_eq!(text.parse::<Rational>(), overflow, "{text}");
+        }
     }
 
     #[test]

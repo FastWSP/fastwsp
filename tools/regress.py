@@ -420,6 +420,35 @@ def num_rational():
     return show(r), r.numerator, r.denominator, show(Rational.parse("-2.5")), show(Rational.parse("7/21"))
 
 
+def refusal_or(f):
+    """What `f()` gives, or its refusal's class and message, so a case can hold both."""
+    try:
+        return show(f())
+    except fastwsp.Refused as e:
+        return f"!{type(e).__name__}: {e}"
+
+
+@case("ground.num.Rational")
+def num_rational_ends():
+    """A number at either end of i128, and one past each, read as a rational."""
+    from fastwsp.ground.num import Rational
+    least, most = -2**127, 2**127 - 1
+    return [refusal_or(lambda t=t: Rational.parse(t)) for t in (str(least), str(most), str(least - 1), str(most + 1))]
+
+
+@case("ground.net.Network", "ground.text.parse", "ground.text.render", "ground.edit.apply", "ground.edit.diff",
+      needs=("ground.net.Network.random", "ground.net.Network.zeros_like"))
+def text_ends():
+    """A network holding both ends of i128 read back from its text, and an edit to it from its text."""
+    from fastwsp.ground.edit import apply, diff
+    from fastwsp.ground.net import Network
+    from fastwsp.ground.text import parse, render
+    least, most = -2**127, 2**127 - 1
+    net = Network.random([2, 3, 2], SEED, [least, most, -1, 1], [1, 3, most])
+    zero = Network.zeros_like(net)
+    return refusal_or(lambda: parse(render(net)) == net), refusal_or(lambda: apply(zero, str(diff(zero, net))) == net)
+
+
 @case("ground.num.Interval")
 def num_interval():
     from fastwsp.ground.num import Interval

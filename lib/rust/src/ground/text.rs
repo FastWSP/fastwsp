@@ -1093,6 +1093,27 @@ mod tests {
         }
     }
 
+    /// The round-trip law at i128's ends: a network holding −2^127, 2^127 − 1 and their
+    /// quotients reads back from its text, dense and sparse.
+    #[test]
+    fn a_network_at_the_ends_of_i128_reads_back_from_its_text() {
+        use crate::ground::seed::Seed;
+        let ends = [i128::MIN, i128::MAX, i128::MIN + 1, -1, 1];
+        for s in 0..8 {
+            let net = Network::random(
+                &[2, 3, 2],
+                Seed(s),
+                Some(&ends),
+                Some(&[1, 3, i128::MAX]),
+                None,
+            )
+            .unwrap();
+            for layout in [Layout::Dense, Layout::Sparse] {
+                assert_eq!(parse(&render(&net, layout, Digits::Exact)).unwrap(), net);
+            }
+        }
+    }
+
     #[test]
     fn the_arch_line_may_name_the_layers() {
         let named = "arch 1-1-2-1 linear relu linear layers L1 L1a L1b\n\

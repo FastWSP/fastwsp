@@ -10,11 +10,13 @@ from fractions import Fraction
 
 from fastwsp import OutsideDomain, Overflow
 from fastwsp.ground.block import Block
+from fastwsp.ground.text import parse
 from fastwsp.law.table import AgreementFold, SupportFold, agreement, support
-from fastwsp.make.data import Lookup, ObservedFold, from_points, from_rule, split
+from fastwsp.make.data import Lookup, NaiveBayesFold, ObservedFold, from_points, from_rule, split
 from fastwsp.make.fault import plant
-from fastwsp.measure.stat import (Reply, Selective, SelectiveFold, SelectiveLeanFold, SelectivePairedFold, selective,
-                                  selective_lean, selective_paired)
+from fastwsp.measure.rank import Collection
+from fastwsp.measure.stat import (InterCoderFold, Reply, Selective, SelectiveFold, SelectiveLeanFold,
+                                  SelectivePairedFold, TwoWayFold, selective, selective_lean, selective_paired)
 
 SEED = 20261204
 
@@ -170,6 +172,13 @@ class Teaching(unittest.TestCase):
         self.assertEqual(back.result().ceiling, want.ceiling)
         self.assertEqual(f.digest(), sha(f.bytes()))
 
+    def test_its_bytes_read_back_with_values_at_the_ends_of_i128(self):
+        least, most = -2**127, 2**127 - 1
+        f = ObservedFold([[least, 0, most]], ["n", "y"])
+        f.add_all([([least], 1), ([most], 0), ([0], 1)], "aim")
+        self.assertIn(str(least).encode(), f.bytes())
+        self.assertEqual(ObservedFold.read(f.bytes()).bytes(), f.bytes())
+
     def test_the_report_part_never_teaches(self):
         f = ObservedFold([[0, 1]], ["no", "yes"])
         with self.assertRaisesRegex(OutsideDomain, "the report part never teaches"):
@@ -311,6 +320,128 @@ class Counts(unittest.TestCase):
         self.assertEqual(back.bytes(), asks.bytes())
         with self.assertRaisesRegex(OutsideDomain, "the folds are declared differently"):
             f.merge(asks)
+
+
+class FoldLaw(unittest.TestCase):
+    """The fold law over every fold and every policy it keeps by, as lib/rust/tests/folds.rs holds it in Rust. For a
+    stream cut in three, a, b and c its pieces folded, e the empty fold and one the fold of the whole stream: e·a = a =
+    a·e, and by what the fold keeps, every item or only what a filter matches: (a·b)·c = a·(b·c), a·b = b·a and a·b·c =
+    one; the last w: the same in order, and a cut where the order changes the fold; the k commonest: a·b = b·a, and a
+    cut where a·b·c is not one pass. Equality is of the state: the bytes where a fold writes them, == where it does
+    not."""
+
+    COMMUTES, IN_ORDER, BOUNDED = "commutes", "in order", "bounded"
+    N = 24
+
+    def law(self, name, form, step, empty, add):
+        n = self.N
+
+        def of(lo, hi):
+            f = empty()
+            for i in range(lo, hi):
+                add(f, i)
+            return f
+
+        def joined(f, *others):
+            for g in others:
+                f.merge(g)
+            return f
+
+        def same(f, g):
+            return f.bytes() == g.bytes() if hasattr(f, "bytes") else f == g
+
+        one = of(0, n)
+        places = sorted(set(range(0, n + 1, step)) | {n})
+        order_matters = not_one = False
+        for k, i in enumerate(places):
+            for j in places[k:]:
+                at = f"{name}, cut at {i} and {j}"
+                self.assertTrue(same(joined(empty(), of(0, i)), of(0, i)), f"{at}: e·a = a")
+                self.assertTrue(same(joined(of(0, i), empty()), of(0, i)), f"{at}: a·e = a")
+                ab, ba = joined(of(0, i), of(i, j)), joined(of(i, j), of(0, i))
+                commutes = same(ab, ba)
+                left = joined(ab, of(j, n))
+                if form == self.BOUNDED:
+                    self.assertTrue(commutes, f"{at}: a·b = b·a")
+                    not_one |= not same(left, one)
+                    continue
+                self.assertTrue(same(left, joined(of(0, i), joined(of(i, j), of(j, n)))), f"{at}: (a·b)·c = a·(b·c)")
+                self.assertTrue(same(left, one), f"{at}: a·b·c = one pass")
+                if form == self.COMMUTES:
+                    self.assertTrue(commutes, f"{at}: a·b = b·a")
+                order_matters |= not commutes
+        if form == self.IN_ORDER:
+            self.assertTrue(order_matters, f"{name}: no cut where the order matters")
+        if form == self.BOUNDED:
+            self.assertTrue(not_one, f"{name}: no cut where a merge is not one pass")
+
+    def draws(self, seed, length, below):
+        rng = random.Random(seed)
+        return [rng.randrange(below) for _ in range(length)]
+
+    def test_an_agreement_fold_is_a_commutative_monoid_under_each_policy_it_takes(self):
+        net = parse("arch 2-2 linear\nL1.W[:, :] = [1, -1, -1, 1]\nL1.b[:] = [0, 0]")
+        d = self.draws(11, 3 * self.N, 5)
+        for mode in ("exact", "float"):
+            for keep in ("all", "only class 1", "only outcome right", "only outcome wrong class 0"):
+                self.law(f"agreement {mode} {keep}", self.COMMUTES, 3, lambda: AgreementFold(net, mode, keep),
+                         lambda f, i: f.add(d[3 * i:3 * i + 2], d[3 * i + 2] % 2))
+
+    def test_a_support_fold_commutes_over_all_and_keeps_its_order_over_the_last_w(self):
+        net = parse("arch 2-3 linear\nL1.W[:, :] = [1, 0, 0, 1, 1, 1]")
+        d = self.draws(13, 3 * self.N, 3)
+        for keep, form in (("all", self.COMMUTES), ("last 1", self.IN_ORDER), ("last 5", self.IN_ORDER)):
+            self.law(f"support {keep}", form, 3, lambda: SupportFold(net, [[0, 1, 2]] * 2, 2, keep),
+                     lambda f, i: f.add(d[3 * i:3 * i + 2], d[3 * i + 2] % 2))
+
+    def test_an_observed_fold_keeps_the_law_its_policy_names(self):
+        domain, classes = [[0, 1, 2]] * 2, ["a", "b", "c"]
+        pairs = self.draws(17, 2 * self.N, 9)
+        d = [min(pairs[2 * i], pairs[2 * i + 1]) for i in range(self.N)]  # skewed, so the commonest have some to drop
+        roles = ["aim", "select"]  # the report part never teaches
+        role = self.draws(19, self.N, 2)
+        for keep, form in (("all", self.COMMUTES), ("only role aim", self.COMMUTES), ("only class 1", self.COMMUTES),
+                           ("only role select class 0", self.COMMUTES), ("last 1", self.IN_ORDER),
+                           ("last 7", self.IN_ORDER), ("commonest 1", self.BOUNDED), ("commonest 3", self.BOUNDED)):
+            self.law(f"observed {keep}", form, 2, lambda: ObservedFold(domain, classes, keep),
+                     lambda f, i: f.add([d[i] % 3, d[i] // 3 % 3], d[i] // 3 % 3, roles[role[i]]))
+
+    def test_the_selective_folds_are_commutative_monoids_under_each_policy_they_take(self):
+        d = self.draws(23, 3 * self.N, 6)
+
+        def answer(v):
+            return v % 3 if v < 4 else None
+
+        for keep in ("all", "only form ask", "only outcome right", "only class 2",
+                     "only form answer outcome wrong class 1"):
+            self.law(f"selective {keep}", self.COMMUTES, 3, lambda: SelectiveFold(keep),
+                     lambda f, i: f.add(answer(d[3 * i]), d[3 * i + 1] % 3))
+        for keep in ("all", "only class 0"):
+            self.law(f"paired {keep}", self.COMMUTES, 3, lambda: SelectivePairedFold(keep),
+                     lambda f, i: f.add(answer(d[3 * i]), answer(d[3 * i + 1]), d[3 * i + 2] % 3))
+
+        def reply(v, w):
+            if v < 3:
+                return Reply("answer", w % 3)
+            return Reply("ask", w % 3, tie=w % 2 == 0) if v == 3 else Reply("ask") if v == 4 else Reply("nothing")
+
+        for keep in ("all", "only form ask", "only form nothing", "only outcome wrong", "only class 1"):
+            self.law(f"lean {keep}", self.COMMUTES, 3, lambda: SelectiveLeanFold(keep),
+                     lambda f, i: f.add(reply(d[3 * i], d[3 * i + 1]), d[3 * i + 2] % 3))
+
+    def test_the_count_folds_with_no_policy_are_commutative_monoids(self):
+        d = self.draws(29, 6 * self.N, 7)
+
+        def doc(i):
+            return [v % 6 for v in d[6 * i + 1:6 * i + 1 + d[6 * i] % 4]]
+
+        self.law("naive Bayes", self.COMMUTES, 2, lambda: NaiveBayesFold(6, 3),
+                 lambda f, i: f.add(doc(i), d[6 * i + 5] % 3))
+        self.law("collection", self.COMMUTES, 2, Collection, lambda f, i: f.add(doc(i)))
+        self.law("two-way", self.COMMUTES, 2, lambda: TwoWayFold(3),
+                 lambda f, i: f.add_row([Fraction(d[6 * i + j] - 3, 1 + d[6 * i + 3 + j]) for j in range(3)]))
+        self.law("inter-coder", self.COMMUTES, 2, lambda: InterCoderFold(4),
+                 lambda f, i: f.add(d[6 * i] % 4, d[6 * i + 1] % 4))
 
 
 if __name__ == "__main__":

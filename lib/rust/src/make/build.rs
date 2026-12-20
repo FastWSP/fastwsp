@@ -2259,6 +2259,16 @@ mod tests {
         assert!(refused(soft_step(&int(0), &int(-1))).contains("gain is positive"));
     }
 
+    /// McCulloch and Pitts's XOR is parity on two inputs, weight for weight (G5), and both are
+    /// the symmetric function `s mod 2` of two.
+    #[test]
+    fn xor_is_parity_of_two() {
+        let (xor, parity) = (xor().unwrap(), parity(2).unwrap());
+        assert_eq!(xor, parity);
+        assert_eq!(compile_symmetric(&ints(&[0, 1, 0])).unwrap(), xor);
+        assert_ne!(parity, super::parity(3).unwrap());
+    }
+
     #[test]
     fn a_symmetric_function_is_a_hinge_curve_in_the_sum() {
         for n in 1..=8 {

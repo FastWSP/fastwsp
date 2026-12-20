@@ -1,3 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities BOUND-INTERVAL, BOUND-LINEAR-RELAXATION and BOUND-SAFE-DECISION rest on NUM-INTERVAL, whose arithmetic their interval step now is
+num_rational_ends −2^127 reads as the rational it is written as; 0.8.5 refused it as an overflow
+text_ends a network holding −2^127 reads back from its text, and an edit to it from its text; 0.8.5 refused both

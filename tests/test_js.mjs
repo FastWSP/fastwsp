@@ -465,6 +465,63 @@ test("a unit holding the least i128 is reduced exactly, or refused as an overflo
   assert.throws(() => law.sym.canonical(both), refusal("Overflow", { operation: "the canonical form" }));
 });
 
+test("XOR is parity of two, a diff applies to the other network, and each move alone keeps the canonical form", () => {
+  const { build } = make;
+  assert.ok(build.xor().equals(build.parity(2)));
+  assert.ok(build.compileSymmetric([0, 1, 0]).equals(build.xor()));
+  assert.ok(!build.parity(2).equals(build.parity(3)));
+  for (let s = 0; s < 40; s++) {
+    const widths = s % 2 === 0 ? [3, 4, 2] : [2, 5, 3, 1];
+    const [a, b] = [ground.net.Network.random(widths, 2 * s), ground.net.Network.random(widths, 2 * s + 1)];
+    assert.ok(ground.edit.apply(a, String(ground.edit.diff(a, b))).equals(b), `seed ${s}`);
+    assert.ok(ground.edit.apply(b, ground.edit.diff(b, a)).equals(a), `seed ${s}`);
+    assert.ok(ground.edit.apply(a, ground.edit.diff(a, a)).equals(a));
+  }
+  const c = law.sym.canonical(ref);
+  for (const [layer, width] of [["L1", 6], ["L2", 3]]) {
+    for (let unit = 1; unit < width; unit++) {
+      const order = [...Array(width).keys()];
+      [order[0], order[unit]] = [unit, 0];
+      assert.ok(law.sym.canonical(law.sym.permute(ref, layer, order)).equals(c), `${layer} ${order}`);
+      for (const factor of ["1/3", "7/2", "1/1000"]) {
+        assert.ok(law.sym.canonical(law.sym.rescale(ref, layer, unit, factor)).equals(c), `${layer} ${unit} ${factor}`);
+      }
+    }
+  }
+  assert.throws(() => law.sym.rescale(ref, "L1", 1, 2n ** 127n - 1n),
+    refusal("Overflow", { operation: "rational multiplication" }));
+  const tanh = ground.net.Network.random([3, 4, 4, 2], SEED, undefined, undefined, ["tanh", "tanh", "linear"]);
+  const t = law.sym.canonical(tanh);
+  for (const layer of ["L1", "L2"]) {
+    for (let unit = 0; unit < 4; unit++) assert.ok(law.sym.canonical(law.sym.flip(tanh, layer, unit)).equals(t));
+  }
+});
+
+test("the ends of i128 read back as written, in a rational's, a network's, an edit's and a fold's text", () => {
+  const { Rational } = ground.num;
+  const [least, most] = [-(2n ** 127n), 2n ** 127n - 1n];
+  const ends = [[least, 1n], [most, 1n], [least + 1n, 1n], [least, most], [least, 3n], [most, 2n], [1n, most]];
+  for (const [n, d] of ends) {
+    const r = new Rational(n, d);
+    assert.ok(Rational.parse(String(r)).equals(r), String(r));
+  }
+  assert.equal(String(Rational.parse("-17014118346046923173168730371588410572.8")), String(new Rational(least, 10n)));
+  for (const text of [String(least - 1n), String(most + 1n), `${least - 1n}/2`, `1/${most + 1n}`, String(-(2n ** 128n)),
+    "-17014118346046923173168730371588410572.9"]) {
+    assert.throws(() => Rational.parse(text), refusal("Overflow", { operation: "reading a rational" }), text);
+  }
+  const net = ground.net.Network.random([2, 3, 2], SEED, [least, most, -1n, 1n], [1n, 3n, most]);
+  assert.ok(ground.text.render(net).includes(String(least)));
+  for (const layout of ["dense", "sparse"]) assert.ok(ground.text.parse(ground.text.render(net, layout)).equals(net));
+  const zero = ground.net.Network.zerosLike(net);
+  const e = ground.edit.diff(zero, net);
+  assert.ok(ground.edit.apply(zero, String(e)).equals(net));
+  assert.ok(ground.edit.apply(zero, new ground.edit.Edit(String(e))).equals(net));
+  const f = new make.data.ObservedFold([[least, 0, most]], ["n", "y"]);
+  f.addAll([[[least], 1], [[most], 0], [[0], 1]], "aim");
+  assert.deepEqual(make.data.ObservedFold.read(f.bytes()).bytes(), f.bytes());
+});
+
 test("a symmetric copy computes the same function, and its canonical form is the network's", () => {
   const { canonical, flip, permute, rescale, symmetricCopy } = law.sym;
   const copy = symmetricCopy(ref, SEED);
@@ -1247,6 +1304,116 @@ test("a fold's memory does not grow with the stream", async () => {
     assert.equal(pages(), before, `${fold.constructor.name} ${fold.keep}`);
     assert.equal(fold.seen, 101 * points.length);
   }
+});
+
+test("every fold keeps the fold law its policy names, as Rust's and Python's do", () => {
+  // For a stream cut in three, a, b and c its pieces folded, e the empty fold and one the fold of the whole stream:
+  // e·a = a = a·e, and by what the fold keeps, every item or only what a filter matches: (a·b)·c = a·(b·c), a·b = b·a
+  // and a·b·c = one; the last w: the same in order, and a cut where the order changes the fold; the k commonest:
+  // a·b = b·a, and a cut where a·b·c is not one pass. Equality is of the state: the bytes where a fold writes them,
+  // equals where it does not. Each fold made is freed once compared, as the collector does not see the module's memory.
+  const { AgreementFold, SupportFold } = law.table;
+  const { NaiveBayesFold, ObservedFold } = make.data;
+  const { Collection } = measure.rank;
+  const { InterCoderFold, Reply, SelectiveFold, SelectiveLeanFold, SelectivePairedFold, TwoWayFold } = measure.stat;
+  const n = 24;
+  const holds = (name, form, step, empty, add) => {
+    const made = [];
+    const of = (lo, hi) => {
+      const f = empty();
+      made.push(f);
+      for (let i = lo; i < hi; i++) add(f, i);
+      return f;
+    };
+    const joined = (f, ...others) => {
+      for (const g of others) f.merge(g);
+      return f;
+    };
+    const same = (f, g) => (typeof f.bytes === "function"
+      ? Buffer.from(f.bytes()).equals(Buffer.from(g.bytes())) : f.equals(g));
+    const one = of(0, n);
+    const places = [...new Set([...Array(Math.floor(n / step) + 1).keys()].map((k) => k * step).concat(n))];
+    let [orderMatters, notOne] = [false, false];
+    for (const [k, i] of places.entries()) {
+      for (const j of places.slice(k)) {
+        const at = `${name}, cut at ${i} and ${j}`;
+        assert.ok(same(joined(of(0, 0), of(0, i)), of(0, i)), `${at}: e·a = a`);
+        assert.ok(same(joined(of(0, i), of(0, 0)), of(0, i)), `${at}: a·e = a`);
+        const [ab, ba] = [joined(of(0, i), of(i, j)), joined(of(i, j), of(0, i))];
+        const commutes = same(ab, ba);
+        const left = joined(ab, of(j, n));
+        if (form === "bounded") {
+          assert.ok(commutes, `${at}: a·b = b·a`);
+          notOne ||= !same(left, one);
+        } else {
+          assert.ok(same(left, joined(of(0, i), joined(of(i, j), of(j, n)))), `${at}: (a·b)·c = a·(b·c)`);
+          assert.ok(same(left, one), `${at}: a·b·c = one pass`);
+          if (form === "commutes") assert.ok(commutes, `${at}: a·b = b·a`);
+          orderMatters ||= !commutes;
+        }
+        for (const f of made.splice(1)) f.free();
+      }
+    }
+    one.free();
+    if (form === "in order") assert.ok(orderMatters, `${name}: no cut where the order matters`);
+    if (form === "bounded") assert.ok(notOne, `${name}: no cut where a merge is not one pass`);
+  };
+  // A stream of draws below `below`, the same every run.
+  const draws = (seed, length, below) => {
+    let s = seed;
+    return Array.from({ length }, () => {
+      s = (Math.imul(s, 1103515245) + 12345) >>> 0;
+      return (s >>> 16) % below;
+    });
+  };
+  const two = ground.text.parse("arch 2-2 linear\nL1.W[:, :] = [1, -1, -1, 1]\nL1.b[:] = [0, 0]");
+  let d = draws(11, 3 * n, 5);
+  for (const mode of ["exact", "float"]) {
+    for (const keep of ["all", "only class 1", "only outcome right", "only outcome wrong class 0"]) {
+      holds(`agreement ${mode} ${keep}`, "commutes", 3, () => new AgreementFold(two, mode, keep),
+        (f, i) => f.add(d.slice(3 * i, 3 * i + 2), d[3 * i + 2] % 2));
+    }
+  }
+  const three = ground.text.parse("arch 2-3 linear\nL1.W[:, :] = [1, 0, 0, 1, 1, 1]");
+  d = draws(13, 3 * n, 3);
+  for (const [keep, form] of [["all", "commutes"], ["last 1", "in order"], ["last 5", "in order"]]) {
+    holds(`support ${keep}`, form, 3, () => new SupportFold(three, [[0, 1, 2], [0, 1, 2]], 2, keep),
+      (f, i) => f.add(d.slice(3 * i, 3 * i + 2), d[3 * i + 2] % 2));
+  }
+  // Skewed, so the k commonest have counters to keep and to drop; seed 17 draws one the commonest 1 drop whole.
+  const pairs = draws(31, 2 * n, 9);
+  const skewed = Array.from({ length: n }, (_, i) => Math.min(pairs[2 * i], pairs[2 * i + 1]));
+  const role = draws(19, n, 2).map((r) => ["aim", "select"][r]); // the report part never teaches
+  for (const [keep, form] of [["all", "commutes"], ["only role aim", "commutes"], ["only class 1", "commutes"],
+    ["only role select class 0", "commutes"], ["last 1", "in order"], ["last 7", "in order"],
+    ["commonest 1", "bounded"], ["commonest 3", "bounded"]]) {
+    holds(`observed ${keep}`, form, 2, () => new ObservedFold([[0, 1, 2], [0, 1, 2]], ["a", "b", "c"], keep),
+      (f, i) => f.add([skewed[i] % 3, Math.floor(skewed[i] / 3) % 3], Math.floor(skewed[i] / 3) % 3, role[i]));
+  }
+  d = draws(23, 3 * n, 6);
+  const answer = (v) => (v < 4 ? v % 3 : null);
+  for (const keep of ["all", "only form ask", "only outcome right", "only class 2",
+    "only form answer outcome wrong class 1"]) {
+    holds(`selective ${keep}`, "commutes", 3, () => new SelectiveFold(keep),
+      (f, i) => f.add(answer(d[3 * i]), d[3 * i + 1] % 3));
+  }
+  for (const keep of ["all", "only class 0"]) {
+    holds(`paired ${keep}`, "commutes", 3, () => new SelectivePairedFold(keep),
+      (f, i) => f.add(answer(d[3 * i]), answer(d[3 * i + 1]), d[3 * i + 2] % 3));
+  }
+  const reply = (v, w) => (v < 3 ? new Reply("answer", w % 3) : v === 3 ? new Reply("ask", w % 3, w % 2 === 0)
+    : v === 4 ? new Reply("ask") : new Reply("nothing"));
+  for (const keep of ["all", "only form ask", "only form nothing", "only outcome wrong", "only class 1"]) {
+    holds(`lean ${keep}`, "commutes", 3, () => new SelectiveLeanFold(keep),
+      (f, i) => f.add(reply(d[3 * i], d[3 * i + 1]), d[3 * i + 2] % 3));
+  }
+  d = draws(29, 6 * n, 7);
+  const doc = (i) => d.slice(6 * i + 1, 6 * i + 1 + d[6 * i] % 4).map((v) => v % 6);
+  holds("naive Bayes", "commutes", 2, () => new NaiveBayesFold(6, 3), (f, i) => f.add(doc(i), d[6 * i + 5] % 3));
+  holds("collection", "commutes", 2, () => new Collection(), (f, i) => f.add(doc(i)));
+  holds("two-way", "commutes", 2, () => new TwoWayFold(3),
+    (f, i) => f.addRow([0, 1, 2].map((j) => `${d[6 * i + j] - 3}/${1 + d[6 * i + 3 + j]}`)));
+  holds("inter-coder", "commutes", 2, () => new InterCoderFold(4), (f, i) => f.add(d[6 * i] % 4, d[6 * i + 1] % 4));
 });
 
 test("an observed table has its ceiling and conflicts, and a given report part is kept apart", () => {

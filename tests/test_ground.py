@@ -21,7 +21,7 @@ from fractions import Fraction as F
 from pathlib import Path
 
 import fastwsp
-from fastwsp import OutsideDomain, Overflow
+from fastwsp import GrammarError, OutsideDomain, Overflow
 from fastwsp.ground.block import Block
 from fastwsp.ground.edit import Edit, apply, diff, project_out
 from fastwsp.ground.gate import check, spot_check
@@ -102,6 +102,40 @@ class Ground(unittest.TestCase):
         self.assertEqual(Edit(str(e)), e)
         self.assertEqual(apply(self.ref, e), self.hot)
         self.assertEqual(len(diff(self.ref, self.ref)), 0)
+
+    def test_a_diff_applied_gives_the_other_network(self):
+        for s in range(40):
+            widths = [3, 4, 2] if s % 2 == 0 else [2, 5, 3, 1]
+            a, b = Network.random(widths, 2 * s), Network.random(widths, 2 * s + 1)
+            self.assertEqual(apply(a, str(diff(a, b))), b, s)
+            self.assertEqual(apply(b, diff(b, a)), a, s)
+            self.assertEqual(len(diff(a, a)), 0)
+            self.assertEqual(apply(a, diff(a, a)), a)
+
+    def test_the_ends_of_i128_read_back_as_they_are_written(self):
+        """A rational's numerator runs from -2**127 to 2**127 - 1, and its text, a network's and an edit's read back as
+        they are written at both ends; a number past either end is refused, never wrapped."""
+        least, most = -2**127, 2**127 - 1
+        for v in (F(least), F(most), F(least + 1), F(least, most), F(least, 3), F(most, 2), F(1, most), F(-1, most)):
+            r = Rational.parse(str(Rational(v.numerator, v.denominator)))
+            self.assertEqual((r.numerator, r.denominator), (v.numerator, v.denominator))
+        r = Rational.parse("-17014118346046923173168730371588410572.8")
+        self.assertEqual(F(r.numerator, r.denominator), F(least, 10))
+        for text in (f"{least - 1}", f"{most + 1}", f"{least - 1}/2", f"1/{most + 1}",
+                     "-17014118346046923173168730371588410572.9", f"{-2**128}"):
+            with self.assertRaisesRegex(Overflow, "reading a rational", msg=text):
+                Rational.parse(text)
+        net = Network.random([2, 3, 2], SEED, [least, most, -1, 1], [1, 3, most])
+        self.assertIn(str(least), render(net))
+        for layout in ("dense", "sparse"):
+            self.assertEqual(parse(render(net, layout)), net)
+        zero = Network.zeros_like(net)
+        e = diff(zero, net)
+        self.assertEqual(apply(zero, Edit(str(e))), net)
+        self.assertEqual(apply(zero, str(e)), net)
+        self.assertEqual(apply(zero, e), net)
+        with self.assertRaisesRegex(GrammarError, "a number too large for 128 bits"):
+            parse(render(net).replace(str(least), str(least - 1)))
 
     def test_a_projection_removes_a_direction_exactly(self):
         e = project_out(self.ref, "L1", [1, 1, 0, 0, 0, 0], [0, 1])

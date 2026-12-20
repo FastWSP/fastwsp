@@ -84,6 +84,26 @@ class Symmetries(unittest.TestCase):
             canonical(Network.random([1, 1, 1], 2, [least, -1], [1]))
         self.assertEqual(caught.exception.operation, "the canonical form")
 
+    def test_each_move_alone_keeps_the_canonical_form(self):
+        """A permutation of one layer's units and a positive rescaling of one unit keep a relu network's canonical form,
+        and a flip of one tanh unit keeps a tanh network's; a rescaling past 128 bits is refused, never wrapped."""
+        c = canonical(self.ref)
+        for layer, width in (("L1", 6), ("L2", 3)):
+            for unit in range(1, width):
+                order = list(range(width))
+                order[0], order[unit] = unit, 0
+                self.assertEqual(canonical(permute(self.ref, layer, order)), c, (layer, order))
+                for factor in (F(1, 3), F(7, 2), F(1, 1000)):
+                    self.assertEqual(canonical(rescale(self.ref, layer, unit, factor)), c, (layer, unit, factor))
+        with self.assertRaises(fastwsp.Overflow) as caught:
+            rescale(self.ref, "L1", 1, 2**127 - 1)
+        self.assertEqual(caught.exception.operation, "rational multiplication")
+        tanh = Network.random([3, 4, 4, 2], SEED, acts=["tanh", "tanh", "linear"])
+        c = canonical(tanh)
+        for layer in ("L1", "L2"):
+            for unit in range(4):
+                self.assertEqual(canonical(flip(tanh, layer, unit)), c, (layer, unit))
+
     def test_a_permutation_and_a_positive_rescaling_keep_the_function(self):
         self.assertTrue(self.same(permute(self.ref, "L1", [5, 4, 3, 2, 1, 0])))
         scaled = rescale(self.ref, "L1", 0, 2)

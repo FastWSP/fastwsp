@@ -272,6 +272,50 @@ mod tests {
         assert_eq!(diff(&a, &other).unwrap_err().name(), "OutsideDomain");
     }
 
+    /// `apply(a, diff(a, b)) = b` (G5), over seeded pairs of one architecture, and with weights at
+    /// i128's ends; `diff(a, a)` is empty and applies to `a`.
+    #[test]
+    fn a_diff_applied_gives_the_other_network() {
+        use crate::ground::seed::Seed;
+        for s in 0..40 {
+            let widths: &[usize] = if s % 2 == 0 {
+                &[3, 4, 2]
+            } else {
+                &[2, 5, 3, 1]
+            };
+            let a = Network::random(widths, Seed(2 * s), None, None, None).unwrap();
+            let b = Network::random(widths, Seed(2 * s + 1), None, None, None).unwrap();
+            let d = diff(&a, &b).unwrap();
+            assert_eq!(apply(&a, d.to_string().as_str()).unwrap(), b, "seed {s}");
+            assert_eq!(
+                apply(&b, diff(&b, &a).unwrap().to_string().as_str()).unwrap(),
+                a
+            );
+            assert!(diff(&a, &a).unwrap().is_empty());
+            assert_eq!(apply(&a, &diff(&a, &a).unwrap()).unwrap(), a);
+        }
+        let ends = [i128::MIN, i128::MAX, -1, 1];
+        let a = Network::random(
+            &[2, 3, 1],
+            Seed(5),
+            Some(&ends),
+            Some(&[1, i128::MAX]),
+            None,
+        )
+        .unwrap();
+        let b = Network::random(
+            &[2, 3, 1],
+            Seed(6),
+            Some(&ends),
+            Some(&[1, i128::MAX]),
+            None,
+        )
+        .unwrap();
+        let d = diff(&a, &b).unwrap();
+        assert_eq!(apply(&a, &d).unwrap(), b);
+        assert_eq!(apply(&a, d.to_string().as_str()).unwrap(), b);
+    }
+
     #[test]
     fn an_edit_read_alone_is_checked_when_applied() {
         let a = parse("arch 2-2 linear").unwrap();

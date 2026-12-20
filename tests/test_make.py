@@ -131,6 +131,11 @@ class Constructions(unittest.TestCase):
         self.assertEqual(render(xor()), "arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n"
                                         "L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")
 
+    def test_xor_is_parity_of_two(self):
+        self.assertEqual(xor(), parity(2))
+        self.assertEqual(compile_symmetric([0, 1, 0]), xor())
+        self.assertNotEqual(parity(2), parity(3))
+
     def test_a_step_is_1_where_its_weighted_sum_reaches_the_threshold(self):
         net = step([1, -1, 2], 3)
         for x in [[3, 0, 0], [2, 0, 0], [0, 0, 2], [0, 1, 1], [1, 0, 1]]:

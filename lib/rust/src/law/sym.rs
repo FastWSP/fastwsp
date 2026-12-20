@@ -497,6 +497,40 @@ mod tests {
         assert_eq!(canonical(&g).unwrap(), c);
     }
 
+    /// Each generator of the group alone leaves the canonical form where it is (G5): every
+    /// permutation of each hidden layer of N0 that moves one unit, each positive rescale of each
+    /// unit, and on T0 each sign flip.
+    #[test]
+    fn each_move_alone_keeps_the_canonical_form() {
+        let n0 = parse(N0).unwrap();
+        let c = canonical(&n0).unwrap();
+        for layer in ["L1", "L2"] {
+            for unit in 1..4 {
+                let mut order = vec![0, 1, 2, 3];
+                order.swap(0, unit);
+                assert_eq!(canonical(&permute(&n0, layer, &order).unwrap()).unwrap(), c);
+                for factor in [q(1, 3), q(7, 2), q(1, 1000)] {
+                    let moved = rescale(&n0, layer, unit, &factor).unwrap();
+                    assert_eq!(canonical(&moved).unwrap(), c, "{layer} {unit} by {factor}");
+                }
+            }
+        }
+        // At i128's end a rescale is refused as an overflow, never wrapped.
+        assert_eq!(
+            rescale(&n0, "L1", 1, &q(i128::MAX, 1)).unwrap_err(),
+            Error::Overflow {
+                operation: "rational multiplication"
+            }
+        );
+        let t0 = parse(&N0.replace("relu relu", "tanh tanh")).unwrap();
+        let c = canonical(&t0).unwrap();
+        for layer in ["L1", "L2"] {
+            for unit in 0..4 {
+                assert_eq!(canonical(&flip(&t0, layer, unit).unwrap()).unwrap(), c);
+            }
+        }
+    }
+
     #[test]
     fn the_canonical_form_of_t0() {
         let t0 = parse(&N0.replace("relu relu", "tanh tanh")).unwrap();

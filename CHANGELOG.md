@@ -7,6 +7,28 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Fixed
+
+- **−2^127 reads back as it is written.** A rational's text, `-170141183460469231731687303715884105728` for the least
+  128-bit number, was refused by every reader as too large, though the crate writes it. So a network holding that
+  weight did not read back from its own text, an edit read from its text was refused (the `Edit` itself applied), and
+  a fold whose bytes held it, an observed fold over such a value, did not read back. The reader now puts the sign on
+  before the number becomes 128 bits, so both ends of the range read as written, and a number past either end is still
+  refused as `Overflow`, never wrapped. Every text that read before reads the same. See
+  [LLD §6.1](FASTWSP-SPEC-LLD.md#61-numbers-rational-float-interval-and-the-scalar-trait-num-rational-num-interval-num-float).
+
+### Tests
+
+- **The fold law.** One test in each language holds every fold, all ten, under every policy it takes, over every cut
+  of a seeded stream in three: a commutative monoid, one pass its homomorphism, for every item and only what matches;
+  the same in order for the last w; identity and commutation for the k commonest, whose merge keeps one pass's bounds
+  and not one pass. See [LLD §6.20](FASTWSP-SPEC-LLD.md#620-folds-data-that-passes-through-table-keep-data-count-then-compile).
+- **Equalities between capabilities.** XOR is parity of two; `apply(a, diff(a, b)) = b` over seeded pairs, the empty
+  edit and the ends of 128 bits included; and the canonical form is kept by each move alone, a permutation, a positive
+  rescaling and a flip.
+
 ## 0.8.5
 
 ### Changed
