@@ -21,7 +21,7 @@
 //! function.
 
 use crate::ground::net::{Act, Layer, Network};
-use crate::ground::num::{gcd, gcd_u128, Rational};
+use crate::ground::num::{primitive_factor, Rational};
 use crate::ground::seed::Seed;
 use crate::Error;
 use std::cmp::Ordering;
@@ -206,25 +206,13 @@ pub fn flip(net: &Network<Rational>, layer: &str, unit: usize) -> Result<Network
     p.put(net)
 }
 
-/// The factor that makes a non-zero row whole numbers with no common factor: the least common
-/// multiple of its denominators over the greatest common divisor of its numerators. Positive.
-/// Refused as an overflow when either is beyond 128 bits: the gcd is 2^127 for a row whose every
-/// numerator is 0 or `i128::MIN`.
+/// The primitive factor of a non-zero row (`num`'s), refused as an overflow where it needs more
+/// than 128 bits: for a row whose every numerator is 0 or `i128::MIN`, or whose denominators'
+/// least common multiple is past `i128`.
 fn integer_factor(row: &[Rational]) -> Result<Rational, Error> {
-    let overflow = || Error::Overflow {
+    primitive_factor(row).ok_or(Error::Overflow {
         operation: "the canonical form",
-    };
-    let mut l: i128 = 1;
-    let mut g: u128 = 0;
-    for v in row {
-        let d = v.denominator();
-        // l and d are positive, so their gcd is at most either and fits an i128.
-        l = (l / gcd(l, d) as i128)
-            .checked_mul(d)
-            .ok_or_else(overflow)?;
-        g = gcd_u128(g, v.numerator().unsigned_abs());
-    }
-    Rational::new(l, i128::try_from(g).map_err(|_| overflow())?)
+    })
 }
 
 fn compare(a: &[Rational], b: &[Rational]) -> Ordering {

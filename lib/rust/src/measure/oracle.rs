@@ -5,7 +5,7 @@
 //! - ORACLE-BUDGET budget: [`Budget`], implemented
 //! - ORACLE-FREE-GATES free gates: [`Aim::evaluate`] (refusals), implemented
 //! - ORACLE-HOST evaluate, keeps, report: [`Aim::evaluate`], [`Host::offer`], [`Host::score`], [`Ticket`], [`Host::keeps`], [`Host::report`], [`Host::record`], [`Host`], [`Aim`], [`Run`], implemented
-//! - ORACLE-BATCH fresh batches with replacement: [`Batch`], implemented
+//! - ORACLE-BATCH fresh batches with replacement: [`Batch`], [`Batch::draw`], implemented
 //! - ORACLE-RESCORE two modes, exact re-score: [`rescore_exact`], implemented
 //! - ORACLE-RUN-BYTES an arm's run as ledger fields: [`Run::bytes`], [`Run::read`], [`Run::digest`], implemented
 //!
@@ -68,6 +68,20 @@ impl Batch {
     pub const fn size(self) -> usize {
         self.0
     }
+
+    /// One batch: its size in picks from `0..points`, each `below(points)` on `stream`, in
+    /// order, so a point may be picked more than once and the size may exceed `points`. The
+    /// stream moves on past the draws, and the next batch starts where this one stopped. The host
+    /// draws each call's batch this way from its stream `oracle.batch`, with `points` the size of
+    /// its aim part.
+    ///
+    /// Refused with `OutsideDomain` when `points` is 0, since there is nothing to draw from; the
+    /// stream is then left where it was.
+    pub fn draw(self, stream: &mut Stream, points: usize) -> Result<Vec<usize>, Error> {
+        (0..self.0)
+            .map(|_| stream.below(points as u64).map(|k| k as usize))
+            .collect()
+    }
 }
 
 /// The share of the points the network gets right in the mode: decisions for classes, exact
@@ -94,7 +108,7 @@ pub struct Host {
     calls: u32,
     report_read: bool,
     mode: Mode,
-    batch: Option<(usize, Stream)>,
+    batch: Option<(Batch, Stream)>,
     reference: Network<Rational>,
     offers: u64,
 }
@@ -128,7 +142,7 @@ impl Host {
         }
         let batch = match (batch, seed) {
             (None, _) => None,
-            (Some(b), Some(s)) => Some((b.size(), s.stream("oracle.batch"))),
+            (Some(b), Some(s)) => Some((b, s.stream("oracle.batch"))),
             (Some(_), None) => return Err(refuse(OP, "a batch is drawn from a seed; give one")),
         };
         let widths: Vec<u64> = table.reference.widths().iter().map(|&w| w as u64).collect();
@@ -210,16 +224,10 @@ impl Host {
         };
         let picks = match &mut self.batch {
             None => None,
-            Some((n, stream)) => {
-                let size = self.parts.aim.len() as u64;
-                let drawn = (0..*n)
-                    .map(|_| stream.below(size).map(|k| k as usize))
-                    .collect::<Result<Vec<_>, _>>();
-                match drawn {
-                    Ok(picks) => Some(picks),
-                    Err(e) => return answered(Err(e)),
-                }
-            }
+            Some((batch, stream)) => match Batch::draw(*batch, stream, self.parts.aim.len()) {
+                Ok(picks) => Some(picks),
+                Err(e) => return answered(Err(e)),
+            },
         };
         self.calls += 1;
         Ticket {
@@ -727,6 +735,71 @@ mod tests {
         assert_eq!(h.remaining(), 5);
         let (_, mut spent) = host(0);
         assert_eq!(spent.report(d5).unwrap(), Rational::ONE);
+    }
+
+    #[test]
+    fn a_batch_is_its_size_in_draws_below_the_points_on_the_stream_it_is_given() {
+        let mut stream = Seed(9).stream("oracle.batch");
+        let mut again = Seed(9).stream("oracle.batch");
+        let picks = Batch::new(40).unwrap().draw(&mut stream, 3).unwrap();
+        let want: Vec<usize> = (0..40).map(|_| again.below(3).unwrap() as usize).collect();
+        assert_eq!(picks, want);
+        assert_eq!(stream.position(), again.position());
+        assert!(picks.iter().all(|&k| k < 3));
+        // With replacement: more picks than points, and every point drawn.
+        assert!((0..3).all(|k| picks.contains(&k)));
+        // The next batch goes on from where the last stopped.
+        let next = Batch::new(2).unwrap().draw(&mut stream, 3).unwrap();
+        assert_eq!(
+            next,
+            [
+                again.below(3).unwrap() as usize,
+                again.below(3).unwrap() as usize
+            ]
+        );
+        // One point is drawn every time.
+        assert_eq!(Batch::new(4).unwrap().draw(&mut stream, 1).unwrap(), [0; 4]);
+        // The widest count of points is a count like any other.
+        let wide = Batch::new(3)
+            .unwrap()
+            .draw(&mut stream, usize::MAX)
+            .unwrap();
+        assert!(wide.iter().all(|&k| k < usize::MAX));
+        // Nothing to draw from is refused, and moves nothing.
+        let at = stream.position();
+        assert!(matches!(
+            Batch::new(1).unwrap().draw(&mut stream, 0),
+            Err(Error::OutsideDomain { .. })
+        ));
+        assert_eq!(stream.position(), at);
+    }
+
+    #[test]
+    fn a_hosts_batch_is_the_batchs_draw_on_its_stream_of_the_seed() {
+        let (t, parts) = d5();
+        let batch = Batch::new(8).unwrap();
+        let mut h = Host::new(
+            &t,
+            parts.clone(),
+            Budget(3),
+            Some(batch),
+            Mode::Exact,
+            Some(SEED),
+            None,
+        )
+        .unwrap();
+        let mut stream = SEED.stream("oracle.batch");
+        for _ in 0..3 {
+            let ticket = h.offer(&c(&t.reference));
+            let Fixed::Score { picks, .. } = ticket.fixed else {
+                panic!("the offer was answered");
+            };
+            assert_eq!(
+                picks,
+                Some(batch.draw(&mut stream, parts.aim.len()).unwrap())
+            );
+        }
+        assert_eq!(h.draws(), Some(stream.position()));
     }
 
     #[test]

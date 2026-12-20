@@ -35,8 +35,8 @@
   - By method: 10 compute a published method as published, 38 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
   - The mean is **87.1**.
-  - The bands are **Law 70 · Proof 26 · Bound 12 · Trial 6 · Frontier 6**.
-  - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 74.6 and the host stratum 49.4. Every other stratum averages 87 or more.
+  - The bands are **Law 69 · Proof 27 · Bound 12 · Trial 6 · Frontier 6**.
+  - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 74.6 and the host stratum 48.8. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
 - **Where it stands.** Every capability is implemented, in Rust and in Python, with its tests (§9). The npm package carries every name of the Python package (§6.10). What remains before 1.0.0 is set out in §8.
@@ -137,7 +137,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
 | 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 21 | 91.2 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 12 | 74.6 |
-| 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 49.4 |
+| 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 48.8 |
 
 **Why this order.**
 - **It follows the notebook's verbs.** NB §1.3 names three verbs, read, fix and write, and adds two of its own, grow and choose.
@@ -308,8 +308,8 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 70 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 26 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 69 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 27 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 12 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 6 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
@@ -374,7 +374,7 @@ It was not given this document, the notebook, the index, the READMEs or the bind
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
 | The second agrees with the first | 108 | 96 | 89 | 86 | 58 |
-| The final score agrees with the first | 114 | 103 | 95 | 82 | 64 |
+| The final score agrees with the first | 114 | 103 | 94 | 82 | 64 |
 | The final score agrees with the second | 114 | 111 | 107 | 106 | 83 |
 
 The mean CDS is 89.1 by the first scoring, 85.7 by the second and 87.1 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 106, for 50.
@@ -383,9 +383,9 @@ The mean CDS is 89.1 by the first scoring, 85.7 by the second and 87.1 as settle
 
 | Ruling | What it means | Components |
 |---|---|--:|
-| **first** | The first score stands against the second, for the reason given. | 26 |
+| **first** | The first score stands against the second, for the reason given. | 25 |
 | **second** | The second score is taken: the code, read by the reading cited, decides it. | 72 |
-| **reading** | A reading gives a score that neither scorer gave. | 13 |
+| **reading** | A reading gives a score that neither scorer gave. | 14 |
 | **code** | The code changed: the second scoring found a defect, and the changed code decides. | 3 |
 
 **The defect it found.** SYM-CANONICAL gave a network and a symmetric copy of it different forms when two units of a layer have one incoming row, or a unit's incoming row is zero: neither has one canonical place or scale. The canonical form now refuses both (§6.3), so it is exact on every network it takes, and its scope is a subclass.
@@ -453,7 +453,7 @@ The mean CDS is 89.1 by the first scoring, 85.7 by the second and 87.1 as settle
 | REPAIR-BY-READING | B/18/15/5 = 62 | C/18/8/5 = 63 | C/18/8/5 = 63 | **G** second: sound; none when unreadable or no renaming works (proved) · **C** second: renamings up to a declared cap, over the product of the lists (grid) |
 | CHOOSE-BEST-OF-K | B/10/20/15 = 69 | E/25/20/15 = 100 | E/25/20/10 = 95 | **G** second: pick returns the exact arg max of exact scores; what choosing is worth is statistical, the output is not (entry) · **K** second: each candidate's score computed again (recompute) · **S** reading: it takes a tanh layer only in float mode (mode) |
 | TASK-PROBLEMS | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: exact scoring refuses tanh, and class tables only (refusal) |
-| PROTOCOL-RUN | E/10/20/15 = 85 | O/25/0/10 = 35 | E/25/20/10 = 95 | **G** first: plan and judge are exact functions of the record; the arms run outside the entry (entry) · **K** second: the judgement computed again from the record (recompute) · **C** first: plan and judge are one pass over the record (pass) · **S** second: every kind is scored exactly (refusal) |
+| PROTOCOL-RUN | E/10/20/15 = 85 | O/25/0/10 = 35 | E/25/15/10 = 90 | **G** first: plan and judge are exact functions of the record; the arms run outside the entry (entry) · **K** second: the judgement computed again from the record (recompute) · **C** reading: for a read task the plan makes a symmetric copy of the whole network for each repeat (repeat) · **S** second: every kind is scored exactly (refusal) |
 | SOCKET-PROGRAMMER | O/10/0/15 = 25 | O/25/0/10 = 35 | O/25/0/10 = 35 | **K** second: the verdict recounted exactly (verdict) · **S** second: exact scoring on class tables (refusal) |
 | SOCKET-ZERO-FEEDBACK | O/18/20/15 = 53 | O/25/0/10 = 35 | O/25/0/10 = 35 | **K** second: the verdict recounted exactly (verdict) · **C** second: the programmer's search, however long it runs (open-cost) · **S** second: exact scoring on class tables (refusal) |
 | SOCKET-BUDGETED | O/10/0/15 = 25 | O/25/0/10 = 35 | O/25/0/10 = 35 | **K** second: the verdict recounted exactly (verdict) · **S** second: exact scoring on class tables (refusal) |
@@ -602,7 +602,7 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | ORACLE-BUDGET | budget | `oracle::Budget` | E | 40·25·20·15 | **100** | §11.1 |  |
 | ORACLE-FREE-GATES | free gates | `oracle::Aim::evaluate` | E | 40·25·20·15 | **100** | §11.1, §7.3 | Gross 2026 |
 | ORACLE-HOST | evaluate, keeps, report | `oracle::Aim::evaluate`, `oracle::Host::offer`, `oracle::Host::score`, `oracle::Host::keeps`, `oracle::Host::report`, `oracle::Host::record` | E | 40·25·20·10 | **95** | §11.2 |  |
-| ORACLE-BATCH | fresh batches with replacement | `oracle::Batch` | S | 12·10·20·15 | **57** | §11.1, §11.2 | Varam, Aminosharieh Najafi & Atienza 2026 |
+| ORACLE-BATCH | fresh batches with replacement | `oracle::Batch`, `oracle::Batch::draw` | S | 12·10·20·15 | **57** | §11.1, §11.2 | Varam, Aminosharieh Najafi & Atienza 2026 |
 | ORACLE-RESCORE | two modes, exact re-score | `oracle::rescore_exact` | E | 40·25·20·10 | **95** | §11.3 |  |
 | ORACLE-RUN-BYTES | an arm's run as ledger fields | `oracle::Run::bytes`, `oracle::Run::read` | E | 40·25·20·15 | **100** | ext of §12.2 |  |
 | STAT-STANDARD-ERROR | standard error and paired SE | `stat::se`, `stat::se_paired`, `stat::se_variance`, `stat::se_paired_variance` | E | 40·25·20·15 | **100** | §8.1 |  |
@@ -640,12 +640,12 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 | CHOOSE-BEST-OF-K | choose among k candidates | `choose::pick` | E | 40·25·20·10 | **95** | P6, §8.3 |  |
 
 === §5.7 host
-### 5.7 host: 8 capabilities, mean CDS 49.4
+### 5.7 host: 8 capabilities, mean CDS 48.8
 
 | Code | Capability | Rust entry (`fastwsp::host::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
 | TASK-PROBLEMS | problems P1-P6 as typed values | `task::Task` | E | 40·25·20·10 | **95** | §5 |  |
-| PROTOCOL-RUN | arms x controls x repeats | `protocol::plan`, `protocol::judge` | E | 40·25·20·10 | **95** | §14.1, §14.2 | Gross 2026 |
+| PROTOCOL-RUN | arms x controls x repeats | `protocol::plan`, `protocol::judge` | E | 40·25·15·10 | **90** | §14.1, §14.2 | Gross 2026 |
 | SOCKET-PROGRAMMER | the programmer interface | `socket::Session`, `socket::Setting` | O | 0·25·0·10 | **35** | §1.3 | Takehi, Teoh, Zhang & Khattab 2026 |
 | SOCKET-ZERO-FEEDBACK | zero-feedback programmer (B = 0) | `socket::Setting::Once` | O | 0·25·0·10 | **35** | §1.5, §14.1 | Takehi, Teoh, Zhang & Khattab 2026 |
 | SOCKET-BUDGETED | budgeted programmer (B > 0) | `socket::Setting::Budgeted` | O | 0·25·0·10 | **35** | §14.1 |  |
@@ -657,12 +657,12 @@ The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FAST
 
 These are the same 120 capabilities, ordered by CDS.
 
-- **Law (70)**
+- **Law (69)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-COHEN-KAPPA, STAT-SCOTT-PI, LEDGER-HASH-CHAIN
-  - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS, PROTOCOL-RUN
-- **Proof (26)**
+  - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS
+- **Proof (27)**
   - **92:** COUNT-ROUNDING
-  - **90:** LEX-PORTER, COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES, REPAIR-PERCEPTRON, REPAIR-WINNOW
+  - **90:** LEX-PORTER, COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES, REPAIR-PERCEPTRON, REPAIR-WINNOW, PROTOCOL-RUN
   - **87:** NUM-INTERVAL, VEC-INT8, BOUND-INTERVAL, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, SHRINK-DEAD
   - **85:** READ-POSITION
   - **84:** TABLE-KEEP, GROW-DEEPER-TANH
@@ -709,8 +709,8 @@ and `checkedBy`. The CSV has them as columns, with the level. They keep these la
   (§5); the network carries float mode's number, `Float`, and NUM-FLOAT's bound rests on the network, so rests-on has
   none.
 - **T3, guarantees compose.** A guarantee is no stronger than one it rests on, except along edges the test names,
-  each with the reason it holds: five folds rest only on TABLE-KEEP's exact keeps, and replay needs ORACLE-BATCH's
-  batches reproducible from the seed, not exact.
+  each with the reason it holds: five folds rest only on TABLE-KEEP's exact keeps; the host's score on ORACLE-BATCH's
+  batch is exact, though the seed picks the batch; and replay needs the batches reproducible from the seed, not exact.
 - **T4, costs compose.** A cost law is no cheaper than one it rests on, except along edges the test names, each with
   its reason: most call the costlier capability on a table, domain or recipe they already hold, at one pass a point.
 - **T5, scope composes.** A scope is no wider than one it rests on, except over NUM-RATIONAL, whose refusal of tanh
@@ -727,10 +727,10 @@ implies. For a relation without loops it is unique, the transitive reduction: A.
 Ullman, "The transitive reduction of a directed graph", SIAM J. Comput. 1(2) (1972), Theorem 1, p. 132.
 `tools/cds.py` computes both from the registry.
 
-The 120 capabilities declare 289 edges they rest on, 165 of them in the tree; 114 they carry; and 48 to a capability that checks them. They fall into 8 levels.
+The 120 capabilities declare 291 edges they rest on, 166 of them in the tree; 113 they carry; and 48 to a capability that checks them. They fall into 8 levels.
 
-- **Level 0 (16):** NUM-RATIONAL, NUM-LOG2-FIXED, NUM-COS-FIXED, SEED-STREAMS, LEX-SPLIT, LEX-PORTER, LEX-HASHING, COUNT-PARAMS, TABLE-KEEP, ORACLE-BUDGET, ORACLE-BATCH, LEDGER-HASH-CHAIN, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-HEALTHY
-- **Level 1 (20):** NUM-INTERVAL, NET-VALUE, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, VEC-INT8, COUNT-COMPILED, COUNT-ROUNDING, DATA-SPLIT, READ-DECISION-LIST, STAT-STANDARD-ERROR, STAT-OFFER, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-PERMUTATION-TEST, STAT-COHEN-KAPPA, STAT-SCOTT-PI, RANK-BM25
+- **Level 0 (15):** NUM-RATIONAL, NUM-LOG2-FIXED, NUM-COS-FIXED, SEED-STREAMS, LEX-SPLIT, LEX-PORTER, LEX-HASHING, COUNT-PARAMS, TABLE-KEEP, ORACLE-BUDGET, LEDGER-HASH-CHAIN, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-HEALTHY
+- **Level 1 (21):** NUM-INTERVAL, NET-VALUE, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, VEC-INT8, COUNT-COMPILED, COUNT-ROUNDING, DATA-SPLIT, READ-DECISION-LIST, ORACLE-BATCH, STAT-STANDARD-ERROR, STAT-OFFER, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-PERMUTATION-TEST, STAT-COHEN-KAPPA, STAT-SCOTT-PI, RANK-BM25
 - **Level 2 (35):** NET-FORWARD, TEXT-GRAMMAR, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SOFT-STEP, BUILD-SYMMETRIC, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-DEEPER-TANH, GROW-SILENT-INPUT, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-NAIVE-BAYES, FAULT-VARAM, FAULT-INVISIBLE, BOUND-INTERVAL, BOUND-LINEAR-RELAXATION, READ-STRUCTURE, READ-POSITION, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, STAT-OPTIMIZERS-CURSE, STAT-WIDTH-DEPTH
 - **Level 3 (19):** NUM-FLOAT, NET-REJECT-OPTION, NET-SCALED, TEXT-LENGTH, EDIT-PROGRAM, GATE-VALIDITY, GATE-SPOT-CHECK, SYM-COPY, TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT, TABLE-SUPPORT, BUILD-DECISION-LIST, DATA-TABLE-BYTES, BOUND-BRANCH-AND-BOUND, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, READ-GRADE, ORACLE-RUN-BYTES
 - **Level 4 (13):** EDIT-DIFF, EDIT-PROJECT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, DATA-EVERY-DRAW, SHRINK-DEAD, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-RESCORE, STAT-SELECTIVE-LEAN, REPAIR-VISIBLE, REPAIR-INVISIBLE, TASK-PROBLEMS
@@ -821,8 +821,8 @@ The 120 capabilities declare 289 edges they rest on, 165 of them in the tree; 11
 | SHRINK-UNHEARD-INPUT | 2 | NET-VALUE |  | NUM-RATIONAL | TABLE-SAME-FUNCTION |
 | ORACLE-BUDGET | 0 |  |  |  |  |
 | ORACLE-FREE-GATES | 4 | GATE-VALIDITY |  | NUM-RATIONAL, ORACLE-HOST |  |
-| ORACLE-HOST | 4 | GATE-VALIDITY, COUNT-PARAMS, TABLE-AGREEMENT | SEED-STREAMS, NET-VALUE | NUM-RATIONAL, NET-FORWARD, TABLE-EXHAUSTIVE, DATA-RULE-TABLE, DATA-SPLIT, ORACLE-BUDGET, ORACLE-BATCH |  |
-| ORACLE-BATCH | 0 |  |  |  | STAT-STANDARD-ERROR |
+| ORACLE-HOST | 4 | GATE-VALIDITY, COUNT-PARAMS, TABLE-AGREEMENT, ORACLE-BATCH | SEED-STREAMS, NET-VALUE | NUM-RATIONAL, NET-FORWARD, TABLE-EXHAUSTIVE, DATA-RULE-TABLE, DATA-SPLIT, ORACLE-BUDGET |  |
+| ORACLE-BATCH | 1 | SEED-STREAMS |  |  | STAT-STANDARD-ERROR |
 | ORACLE-RESCORE | 4 | TABLE-AGREEMENT |  | NUM-RATIONAL, NET-VALUE, NET-FORWARD |  |
 | ORACLE-RUN-BYTES | 3 | TEXT-GRAMMAR |  | NUM-RATIONAL, NET-VALUE, ORACLE-HOST |  |
 | STAT-STANDARD-ERROR | 1 | NUM-RATIONAL |  |  |  |
@@ -839,7 +839,7 @@ The 120 capabilities declare 289 edges they rest on, 165 of them in the tree; 11
 | STAT-SCOTT-PI | 1 | NUM-RATIONAL |  |  |  |
 | RANK-BM25 | 1 | NUM-RATIONAL, NUM-LOG2-FIXED |  |  |  |
 | LEDGER-HASH-CHAIN | 0 |  |  |  |  |
-| LEDGER-REPLAY | 5 | DATA-RULE-TABLE, DATA-SPLIT, ORACLE-HOST, ORACLE-BATCH, STAT-PREREGISTERED | GATE-VALIDITY, LEDGER-HASH-CHAIN | NUM-RATIONAL, SEED-STREAMS, NET-FORWARD, ORACLE-BUDGET |  |
+| LEDGER-REPLAY | 5 | DATA-RULE-TABLE, DATA-SPLIT, ORACLE-HOST, STAT-PREREGISTERED | GATE-VALIDITY, ORACLE-BATCH, LEDGER-HASH-CHAIN | NUM-RATIONAL, SEED-STREAMS, NET-FORWARD, ORACLE-BUDGET |  |
 | ARM-NO-EDIT | 5 | ORACLE-HOST |  | NUM-RATIONAL, NET-VALUE |  |
 | ARM-REFERENCE | 5 | ORACLE-HOST | NET-VALUE | NUM-RATIONAL |  |
 | ARM-PLACEBO | 5 | ORACLE-HOST | SEED-STREAMS, NET-VALUE | NUM-RATIONAL | STAT-STANDARD-ERROR |
@@ -1384,6 +1384,11 @@ In Python a repair is `(network, move)` or `(None, None)`, with the move written
 ```rust
 pub struct Budget(pub u32);                 // at most B scored calls; Budget(0) is the zero-feedback setting
 pub struct Batch(usize);                    // Batch::new(n), n ≥ 1; n may exceed the aim part
+impl Batch {
+    pub fn new(n: usize) -> Result<Self, Error>;
+    pub fn size(self) -> usize;
+    pub fn draw(self, stream: &mut Stream, points: usize) -> Result<Vec<usize>, Error>;  // n picks, each below(points)
+}
 pub struct Host { /* parts, gate limits, budget and calls, report_read, mode, batch stream, offers */ }
 pub struct Aim<'h> { host: &'h mut Host }  // the only handle a programmer ever holds
 
@@ -1423,7 +1428,7 @@ pub fn rescore_exact(net: &Network<Rational>, points: &[Point]) -> Result<Ration
 **What `evaluate` does, in order:**
 1. **Gates.** The candidate is a network, layers as written, or text, which is read under the grammar (L6) and is unreadable when it does not parse. An unreadable candidate fails the shape gate; `text::parse` names each unreadable line and its reason, such as `line 2 does not read: 1 value for 2 places`, and costs no call. The four gates run first. A candidate that fails them is answered `(None, gates)` and does not change the call count (NB §11.1, item 2; NB §7.3). The gates answer even after the budget is spent.
 2. **Budget.** If `calls == B`, the call is refused with `BudgetSpent`.
-3. **Score** on the whole aim part, or on a fresh batch of `n` points drawn **with replacement**, each `below(|aim|)`, from the stream `"oracle.batch"` (NB §11.2), so that the noise law of NB §8.1 applies as written. One counter runs through all of the host's calls, and a refused call draws nothing. A batch score is right/n, with repeats counted. A call past the gates and the budget is counted and draws its batch even when its score cannot be computed, such as an exact score whose denominators overflow: its refusal is then its answer.
+3. **Score** on the whole aim part, or on a fresh batch of `n` points drawn **with replacement**, each `below(|aim|)`, from the stream `"oracle.batch"` (NB §11.2), so that the noise law of NB §8.1 applies as written. The batch draws itself: `Batch::draw` takes the next `n` draws `below(points)` on the stream it is given, and the host gives it its stream and the aim part's size, so the same seed gives a caller the host's batches. `points = 0` is refused and moves the stream not at all. One counter runs through all of the host's calls, and a refused call draws nothing. A batch score is right/n, with repeats counted. A call past the gates and the budget is counted and draws its batch even when its score cannot be computed, such as an exact score whose denominators overflow: its refusal is then its answer.
 
 **Offered, then scored.** `evaluate` is two steps, and a caller may take them apart:
 - `offer` takes steps 1 and 2, counts the call and draws its batch. Everything that fixes the call is decided there, in offer order. It never fails: a candidate that fails the gates, or a call past the budget, is answered in its ticket at once and costs nothing.

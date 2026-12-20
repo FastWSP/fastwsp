@@ -23,7 +23,7 @@ use std::fmt;
 
 use crate::error::amount;
 use crate::ground::net::{decide, grid, Act, Layer, Network};
-use crate::ground::num::{gcd, gcd_u128, Rational};
+use crate::ground::num::{content, primitive_factor, Rational};
 use crate::law::table::Point;
 use crate::make::build::{parse_rules, rules_text, Comparison, Relation, Rule};
 use crate::Error;
@@ -467,15 +467,7 @@ fn unit(w: &[Rational], b: Rational) -> Option<Unit> {
     if w.iter().all(|v| *v == ZERO) {
         return None;
     }
-    let mut l: i128 = 1;
-    let mut g: u128 = 0;
-    for v in w {
-        let den = v.denominator();
-        // l and den are positive, so their gcd is at most either and fits an i128.
-        l = (l / gcd(l, den) as i128).checked_mul(den)?;
-        g = gcd_u128(g, v.numerator().unsigned_abs());
-    }
-    let f = Rational::new(l, i128::try_from(g).ok()?).ok()?;
+    let f = primitive_factor(w)?;
     let d = w
         .iter()
         .map(|v| v.checked_mul(&f))
@@ -935,10 +927,6 @@ pub struct Smallest {
     pub exact: bool,
 }
 
-fn gcd_all(a: &[i128]) -> u128 {
-    a.iter().fold(0, |g, &x| gcd_u128(g, x.unsigned_abs()))
-}
-
 /// The smallest reading in a declared class: first-match lists whose comparisons are `a · x ≥ c`
 /// or `a · x < c`, with whole `a` of entries in `-weight..=weight`, not all 0, and `c` any value
 /// `a · x` takes on the domain's grid. The search is [`general`]'s, by total size from 0 up to
@@ -989,7 +977,7 @@ pub fn smallest(
     let mut a = vec![-wt; inputs];
     loop {
         let first = a.iter().find(|v| **v != 0);
-        if first.is_some_and(|f| *f > 0) && gcd_all(&a) == 1 {
+        if first.is_some_and(|f| *f > 0) && content(a.iter().copied()) == 1 {
             directions.push(a.clone());
         }
         let mut i = inputs;
@@ -1151,8 +1139,6 @@ mod tests {
         assert_eq!((u.d, u.s), (vec![int(min / 2), ONE], int(2)));
         assert!(unit(&[int(min)], ZERO).is_none());
         assert!(unit(&[int(min), ZERO], ZERO).is_none());
-        assert_eq!(gcd_all(&[min, -1]), 1);
-        assert_eq!(gcd_all(&[min, 0]), 1 << 127);
         let l1 = Layer::new(
             "L1",
             2,

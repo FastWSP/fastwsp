@@ -67,7 +67,16 @@ class Edges(unittest.TestCase):
         self.assertEqual((winnow.rests_on, winnow.carries, winnow.checked_by),
                          (("NUM-RATIONAL", "NET-VALUE", "EDIT-DIFF"), ("TABLE-AGREEMENT", "REPAIR-PERCEPTRON"), ()))
         self.assertEqual(caps["SYM-CANONICAL"].checked_by, ("SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"))
-        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 289)
+        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 291)
+        # A batch draws itself on the stream it is given, and the host rests on the batch.
+        batch, host = caps["ORACLE-BATCH"], caps["ORACLE-HOST"]
+        self.assertEqual((batch.entry, batch.rests_on), (("oracle::Batch", "oracle::Batch::draw"), ("SEED-STREAMS",)))
+        self.assertIn("ORACLE-BATCH", host.rests_on)
+        self.assertNotIn("ORACLE-BATCH", host.carries)
+
+    def test_the_protocol_runs_cost_is_polynomial(self):
+        run = next(c for c in registry.capabilities() if c.code == "PROTOCOL-RUN")
+        self.assertEqual((run.guarantee, run.k, run.c, run.s, run.cds, run.band), ("E", 25, 15, 10, 90, "Proof"))
 
     def test_the_levels_are_parnas_and_the_tree_is_the_transitive_reduction(self):
         tool = load_tool()

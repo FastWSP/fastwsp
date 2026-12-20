@@ -77,7 +77,7 @@ Each stratum answers one question and may use only the strata before it: `ground
 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 | §2, §4, §6, §9, §13, P4 |
 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 21 | 91.2 | §4, §7, §8, §11, §12, §14, §15 |
 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 12 | 74.6 | §8, §12, §14, §15, P2, P6 |
-| **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 49.4 | §1, §5, §9, §12, §13, §14, P4, P5 |
+| **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 48.8 | §1, §5, §9, §12, §13, §14, P4, P5 |
 
 ### The Core Determinism Score
 
@@ -85,15 +85,15 @@ CDS = **G** + **K** + **C** + **S**, from 0 to 100: how much of a capability's r
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 70 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 26 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 69 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 27 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 12 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 6 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
 
 ### How the capabilities rest on one another
 
-Each capability names the capabilities whose laws its own law cites, those whose values it only holds or passes on, and those a second party runs to check it: `rests_on`, `carries` and `checked_by` (`restsOn` and `checkedBy` in JavaScript). Resting on has no loop, so the 120 capabilities fall into 8 levels, as Parnas defines them: the 16 of level 0 rest on nothing, and level 7 holds SOCKET-READER. [§5.9 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#59-how-the-capabilities-rest-on-one-another) gives each level and draws the tree.
+Each capability names the capabilities whose laws its own law cites, those whose values it only holds or passes on, and those a second party runs to check it: `rests_on`, `carries` and `checked_by` (`restsOn` and `checkedBy` in JavaScript). Resting on has no loop, so the 120 capabilities fall into 8 levels, as Parnas defines them: the 15 of level 0 rest on nothing, and level 7 holds SOCKET-READER. [§5.9 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#59-how-the-capabilities-rest-on-one-another) gives each level and draws the tree.
 
 ### In JavaScript
 

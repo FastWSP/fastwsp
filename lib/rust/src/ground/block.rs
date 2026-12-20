@@ -16,7 +16,7 @@
 //! [`Block::read`] refuses bytes in any other.
 
 use crate::error::amount;
-use crate::ground::num::{gcd_u128, Rational};
+use crate::ground::num::{euclid, Rational};
 use crate::ground::text::{hex, Sha256};
 use crate::Error;
 
@@ -99,14 +99,6 @@ fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
     }
 }
 
-fn gcd(a: u64, b: u64) -> u64 {
-    let (mut a, mut b) = (a, b);
-    while b != 0 {
-        (a, b) = (b, a % b);
-    }
-    a
-}
-
 /// The number of places of a shape. Refused when it has no dimension, and with `Overflow` when
 /// its dimensions other than 0 multiply past `usize`, wherever a 0 stands: so the product of any
 /// of a block's dimensions fits.
@@ -142,7 +134,7 @@ impl Block {
         let mut v = numerators;
         Self::check(shape, v.len(), denominator)?;
         let g = v.iter().fold(denominator.unsigned_abs(), |g, &n| {
-            gcd(g, u64::from(n.unsigned_abs()))
+            euclid(g, u64::from(n.unsigned_abs()))
         });
         // g divides the denominator, so it fits i64, and a quotient by it is no larger than the
         // numerator.
@@ -169,9 +161,9 @@ impl Block {
     ) -> Result<Self, Error> {
         let mut v = numerators;
         Self::check(shape, v.len(), denominator)?;
-        let g = v
-            .iter()
-            .fold(denominator.unsigned_abs(), |g, &n| gcd(g, n.unsigned_abs()));
+        let g = v.iter().fold(denominator.unsigned_abs(), |g, &n| {
+            euclid(g, n.unsigned_abs())
+        });
         let g = i64::try_from(g).expect("g divides the denominator");
         if g > 1 {
             for n in &mut v {
@@ -203,7 +195,7 @@ impl Block {
         let mut den: i128 = 1;
         for v in values {
             let d = v.denominator();
-            let g = i128::try_from(gcd_u128(den.unsigned_abs(), d.unsigned_abs()))
+            let g = i128::try_from(euclid(den.unsigned_abs(), d.unsigned_abs()))
                 .map_err(|_| overflow())?;
             den = (den / g).checked_mul(d).ok_or_else(overflow)?;
             if i64::try_from(den).is_err() {

@@ -248,7 +248,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_band,
-        [70, 26, 12, 6, 6],
+        [69, 27, 12, 6, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -262,7 +262,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         (15, "87.3"),
         (21, "91.2"),
         (12, "74.6"),
-        (8, "49.4"),
+        (8, "48.8"),
     ];
     for ((n, mean), (want_n, want_mean)) in by_stratum.iter().zip(want) {
         assert_eq!((*n, mean.as_str()), (want_n, want_mean));
@@ -604,6 +604,11 @@ const GUARANTEE_HELD_BY: &[(&str, &str, &str)] = &[
         "the fold refuses the k commonest, so only exact keeps",
     ),
     (
+        "ORACLE-HOST",
+        "ORACLE-BATCH",
+        "the seed picks the batch, and the score on it is exact",
+    ),
+    (
         "LEDGER-REPLAY",
         "ORACLE-BATCH",
         "replay needs the batches reproducible from the seed",
@@ -639,11 +644,6 @@ const COST_HELD_BY: &[(&str, &str, &str)] = &[
         "TASK-PROBLEMS",
         "READ-GRADE",
         "over the domain the task holds: a pass a point",
-    ),
-    (
-        "PROTOCOL-RUN",
-        "SYM-COPY",
-        "one copy a repeat of the task's network, not counted",
     ),
     (
         "PROTOCOL-RUN",
@@ -717,7 +717,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [289, 114, 48]
+        [291, 113, 48]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));
@@ -727,4 +727,15 @@ fn the_declared_edges_are_the_ones_read() {
         cap("SYM-CANONICAL").checked_by,
         ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]
     );
+    // A batch draws itself on the stream it is given, and the host rests on the batch.
+    assert_eq!(
+        cap("ORACLE-BATCH").entry,
+        ["oracle::Batch", "oracle::Batch::draw"]
+    );
+    assert_eq!(cap("ORACLE-BATCH").rests_on, ["SEED-STREAMS"]);
+    assert!(cap("ORACLE-HOST").rests_on.contains(&"ORACLE-BATCH"));
+    assert!(!cap("ORACLE-HOST").carries.contains(&"ORACLE-BATCH"));
+    // The protocol run copies the whole network for each repeat: polynomial.
+    assert_eq!(cap("PROTOCOL-RUN").cost, Cost::Polynomial);
+    assert_eq!(cap("PROTOCOL-RUN").cds(), 90);
 }

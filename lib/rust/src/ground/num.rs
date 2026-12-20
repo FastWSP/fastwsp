@@ -25,6 +25,7 @@ use crate::ground::net::{grid, to_float, Act, Network};
 use crate::Error;
 use std::cmp::Ordering;
 use std::fmt;
+use std::ops::Rem;
 use std::str::FromStr;
 
 /// The numbers a network can be evaluated in.
@@ -53,11 +54,16 @@ pub struct Rational {
     den: i128,
 }
 
-/// Euclid's algorithm on magnitudes: the greatest common divisor of `a` and `b`. Every gcd in the
-/// crate is this one. The magnitude of `i128::MIN` is 2^127, which only a `u128` holds, so a gcd is
-/// taken on `unsigned_abs` and never by negating an `i128`.
-pub(crate) fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
-    while b != 0 {
+/// Euclid's algorithm on magnitudes: the greatest common divisor of `a` and `b`, 0 for two zeros.
+/// Every gcd in the crate is this one, in the width its numbers need: `u128` for rationals, and
+/// `u64` for a block's numerators, whose fold runs about a third faster in it. The magnitude of
+/// `i128::MIN` is 2^127, which only a `u128` holds, so a gcd is taken on `unsigned_abs` and never
+/// by negating an `i128`.
+pub(crate) fn euclid<T>(mut a: T, mut b: T) -> T
+where
+    T: Copy + PartialEq + Default + Rem<Output = T>,
+{
+    while b != T::default() {
         (a, b) = (b, a % b);
     }
     a
@@ -65,7 +71,30 @@ pub(crate) fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
 
 /// The greatest common divisor of `|a|` and `|b|`, which is 2^127 for `gcd(i128::MIN, 0)`.
 pub(crate) fn gcd(a: i128, b: i128) -> u128 {
-    gcd_u128(a.unsigned_abs(), b.unsigned_abs())
+    euclid(a.unsigned_abs(), b.unsigned_abs())
+}
+
+/// The content of whole numbers: the greatest common divisor of their magnitudes, 0 when there
+/// are none or all are 0, and 2^127 when every one is 0 or `i128::MIN`.
+pub(crate) fn content(numbers: impl IntoIterator<Item = i128>) -> u128 {
+    numbers
+        .into_iter()
+        .fold(0, |g, x| euclid(g, x.unsigned_abs()))
+}
+
+/// The primitive factor of a row: the positive `f` that makes `f · row` whole numbers with no
+/// common factor, its primitive part. It is the least common multiple of the denominators over
+/// the content of the numerators. `None` for a zero row, which has none, and when either needs
+/// more than 128 bits: the content is 2^127 for a row whose every numerator is 0 or `i128::MIN`.
+pub(crate) fn primitive_factor(row: &[Rational]) -> Option<Rational> {
+    let mut l: i128 = 1;
+    let mut g: u128 = 0;
+    for v in row {
+        // l and the denominator are positive, so their gcd is at most either and fits an i128.
+        l = (l / gcd(l, v.den) as i128).checked_mul(v.den)?;
+        g = euclid(g, v.num.unsigned_abs());
+    }
+    Rational::new(l, i128::try_from(g).ok()?).ok()
 }
 
 fn overflow(operation: &'static str) -> Error {
@@ -954,6 +983,82 @@ pub fn cos_fixed(dot: i128, norm2_a: i128, norm2_b: i128, frac_bits: u32) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn euclid_gives_one_gcd_in_either_width() {
+        for (a, b, g) in [
+            (0u64, 0, 0),
+            (0, 7, 7),
+            (7, 0, 7),
+            (12, 18, 6),
+            (18, 12, 6),
+            (17, 5, 1),
+            (u64::MAX, u64::MAX, u64::MAX),
+            (u64::MAX, u64::MAX - 1, 1),
+            (1 << 63, 1 << 40, 1 << 40),
+        ] {
+            assert_eq!(euclid(a, b), g, "{a}, {b}");
+            assert_eq!(euclid(u128::from(a), u128::from(b)), u128::from(g));
+        }
+        let top = 1u128 << 127;
+        assert_eq!(euclid(top, 0), top);
+        assert_eq!(euclid(top, 6), 2);
+        assert_eq!(euclid(u128::MAX, top), 1);
+        assert_eq!(gcd(i128::MIN, 0), top);
+        assert_eq!(gcd(i128::MIN, i128::MIN), top);
+        assert_eq!(gcd(i128::MIN, -1), 1);
+        assert_eq!(gcd(-12, 18), 6);
+    }
+
+    #[test]
+    fn the_content_is_the_gcd_of_the_magnitudes_and_two_to_the_127_for_i128_min_alone() {
+        let min = i128::MIN;
+        assert_eq!(content(std::iter::empty()), 0);
+        assert_eq!(content([0, 0]), 0);
+        assert_eq!(content([6, -9, 15]), 3);
+        assert_eq!(content([-4]), 4);
+        assert_eq!(content([min, 0]), 1 << 127);
+        assert_eq!(content([min, min]), 1 << 127);
+        assert_eq!(content([min, -1]), 1);
+        assert_eq!(content([min, i128::MAX]), 1);
+        assert_eq!(content([min, 1 << 100]), 1 << 100);
+        assert_eq!(content([i128::MAX, i128::MAX]), i128::MAX as u128);
+    }
+
+    #[test]
+    fn the_primitive_factor_makes_a_row_coprime_whole_numbers_or_is_none() {
+        let q = |n, d| Rational::new(n, d).unwrap();
+        let (zero, one, min) = (Rational::ZERO, Rational::ONE, i128::MIN);
+        // 1/2 and -1/3, times 6, are 3 and -2; 2, 4 and -6, over 2, are 1, 2 and -3.
+        assert_eq!(primitive_factor(&[q(1, 2), q(-1, 3)]), Some(q(6, 1)));
+        assert_eq!(
+            primitive_factor(&[q(2, 1), q(4, 1), q(-6, 1)]),
+            Some(q(1, 2))
+        );
+        // A coprime whole row is its own primitive part, whatever zeros stand in it.
+        assert_eq!(primitive_factor(&[q(3, 1), zero, q(-2, 1)]), Some(one));
+        // A zero row has none, nor has the empty one.
+        assert_eq!(primitive_factor(&[zero, zero]), None);
+        assert_eq!(primitive_factor(&[]), None);
+        // i128::MIN's magnitude, 2^127, is no i128: alone it has none; beside -1 or 2 it has one.
+        assert_eq!(primitive_factor(&[q(min, 1)]), None);
+        assert_eq!(primitive_factor(&[q(min, 1), zero]), None);
+        assert_eq!(primitive_factor(&[q(min, 1), q(-1, 1)]), Some(one));
+        assert_eq!(primitive_factor(&[q(min, 1), q(2, 1)]), Some(q(1, 2)));
+        // The largest denominator alone, and two whose least common multiple is past 128 bits.
+        assert_eq!(primitive_factor(&[q(1, i128::MAX)]), Some(q(i128::MAX, 1)));
+        assert_eq!(
+            primitive_factor(&[q(1, 1 << 100), q(1, 3i128.pow(40))]),
+            None
+        );
+        // The factor makes every entry whole, and their content 1.
+        let row = [q(-7, 12), q(35, 18), zero, q(14, 3)];
+        let f = primitive_factor(&row).unwrap();
+        let whole: Vec<Rational> = row.iter().map(|v| v.checked_mul(&f).unwrap()).collect();
+        assert!(whole.iter().all(Rational::is_integer));
+        assert_eq!(content(whole.iter().map(Rational::numerator)), 1);
+        assert!(f > zero);
+    }
 
     #[test]
     fn the_fixed_point_logarithm_is_the_floor_or_one_below_and_exact_at_powers_of_two() {

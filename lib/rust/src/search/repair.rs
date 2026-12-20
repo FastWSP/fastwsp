@@ -22,7 +22,7 @@
 
 use crate::ground::edit::{diff, Edit};
 use crate::ground::net::{Act, Layer, Network};
-use crate::ground::num::{gcd_u128, Rational};
+use crate::ground::num::{content, Rational};
 use crate::know::read::{by_structure, grade, RuleList};
 use crate::law::table::Point;
 use crate::make::build::{Comparison, Rule};
@@ -257,9 +257,7 @@ pub fn visible(
             .map(|c| *first.w(r, c))
             .chain([*first.b(r)]);
         let whole: Option<Vec<i128>> = row.map(|v| v.is_integer().then(|| v.numerator())).collect();
-        let g = whole.map_or(1, |v| {
-            v.iter().fold(0, |g, &x| gcd_u128(g, x.unsigned_abs()))
-        });
+        let g = whole.map_or(1, content);
         if g > 1 {
             let g = i128::try_from(g).map_err(|_| Error::Overflow {
                 operation: "a visible repair",

@@ -7,6 +7,23 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- **A batch draws itself.** Rust's `Batch::draw(stream, points)` gives the batch's size in picks from `0..points`, each
+  the next uniform draw below `points` on the stream it is given, with replacement; `points = 0` is refused and moves
+  the stream not at all. The host draws each call's batch this way from its stream `oracle.batch`, so every batch and
+  every score is what it was. In the index, ORACLE-BATCH names it and rests on SEED-STREAMS, and ORACLE-HOST rests on
+  ORACLE-BATCH instead of carrying it. See [LLD §6.9](FASTWSP-SPEC-LLD.md#69-oracle-seed-and-ledger-oracle-budget-oracle-free-gates-oracle-host-oracle-batch-oracle-rescore-oracle-run-bytes-seed-streams-ledger-hash-chain-ledger-replay).
+
+### Fixed
+
+- **PROTOCOL-RUN's cost law is polynomial.** For a read task, its plan makes a symmetric copy of the task's network for
+  each repeat, and each copy is a pass over the whole network, so the cost scores 15, not 20 (the reading *repeat* of
+  [LLD §4.4](FASTWSP-SPEC-LLD.md#44-scores-the-code-decides)). Its CDS is 90, in the Proof band, and the host
+  stratum's mean CDS is 48.8.
+
 ## 0.8.2
 
 ### Added

@@ -28,7 +28,7 @@
 
 use crate::error::amount;
 use crate::ground::net::{self, Mode, Network, Outputs};
-use crate::ground::num::{gcd_u128, Rational};
+use crate::ground::num::{euclid, Rational};
 use crate::ground::seed::Seed;
 use crate::ground::text::{field, hex, sha256, truth, Fields};
 use crate::law::table::{one_more, read_keep, reason, sum, Carried, Form, Keep, Outcome, Takes};
@@ -2426,7 +2426,7 @@ fn reduced(negative: bool, a: u128, b: u128) -> Result<Rational, Error> {
     let over = || Error::Overflow {
         operation: INTER_CODER,
     };
-    let g = gcd_u128(a, b);
+    let g = euclid(a, b);
     let n = i128::try_from(a / g).map_err(|_| over())?;
     let d = i128::try_from(b / g).map_err(|_| over())?;
     Rational::new(if negative { -n } else { n }, d)
