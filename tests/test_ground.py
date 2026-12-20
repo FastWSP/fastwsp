@@ -137,6 +137,28 @@ class Ground(unittest.TestCase):
         with self.assertRaisesRegex(GrammarError, "a number too large for 128 bits"):
             parse(render(net).replace(str(least), str(least - 1)))
 
+    def test_wide_layers_and_long_lists_draw_the_networks_they_drew_before(self):
+        """Each digest is the SHA-256 of the network's text as 0.8.6 drew it, before a wide layer found its kept units
+        by key and the values were counted only up to the widest layer's units (0.8.7): saturated layers, units whose
+        keys collide, 2/2 as 1, a count that must run to the end, a long list cut short, and the ends of i128."""
+        least, most = -2**127, 2**127 - 1
+        cases = [
+            ([2, 125, 1], [1, 2, 3, 4, 5], [1], "1a4f1fc8d7056d2e35c43b68d72c9e6d4e1a25764ba7b84853018936d05d0f2a"),
+            ([9, 1000, 1], [1, 2], [1], "c9c3d288ae998b267bad0593fc919a4dcd57a7bfba0e2ea13d77e56b4ddbf71f"),
+            ([3, 81, 1], [1, 2], [1, 2], "e23197b7b58096f42b3a679d453f3d6b6b2ed8c387c02b7882e054755e35fc64"),
+            ([1, 144], list(range(1, 13)), [1], "706b7a17fc8a0a489cdb8f4ead1489fe595ea37f742d2405822d50e7ccbe9a91"),
+            ([1, 1, 1], [n for n in range(-2000, 2001) if n], list(range(1, 41)),
+             "48bbc385f1621e8c639de4d0acd61dddc087d92ba8b978bd95a2ec6f844dba80"),
+            ([2, 100, 1], [least, most, -1, 1], [1, most], "35973b7b0c8f7c0e053a097f911c36e0293720d30da6ecd04dd00ee0cffbeb2d"),
+        ]
+        for widths, nums, dens, digest in cases:
+            net = Network.random(widths, 20261220, nums, dens)
+            self.assertEqual(hashlib.sha256(render(net).encode()).hexdigest(), digest, widths)
+            for w, b, _ in net.layers():
+                self.assertEqual(len({(*row, bias) for row, bias in zip(w, b)}), len(b), widths)
+        with self.assertRaisesRegex(OutsideDomain, "12 distinct values cannot give 145 distinct units of 1 input"):
+            Network.random([1, 145], 20261220, list(range(1, 13)), [1])
+
     def test_a_projection_removes_a_direction_exactly(self):
         e = project_out(self.ref, "L1", [1, 1, 0, 0, 0, 0], [0, 1])
         self.assertEqual((str(e), len(e)), ("L1.W[:, 0] = [0, 0, 0, 0, 1, 1]", 1))

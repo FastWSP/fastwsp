@@ -747,16 +747,28 @@ impl Network<Rational> {
             }
         };
         let mut net = Self::zeros(widths, acts)?;
-        let mut values: Vec<Rational> = Vec::new();
-        for &n in nums {
+        // The distinct values, counted up to the widest layer's units: that many is enough for
+        // every layer, since k ≥ r distinct values give k^(inputs+1) ≥ r distinct units, so the
+        // count is exact whenever a layer is refused. A denominator is at least 1, so no pair is
+        // refused and the ones left uncounted could raise nothing. The set is of reduced pairs,
+        // compared as integers; a search of the values met so far made the count quadratic in a
+        // caller's lists (0.8.7).
+        let enough = widths.iter().skip(1).copied().max().unwrap_or(0);
+        let mut values = std::collections::BTreeSet::new();
+        'count: for &n in nums {
             for &d in dens {
-                let v = Rational::new(n, d)?;
-                if !values.contains(&v) {
-                    values.push(v);
+                if values.len() >= enough {
+                    break 'count;
                 }
+                let v = Rational::new(n, d)?;
+                values.insert((v.numerator(), v.denominator()));
             }
         }
         let mut stream = seed.stream("net.random");
+        let mut heads = std::collections::BTreeMap::new();
+        let mut next: Vec<Option<usize>> = Vec::new();
+        // A drawn unit's weights and then its bias, one buffer for every draw.
+        let mut row: Vec<Rational> = Vec::new();
         for l in &mut net.layers {
             let rows_possible = (values.len() as u128).checked_pow(l.cols as u32 + 1);
             if rows_possible.is_some_and(|n| n < l.rows as u128) {
@@ -767,28 +779,66 @@ impl Network<Rational> {
                     amount(l.cols, "input")
                 )));
             }
-            let mut drawn: Vec<Vec<Rational>> = Vec::with_capacity(l.rows);
+            // The units kept so far are read from the layer itself, and a drawn unit is drawn
+            // again exactly when it equals one of them as numbers, so the draws and the network
+            // are the same as when every kept unit was searched in a copy of them; that cost a
+            // layer twice its memory and time quadratic in its width (0.8.7). In a layer of more
+            // than `COMPARE_EACH` units, a drawn unit is compared only with the kept units that
+            // have its `key`: `heads` names the last unit kept with each key, and `next` the one
+            // kept before it with the same key.
+            let keyed = l.rows > COMPARE_EACH;
+            heads.clear();
+            next.clear();
             for r in 0..l.rows {
-                let row = loop {
-                    let row = (0..=l.cols)
-                        .map(|_| {
-                            let n = nums[stream.below(nums.len() as u64)? as usize];
-                            let d = dens[stream.below(dens.len() as u64)? as usize];
-                            Rational::new(n, d)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    if !drawn.contains(&row) {
-                        break row;
+                loop {
+                    row.clear();
+                    for _ in 0..=l.cols {
+                        let n = nums[stream.below(nums.len() as u64)? as usize];
+                        let d = dens[stream.below(dens.len() as u64)? as usize];
+                        row.push(Rational::new(n, d)?);
                     }
-                };
+                    let k = keyed.then(|| key(&row));
+                    let (w, b, cols) = (l.w_all(), &l.b, l.cols);
+                    let same =
+                        |(wq, bq): (&[Rational], &Rational)| wq == &row[..cols] && *bq == row[cols];
+                    let repeated = match k {
+                        None => w.chunks_exact(cols).zip(b).take(r).any(same),
+                        Some(k) => std::iter::successors(heads.get(&k).copied(), |&q| next[q])
+                            .any(|q| same((&w[q * cols..(q + 1) * cols], &b[q]))),
+                    };
+                    if !repeated {
+                        if let Some(k) = k {
+                            next.push(heads.insert(k, r));
+                        }
+                        break;
+                    }
+                }
                 let cols = l.cols;
                 l.w_full()[r * cols..(r + 1) * cols].copy_from_slice(&row[..cols]);
                 l.b[r] = row[l.cols];
-                drawn.push(row);
             }
         }
         Ok(net)
     }
+}
+
+/// The most units a layer of [`Network::random`] has for a drawn unit to be compared with each
+/// kept one; a wider layer finds the kept units it may equal by their [`key`].
+const COMPARE_EACH: usize = 64;
+
+/// How many of a unit's first values [`key`] reads.
+const KEY_VALUES: usize = 8;
+
+/// A unit's key: its first [`KEY_VALUES`] values folded into 64 bits, each 64-bit word of a value
+/// xored in and the result multiplied by the seed streams' odd constant `GAMMA`. Two units with
+/// different keys differ; two with one key are compared value by value.
+fn key(row: &[Rational]) -> u64 {
+    row.iter().take(KEY_VALUES).fold(0, |h, v| {
+        let (n, d) = (v.numerator() as u128, v.denominator() as u128);
+        [n as u64, (n >> 64) as u64, d as u64]
+            .into_iter()
+            .fold(h, |h, w| (h ^ w).wrapping_mul(crate::ground::seed::GAMMA))
+    })
 }
 
 /// The outputs of the network at input `x`: each layer computes `act(W h + b)`, summing
@@ -1558,6 +1608,85 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn wide_layers_and_long_lists_draw_the_networks_they_drew_before() {
+        // Each digest is the SHA-256 of the network's text as 0.8.6 drew it, before a layer of
+        // more than `COMPARE_EACH` units found its kept units by key and the values were counted
+        // only up to the widest layer's units (0.8.7).
+        use crate::ground::seed::Seed;
+        use crate::ground::text::{hex, render, sha256, Digits, Layout};
+        let long: Vec<i128> = (-2000..=2000).filter(|&n| n != 0).collect();
+        let forty: Vec<i128> = (1..=40).collect();
+        let twelve: Vec<i128> = (1..=12).collect();
+        let ends = [i128::MIN, i128::MAX, -1, 1];
+        type Case<'a> = (&'a [usize], &'a [i128], &'a [i128], &'a str);
+        let cases: [Case; 6] = [
+            // Every one of the 5^3 units of two inputs, so the last draws are mostly drawn again.
+            (
+                &[2, 125, 1],
+                &[1, 2, 3, 4, 5],
+                &[1],
+                "1a4f1fc8d7056d2e35c43b68d72c9e6d4e1a25764ba7b84853018936d05d0f2a",
+            ),
+            // Units of ten values keyed by eight: about four kept units a key, walked in chains.
+            (
+                &[9, 1000, 1],
+                &[1, 2],
+                &[1],
+                "c9c3d288ae998b267bad0593fc919a4dcd57a7bfba0e2ea13d77e56b4ddbf71f",
+            ),
+            // 2/2 is 1, so {1, 2}/{1, 2} is three values and every one of the 3^4 units is drawn.
+            (
+                &[3, 81, 1],
+                &[1, 2],
+                &[1, 2],
+                "e23197b7b58096f42b3a679d453f3d6b6b2ed8c387c02b7882e054755e35fc64",
+            ),
+            // Every one of the 12^2 units: the count stops at the widest layer, not before it.
+            (
+                &[1, 144],
+                &twelve,
+                &[1],
+                "706b7a17fc8a0a489cdb8f4ead1489fe595ea37f742d2405822d50e7ccbe9a91",
+            ),
+            // One unit a layer: one value is enough, so 160,000 pairs are not all counted.
+            (
+                &[1, 1, 1],
+                &long,
+                &forty,
+                "48bbc385f1621e8c639de4d0acd61dddc087d92ba8b978bd95a2ec6f844dba80",
+            ),
+            // The ends of i128 in a keyed layer.
+            (
+                &[2, 100, 1],
+                &ends,
+                &[1, i128::MAX],
+                "35973b7b0c8f7c0e053a097f911c36e0293720d30da6ecd04dd00ee0cffbeb2d",
+            ),
+        ];
+        for (widths, nums, dens, digest) in cases {
+            let net =
+                Network::random(widths, Seed(20261220), Some(nums), Some(dens), None).unwrap();
+            let text = render(&net, Layout::Dense, Digits::Exact);
+            assert_eq!(hex(&sha256(text.as_bytes())), digest, "{widths:?}");
+            for l in net.layers() {
+                let mut units: Vec<Vec<Rational>> = (0..l.rows())
+                    .map(|r| (0..l.cols()).map(|c| *l.w(r, c)).chain([*l.b(r)]).collect())
+                    .collect();
+                units.sort();
+                units.dedup();
+                assert_eq!(units.len(), l.rows(), "{widths:?}");
+            }
+        }
+        assert_eq!(
+            refused(
+                Network::random(&[1, 145], Seed(20261220), Some(&twelve), Some(&[1]), None),
+                "a random network"
+            ),
+            "12 distinct values cannot give 145 distinct units of 1 input"
+        );
     }
 
     /// The reason of an `OutsideDomain` refusal by `operation`; anything else fails the test.

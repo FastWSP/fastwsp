@@ -7,6 +7,35 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Changed
+
+- **`Network.random` draws the same networks in less memory and time.** A layer was drawn beside a copy of its units,
+  and each unit drawn was searched for among all of them, so a layer took twice its memory while it was drawn, and
+  time quadratic in its width and in the lists of numerators and denominators. Now each unit is drawn into one buffer
+  and compared with the units the layer holds, in place: one by one in a layer of at most 64 units, and in a wider one
+  only with those whose first values fold to the same key. The values are counted only up to the widest layer's
+  units, which is enough, so a refusal still names their exact count. Every network, every refusal and every draw
+  from the seed's stream is what it was. Measured on one machine: a layer of 16,384 units in 6 ms instead of 443 ms;
+  a 1-1-1 network over numerators −2000 … 2000 and denominators 1 … 40 in 7 µs instead of 3.3 s; a 784-512-10
+  network at a heap peak of 13.1 MB instead of 29.8; and the 3-4-4-2 default in about half the instructions. See
+  [LLD §6.9](FASTWSP-SPEC-LLD.md#69-oracle-seed-and-ledger-oracle-budget-oracle-free-gates-oracle-host-oracle-batch-oracle-rescore-oracle-run-bytes-seed-streams-ledger-hash-chain-ledger-replay).
+- **A `Splitter` looks a character up among its terminators by a binary search,** in a sorted copy made when it is
+  read, so a long list of terminators costs each character the logarithm of its length. The pieces are what they
+  were. Splitting 245,000 characters takes 24 % fewer instructions with 60 terminators, and 5 % fewer with the 3 of
+  the crate's test list. See [LLD §6.22](FASTWSP-SPEC-LLD.md#622-words-as-data-that-flows-through-lex-split-lex-porter-lex-hashing).
+- **The memory run's `forward` limits.** Rust's falls to 1,390,592 bytes with its figure. JavaScript's rises from 8
+  pages to 10: the copy `Network.random` no longer makes had grown the module's memory, which `scaled` then reused,
+  and now `scaled` grows it itself, by two pages more in that case. See
+  [LLD §9.6](FASTWSP-SPEC-LLD.md#96-the-memory-run).
+
+### Tests
+
+- **Drawn as before.** Random networks with saturated layers, layers wider than 64 units, units whose keys collide,
+  values at the ends of 128 bits and a list of 160,000 pairs, and a long list of terminators in scripts other than
+  Latin, each pinned in Rust, Python and JavaScript to the digest 0.8.6 gives, with a regression case of the same.
+
 ## 0.8.6
 
 ### Fixed

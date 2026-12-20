@@ -24,7 +24,7 @@
 use crate::Error;
 
 /// SplitMix's golden gamma, `2^64 / φ` rounded to odd.
-const GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
+pub(crate) const GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
 
 /// Stafford's Mix13 finalizer.
 const fn mix(z: u64) -> u64 {

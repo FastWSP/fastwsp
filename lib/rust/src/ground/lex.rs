@@ -190,6 +190,10 @@ fn sentence_ok(sentence: &str) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Splitter {
     terminators: Vec<char>,
+    /// The terminators in code-point order, sorted once when read. Every character of a run is
+    /// looked for in them by a binary search; a search of the list as written cost each character
+    /// the length of the list (0.8.7).
+    sorted_terminators: Vec<char>,
     closers: Vec<char>,
     openers: Vec<char>,
     abbreviations: Vec<String>,
@@ -230,6 +234,7 @@ impl Splitter {
         }
         let mut s = Self {
             terminators: Vec::new(),
+            sorted_terminators: Vec::new(),
             closers: Vec::new(),
             openers: Vec::new(),
             abbreviations: Vec::new(),
@@ -244,6 +249,8 @@ impl Splitter {
                     if cs.is_empty() {
                         Err("at least one terminator is listed".into())
                     } else {
+                        s.sorted_terminators = cs.clone();
+                        s.sorted_terminators.sort_unstable();
                         s.terminators = cs;
                         Ok(())
                     }
@@ -424,12 +431,12 @@ impl Splitter {
         let mut out = Vec::new();
         let (mut start, mut i) = (0, 0);
         while i < cs.len() {
-            if !self.terminators.contains(&cs[i]) {
+            if self.sorted_terminators.binary_search(&cs[i]).is_err() {
                 i += 1;
                 continue;
             }
             let t = i;
-            while i < cs.len() && self.terminators.contains(&cs[i]) {
+            while i < cs.len() && self.sorted_terminators.binary_search(&cs[i]).is_ok() {
                 i += 1;
             }
             let single = i - t == 1 && cs[t] == self.terminators[0];
@@ -2028,6 +2035,48 @@ step 5b
                 "{wrong}"
             );
         }
+    }
+
+    #[test]
+    fn a_long_list_of_terminators_splits_as_it_did_when_searched_as_written() {
+        // The terminators are looked for in a sorted copy (0.8.7); the full stop is still the first
+        // one written, and the digest is the one 0.8.6 gave, when the list was searched as written.
+        let long = SPLITTER.replace(
+            "terminators . ! ?",
+            "terminators . ! ? 。 ！ ‽ ？ ։ ⁉ ｡ ؟ ۔ ।",
+        );
+        let s = Splitter::read(&long).unwrap();
+        assert_eq!(Splitter::read(&s.text()).unwrap(), s);
+        let p = s.split(
+            "Tea was hot。 We left！ Was it‽ Yes. Dr. Smith agreed？ Then we ran։ A dog⁉ It barked｡ \
+             “Why?!” She asked。 Done؟ Next۔ Last। End.\n\nA second paragraph‽‽ (It ends.) Here.",
+        );
+        assert_eq!(
+            p.sentences(),
+            [
+                "Tea was hot。",
+                "We left！",
+                "Was it‽",
+                "Yes.",
+                "Dr. Smith agreed？",
+                "Then we ran։",
+                "A dog⁉",
+                "It barked｡",
+                "“Why?!”",
+                "She asked。",
+                "Done؟",
+                "Next۔",
+                "Last।",
+                "End.",
+                "A second paragraph‽‽",
+                "(It ends.)",
+                "Here."
+            ]
+        );
+        assert_eq!(
+            p.digest(),
+            "f1706bdf80f3c73ac5aef70b1820e3bfa157ed7aa4ec39dcd292c8aa03e7a4a7"
+        );
     }
 
     #[test]

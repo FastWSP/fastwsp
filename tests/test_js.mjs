@@ -522,6 +522,33 @@ test("the ends of i128 read back as written, in a rational's, a network's, an ed
   assert.deepEqual(make.data.ObservedFold.read(f.bytes()).bytes(), f.bytes());
 });
 
+test("wide layers and long lists draw the networks they drew before, as Rust's and Python's do", () => {
+  // Each digest is the SHA-256 of the network's text as 0.8.6 drew it, before a wide layer found its kept units by
+  // key and the values were counted only up to the widest layer's units (0.8.7).
+  const least = -(2n ** 127n), most = 2n ** 127n - 1n;
+  const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => BigInt(a + i));
+  const cases = [
+    [[2, 125, 1], range(1, 5), [1n], "1a4f1fc8d7056d2e35c43b68d72c9e6d4e1a25764ba7b84853018936d05d0f2a"],
+    [[9, 1000, 1], [1n, 2n], [1n], "c9c3d288ae998b267bad0593fc919a4dcd57a7bfba0e2ea13d77e56b4ddbf71f"],
+    [[3, 81, 1], [1n, 2n], [1n, 2n], "e23197b7b58096f42b3a679d453f3d6b6b2ed8c387c02b7882e054755e35fc64"],
+    [[1, 144], range(1, 12), [1n], "706b7a17fc8a0a489cdb8f4ead1489fe595ea37f742d2405822d50e7ccbe9a91"],
+    [[1, 1, 1], range(-2000, 2000).filter((n) => n !== 0n), range(1, 40),
+      "48bbc385f1621e8c639de4d0acd61dddc087d92ba8b978bd95a2ec6f844dba80"],
+    [[2, 100, 1], [least, most, -1n, 1n], [1n, most], "35973b7b0c8f7c0e053a097f911c36e0293720d30da6ecd04dd00ee0cffbeb2d"],
+  ];
+  for (const [widths, nums, dens, digest] of cases) {
+    const net = ground.net.Network.random(widths, 20261220, nums, dens);
+    assert.equal(textDigest(net), digest, String(widths));
+    for (const [w, b] of net.layers()) {
+      assert.equal(new Set(w.map((row, r) => [...row, b[r]].map(String).join(" "))).size, b.length, String(widths));
+    }
+    net.free();
+  }
+  assert.throws(() => ground.net.Network.random([1, 145], 20261220, range(1, 12), [1n]),
+    refusal("OutsideDomain", { operation: "a random network",
+      reason: "12 distinct values cannot give 145 distinct units of 1 input" }));
+});
+
 test("a symmetric copy computes the same function, and its canonical form is the network's", () => {
   const { canonical, flip, permute, rescale, symmetricCopy } = law.sym;
   const copy = symmetricCopy(ref, SEED);
@@ -926,6 +953,16 @@ test("a splitter, suffix rules, a term map and a vocabulary are values with the 
     ["the", "cat's", "2.5", "kg", "1,000", "mice", "o'clock", "tis"]);
   assert.throws(() => Splitter.read(SPLITTER.replace("initials yes", "initials maybe")),
     (e) => e.name === "GrammarError" && e.errors[0][0] === 6);
+  // A long list of terminators, looked for in a sorted copy (0.8.7), splits as 0.8.6 split it, searched as written.
+  const long = Splitter.read(SPLITTER.replace("terminators . ! ?", "terminators . ! ? 。 ！ ‽ ？ ։ ⁉ ｡ ؟ ۔ ।"));
+  const split = long.split("Tea was hot。 We left！ Was it‽ Yes. Dr. Smith agreed？ Then we ran։ A dog⁉ It barked｡ “Why?!” " +
+    "She asked。 Done؟ Next۔ Last। End.\n\nA second paragraph‽‽ (It ends.) Here.");
+  assert.deepEqual(split.sentences(), ["Tea was hot。", "We left！", "Was it‽", "Yes.", "Dr. Smith agreed？", "Then we ran։",
+    "A dog⁉", "It barked｡", "“Why?!”", "She asked。", "Done؟", "Next۔", "Last।", "End.", "A second paragraph‽‽",
+    "(It ends.)", "Here."]);
+  assert.equal(split.digest(), "f1706bdf80f3c73ac5aef70b1820e3bfa157ed7aa4ec39dcd292c8aa03e7a4a7");
+  split.free();
+  long.free();
   const rules = SuffixRules.read(PORTER);
   assert.equal(rules.digest(), "d607523d3b454ea53a0fcf26a3035ab6da33d5c82296947276f2291cb18d2244");
   assert.equal(rules.text(), SuffixRules.read(rules.text()).text());

@@ -449,6 +449,21 @@ def text_ends():
     return refusal_or(lambda: parse(render(net)) == net), refusal_or(lambda: apply(zero, str(diff(zero, net))) == net)
 
 
+@case("ground.net.Network", "ground.text.render", needs=("ground.net.Network.random",))
+def net_random_wide():
+    """Random networks whose layers have more than 64 units, whose keys collide, whose values reach the ends of i128 or
+    come from a long list, and one a count refuses: drawn as every release draws them."""
+    from fastwsp.ground.net import Network
+    from fastwsp.ground.text import render
+    least, most = -2**127, 2**127 - 1
+    long = [n for n in range(-500, 501) if n]
+    return (render(Network.random([2, 125, 1], SEED, [1, 2, 3, 4, 5], [1])),
+            render(Network.random([9, 300, 1], SEED, [1, 2], [1])),
+            render(Network.random([2, 100, 1], SEED, [least, most, -1, 1], [1, most])),
+            render(Network.random([1, 1, 1], SEED, long, list(range(1, 21)))),
+            refusal_or(lambda: Network.random([1, 145], SEED, list(range(1, 13)), [1])))
+
+
 @case("ground.num.Interval")
 def num_interval():
     from fastwsp.ground.num import Interval

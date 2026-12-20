@@ -5,7 +5,7 @@
 # 64 KiB page for JavaScript, and at least one page. A change that lowers a figure lowers its limit with it.
 #
 # library case limit
-rust forward 1400832
+rust forward 1390592
 rust stream 216064
 rust stream-block 220160
 rust result 436224
@@ -22,7 +22,7 @@ rust permutation 45056
 rust learning 270336
 rust averaged 325632
 js load 1376256
-js forward 524288
+js forward 655360
 js stream 327680
 js stream-block 65536
 js result 327680

@@ -95,6 +95,18 @@ class Split(unittest.TestCase):
         self.assertEqual(len(self.splitter.split("Better than I. The rest.").sentences()), 1)
         self.assertEqual(len(no_initials.split("Better than I. The rest.").sentences()), 2)
 
+    def test_a_long_list_of_terminators_splits_as_it_did_when_searched_as_written(self):
+        """The terminators are looked for in a sorted copy (0.8.7); the full stop is still the first one written, and
+        the digest is the one 0.8.6 gave, when the list was searched as written."""
+        s = Splitter.read(SPLITTER.replace("terminators . ! ?", "terminators . ! ? 。 ！ ‽ ？ ։ ⁉ ｡ ؟ ۔ ।"))
+        self.assertEqual(Splitter.read(s.text()), s)
+        p = s.split("Tea was hot。 We left！ Was it‽ Yes. Dr. Smith agreed？ Then we ran։ A dog⁉ It barked｡ “Why?!” She "
+                    "asked。 Done؟ Next۔ Last। End.\n\nA second paragraph‽‽ (It ends.) Here.")
+        self.assertEqual(p.sentences(), ["Tea was hot。", "We left！", "Was it‽", "Yes.", "Dr. Smith agreed？", "Then we ran։",
+                                         "A dog⁉", "It barked｡", "“Why?!”", "She asked。", "Done؟", "Next۔", "Last।", "End.",
+                                         "A second paragraph‽‽", "(It ends.)", "Here."])
+        self.assertEqual(p.digest(), "f1706bdf80f3c73ac5aef70b1820e3bfa157ed7aa4ec39dcd292c8aa03e7a4a7")
+
     def test_words(self):
         self.assertEqual(self.splitter.words("The cat’s 2.5 kg, 1,000 mice; o'clock! 'Tis"),
                          ["the", "cat's", "2.5", "kg", "1,000", "mice", "o'clock", "tis"])
