@@ -22,9 +22,10 @@ from fastwsp.make.data import from_rule, split
 from fastwsp.make.fault import plant
 from fastwsp.measure.oracle import Aim, Budget, Host, rescore_exact
 from fastwsp.measure.rank import Collection
-from fastwsp.measure.stat import (Gains, InterCoder, InterCoderFold, Permutations, PValue, TwoWay, TwoWayFold, depth,
-                                  gains, inter_coder, offer, random_pick, random_pick_cases, se, se_paired,
-                                  se_paired_variance, se_variance, selection_gain, two_way, width)
+from fastwsp.measure.stat import (Gains, InterCoder, InterCoderFold, Permutations, PValue, SegmentProbes, TwoWay,
+                                  TwoWayFold, depth, gains, inter_coder, offer, random_pick, random_pick_cases, se,
+                                  se_paired, se_paired_variance, se_variance, segment_probes, selection_gain, two_way,
+                                  width)
 from fastwsp.search.arm import no_edit, reference
 
 SEED = 20261204
@@ -436,6 +437,62 @@ class InterCoderAgreement(unittest.TestCase):
         with self.assertRaises(fastwsp.Overflow):
             f.add_count(0, 0, M64)
         self.assertEqual(f.items, M64 - 1)
+
+
+
+def probed(units, reference, hypothesis, k):
+    """Pk and WindowDiff by their definitions (Pevzner & Hearst 2002, §1.2 and §3): each probe's boundaries counted."""
+    pk = wd = 0
+    for i in range(units - k):
+        r = sum(1 for g in reference if i <= g < i + k)
+        h = sum(1 for g in hypothesis if i <= g < i + k)
+        pk += (r == 0) != (h == 0)
+        wd += r != h
+    return units - k, pk, wd
+
+
+class SegmentationAgreement(unittest.TestCase):
+    """STAT-PK and STAT-WINDOWDIFF: a segmentation against a reference, by a probe of k units."""
+
+    def test_their_cases_by_hand(self):
+        p = segment_probes(10, [4], [3, 5], 4)
+        self.assertIsInstance(p, SegmentProbes)
+        self.assertEqual((p.probes, p.pk_penalties, p.window_diff_penalties), (6, 2, 4))
+        self.assertEqual((p.pk, p.window_diff), (F(1, 3), F(2, 3)))
+        self.assertEqual(repr(p), "SegmentProbes(probes=6, pk=1/3, window_diff=2/3)")
+        missed = segment_probes(10, [4], [], 2)
+        self.assertEqual((missed.pk, missed.window_diff), (F(1, 4), F(1, 4)))
+        self.assertEqual(segment_probes(10, [4], [4], 2), segment_probes(10, [], [], 2))
+
+    def test_against_the_definitions(self):
+        rng = random.Random(20261221)
+        for _ in range(600):
+            units = rng.randint(2, 30)
+            k = rng.randint(1, units - 1)
+            density = rng.random()
+            reference = [g for g in range(units - 1) if rng.random() < density]
+            hypothesis = [g for g in range(units - 1) if rng.random() < density]
+            p = segment_probes(units, reference, hypothesis, k)
+            n, pk, wd = probed(units, reference, hypothesis, k)
+            self.assertEqual((p.probes, p.pk_penalties, p.window_diff_penalties), (n, pk, wd))
+            self.assertEqual((p.pk, p.window_diff), (F(pk, n), F(wd, n)))
+            self.assertEqual(segment_probes(units, hypothesis, reference, k), p)
+
+    def test_a_text_of_2_to_the_60_units(self):
+        n = 2 ** 60
+        p = segment_probes(n, [10, n - 2], [], 7)
+        self.assertEqual((p.probes, p.pk_penalties, p.window_diff_penalties), (n - 7, 8, 8))
+        self.assertEqual(p.pk, F(8, n - 7))
+
+    def test_refusals(self):
+        for args in [(10, [], [], 0), (10, [], [], 10), (1, [], [], 1), (10, [9], [], 2), (10, [3, 3], [], 2),
+                     (10, [], [5, 4], 2), (10, [], [M64 - 1], 2)]:
+            with self.subTest(args=args), self.assertRaises(OutsideDomain) as e:
+                segment_probes(*args)
+            self.assertEqual(e.exception.operation, "comparing two segmentations")
+        for args in [(-1, [], [], 1), (10, [-1], [], 2), (10, [], [], M64)]:
+            with self.subTest(args=args), self.assertRaises((OutsideDomain, fastwsp.Overflow)):
+                segment_probes(*args)
 
 
 M64 = 2 ** 64

@@ -5780,6 +5780,67 @@ fn stat_inter_coder(
         .map_err(refused)
 }
 
+/// How far a segmentation agrees with a reference, probe by probe (STAT-PK, STAT-WINDOWDIFF):
+/// the probes, the probes Pk and WindowDiff each penalise, and as `Fraction`s Pk and WindowDiff.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "SegmentProbes")]
+struct PySegmentProbes(stat::SegmentProbes);
+
+#[pymethods]
+impl PySegmentProbes {
+    #[getter]
+    fn probes(&self) -> u64 {
+        self.0.probes
+    }
+
+    #[getter]
+    fn pk_penalties(&self) -> u64 {
+        self.0.pk_penalties
+    }
+
+    #[getter]
+    fn window_diff_penalties(&self) -> u64 {
+        self.0.window_diff_penalties
+    }
+
+    #[getter]
+    fn pk<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.pk)
+    }
+
+    #[getter]
+    fn window_diff<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.window_diff)
+    }
+
+    fn __eq__(&self, other: &PySegmentProbes) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "SegmentProbes(probes={}, pk={}, window_diff={})",
+            self.0.probes, self.0.pk, self.0.window_diff
+        )
+    }
+}
+
+/// Pk and WindowDiff of the `hypothesis` segmentation of a text of `units` units against the
+/// `reference` one, by a probe of `k` units; a segmentation is its boundaries as gaps, gap `g`
+/// between unit `g` and unit `g + 1`, strictly increasing.
+#[pyfunction]
+fn stat_segment_probes(
+    units: Count<usize>,
+    reference: Vec<Count<usize>>,
+    hypothesis: Vec<Count<usize>>,
+    k: Count<usize>,
+) -> PyResult<PySegmentProbes> {
+    let reference: Vec<usize> = reference.into_iter().map(|c| c.0).collect();
+    let hypothesis: Vec<usize> = hypothesis.into_iter().map(|c| c.0).collect();
+    stat::segment_probes(units.0, &reference, &hypothesis, k.0)
+        .map(PySegmentProbes)
+        .map_err(refused)
+}
+
 /// The arrangements of a permutation test within blocks (STAT-PERMUTATION-TEST): `blocks` gives
 /// each block's number of units; every arrangement but the identity where they number at most
 /// `draws`, else `draws` drawn from `seed` on the stream `name`. `arrangement(k)` is a list of the
@@ -7404,6 +7465,8 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("stat_InterCoder", py.get_type::<PyInterCoder>())?;
     m.add("stat_InterCoderFold", py.get_type::<PyInterCoderFold>())?;
     m.add_function(wrap_pyfunction!(stat_inter_coder, m)?)?;
+    m.add("stat_SegmentProbes", py.get_type::<PySegmentProbes>())?;
+    m.add_function(wrap_pyfunction!(stat_segment_probes, m)?)?;
     m.add("stat_Permutations", py.get_type::<PyPermutations>())?;
     m.add("stat_PValue", py.get_type::<PyPValue>())?;
     m.add("stat_SuccessRule", py.get_type::<PySuccessRule>())?;

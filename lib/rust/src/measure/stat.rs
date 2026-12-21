@@ -1,4 +1,4 @@
-//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test.
+//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test; two coders' agreement beyond chance; a segmentation against a reference.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -12,6 +12,10 @@
 //! - STAT-SELECTIVE-LEAN the lean of a classifier that may abstain, and answers that never came: [`selective_lean`], [`SelectiveLean`], [`SelectiveLeanFold`], [`selective_lean_paired`], [`SelectiveLeanPaired`], [`PairOrder`], [`Reply`], [`reply`], implemented
 //! - STAT-TWO-WAY-ANOVA the two-way analysis of variance, one value a cell: [`two_way`], [`TwoWay`], [`TwoWayFold`], implemented
 //! - STAT-PERMUTATION-TEST the permutation test within blocks, dealt and judged without a call: [`Permutations`], [`PValue`], implemented
+//! - STAT-COHEN-KAPPA two coders' agreement beyond chance, each coder's own distribution: [`inter_coder`], [`InterCoder`], [`InterCoderFold`], implemented
+//! - STAT-SCOTT-PI two coders' agreement beyond chance, one distribution for both: [`inter_coder`], [`InterCoder`], [`InterCoderFold`], implemented
+//! - STAT-PK Pk: a segmentation against a reference, by a probe of k units: [`segment_probes`], [`SegmentProbes`], implemented
+//! - STAT-WINDOWDIFF WindowDiff: boundaries counted against a reference's in a probe of k units: [`segment_probes`], [`SegmentProbes`], implemented
 //!
 //! The laws of NB §8, in exact arithmetic wherever the law is rational. The probabilities of
 //! offer, choice, width and depth are exact, and so are the squares of the standard errors; a
@@ -25,6 +29,10 @@
 //! permutation test within blocks judges whether a statistic is larger than its arrangements
 //! give by chance, with Phipson and Smyth's (2010) p-value: the crate deals the arrangements and
 //! judges, and the caller, who computes the statistic, is never called.
+//!
+//! Two more compare two readings of the same items. Cohen's kappa and Scott's pi say how far two coders agree
+//! beyond chance, and Pk and WindowDiff how far a segmentation of a text agrees with a reference one, by a probe
+//! of `k` units; every one is exact.
 
 use crate::error::amount;
 use crate::ground::net::{self, Mode, Network, Outputs};
@@ -2820,6 +2828,172 @@ pub fn inter_coder(
     fold.result()
 }
 
+// ---------------------------------------------------------------------------------------------
+// How far a segmentation agrees with a reference (STAT-PK, STAT-WINDOWDIFF), probe by probe, as
+// Pevzner & Hearst (2002) set out Pk (their §1.2) and WindowDiff (their §3).
+
+const SEGMENTS: &str = "comparing two segmentations";
+
+/// How far a segmentation of a text agrees with a reference one, by a probe of `k` units moved
+/// along the text: Pk and WindowDiff, with the counts they rest on. Each is a share of the probes
+/// penalised, so 0 is full agreement.
+///
+/// The text has `N` units (sentences, token-sequences); probe `i`, for `i` from 0 to `N − k − 1`,
+/// has its ends at units `i` and `i + k` and covers the gaps `i` to `i + k − 1`, gap `g` lying
+/// between unit `g` and unit `g + 1`. Pk penalises a probe whose two ends lie in one segment in
+/// one segmentation and in two in the other: one covers no boundary and the other some.
+/// WindowDiff penalises a probe that covers a different number of boundaries in the two. So
+/// every Pk penalty is a WindowDiff penalty, and `pk ≤ window_diff`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SegmentProbes {
+    /// The probes, `N − k`.
+    pub probes: u64,
+    /// The probes whose ends lie in one segment in one segmentation and not in the other.
+    pub pk_penalties: u64,
+    /// The probes that cover a different number of boundaries in the two segmentations.
+    pub window_diff_penalties: u64,
+    /// Pk: the share of the probes it penalises.
+    pub pk: Rational,
+    /// WindowDiff: the share of the probes it penalises.
+    pub window_diff: Rational,
+}
+
+/// A segmentation's boundaries checked as gaps of `units` units, strictly increasing; `units` is
+/// at least 2.
+fn gaps(units: usize, which: &str, boundaries: &[usize]) -> Result<(), Error> {
+    for (j, &g) in boundaries.iter().enumerate() {
+        if g >= units - 1 {
+            return Err(refuse(
+                SEGMENTS,
+                format!(
+                    "a boundary at gap {g} of the {which}; {units} units have gaps 0 to {}",
+                    units - 2
+                ),
+            ));
+        }
+        if j > 0 && boundaries[j - 1] >= g {
+            return Err(refuse(
+                SEGMENTS,
+                format!(
+                    "the {which}'s boundaries {} then {g}; each is above the one before",
+                    boundaries[j - 1]
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The probes where a boundary enters (its first probe) and where it leaves (the probe after its
+/// last), each list in increasing order, as the boundaries are.
+fn sweep_points(boundaries: &[usize], k: usize) -> (Vec<usize>, Vec<usize>) {
+    let enter = boundaries
+        .iter()
+        .map(|&g| (g + 1).saturating_sub(k))
+        .collect();
+    let leave = boundaries.iter().map(|&g| g + 1).collect();
+    (enter, leave)
+}
+
+/// Pk and WindowDiff (STAT-PK, STAT-WINDOWDIFF) of the `hypothesis` segmentation of a text of
+/// `units` units against the `reference` one, by a probe of `k` units: Pk as Pevzner and Hearst
+/// (2002, §1.2) describe it, and their WindowDiff (2002, §3). A segmentation is its boundaries as gaps,
+/// gap `g` between unit `g` and unit `g + 1`, strictly increasing: the form TextTiling's
+/// [`crate::ground::lex::Tiling`] gives them in. Both segmentations are of the same text, so
+/// either may be the reference: the counts are the same both ways.
+///
+/// `k` is the caller's. The sources take half the reference's mean segment, `N/(2(B + 1))` for
+/// `B` boundaries, and give no rounding, so none is taken here. A probe's count changes only
+/// where a boundary enters it or leaves it, so the probes are counted from change to change: the
+/// cost is in the boundaries, not in the units, and a text of 2^60 units costs what its
+/// boundaries cost.
+///
+/// Refused with [`Error::OutsideDomain`] for `k` of 0 or of `units` or more (no probe fits), a
+/// boundary at a gap the text lacks, and boundaries that do not increase.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::stat::segment_probes;
+///
+/// // Ten units; the reference has one boundary, after unit 4; the hypothesis puts two around it.
+/// let p = segment_probes(10, &[4], &[3, 5], 4)?;
+/// assert_eq!((p.probes, p.pk_penalties, p.window_diff_penalties), (6, 2, 4));
+/// // Pk misses the probes that cover two boundaries where the reference has one; WindowDiff not.
+/// assert_eq!((p.pk, p.window_diff), (Rational::new(1, 3)?, Rational::new(2, 3)?));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn segment_probes(
+    units: usize,
+    reference: &[usize],
+    hypothesis: &[usize],
+    k: usize,
+) -> Result<SegmentProbes, Error> {
+    if k == 0 || k >= units {
+        return Err(refuse(
+            SEGMENTS,
+            format!("a probe of {k} units in a text of {units}; from 1 to one less than the text"),
+        ));
+    }
+    gaps(units, "reference", reference)?;
+    gaps(units, "hypothesis", hypothesis)?;
+    let probes = units - k;
+    let (r_enter, r_leave) = sweep_points(reference, k);
+    let (h_enter, h_leave) = sweep_points(hypothesis, k);
+    let (mut ri, mut rl, mut hi, mut hl) = (0, 0, 0, 0);
+    let (mut covered_r, mut covered_h) = (0usize, 0usize);
+    let (mut pk, mut wd) = (0usize, 0usize);
+    let mut at = 0;
+    while at < probes {
+        // Every change at `at` first; the counts then hold until the next change.
+        while r_enter.get(ri) == Some(&at) {
+            covered_r += 1;
+            ri += 1;
+        }
+        while r_leave.get(rl) == Some(&at) {
+            covered_r -= 1;
+            rl += 1;
+        }
+        while h_enter.get(hi) == Some(&at) {
+            covered_h += 1;
+            hi += 1;
+        }
+        while h_leave.get(hl) == Some(&at) {
+            covered_h -= 1;
+            hl += 1;
+        }
+        let next = [
+            r_enter.get(ri),
+            r_leave.get(rl),
+            h_enter.get(hi),
+            h_leave.get(hl),
+        ]
+        .into_iter()
+        .flatten()
+        .copied()
+        .min()
+        .map_or(probes, |p| p.min(probes));
+        let run = next - at;
+        if (covered_r == 0) != (covered_h == 0) {
+            pk += run;
+        }
+        if covered_r != covered_h {
+            wd += run;
+        }
+        at = next;
+    }
+    let share = |n: usize| Rational::new(n as i128, probes as i128);
+    Ok(SegmentProbes {
+        probes: probes as u64,
+        pk_penalties: pk as u64,
+        window_diff_penalties: wd as u64,
+        pk: share(pk)?,
+        window_diff: share(wd)?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4936,5 +5110,157 @@ mod inter_coder_tests {
         assert!(matches!(f.add_all(&[0], &[0]), Err(Error::Overflow { .. })));
         assert!(matches!(f.merge(&before), Err(Error::Overflow { .. })));
         assert_eq!(f, before);
+    }
+}
+
+#[cfg(test)]
+mod segment_probes_tests {
+    use super::*;
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    /// Each probe counted by its definition: the boundaries among its gaps, one by one.
+    fn by_definition(units: usize, r: &[usize], h: &[usize], k: usize) -> (u64, u64, u64) {
+        let covered = |b: &[usize], i: usize| b.iter().filter(|&&g| i <= g && g < i + k).count();
+        let (mut pk, mut wd) = (0, 0);
+        for i in 0..units - k {
+            let (a, b) = (covered(r, i), covered(h, i));
+            pk += u64::from((a == 0) != (b == 0));
+            wd += u64::from(a != b);
+        }
+        ((units - k) as u64, pk, wd)
+    }
+
+    fn counts(p: &SegmentProbes) -> (u64, u64, u64) {
+        (p.probes, p.pk_penalties, p.window_diff_penalties)
+    }
+
+    /// Pevzner & Hearst's cases (their §2.1, §2.2): a missed boundary costs Pk k probes, and so does an
+    /// added one far from the others; a near miss costs both as many probes as it is off, from
+    /// each side; two boundaries where the reference has one are a WindowDiff penalty, not a Pk one.
+    #[test]
+    fn their_cases_by_hand() {
+        let miss = segment_probes(10, &[4], &[], 2).unwrap();
+        assert_eq!(counts(&miss), (8, 2, 2));
+        assert_eq!((miss.pk, miss.window_diff), (q(1, 4), q(1, 4)));
+        let added = segment_probes(10, &[], &[4], 2).unwrap();
+        assert_eq!(counts(&added), (8, 2, 2));
+        let near = segment_probes(10, &[4], &[5], 2).unwrap();
+        assert_eq!(counts(&near), (8, 2, 2));
+        let two = segment_probes(10, &[4], &[3, 5], 4).unwrap();
+        assert_eq!(counts(&two), (6, 2, 4));
+        assert_eq!((two.pk, two.window_diff), (q(1, 3), q(2, 3)));
+    }
+
+    /// Long segments: a missed boundary costs exactly k probes under Pk, wherever k is.
+    #[test]
+    fn a_missed_boundary_costs_k_probes() {
+        for k in 1..=20 {
+            let p = segment_probes(100, &[49], &[], k).unwrap();
+            assert_eq!(counts(&p), (100 - k as u64, k as u64, k as u64), "k = {k}");
+        }
+    }
+
+    /// The sweep equals the definition on seeded segmentations of every density, with the
+    /// laws: penalties within the probes, Pk's within WindowDiff's, both 0 against itself, and
+    /// the same either way round.
+    #[test]
+    fn the_sweep_is_the_definition() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..3000 {
+            let units = 2 + (next() % 40) as usize;
+            let k = 1 + (next() % (units as u64 - 1)) as usize;
+            let density = next() % 5;
+            let mut draw = || {
+                (0..units - 1)
+                    .filter(|_| next() % 5 < density)
+                    .collect::<Vec<usize>>()
+            };
+            let (r, h) = (draw(), draw());
+            let p = segment_probes(units, &r, &h, k).unwrap();
+            assert_eq!(
+                counts(&p),
+                by_definition(units, &r, &h, k),
+                "{units} {k} {r:?} {h:?}"
+            );
+            assert!(
+                p.pk_penalties <= p.window_diff_penalties && p.window_diff_penalties <= p.probes
+            );
+            assert_eq!(p.pk, q(p.pk_penalties as i128, p.probes as i128));
+            assert_eq!(
+                p.window_diff,
+                q(p.window_diff_penalties as i128, p.probes as i128)
+            );
+            assert_eq!(
+                counts(&segment_probes(units, &h, &r, k).unwrap()),
+                counts(&p)
+            );
+            let same = segment_probes(units, &r, &r, k).unwrap();
+            assert_eq!((same.pk_penalties, same.window_diff_penalties), (0, 0));
+        }
+    }
+
+    /// The probe as long as it can be is one probe over every gap; with no boundaries on either
+    /// side nothing is penalised.
+    #[test]
+    fn the_ends_of_k_and_of_the_boundaries() {
+        assert_eq!(counts(&segment_probes(2, &[0], &[], 1).unwrap()), (1, 1, 1));
+        assert_eq!(
+            counts(&segment_probes(6, &[0, 4], &[2], 5).unwrap()),
+            (1, 0, 1)
+        );
+        assert_eq!(counts(&segment_probes(6, &[], &[], 3).unwrap()), (3, 0, 0));
+        // Boundaries at the first and the last gap.
+        assert_eq!(
+            counts(&segment_probes(8, &[0, 6], &[0, 6], 3).unwrap()),
+            (5, 0, 0)
+        );
+        assert_eq!(
+            counts(&segment_probes(8, &[0, 6], &[], 3).unwrap()),
+            (5, 2, 2)
+        );
+    }
+
+    /// A text of 2^60 units with a few boundaries costs what its boundaries cost, and gives what
+    /// the definition gives for long segments.
+    #[test]
+    fn a_text_of_2_to_the_60_units() {
+        let n = 1usize << 60;
+        let p = segment_probes(n, &[10, n - 2], &[], 7).unwrap();
+        assert_eq!(counts(&p), ((n - 7) as u64, 7 + 1, 7 + 1));
+        let far = segment_probes(n, &[1 << 40], &[(1 << 40) + 3], 5).unwrap();
+        assert_eq!(counts(&far), ((n - 5) as u64, 6, 6));
+        assert_eq!(far.pk, q(6, (n - 5) as i128));
+    }
+
+    #[test]
+    fn refusals() {
+        let outside =
+            |r: Result<SegmentProbes, Error>| matches!(r, Err(Error::OutsideDomain { .. }));
+        assert!(outside(segment_probes(10, &[], &[], 0)));
+        assert!(outside(segment_probes(10, &[], &[], 10)));
+        assert!(outside(segment_probes(10, &[], &[], usize::MAX)));
+        assert!(outside(segment_probes(0, &[], &[], 1)));
+        assert!(outside(segment_probes(1, &[], &[], 1)));
+        assert!(outside(segment_probes(10, &[9], &[], 2)));
+        assert!(outside(segment_probes(10, &[], &[usize::MAX], 2)));
+        assert!(outside(segment_probes(10, &[3, 3], &[], 2)));
+        assert!(outside(segment_probes(10, &[], &[5, 4], 2)));
+        assert!(segment_probes(10, &[8], &[0, 8], 9).is_ok());
+        let Err(Error::OutsideDomain { reason, .. }) = segment_probes(10, &[2, 9], &[], 2) else {
+            panic!("refused");
+        };
+        assert_eq!(
+            reason,
+            "a boundary at gap 9 of the reference; 10 units have gaps 0 to 8"
+        );
     }
 }

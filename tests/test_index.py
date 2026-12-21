@@ -83,7 +83,7 @@ class Edges(unittest.TestCase):
         self.assertEqual((winnow.rests_on, winnow.carries, winnow.checked_by),
                          (("NUM-RATIONAL", "NET-VALUE", "EDIT-DIFF"), ("TABLE-AGREEMENT", "REPAIR-PERCEPTRON"), ()))
         self.assertEqual(caps["SYM-CANONICAL"].checked_by, ("SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"))
-        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 296)
+        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 298)
         # A batch draws itself on the stream it is given, and the host rests on the batch.
         batch, host = caps["ORACLE-BATCH"], caps["ORACLE-HOST"]
         self.assertEqual((batch.entry, batch.rests_on), (("oracle::Batch", "oracle::Batch::draw"), ("SEED-STREAMS",)))

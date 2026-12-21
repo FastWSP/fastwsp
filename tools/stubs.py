@@ -175,6 +175,8 @@ BUILT = {
     "fastwsp.measure.stat.InterCoder.cohen_kappa ->": FRACTION,
     "fastwsp.measure.stat.InterCoder.scott_expected ->": FRACTION,
     "fastwsp.measure.stat.InterCoder.scott_pi ->": FRACTION,
+    "fastwsp.measure.stat.SegmentProbes.pk ->": FRACTION,
+    "fastwsp.measure.stat.SegmentProbes.window_diff ->": FRACTION,
     "fastwsp.measure.stat.depth ->": FRACTION,
     "fastwsp.measure.stat.gains(runs)": "{PyRun} | Iterable[{PyRun}]",
     "fastwsp.measure.stat.offer ->": FRACTION,

@@ -7,6 +7,21 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `measure::stat::segment_probes` and `SegmentProbes` (STAT-PK, STAT-WINDOWDIFF): how far a segmentation of a text
+  agrees with a reference one, by a probe of `k` units moved along the text. Pk penalises a probe whose two ends lie in
+  one segment in one segmentation and in two in the other; WindowDiff, one that covers a different number of
+  boundaries in the two. Each is given as an exact share of the probes, with the counts. A segmentation is its
+  boundaries as gaps, the form `lex::tile` gives them in. The probes are counted from one change to the next, so the
+  cost is in the boundaries, not in the length of the text. WindowDiff is Pevzner & Hearst's (2002); Pk is credited to
+  them as the earliest record of it read, and they attribute it to Beeferman, Berger & Lafferty (1999), not yet read
+  ([§6.33 of the design](FASTWSP-SPEC-LLD.md#633-a-segmentation-against-a-reference-stat-pk-stat-windowdiff)).
+- Python `fastwsp.measure.stat.segment_probes` and `SegmentProbes`; JavaScript `measure.stat.segmentProbes` and
+  `SegmentProbes`, where a count past 2^53 − 1 is a `BigInt`.
+
 ## 0.8.9
 
 ### Added

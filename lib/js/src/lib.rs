@@ -6055,6 +6055,64 @@ pub fn stat_inter_coder(first: JsValue, second: JsValue, categories: JsValue) ->
     .map_err(refused)
 }
 
+/// How far a segmentation agrees with a reference, probe by probe (STAT-PK, STAT-WINDOWDIFF):
+/// the probes, the probes Pk and WindowDiff each penalise, and as exact texts Pk and WindowDiff.
+/// A count is a number, or a `BigInt` past 2⁵³ − 1.
+#[wasm_bindgen(js_name = SegmentProbes)]
+pub struct JsSegmentProbes(stat::SegmentProbes);
+
+#[wasm_bindgen(js_class = SegmentProbes)]
+impl JsSegmentProbes {
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn probes(&self) -> JsValue {
+        tally(self.0.probes)
+    }
+
+    #[wasm_bindgen(getter = pkPenalties, unchecked_return_type = "number | bigint")]
+    pub fn pk_penalties(&self) -> JsValue {
+        tally(self.0.pk_penalties)
+    }
+
+    #[wasm_bindgen(getter = windowDiffPenalties, unchecked_return_type = "number | bigint")]
+    pub fn window_diff_penalties(&self) -> JsValue {
+        tally(self.0.window_diff_penalties)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn pk(&self) -> String {
+        self.0.pk.to_string()
+    }
+
+    #[wasm_bindgen(getter = windowDiff)]
+    pub fn window_diff(&self) -> String {
+        self.0.window_diff.to_string()
+    }
+
+    pub fn equals(&self, other: &JsSegmentProbes) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// Pk and WindowDiff of the `hypothesis` segmentation of a text of `units` units against the
+/// `reference` one, by a probe of `k` units; a segmentation is an array of its boundaries as
+/// gaps, gap `g` between unit `g` and unit `g + 1`, strictly increasing.
+#[wasm_bindgen]
+pub fn stat_segment_probes(
+    units: JsValue,
+    reference: JsValue,
+    hypothesis: JsValue,
+    k: JsValue,
+) -> Out<JsSegmentProbes> {
+    stat::segment_probes(
+        count(&units)?,
+        &indices(&reference, "boundaries")?,
+        &indices(&hypothesis, "boundaries")?,
+        count(&k)?,
+    )
+    .map(JsSegmentProbes)
+    .map_err(refused)
+}
+
 /// The arrangements of a permutation test within blocks (STAT-PERMUTATION-TEST): `blocks` gives
 /// each block's number of units; every arrangement but the identity where they number at most
 /// `draws`, else `draws` drawn from `seed` on the stream `name`. `arrangement(k)` is an array of

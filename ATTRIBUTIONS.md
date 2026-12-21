@@ -177,6 +177,17 @@ In order of publication. The notebook cites each one in the section that uses it
   average smoothing, and the cutoffs s̄ − σ and s̄ − σ/2. Credited in `LEX-TEXTTILING` and `LEX-TEXTTILING-DEPTH`, each
   extended: the cosine is exact in fixed point, and the cutoff is decided by comparing squares or given as a fixed
   depth, on any exact gap scores.
+- Pevzner, L., & Hearst, M. A. (2002). [A Critique and Improvement of an Evaluation Metric for Text
+  Segmentation](https://aclanthology.org/J02-1002/). Computational Linguistics, 28(1), 19–36. Pk as it is computed:
+  a probe of k units moved along the text, a penalty where the hypothesis and the reference disagree on whether its two
+  ends lie in one segment, and the count over the probes (2002, §1.2); and their WindowDiff, a penalty where the two
+  differ in the number of boundaries the probe covers (2002, §3). Credited in `STAT-WINDOWDIFF`, extended: exact, with k
+  the caller's. Credited in `STAT-PK` as the earliest record of Pk as computed here that has been read. They attribute
+  Pk to Beeferman, Berger & Lafferty (1999), Statistical Models for Text Segmentation, Machine Learning, 34, 177–210,
+  which has not yet been read here, and the metric to the same authors' [1997
+  paper](https://aclanthology.org/W97-0304/), Text Segmentation Using Exponential Models, Proceedings of EMNLP 1997,
+  35–46, which has been read: it defines P_μ, a probability of agreement over a distribution of distances, of which Pk
+  is the error at the one distance k.
 - Artstein, R., & Poesio, M. (2008). [Inter-coder agreement for computational
   linguistics](https://doi.org/10.1162/coli.07-034-R2). Computational Linguistics, 34(4), 555–596. The account of
   Cohen's kappa and Scott's pi that their two credits rest on (§2.4), and its worked example (§2.7, Tables 4 and 5),

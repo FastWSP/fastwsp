@@ -1,2 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
+registry_capabilities STAT-PK and STAT-WINDOWDIFF are added after STAT-SCOTT-PI: Pk and WindowDiff, a segmentation against a reference by a probe of k units, exact (LLD §6.33)
+registry_records the registry holds 123 capabilities, with STAT-PK and STAT-WINDOWDIFF

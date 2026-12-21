@@ -948,6 +948,15 @@ def stat_inter_coder():
             run(lambda: fold.add(3, 0)), run(lambda: InterCoderFold(0)))
 
 
+@case("measure.stat.segment_probes", "measure.stat.SegmentProbes")
+def stat_segment_probes():
+    from fastwsp.measure.stat import segment_probes
+    return (show(segment_probes(10, [4], [3, 5], 4)), show(segment_probes(10, [4], [], 2)),
+            show(segment_probes(23, [1, 2, 11, 14], [1, 3, 8, 10, 13, 15, 17, 20, 21], 10)),
+            show(segment_probes(2 ** 60, [10, 2 ** 60 - 2], [], 7)), run(lambda: segment_probes(10, [], [], 0)),
+            run(lambda: segment_probes(10, [9], [], 2)), run(lambda: segment_probes(10, [3, 3], [], 2)))
+
+
 @case("measure.stat.SelectiveFold", "measure.stat.SelectivePairedFold", "measure.stat.SelectiveLeanFold",
       "measure.stat.Reply", needs=("measure.stat.SelectiveLeanFold.bytes",))
 def stat_folds():

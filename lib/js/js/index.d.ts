@@ -246,6 +246,8 @@ export declare namespace measure {
     type InterCoder = m.InterCoder;
     const InterCoderFold: typeof m.InterCoderFold;
     type InterCoderFold = m.InterCoderFold;
+    const SegmentProbes: typeof m.SegmentProbes;
+    type SegmentProbes = m.SegmentProbes;
     const PValue: typeof m.PValue;
     type PValue = m.PValue;
     const Permutations: typeof m.Permutations;
@@ -274,6 +276,7 @@ export declare namespace measure {
     const depth: typeof m.stat_depth;
     const gains: typeof m.stat_gains;
     const interCoder: typeof m.stat_inter_coder;
+    const segmentProbes: typeof m.stat_segment_probes;
     const judge: typeof m.stat_judge;
     const offer: typeof m.stat_offer;
     const randomPick: typeof m.stat_random_pick;

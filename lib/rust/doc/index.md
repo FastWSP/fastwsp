@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 121 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 123 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -136,6 +136,8 @@ What does a score say under a budget, and how is it recorded?
 | [`STAT-PERMUTATION-TEST`](crate::measure::stat::Permutations) | the permutation test within blocks, dealt and judged without a call | seeded | 52 |
 | [`STAT-COHEN-KAPPA`](crate::measure::stat::inter_coder) | two coders' agreement beyond chance, each coder's own distribution | exact | 100 |
 | [`STAT-SCOTT-PI`](crate::measure::stat::inter_coder) | two coders' agreement beyond chance, one distribution for both | exact | 100 |
+| [`STAT-PK`](crate::measure::stat::segment_probes) | Pk: a segmentation against a reference, by a probe of k units | exact | 100 |
+| [`STAT-WINDOWDIFF`](crate::measure::stat::segment_probes) | WindowDiff: boundaries counted against a reference's in a probe of k units | exact | 100 |
 | [`RANK-BM25`](crate::measure::rank::Collection) | BM25 relevance in fixed point, from a collection folded by its counts | bounded | 79 |
 | [`LEDGER-HASH-CHAIN`](crate::measure::ledger::Ledger::append) | append-only chained record | exact | 100 |
 | [`LEDGER-REPLAY`](crate::measure::ledger::replay) | replay to identical bytes | exact | 95 |

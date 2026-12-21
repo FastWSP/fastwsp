@@ -30,13 +30,13 @@
   **ground → law → make → know → measure → search → host**
 
   The 30 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **121 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 90 are exact, 12 certified, 7 bounded, 6 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 45 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 39 extend one with the departure named, and 72 are fastwsp's own (§7.4).
+- **123 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 92 are exact, 12 certified, 7 bounded, 6 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 47 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 41 extend one with the departure named, and 72 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
-  - The mean is **87.1**.
-  - The bands are **Law 69 · Proof 28 · Bound 12 · Trial 6 · Frontier 6**.
+  - The mean is **87.3**.
+  - The bands are **Law 71 · Proof 28 · Bound 12 · Trial 6 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 74.6 and the host stratum 48.8. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -136,7 +136,7 @@ Each stratum answers one question, and **may use only the strata above it in thi
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 25 | 91.6 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
-| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 21 | 91.2 |
+| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 23 | 92.0 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 12 | 74.6 |
 | 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 48.8 |
 
@@ -311,7 +311,7 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 69 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 71 |
 | **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 28 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 12 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 6 |
@@ -376,11 +376,11 @@ It was not given this document, the notebook, the index, the READMEs or the bind
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 109 | 97 | 90 | 87 | 59 |
-| The final score agrees with the first | 115 | 104 | 95 | 83 | 65 |
-| The final score agrees with the second | 115 | 112 | 108 | 107 | 84 |
+| The second agrees with the first | 111 | 99 | 92 | 89 | 61 |
+| The final score agrees with the first | 117 | 106 | 97 | 85 | 67 |
+| The final score agrees with the second | 117 | 114 | 110 | 109 | 86 |
 
-The mean CDS is 89.1 by the first scoring, 85.7 by the second and 87.1 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 107, for 51.
+The mean CDS is 89.3 by the first scoring, 85.9 by the second and 87.3 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 109, for 53.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
@@ -599,7 +599,7 @@ The same index, with every column, is [CAPABILITIES.csv](CAPABILITIES.csv).
 | SHRINK-UNHEARD-INPUT | remove an input nobody listens to | `shrink::drop_unheard_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 
 === §5.5 measure
-### 5.5 measure: 21 capabilities, mean CDS 91.2
+### 5.5 measure: 23 capabilities, mean CDS 92.0
 
 | Code | Capability | Rust entry (`fastwsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -621,6 +621,8 @@ The same index, with every column, is [CAPABILITIES.csv](CAPABILITIES.csv).
 | STAT-PERMUTATION-TEST | the permutation test within blocks, dealt and judged without a call | `stat::Permutations`, `stat::PValue` | S | 12·10·15·15 | **52** | ext of §8.1 | Phipson & Smyth 2010 |
 | STAT-COHEN-KAPPA | two coders' agreement beyond chance, each coder's own distribution | `stat::inter_coder`, `stat::InterCoder`, `stat::InterCoderFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Cohen 1960; Artstein & Poesio 2008 |
 | STAT-SCOTT-PI | two coders' agreement beyond chance, one distribution for both | `stat::inter_coder`, `stat::InterCoder`, `stat::InterCoderFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Scott 1955; Artstein & Poesio 2008 |
+| STAT-PK | Pk: a segmentation against a reference, by a probe of k units | `stat::segment_probes`, `stat::SegmentProbes` | E | 40·25·20·15 | **100** | ext of §8.1 | Pevzner & Hearst 2002 |
+| STAT-WINDOWDIFF | WindowDiff: boundaries counted against a reference's in a probe of k units | `stat::segment_probes`, `stat::SegmentProbes` | E | 40·25·20·15 | **100** | ext of §8.1 | Pevzner & Hearst 2002 |
 | RANK-BM25 | BM25 relevance in fixed point, from a collection folded by its counts | `rank::Collection` | B | 24·25·20·10 | **79** | ext of §4.1 | Robertson & Zaragoza 2009 |
 | LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append`, `ledger::Chain`, `ledger::Record`, `ledger::sha256`, `ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
 | LEDGER-REPLAY | replay to identical bytes | `ledger::replay`, `ledger::Session` | E | 40·25·20·10 | **95** | §15.2 |  |
@@ -659,10 +661,10 @@ The same index, with every column, is [CAPABILITIES.csv](CAPABILITIES.csv).
 
 ### 5.8 From deterministic to open
 
-These are the same 121 capabilities, ordered by CDS.
+These are the same 123 capabilities, ordered by CDS.
 
-- **Law (69)**
-  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-COHEN-KAPPA, STAT-SCOTT-PI, LEDGER-HASH-CHAIN
+- **Law (71)**
+  - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-COHEN-KAPPA, STAT-SCOTT-PI, STAT-PK, STAT-WINDOWDIFF, LEDGER-HASH-CHAIN
   - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS
 - **Proof (28)**
   - **92:** COUNT-ROUNDING
@@ -746,10 +748,10 @@ breaks it:
 
 Each law names the test that holds it in the gate, and `tests/test_notebook.py` holds that each named test exists.
 
-The 121 capabilities declare 296 edges they rest on, 171 of them in the tree; 113 they carry; and 48 to a capability that checks them. They fall into 8 levels.
+The 123 capabilities declare 298 edges they rest on, 173 of them in the tree; 113 they carry; and 48 to a capability that checks them. They fall into 8 levels.
 
 - **Level 0 (15):** NUM-RATIONAL, NUM-LOG2-FIXED, NUM-COS-FIXED, SEED-STREAMS, LEX-SPLIT, LEX-PORTER, LEX-HASHING, COUNT-PARAMS, TABLE-KEEP, ORACLE-BUDGET, LEDGER-HASH-CHAIN, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-HEALTHY
-- **Level 1 (22):** NUM-INTERVAL, NET-VALUE, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, VEC-INT8, LP-SIMPLEX, COUNT-COMPILED, COUNT-ROUNDING, DATA-SPLIT, READ-DECISION-LIST, ORACLE-BATCH, STAT-STANDARD-ERROR, STAT-OFFER, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-PERMUTATION-TEST, STAT-COHEN-KAPPA, STAT-SCOTT-PI, RANK-BM25
+- **Level 1 (24):** NUM-INTERVAL, NET-VALUE, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, VEC-INT8, LP-SIMPLEX, COUNT-COMPILED, COUNT-ROUNDING, DATA-SPLIT, READ-DECISION-LIST, ORACLE-BATCH, STAT-STANDARD-ERROR, STAT-OFFER, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-PERMUTATION-TEST, STAT-COHEN-KAPPA, STAT-SCOTT-PI, STAT-PK, STAT-WINDOWDIFF, RANK-BM25
 - **Level 2 (35):** NET-FORWARD, TEXT-GRAMMAR, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SOFT-STEP, BUILD-SYMMETRIC, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-DEEPER-TANH, GROW-SILENT-INPUT, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-NAIVE-BAYES, FAULT-VARAM, FAULT-INVISIBLE, BOUND-INTERVAL, BOUND-LINEAR-RELAXATION, READ-STRUCTURE, READ-POSITION, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, STAT-OPTIMIZERS-CURSE, STAT-WIDTH-DEPTH
 - **Level 3 (19):** NUM-FLOAT, NET-REJECT-OPTION, NET-SCALED, TEXT-LENGTH, EDIT-PROGRAM, GATE-VALIDITY, GATE-SPOT-CHECK, SYM-COPY, TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT, TABLE-SUPPORT, BUILD-DECISION-LIST, DATA-TABLE-BYTES, BOUND-BRANCH-AND-BOUND, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, READ-GRADE, ORACLE-RUN-BYTES
 - **Level 4 (13):** EDIT-DIFF, EDIT-PROJECT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, DATA-EVERY-DRAW, SHRINK-DEAD, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-RESCORE, STAT-SELECTIVE-LEAN, REPAIR-VISIBLE, REPAIR-INVISIBLE, TASK-PROBLEMS
@@ -857,6 +859,8 @@ The 121 capabilities declare 296 edges they rest on, 171 of them in the tree; 11
 | STAT-PERMUTATION-TEST | 1 | NUM-RATIONAL, SEED-STREAMS |  |  | STAT-STANDARD-ERROR |
 | STAT-COHEN-KAPPA | 1 | NUM-RATIONAL |  |  |  |
 | STAT-SCOTT-PI | 1 | NUM-RATIONAL |  |  |  |
+| STAT-PK | 1 | NUM-RATIONAL |  |  |  |
+| STAT-WINDOWDIFF | 1 | NUM-RATIONAL |  |  |  |
 | RANK-BM25 | 1 | NUM-RATIONAL, NUM-LOG2-FIXED |  |  |  |
 | LEDGER-HASH-CHAIN | 0 |  |  |  |  |
 | LEDGER-REPLAY | 5 | DATA-RULE-TABLE, DATA-SPLIT, ORACLE-HOST, STAT-PREREGISTERED | GATE-VALIDITY, ORACLE-BATCH, LEDGER-HASH-CHAIN | NUM-RATIONAL, SEED-STREAMS, NET-FORWARD, ORACLE-BUDGET |  |
@@ -1726,7 +1730,7 @@ What it carries, stratum by stratum, counted against the Python package's names:
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 37 of 37 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
-| **measure** | 50 of 50 | `oracle` `stat` `rank` `ledger` |
+| **measure** | 52 of 52 | `oracle` `stat` `rank` `ledger` |
 | **search** | 15 of 15 | `arm` `repair` `choose` |
 | **host** | 11 of 11 | `task` `protocol` `socket` |
 
@@ -2833,6 +2837,26 @@ A linear program here is `max g · x` subject to rows `a_r · x ≤ β_r`, with 
 
 JavaScript's `ground.lp` gives `maximize` and `verify`, with the same answers as arrays and every number as exact text. `tests/test_ground.py` and `tests/test_js.mjs` pin the crate's cases, the same in both.
 
+### 6.33 A segmentation against a reference (STAT-PK, STAT-WINDOWDIFF)
+
+A segmentation splits a text of `N` units (sentences, token-sequences) where its topic changes, as TextTiling does (§6.25). Two measures say how far one segmentation, the hypothesis, agrees with another, the reference, by a probe of `k` units moved along the text, and each is the share of the probes it penalises, so 0 is full agreement. Pk is given as [Pevzner & Hearst (2002)](https://aclanthology.org/J02-1002/) describe it in their §1.2; WindowDiff is theirs, their §3. With `b(i, j)` the boundaries between units `i` and `j`:
+
+```text
+probes     i = 0, 1, …, N − k − 1, each from unit i to unit i + k
+Pk         = #{ i : (b_ref(i, i+k) = 0) ≠ (b_hyp(i, i+k) = 0) } / (N − k)
+WindowDiff = #{ i :  b_ref(i, i+k) ≠ b_hyp(i, i+k) } / (N − k)
+```
+
+- `stat::segment_probes(units, reference, hypothesis, k)` gives a `SegmentProbes`: `probes`, `pk_penalties`, `window_diff_penalties`, and `pk` and `window_diff` as exact shares of those counts. A segmentation is its boundaries as gaps, gap `g` lying between unit `g` and unit `g + 1`, strictly increasing: the form `lex::tile` gives them in, so TextTiling's output goes in as it comes out.
+- `k` is the caller's. Pevzner & Hearst take half the mean reference segment, `N/(2(B + 1))` for `B` boundaries, and give no rounding, so none is taken here.
+- A probe's counts change only where a boundary enters it (at probe `g − k + 1`) or leaves it (at probe `g + 1`), so the probes are counted from change to change, the four lists of changes merged as they come. The cost is in the boundaries, not in the units: a text of 2⁶⁰ units with a few boundaries costs what they cost.
+- Laws tested: every Pk penalty is a WindowDiff penalty, so `pk ≤ window_diff`; both are 0 when the two are equal; the counts are the same either way round. A missed boundary between long segments costs Pk exactly `k` probes; two boundaries where the reference has one, within one probe, cost WindowDiff and not Pk, Pevzner & Hearst's second problem with Pk, their §2.2. Over 3,000 seeded segmentations the sweep equals a recount of every probe by the definition.
+- The credit for Pk is to Pevzner & Hearst (2002), the earliest record of Pk as computed here that has been read. They attribute it to Beeferman, Berger & Lafferty (1999), not yet read here; the same authors' [1997 paper](https://aclanthology.org/W97-0304/), read, defines `P_μ`, a probability of agreement over a distance distribution, of which Pk is the error at the fixed distance `k`.
+
+**Refusals.** `OutsideDomain` for `k` of 0 or of `N` or more, so no probe fits; a boundary at a gap the text lacks; and boundaries that do not increase. Nothing overflows: every count is below `N`.
+
+**Across the bindings.** Python's `fastwsp.measure.stat` gives `segment_probes` and `SegmentProbes`, the shares as `Fraction`s. JavaScript's `measure.stat` gives `segmentProbes` and `SegmentProbes`, the shares as texts and each count a number, or a `BigInt` past 2⁵³ − 1. `tests/test_measure.py` and `tests/test_js.mjs` check them against the definition.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2974,6 +2998,8 @@ The method's name is the one its source gives it, or, where the source names non
 | STAT-PERMUTATION-TEST | the permutation p-value (b + 1)/(m + 1) | extended | arrangements within blocks: every one but the identity where they number at most the draws, the p-value then exact, else drawn with replacement, each dealt alone from a named seed stream; the caller computes each statistic and is never called; the larger statistic is the more extreme and a tie counts; arrangements are counted, not distinct values | Phipson & Smyth 2010 |
 | STAT-COHEN-KAPPA | the coefficient of agreement kappa | extended | the coefficient alone, exact, with the shares it rests on, folded an item at a time over each coder's count of each category; no standard error or test; where both coders put every item in one category it is 0/0, and refused | Cohen 1960; Artstein & Poesio 2008 |
 | STAT-SCOTT-PI | the index pi | extended | the coefficient alone, exact, with the shares it rests on, folded an item at a time over each coder's count of each category; no standard error or test; where both coders put every item in one category it is 0/0, and refused | Scott 1955; Artstein & Poesio 2008 |
+| STAT-PK | the error metric Pk | extended | exact, as shares of whole counts; the probe's length k is the caller's, where Pevzner & Hearst take half the mean reference segment and give no rounding; counted from change to change, so the cost is in the boundaries, not the units; the same counts either way round | Pevzner & Hearst 2002 |
+| STAT-WINDOWDIFF | WindowDiff | extended | exact, as shares of whole counts; the probe's length k is the caller's, where Pevzner & Hearst take half the mean reference segment and give no rounding; counted from change to change, so the cost is in the boundaries, not the units; the same counts either way round | Pevzner & Hearst 2002 |
 | RANK-BM25 | BM25 with the weight of no relevance information | extended | eq. 3.15 as printed, without (k1 + 1), summed over the query's terms, a repeated one again; the logarithm is in base 2 by log2_fixed and each term's weight floored at 2^f, so a score lies within 3 units a query term below the real one and a lead of that much orders the real scores in any base; a term the document lacks adds 0; a collection of no terms is refused where k1·b > 0; the collection is a fold of its counts; rank orders documents by their scores, highest first, a tie to the lower index, and keeps as many as asked | Robertson & Zaragoza 2009 |
 | LEDGER-HASH-CHAIN | the linking scheme | extended | no time-stamping service and no signature: each record of an append-only ledger carries the hash of the one before | Haber & Stornetta 1991 |
 | ARM-RANDOM-SEARCH | random search | as published |  | Anderson 1953; Brooks 1958 |
@@ -3026,7 +3052,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | `lib/rust/tests/scaled.rs` | **The scaled network held** (NET-SCALED, §6.2): at every point of D1 to D8 under seeds 0 … 99, 1,049 points a seed, and of the timing run's five networks, 1,000 points each, the network scaled to whole weights has a bound below $2^{53}$, gives $C$ times the outputs, and its `f64` path gives the exact outputs. |
 | each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). |
 
-**Examples.** Each capability's first entry item carries a runnable example, which shows the capability at work and asserts what it returns. **Each of the 121 capabilities carries a runnable example** on its first entry item, a doctest that `cargo test` runs. None is declared without one. `tests/test_rustdoc.py` counts them from the source. A capability without one must be named in `tools/cds.py`'s `NO_EXAMPLE`, with its reason, and the test refuses one named there that has gained an example, so the list only shrinks.
+**Examples.** Each capability's first entry item carries a runnable example, which shows the capability at work and asserts what it returns. **Each of the 123 capabilities carries a runnable example** on its first entry item, a doctest that `cargo test` runs. None is declared without one. `tests/test_rustdoc.py` counts them from the source. A capability without one must be named in `tools/cds.py`'s `NO_EXAMPLE`, with its reason, and the test refuses one named there that has gained an example, so the list only shrinks.
 
 **Group sizes.** Group nbNN ports the checks of NB chapter NN: count 13, symmetry 9, vocabulary 18, datasets 17 + 9 = 26, faults 7, growth 12, gates 10, measurement 9, cost 8, text 9, oracle 8, arms 13, reading 14, protocol 7, ledger 2. That makes 165, the number the notebook's last cell prints.
 

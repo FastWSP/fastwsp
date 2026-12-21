@@ -1668,6 +1668,39 @@ test("Cohen's kappa and Scott's pi on Artstein & Poesio's Table 4, as Python giv
   assert.equal(full.items, (1n << 64n) - 1n);
 });
 
+test("Pk and WindowDiff of a segmentation against a reference, as Python gives them", () => {
+  const { SegmentProbes, segmentProbes } = measure.stat;
+  const op = { operation: "comparing two segmentations" };
+  const p = segmentProbes(10, [4], [3, 5], 4);
+  assert.ok(p instanceof SegmentProbes);
+  assert.deepEqual([p.probes, p.pkPenalties, p.windowDiffPenalties, p.pk, p.windowDiff], [6, 2, 4, "1/3", "2/3"]);
+  assert.deepEqual([segmentProbes(10, [4], [], 2).pk, segmentProbes(10, [4], [5], 2).windowDiff], ["1/4", "1/4"]);
+  assert.ok(segmentProbes(10, [3, 5], [4], 4).equals(p));
+  // Against the definition: each probe's boundaries counted.
+  let state = 20261221;
+  const next = () => (state = (state * 1103515245 + 12345) % 2147483648);
+  for (let trial = 0; trial < 300; trial++) {
+    const units = 2 + (next() % 30), k = 1 + (next() % (units - 1)), dense = next() % 4;
+    const draw = () => [...Array(units - 1).keys()].filter(() => next() % 4 < dense);
+    const [r, h] = [draw(), draw()];
+    let [pk, wd] = [0, 0];
+    for (let i = 0; i < units - k; i++) {
+      const [a, b] = [r, h].map((s) => s.filter((g) => i <= g && g < i + k).length);
+      pk += (a === 0) !== (b === 0);
+      wd += a !== b;
+    }
+    const got = segmentProbes(units, r, h, k);
+    assert.deepEqual([got.probes, got.pkPenalties, got.windowDiffPenalties], [units - k, pk, wd]);
+  }
+  // A long text: its count crosses as a number while it is safe.
+  const long = segmentProbes(2 ** 31, [10, 2 ** 31 - 2], [], 7);
+  assert.deepEqual([long.probes, long.pkPenalties, long.pk], [2 ** 31 - 7, 8, `8/${2 ** 31 - 7}`]);
+  for (const args of [[10, [], [], 0], [10, [], [], 10], [1, [], [], 1], [10, [9], [], 2], [10, [3, 3], [], 2], [10, [], [5, 4], 2]]) {
+    assert.throws(() => segmentProbes(...args), refusal("OutsideDomain", op));
+  }
+  assert.throws(() => segmentProbes(10, 4, [], 2), refusal("OutsideDomain"));
+});
+
 test("the perceptron and its average repair naive Bayes's network, and Winnow learns a disjunction, as Python does", () => {
   const { Learned, averagedPerceptron, perceptron, winnow } = search.repair;
   const docs = [[[3, 5, 4], 0], [[3, 0, 5, 2], 0], [[1, 0, 5, 0, 1], 1], [[1, 4, 3, 0], 2], [[4, 2], 2],
@@ -1963,8 +1996,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 121);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10535);
+  assert.equal(caps.length, 123);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10735);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -1977,7 +2010,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 296);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 298);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);
