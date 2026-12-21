@@ -187,6 +187,21 @@ fn sentence_ok(sentence: &str) -> bool {
 /// listed twice; the terminators, closers, openers, apostrophes and joiners are neither letters
 /// nor digits; and no character may be both a terminator and a closer, or both an apostrophe and
 /// a joiner.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::Splitter;
+///
+/// let splitter = Splitter::read(
+///     "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations dr\ninitials yes\n\
+///      list-markers -\napostrophes '\njoiners . ,",
+/// )?;
+/// let pieces = splitter.split("Dr. Lee came. It rained! Did it?");
+/// assert_eq!(pieces.sentences(), ["Dr. Lee came.", "It rained!", "Did it?"]);
+/// assert_eq!(splitter.words("It's 2.5 m."), ["it's", "2.5", "m"]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Splitter {
     terminators: Vec<char>,
@@ -738,6 +753,22 @@ struct Step {
 /// the last not one of `cvc-not`); `*X` (it ends with the letter X, written in upper case);
 /// joined by `and`, `or`, `not` and parentheses. Suffixes are written in upper case, as Porter
 /// writes them, and match the lower-cased word.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::SuffixRules;
+///
+/// let rules = SuffixRules::read(
+///     "suffix-rules\nletters a b c d e f g h i j k l m n o p q r s t u v w x y z\nvowels a e i o u\n\
+///      semivowels y\ncvc-not w x y\nshortest 3\nstep 1a\nSSES -> SS\nIES -> I\nSS -> SS\nS ->",
+/// )?;
+/// assert_eq!(rules.stem("caresses"), "caress");
+/// assert_eq!(rules.stem("ponies"), "poni");
+/// assert_eq!(rules.stem("cats"), "cat");
+/// assert_eq!(rules.measure("trouble"), 1);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SuffixRules {
     letters: Vec<char>,
@@ -1368,6 +1399,20 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
 ///
 /// The slots that are not 0, in increasing order, each with its count. Refused when `slots` is
 /// 0.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::{fnv1a64, hashed_counts};
+///
+/// let counts = hashed_counts(&["to", "be", "or", "not", "to", "be"], 1024, false)?;
+/// // Each token adds 1 to its slot, the FNV-1a hash of its bytes modulo the slots.
+/// assert_eq!(counts.iter().map(|&(_, n)| n).sum::<i64>(), 6);
+/// // "to" and "or" fall in one slot of the 1024: a collision, counted together.
+/// assert_eq!(fnv1a64(b"to") % 1024, fnv1a64(b"or") % 1024);
+/// assert!(counts.contains(&(fnv1a64(b"to") % 1024, 3)));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn hashed_counts<S: AsRef<str>>(
     tokens: &[S],
     slots: u64,
@@ -1521,6 +1566,19 @@ impl Vocabulary {
 /// [`crate::ground::num::COS_FRAC_BITS`], and with [`Error::Overflow`] when the product of a
 /// gap's two squared norms passes 128 bits (blocks of about 2^32 tokens of one term). A text of
 /// one token-sequence has no gap: no scores.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::block_scores;
+///
+/// // Four token-sequences of 4 tokens: the first two use terms 0 and 1, the last two terms 2 and 3.
+/// let tokens: Vec<Option<usize>> =
+///     [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3].into_iter().map(Some).collect();
+/// // One block a side: the same terms give cosine 1 (256 with 8 binary places), different terms 0.
+/// assert_eq!(block_scores(&tokens, 4, 1, 8)?, [256, 0, 256]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn block_scores(
     tokens: &[Option<usize>],
     w: usize,
@@ -1702,6 +1760,19 @@ pub struct Tiling {
 /// scores of 16 binary places stay far inside them; of 62, the squares of their depths do not,
 /// though a fixed cutoff forms no square, and each round of smoothing can multiply the
 /// denominators by up to `width + 1`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::{tile, Cutoff};
+/// use fastwsp::ground::num::Rational;
+///
+/// // The gaps' scores dip at gap 2: the one boundary.
+/// let scores: Vec<Rational> = [4, 4, 0, 4, 4].into_iter().map(Rational::integer).collect();
+/// let tiling = tile(&scores, 2, 0, Cutoff::Liberal, 1)?;
+/// assert_eq!(tiling.boundaries, [2]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn tile(
     scores: &[Rational],
     width: usize,

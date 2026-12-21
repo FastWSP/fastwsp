@@ -13,6 +13,7 @@
 //! [`Guarantee`] (what the output promises), [`Check`] (how a second party confirms one output),
 //! [`Cost`] (its cost law) and [`Scope`] (what it covers). Its five [`Band`]s say which kind of
 //! test each capability needs. CDS scores determinism, not usefulness.
+#![doc = include_str!("../doc/levels.md")]
 
 /// The seven strata, in dependency order. A stratum may use only the strata before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

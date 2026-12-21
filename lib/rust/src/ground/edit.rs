@@ -18,6 +18,24 @@ use std::fmt;
 use std::str::FromStr;
 
 /// An edit: statements of the one grammar, each with the line it was read from.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::edit::{apply, Edit};
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+///
+/// // The XOR network without its biases computes a + b on bits: the edit sets them.
+/// let net = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL2.W[:, :] = [1, -2]")?;
+/// let edit = Edit::parse("L1.b[:] = [0, -1]")?;
+/// assert_eq!(edit.len(), 1); // one statement
+/// let xor = apply(&net, &edit)?;
+/// let r = Rational::integer;
+/// assert_eq!(forward(&xor, &[r(1), r(1)])?, [r(0)]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Edit {
     statements: Vec<(usize, Statement)>,
@@ -117,6 +135,20 @@ pub fn apply<'a>(
 /// order. `apply(a, diff(a, b)) == b`, and its length is the edit size `‖Δ‖₀` (NB §1.4, §10.4).
 ///
 /// The two networks must have one architecture: the same widths, activations and layer names.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::edit::{apply, diff};
+/// use fastwsp::ground::text::parse;
+///
+/// let a = parse("arch 2-1 linear\nL1.W[:, :] = [1, 2]\nL1.b[:] = [0]")?;
+/// let b = parse("arch 2-1 linear\nL1.W[:, :] = [1, 5]\nL1.b[:] = [-1]")?;
+/// let d = diff(&a, &b)?;
+/// assert_eq!(d.len(), 2);
+/// assert_eq!(apply(&a, &d)?, b);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn diff(a: &Network<Rational>, b: &Network<Rational>) -> Result<Edit, Error> {
     if !a.same_shape(b) {
         return Err(Error::OutsideDomain {

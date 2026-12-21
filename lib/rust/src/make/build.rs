@@ -69,6 +69,24 @@ fn two_layers(
 ///
 /// It is exact when `a · x` is a whole number, so the coefficients and the threshold must be
 /// whole; anything else is refused. Halfway between two whole numbers it gives 1/2.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::step;
+///
+/// let r = Rational::integer;
+/// // [x + y ≥ 2]
+/// let s = step(&[r(1), r(1)], &r(2))?;
+/// assert_eq!(forward(&s, &[r(1), r(1)])?, [r(1)]);
+/// assert_eq!(forward(&s, &[r(1), r(0)])?, [r(0)]);
+/// assert_eq!(s.widths(), [2, 2, 1]);
+/// // A coefficient that is not whole is refused.
+/// assert!(step(&[Rational::new(1, 2)?, r(1)], &r(2)).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn step(coefficients: &[Rational], threshold: &Rational) -> Result<Network<Rational>, Error> {
     const OP: &str = "a step";
     if coefficients.is_empty() {
@@ -88,6 +106,21 @@ pub fn step(coefficients: &[Rational], threshold: &Rational) -> Result<Network<R
 }
 
 /// AND of `m` bits (NB §3.2): `relu(Σ z − (m − 1))`, then the identity. Widths `[m, 1, 1]`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::conj;
+///
+/// let r = Rational::integer;
+/// let and3 = conj(3)?;
+/// assert_eq!(and3.widths(), [3, 1, 1]);
+/// assert_eq!(forward(&and3, &[r(1), r(1), r(1)])?, [r(1)]);
+/// assert_eq!(forward(&and3, &[r(1), r(0), r(1)])?, [r(0)]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn conj(m: usize) -> Result<Network<Rational>, Error> {
     if m == 0 {
         return Err(refuse("an AND", "an AND needs at least one input"));
@@ -133,6 +166,21 @@ pub fn xor() -> Result<Network<Rational>, Error> {
 
 /// Parity of `n` bits with `n` hidden units (NB §3.3). Unit `k` is `relu(s − k)` with
 /// `s = Σ z`, and the output weights are `1, −2, 2, −2, …`. Widths `[n, n, 1]`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::parity;
+///
+/// let r = Rational::integer;
+/// let p = parity(4)?;
+/// assert_eq!(p.widths(), [4, 4, 1]);
+/// assert_eq!(forward(&p, &[r(1), r(0), r(1), r(1)])?, [r(1)]);
+/// assert_eq!(forward(&p, &[r(1), r(0), r(0), r(1)])?, [r(0)]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn parity(n: usize) -> Result<Network<Rational>, Error> {
     const OP: &str = "parity";
     if n == 0 {
@@ -156,6 +204,18 @@ pub fn parity(n: usize) -> Result<Network<Rational>, Error> {
 /// Each weight exceeds all later weights together plus the default's 1, by exactly 1, so the
 /// first rule that holds wins. `priority(0)` is empty; past `r = 127` the first weight leaves
 /// 128 bits and is refused with `Overflow`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::make::build::priority;
+///
+/// // 8 = 4 + 2 + 1 + 1: each weight beats every later one and the default together.
+/// assert_eq!(priority(3)?, [8, 4, 2]);
+/// assert!(priority(0)?.is_empty());
+/// assert!(priority(128).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn priority(r: usize) -> Result<Vec<u128>, Error> {
     if r > 127 {
         return Err(Error::Overflow {
@@ -232,6 +292,23 @@ fn small(
 /// It passes through every knot exactly, is constant `y_0` before the first and keeps the last
 /// slope after the last. A zero weight keeps its unit, so collinear knots still give one unit for
 /// each segment. Fewer than two knots, or an `x` that does not increase, is refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::curve;
+///
+/// let r = Rational::integer;
+/// // A tent: up from (0, 0) to (1, 1), down to (2, 0).
+/// let tent = curve(&[(r(0), r(0)), (r(1), r(1)), (r(2), r(0))])?;
+/// assert_eq!(tent.widths(), [1, 2, 1]);
+/// assert_eq!(forward(&tent, &[Rational::new(1, 2)?])?, [Rational::new(1, 2)?]);
+/// assert_eq!(forward(&tent, &[r(-5)])?, [r(0)]); // y_0 before the first knot
+/// assert_eq!(forward(&tent, &[r(3)])?, [r(-1)]); // the last slope after the last
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn curve(knots: &[(Rational, Rational)]) -> Result<Network<Rational>, Error> {
     const OP: &str = "a curve";
     if knots.len() < 2 {
@@ -270,6 +347,22 @@ pub fn curve(knots: &[(Rational, Rational)]) -> Result<Network<Rational>, Error>
 /// `1 − tanh(g m) = 2/(e^{2gm} + 1)`, between `e^{−2gm}` and `2 e^{−2gm}`. It is 0 at the
 /// threshold and odd around it. Float mode evaluates it; exact mode refuses tanh. The gain must be
 /// positive.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::{evaluate, Mode, Outputs};
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::soft_step;
+///
+/// let r = Rational::integer;
+/// let s = soft_step(&r(0), &r(4))?;
+/// let Outputs::Float(y) = evaluate(&s, &[r(1)], Mode::Float)? else { unreachable!() };
+/// // 1 − tanh(4) lies between e^−8 and 2 e^−8.
+/// assert!(1.0 - y[0] > (-8f64).exp() && 1.0 - y[0] < 2.0 * (-8f64).exp());
+/// assert!(evaluate(&s, &[r(1)], Mode::Exact).is_err()); // exact mode refuses tanh
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn soft_step(threshold: &Rational, gain: &Rational) -> Result<Network<Rational>, Error> {
     if *gain <= Rational::ZERO {
         return Err(refuse(
@@ -296,6 +389,22 @@ pub fn soft_step(threshold: &Rational, gain: &Rational) -> Result<Network<Ration
 /// Widths `[n, n, 1]`: hidden unit `k` is `relu(s − k)`, as in [`parity`], and a zero
 /// coefficient keeps its unit, so the shape depends on `n` alone. Parity, `f(s) = s mod 2`, gives
 /// [`parity`]`(n)` exactly. Fewer than two values, or a value that is not whole, is refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::compile_symmetric;
+///
+/// let r = Rational::integer;
+/// // The majority of 3 bits: f(s) for s = 0, 1, 2, 3.
+/// let majority = compile_symmetric(&[r(0), r(0), r(1), r(1)])?;
+/// assert_eq!(majority.widths(), [3, 3, 1]);
+/// assert_eq!(forward(&majority, &[r(1), r(0), r(1)])?, [r(1)]);
+/// assert_eq!(forward(&majority, &[r(0), r(0), r(1)])?, [r(0)]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn compile_symmetric(values: &[Rational]) -> Result<Network<Rational>, Error> {
     const OP: &str = "the symmetric compiler";
     if values.len() < 2 {
@@ -333,6 +442,24 @@ pub fn compile_symmetric(values: &[Rational]) -> Result<Network<Rational>, Error
 /// Its size grows as `2^n`, so `n` is capped (16 by default). A length that is not a power of
 /// two of at least 2, an `n` past the cap, an entry outside `0..actions` and a table that is all
 /// `default` are refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::decide;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::law::count::Layout;
+/// use fastwsp::make::build::compile_truth_table;
+///
+/// let r = Rational::integer;
+/// // XOR: actions for 00, 01, 10, 11; default 0, two actions, at most 16 inputs.
+/// let xor = compile_truth_table(&[0, 1, 1, 0], 0, 2, Layout::Weighted, 16)?;
+/// assert_eq!(decide(&xor, &[r(0), r(1)])?, 1);
+/// assert_eq!(decide(&xor, &[r(1), r(1)])?, 0);
+/// // A table of 2^n entries only.
+/// assert!(compile_truth_table(&[0, 1, 1], 0, 2, Layout::Weighted, 16).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn compile_truth_table(
     table: &[usize],
     default: usize,
@@ -516,6 +643,34 @@ fn literals(c: &Comparison) -> Result<Vec<Literal>, Error> {
 /// not a whole exact number, so the `r × r` priority layer of [`Layout::Layered`] takes `r²`
 /// bytes. The network is the same either way; [`Layer::w_all`] makes the whole list on its first
 /// call.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::decide;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::law::count::Layout;
+/// use fastwsp::make::build::{compile_rules, Comparison, Relation, Rule};
+///
+/// let r = Rational::integer;
+/// // if x ≥ 5 then 1, else if x + y > 6 then 2, else 0; x and y in 0..=9.
+/// let rules = [
+///     Rule {
+///         comparisons: vec![Comparison { coefficients: vec![r(1), r(0)], relation: Relation::Ge, rhs: r(5) }],
+///         action: 1,
+///     },
+///     Rule {
+///         comparisons: vec![Comparison { coefficients: vec![r(1), r(1)], relation: Relation::Gt, rhs: r(6) }],
+///         action: 2,
+///     },
+/// ];
+/// let domain = vec![(0..=9).map(r).collect::<Vec<_>>(); 2];
+/// let net = compile_rules(&rules, 0, 3, &domain, Layout::Weighted)?;
+/// assert_eq!(decide(&net, &[r(7), r(9)])?, 1); // the first rule wins
+/// assert_eq!(decide(&net, &[r(3), r(4)])?, 2);
+/// assert_eq!(decide(&net, &[r(3), r(3)])?, 0);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn compile_rules(
     rules: &[Rule],
     default: usize,
@@ -764,6 +919,22 @@ pub enum Arg {
 /// A network written by code, as data (NB §9.2): one expression of named constructions that
 /// [`realize`] builds. Nothing in it is run. Its text does not grow with the network: `parity(8)`
 /// is 9 characters for 81 parameters.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::law::count::params;
+/// use fastwsp::make::build::{realize, Recipe};
+///
+/// let recipe = Recipe::parse("parity(8)")?;
+/// let net = realize(&recipe)?;
+/// // 9 characters of recipe for 81 parameters.
+/// assert_eq!(recipe.length(), 9);
+/// let widths: Vec<u64> = net.widths().iter().map(|&w| w as u64).collect();
+/// assert_eq!(params(&widths)?, 81);
+/// assert_eq!(realize(&Recipe::parse("then(conj(2), neg())")?)?.widths(), [2, 1, 1, 1]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Recipe {
     name: &'static str,

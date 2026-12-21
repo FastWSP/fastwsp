@@ -84,6 +84,20 @@ pub fn interval_layers(
 
 /// The bounds of each output on the box: the last layer's pre-activation bounds, through its
 /// activation. Every exact output at a point of the box lies inside them.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::bound::interval;
+/// use fastwsp::make::build::xor;
+///
+/// let r = Rational::integer;
+/// // xor = relu(a + b) − 2 relu(a + b − 1) on [0, 1]²: the units lie in [0, 2] and [0, 1].
+/// let bounds = interval(&xor()?, &[(r(0), r(1)), (r(0), r(1))])?;
+/// assert_eq!(bounds, [(r(-2), r(2))]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn interval(net: &Network<Rational>, domain: &[Range]) -> Result<Vec<Range>, Error> {
     let layers = interval_layers(net, domain)?;
     let act = net.acts()[layers.len() - 1];
@@ -117,6 +131,20 @@ impl Status {
 
 /// The status of every unit of every relu layer on the box, from its interval bounds `[l, u]`:
 /// dead when `u ≤ 0`, active when `l ≥ 0`, unstable otherwise. Other layers give `None`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::bound::{unit_status, Status};
+/// use fastwsp::make::build::xor;
+///
+/// let r = Rational::integer;
+/// // On [0, 1]², a + b ≥ 0 always, and a + b − 1 takes both signs; the output layer is linear.
+/// let status = unit_status(&xor()?, &[(r(0), r(1)), (r(0), r(1))])?;
+/// assert_eq!(status, [Some(vec![Status::Active, Status::Unstable]), None]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn unit_status(
     net: &Network<Rational>,
     domain: &[Range],
@@ -258,6 +286,23 @@ pub fn linear_layers(net: &Network<Rational>, domain: &[Range]) -> Result<Vec<Ve
 
 /// The bounds of each output on the box by linear relaxation: the last layer's pre-activation
 /// bounds from [`linear_layers`], through its activation. Inside [`interval`]'s, and as sound.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::bound::{interval, linear};
+/// use fastwsp::make::build::xor;
+///
+/// let r = Rational::integer;
+/// let unit_box = [(r(0), r(1)), (r(0), r(1))];
+/// let (lo, hi) = linear(&xor()?, &unit_box)?[0];
+/// let (wide_lo, wide_hi) = interval(&xor()?, &unit_box)?[0];
+/// // Inside the interval bounds, and still around xor's true range [0, 1].
+/// assert!(wide_lo <= lo && lo <= r(0) && r(1) <= hi && hi <= wide_hi);
+/// assert!((lo, hi) != (wide_lo, wide_hi));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn linear(net: &Network<Rational>, domain: &[Range]) -> Result<Vec<Range>, Error> {
     let layers = linear_layers(net, domain)?;
     let act = net.acts()[layers.len() - 1];
@@ -274,6 +319,22 @@ pub fn linear(net: &Network<Rational>, domain: &[Range]) -> Result<Vec<Range>, E
 /// it is safe when its output's lower bound is **strictly** above every other output's upper
 /// bound, so an exact tie is never safe. Refused for a point of the wrong length, a negative
 /// `delta`, or a tanh layer.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::know::bound::decision_safe;
+///
+/// // Outputs x and −x; at x = 3 the decision is 0, by a margin of 6.
+/// let net = parse("arch 1-2 linear\nL1.W[:, :] = [1, -1]\nL1.b[:] = [0, 0]")?;
+/// let x = [Rational::integer(3)];
+/// // Each output moves by at most δ · (3 + 1): safe while 8δ < 6.
+/// assert!(decision_safe(&net, &x, &Rational::new(1, 2)?)?);
+/// assert!(!decision_safe(&net, &x, &Rational::integer(1))?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn decision_safe(
     net: &Network<Rational>,
     x: &[Rational],
@@ -545,6 +606,24 @@ fn check_objective(net: &Network<Rational>, objective: &Objective) -> Result<(),
 /// linear, and its maximum is an exact linear program. Each side of a split holds the point where
 /// the unit reaches its maximum or its minimum, so no leaf is empty. Refused past `cap` leaves,
 /// never answered in part, and as the bounds are refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::bound::complete;
+/// use fastwsp::make::build::xor;
+///
+/// let r = Rational::integer;
+/// let unit_box = [(r(0), r(1)), (r(0), r(1))];
+/// // The exact maximum of y, with a point where it is reached.
+/// let top = complete(&xor()?, &unit_box, &(vec![r(1)], r(0)), 100)?;
+/// assert_eq!(top.bound, r(1));
+/// assert_eq!(top.x[0].checked_add(&top.x[1])?, r(1));
+/// // The maximum of −y is 0, so y is never negative on the box.
+/// assert_eq!(complete(&xor()?, &unit_box, &(vec![r(-1)], r(0)), 100)?.bound, r(0));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn complete(
     net: &Network<Rational>,
     domain: &[Range],

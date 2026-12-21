@@ -48,10 +48,44 @@ fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
 }
 
 /// The budget: at most `B` scored calls (NB §1.5). `Budget(0)` is the zero-feedback setting.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::gate::Candidate;
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::make::data::{from_rule, split};
+/// use fastwsp::measure::oracle::{Budget, Host};
+/// use fastwsp::Error;
+///
+/// let d7 = from_rule("D7", None)?;
+/// // Budget(0): the zero-feedback setting. The first scored call is refused.
+/// let mut host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(0), None, Mode::Exact, None, None)?;
+/// let refused = host.aim().evaluate(&Candidate::from(&d7.reference));
+/// assert!(matches!(refused, Err(Error::BudgetSpent { budget: 0 })));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Budget(pub u32);
 
 /// Fresh batches of `n` points, drawn with replacement from the aim part (NB §11.2).
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::measure::oracle::Batch;
+///
+/// let batch = Batch::new(3)?;
+/// let mut stream = Seed(1).stream("oracle.batch");
+/// let picks = batch.draw(&mut stream, 2)?;
+/// // Drawn with replacement, so a batch may be larger than the part it is drawn from.
+/// assert_eq!(picks.len(), 3);
+/// assert!(picks.iter().all(|&i| i < 2));
+/// assert!(Batch::new(0).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Batch(usize);
 
@@ -404,6 +438,27 @@ impl Run {
     /// Scores are exact, `p/q` in lowest terms, in either mode: a score counts the points decided
     /// right, and float mode changes only how each decision is taken. [`Run::read`] reads the
     /// bytes back.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::net::Mode;
+    /// use fastwsp::ground::seed::Seed;
+    /// use fastwsp::make::data::{from_rule, split};
+    /// use fastwsp::measure::oracle::{Budget, Host, Run};
+    ///
+    /// let d7 = from_rule("D7", None)?;
+    /// let mut host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(0), None, Mode::Exact, None, None)?;
+    /// let start = d7.reference.zeros_like();
+    /// let run = host.record(&start, &d7.reference, &d7.reference, None)?;
+    /// assert_eq!(run.reported, run.ceiling);
+    /// let bytes = run.bytes();
+    /// assert!(bytes.starts_with(b"record 7\narm-run\n"));
+    /// assert_eq!(Run::read(&bytes)?, run);
+    /// // The record was the host's one reading of the report part.
+    /// assert!(host.report(&start).is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
     pub fn bytes(&self) -> Vec<u8> {
         let two = |(a, b): (Rational, Rational)| joined(&[a, b]);
         let net = |n: &Network<Rational>| render(n, Layout::Dense, Digits::Exact);
@@ -506,6 +561,31 @@ impl Aim<'_> {
     /// Scores a candidate on the aim part (NB §11.2): `(Some(score), [])`, or `(None, gates)`
     /// with the gates it fails, which costs nothing. The call after the `B`th is refused with
     /// `BudgetSpent`. It is [`Host::offer`], then [`Host::score`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::gate::{Candidate, Gate};
+    /// use fastwsp::ground::net::Mode;
+    /// use fastwsp::ground::num::Rational;
+    /// use fastwsp::ground::seed::Seed;
+    /// use fastwsp::make::data::{from_rule, split};
+    /// use fastwsp::measure::oracle::{Budget, Host};
+    /// use fastwsp::Error;
+    ///
+    /// let d7 = from_rule("D7", None)?;
+    /// let mut host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(1), None, Mode::Exact, None, None)?;
+    /// let mut aim = host.aim();
+    /// // A candidate that fails a gate is told which, and costs no call.
+    /// assert_eq!(aim.evaluate(&Candidate::read("not a network"))?, (None, vec![Gate::Shape]));
+    /// assert_eq!(aim.calls(), 0);
+    /// // A scored call: the reference gets every point of the aim part right.
+    /// assert_eq!(aim.evaluate(&Candidate::from(&d7.reference))?, (Some(Rational::ONE), vec![]));
+    /// assert_eq!(aim.remaining(), 0);
+    /// let again = aim.evaluate(&Candidate::from(&d7.reference));
+    /// assert!(matches!(again, Err(Error::BudgetSpent { budget: 1 })));
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
     pub fn evaluate(
         &mut self,
         candidate: &Candidate,
@@ -527,6 +607,21 @@ impl Aim<'_> {
 
 /// The exact score of a network on points (NB §11.3): the re-score that checks a float-mode
 /// result.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::measure::oracle::rescore_exact;
+///
+/// // Two outputs, x and −x: the decision is 0 for x > 0 and 1 for x < 0.
+/// let net = parse("arch 1-2 linear\nL1.W[:, :] = [1, -1]\nL1.b[:] = [0, 0]")?;
+/// let r = Rational::integer;
+/// let points = [(vec![r(1)], 0), (vec![r(2)], 0), (vec![r(-1)], 1), (vec![r(-3)], 0)];
+/// assert_eq!(rescore_exact(&net, &points)?, Rational::new(3, 4)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn rescore_exact(net: &Network<Rational>, points: &[Point]) -> Result<Rational, Error> {
     agreement(net, points, Mode::Exact)
 }

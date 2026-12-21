@@ -92,6 +92,18 @@ pub fn se_variance(p: &Rational, m: u64) -> Result<Rational, Error> {
 }
 
 /// The standard error of an accuracy `p` measured on `m` items: `√(p(1 − p)/m)` (NB §8.1).
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::stat::se;
+///
+/// // √(1/2 · 1/2 / 100) = 0.05
+/// assert!((se(&Rational::new(1, 2)?, 100)? - 0.05).abs() < 1e-12);
+/// assert!(se(&Rational::new(1, 2)?, 0).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn se(p: &Rational, m: u64) -> Result<f64, Error> {
     se_variance(p, m).map(|v| v.to_f64().sqrt())
 }
@@ -121,6 +133,18 @@ pub fn se_paired(w: u64, l: u64, m: u64) -> Result<f64, Error> {
 
 /// The offer (NB §8.3): the chance that a right one is among `k` candidates, each right
 /// independently with chance `q`: `1 − (1 − q)^k`, exactly.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::stat::offer;
+///
+/// // 1 − (1 − 1/2)³
+/// assert_eq!(offer(&Rational::new(1, 2)?, 3)?, Rational::new(7, 8)?);
+/// assert!(offer(&Rational::new(1, 2)?, 0).is_err()); // no candidates: refused
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn offer(q: &Rational, k: u64) -> Result<Rational, Error> {
     const OP: &str = "the offer";
     probability(OP, q)?;
@@ -156,6 +180,20 @@ pub fn random_pick_cases(cases: &[(u64, u64)]) -> Result<Rational, Error> {
 }
 
 /// Width (NB §8.4): `k` fresh candidates under a perfect chooser, `1 − (1 − q)^k`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::stat::{depth, width};
+///
+/// let q = Rational::new(1, 4)?;
+/// // Two fresh candidates: 1 − (3/4)²
+/// assert_eq!(width(&q, 2)?, Rational::new(7, 16)?);
+/// // One candidate revised once, a revision succeeding half the time: 1 − (3/4)(1/2)
+/// assert_eq!(depth(&q, &Rational::new(1, 2)?, 2)?, Rational::new(5, 8)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn width(q: &Rational, k: u64) -> Result<Rational, Error> {
     offer(q, k)
 }
@@ -180,6 +218,22 @@ pub fn depth(q: &Rational, rho: &Rational, k: u64) -> Result<Rational, Error> {
 ///
 /// - `gain` is the mean over the trials of the kept score minus `p`, exactly.
 /// - `bound` is `√(2 ln k)·SE(p, m)`, a float; it is 0 for `k = 1`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::measure::stat::selection_gain;
+///
+/// // The best of 10 candidates, each right half the time, on 50 items: 200 trials.
+/// let (gain, bound) = selection_gain(10, &Rational::new(1, 2)?, 50, 200, Seed(1))?;
+/// // Choosing the largest score gains on paper what no candidate has.
+/// assert!(gain > Rational::ZERO);
+/// assert!(bound > 0.0);
+/// assert_eq!(selection_gain(1, &Rational::new(1, 2)?, 50, 200, Seed(1))?.1, 0.0);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn selection_gain(
     k: u64,
     p: &Rational,
@@ -257,6 +311,27 @@ fn mean_of_all(values: &[Option<Rational>]) -> Result<Option<Rational>, Error> {
 /// The gains of one run, or their exact means over several, with the count of full repairs.
 /// A mean of `seen` or `recovery` is `None` when any run's is. Refused with `OutsideDomain`
 /// when there are no runs.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::make::data::{from_rule, split};
+/// use fastwsp::measure::oracle::{Budget, Host};
+/// use fastwsp::measure::stat::gains;
+///
+/// let d7 = from_rule("D7", None)?;
+/// let mut host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(0), None, Mode::Exact, None, None)?;
+/// // A run that left the reference in place: a full repair.
+/// let run = host.record(&d7.reference.zeros_like(), &d7.reference, &d7.reference, None)?;
+/// let g = gains(&[run])?;
+/// assert_eq!(g.recovery, Some(Rational::ONE));
+/// assert_eq!((g.full, g.runs), (1, 1));
+/// assert_eq!(g.seen, None); // it scored nothing
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn gains(runs: &[Run]) -> Result<Gains, Error> {
     if runs.is_empty() {
         return Err(refuse("the gains", "there are no runs"));
@@ -321,6 +396,19 @@ fn outcome(answer: Option<usize>, key: usize) -> u8 {
 
 /// Counts `answers` against `key`, item by item, where `None` is an abstention. Refused with
 /// `OutsideDomain` when there are no items, or the answers and keys differ in number.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::stat::selective;
+///
+/// let s = selective(&[Some(1), None, Some(0), Some(2)], &[1, 1, 1, 2])?;
+/// assert_eq!((s.right, s.wrong, s.asked), (2, 1, 1));
+/// assert_eq!(s.coverage, Rational::new(3, 4)?);
+/// assert_eq!(s.risk, Some(Rational::new(1, 3)?)); // wrong among the answered
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn selective(answers: &[Option<usize>], key: &[usize]) -> Result<Selective, Error> {
     const OP: &str = "a selective count";
     if key.is_empty() {
@@ -1204,6 +1292,24 @@ fn replies(n: usize) -> String {
 /// Counts `replies` against `key`, item by item: the fold over them. Refused with
 /// `OutsideDomain` when there are no items, the replies and keys differ in number, or a reply
 /// leans on a tie with no lean.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::measure::stat::{selective_lean, Reply};
+///
+/// let replies = [
+///     Reply::Answer(1),
+///     Reply::Ask { lean: Some(1), tie: false },
+///     Reply::Ask { lean: None, tie: false },
+///     Reply::Nothing,
+/// ];
+/// let s = selective_lean(&replies, &[1, 1, 0, 0])?;
+/// assert_eq!((s.right, s.wrong, s.asked, s.nothing), (1, 0, 2, 1));
+/// // Of the asks, one leaned, and to the right class.
+/// assert_eq!((s.asked_with_lean, s.asked_without_lean, s.asked_lean_right), (1, 1, 1));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn selective_lean(replies: &[Reply], key: &[usize]) -> Result<SelectiveLean, Error> {
     if key.is_empty() {
         return Err(refuse(COUNT, "there are no items"));
@@ -1382,6 +1488,21 @@ fn rule_values(problem: &str) -> Option<&'static [Value]> {
 }
 
 /// A success rule (NB §14.3): a problem's conditions, fixed and recorded before any run.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::stat::SuccessRule;
+///
+/// let rule = SuccessRule::new("P2", &[("budget", Rational::integer(20))])?;
+/// let text = "rule P2\nrepeats 3\nbudget 20\nfloor 1/2\nover-placebo 1/4\nover-search 2\n";
+/// assert_eq!(rule.text(), text);
+/// assert_eq!(SuccessRule::read(text), Some(rule));
+/// // P2 has no default budget: it must be given.
+/// assert!(SuccessRule::new("P2", &[]).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SuccessRule {
     problem: &'static str,
@@ -2158,6 +2279,21 @@ impl TwoWayFold {
 /// The two-way analysis of a whole table, its rows in order: `TwoWayFold` over them. Refused for
 /// no rows, no columns, rows of different lengths, and fewer than two rows or two columns;
 /// `Overflow` as the fold's.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::stat::two_way;
+///
+/// let r = Rational::integer;
+/// // Each row adds 3 and each column 1: an additive table leaves no remainder.
+/// let t = two_way(&[vec![r(1), r(2), r(3)], vec![r(4), r(5), r(6)]])?;
+/// assert_eq!((t.ss_rows, t.ss_columns, t.ss_remainder), (Rational::new(27, 2)?, r(4), r(0)));
+/// assert_eq!(t.ss_total, Rational::new(35, 2)?);
+/// assert_eq!((t.df_rows, t.df_columns, t.df_remainder), (1, 2, 2));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn two_way(table: &[Vec<Rational>]) -> Result<TwoWay, Error> {
     let Some(first) = table.first() else {
         return Err(refuse(TWO_WAY, "a table of no rows"));
@@ -2204,6 +2340,26 @@ const PERMUTATION: &str = "the permutation test";
 /// that the units of a block are exchangeable each arrangement is as likely as the data's own,
 /// and their argument holds as it stands. Their §5 also draws `m < m_t` distinct permutations
 /// without replacement; this test does not: it enumerates every one, or draws with replacement.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::measure::stat::Permutations;
+///
+/// let r = Rational::integer;
+/// // Two blocks of two units: 2!·2! = 4 arrangements, the identity and 3 others, all dealt.
+/// let perms = Permutations::new(&[2, 2], 100, Seed(1), "example")?;
+/// assert!(perms.exhaustive());
+/// assert_eq!(perms.count(), 3);
+/// assert_eq!(perms.arrangement(0)?, [0, 1, 3, 2]);
+/// // The caller's statistic at each arrangement, against the observed 5: one reaches it.
+/// let p = perms.p_value(&r(5), &[r(1), r(5), r(2)])?;
+/// assert_eq!((p.extreme, p.arrangements), (1, 3));
+/// assert_eq!(p.p, Rational::new(1, 2)?); // (1 + 1)/(3 + 1)
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Permutations {
     blocks: Vec<usize>,
@@ -2639,6 +2795,21 @@ impl InterCoderFold {
 
 /// Kappa and pi of two lists of labels, item by item, over `categories` categories:
 /// `InterCoderFold` over them. Refused as the fold's `add_all` and `result` are.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::stat::inter_coder;
+///
+/// let k = inter_coder(&[0, 0, 1, 1], &[0, 1, 1, 1], 2)?;
+/// assert_eq!(k.observed, Rational::new(3, 4)?);
+/// // Cohen: chance from each coder's own shares, 1/2 · 1/4 + 1/2 · 3/4.
+/// assert_eq!((k.cohen_expected, k.cohen_kappa), (Rational::new(1, 2)?, Rational::new(1, 2)?));
+/// // Scott: chance from the pooled shares, (3/8)² + (5/8)².
+/// assert_eq!((k.scott_expected, k.scott_pi), (Rational::new(17, 32)?, Rational::new(7, 15)?));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn inter_coder(
     first: &[usize],
     second: &[usize],

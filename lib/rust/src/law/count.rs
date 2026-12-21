@@ -55,6 +55,20 @@ pub fn params(widths: &[u64]) -> Result<u128, Error> {
 /// $$\lVert \Delta \rVert_0 = \#\{\, i : \theta_i \neq \theta_{0,i} \,\}$$
 ///
 /// The two networks must have one architecture: the same widths, activations and layer names.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::law::count::edit_size;
+///
+/// let a = parse("arch 2-1 linear\nL1.W[:, :] = [1, 2]\nL1.b[:] = [0]")?;
+/// let b = parse("arch 2-1 linear\nL1.W[:, :] = [1, 5]\nL1.b[:] = [-1]")?;
+/// // One weight and one bias differ.
+/// assert_eq!(edit_size(&a, &b)?, 2);
+/// assert_eq!(edit_size(&a, &a)?, 0);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn edit_size<S: Clone + PartialEq>(a: &Network<S>, b: &Network<S>) -> Result<usize, Error> {
     if !a.same_shape(b) {
         return Err(Error::OutsideDomain {
@@ -130,6 +144,19 @@ impl std::str::FromStr for Layout {
 ///
 /// which is `params([d, 2λ, r, a])`; `Layered` adds `(r+1)\,r`, giving `params([d, 2λ, r, r, a])`.
 /// Every count must be at least 1.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::law::count::{compiled_size, params, Layout};
+///
+/// // 4 rules over 2 inputs, with 3 distinct comparisons and 2 actions: widths [2, 6, 4, 2].
+/// assert_eq!(compiled_size(2, 3, 4, 2, Layout::Weighted)?, params(&[2, 6, 4, 2])?);
+/// assert_eq!(compiled_size(2, 3, 4, 2, Layout::Weighted)?, 56);
+/// // The layered layout adds a layer of 4 units.
+/// assert_eq!(compiled_size(2, 3, 4, 2, Layout::Layered)?, params(&[2, 6, 4, 4, 2])?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn compiled_size(d: u64, lambda: u64, r: u64, a: u64, layout: Layout) -> Result<u128, Error> {
     let steps = lambda.checked_mul(2).ok_or(Error::Overflow {
         operation: "the compiled size",
@@ -142,6 +169,20 @@ pub fn compiled_size(d: u64, lambda: u64, r: u64, a: u64, layout: Layout) -> Res
 
 /// The signature of a written network (NB §9.3): the share of its weights and biases that are
 /// exactly zero, and the number of distinct values among them.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::law::count::signature;
+///
+/// let xor = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n\
+///                  L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")?;
+/// // Of its 9 weights and biases, 2 are zero, and 4 values are distinct: 1, 0, −1 and −2.
+/// assert_eq!(signature(&xor)?, (Rational::new(2, 9)?, 4));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn signature(net: &Network<Rational>) -> Result<(Rational, usize), Error> {
     let weights = net.weights();
     let zeros = weights.iter().filter(|v| **v == Rational::ZERO).count();

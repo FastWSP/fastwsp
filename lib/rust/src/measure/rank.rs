@@ -49,6 +49,26 @@ fn overflow() -> Error {
 /// What BM25 reads of a collection (RANK-BM25): the number of documents, their summed length, and
 /// for each term the number of documents that contain it. A fold: documents are added one at a
 /// time, and two collections merge into the collection of all their documents.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::rank::Collection;
+///
+/// // Documents as term indices.
+/// let docs: [&[usize]; 3] = [&[0, 1, 1], &[1, 2], &[2, 2, 3]];
+/// let mut c = Collection::new();
+/// for d in docs {
+///     c.add(d)?;
+/// }
+/// assert_eq!((c.documents(), c.length(), c.containing(2)), (3, 8, 2));
+/// // k1 = 6/5, b = 3/4, at 2^16; the two best for the query [0].
+/// let top = c.rank(&[0], docs, Rational::new(6, 5)?, Rational::new(3, 4)?, 16, 2)?;
+/// assert_eq!(top[0].0, 0); // only document 0 holds term 0
+/// assert!(top[0].1 > 0 && top[1].1 == 0);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Collection {
     documents: u64,

@@ -131,6 +131,24 @@ enum Given {
 }
 
 /// A problem posed on a table: what it gives the programmer, and how an answer is scored.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::host::task::{Reply, Task, Verdict};
+/// use fastwsp::make::data::from_rule;
+///
+/// let d7 = from_rule("D7", None)?;
+/// // P4: read the reference network as a rule. The view holds its weights only.
+/// let task = Task::read(&d7, &d7.reference)?;
+/// assert_eq!(task.view()?[0], ("task".to_string(), "read".to_string()));
+/// let reading = Reply::Text("if x0 - x1 >= 1: 2\nelif x0 - x1 < 0: 1\nelse: 0".into());
+/// assert_eq!(task.score(&reading)?, Verdict::Read { agreement: Rational::ONE, size: 2 });
+/// // An answer that cannot be scored is a result, not an error.
+/// assert_eq!(task.score(&Reply::Text("x0 or x1".into()))?, Verdict::Refused(vec!["does not read"]));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Task {
     table: Table,

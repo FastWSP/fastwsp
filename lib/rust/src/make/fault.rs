@@ -165,6 +165,23 @@ fn pair(what: &str, (i, j): (usize, usize), n: usize) -> Result<(), Error> {
 
 /// The network with the fault planted (NB P2). Refused when the unit, row or column is not in
 /// the network, or when two exchanged rows or columns are the same.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::make::fault::{plant, Fault};
+///
+/// let r = Rational::integer;
+/// let net = parse("arch 2-2 linear\nL1.W[:, :] = [1, 0, 0, 1]\nL1.b[:] = [0, 0]")?;
+/// let swapped = plant(&net, Fault::SwappedOutputs { rows: (0, 1) })?;
+/// assert_eq!(forward(&swapped, &[r(3), r(5)])?, [r(5), r(3)]);
+/// // A unit the network does not have is refused.
+/// assert!(plant(&net, Fault::HotUnit { unit: 9 }).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn plant(net: &Network<Rational>, fault: Fault) -> Result<Network<Rational>, Error> {
     let layers = net.layers();
     let (first, last) = (&layers[0], &layers[layers.len() - 1]);
@@ -222,6 +239,20 @@ pub fn plant(net: &Network<Rational>, fault: Fault) -> Result<Network<Rational>,
 /// widths and activations, and in every layer the same multiset of weights and the same multiset
 /// of biases. No statistic of a layer's weights that ignores their positions can then tell the
 /// two apart. Two equal networks count as the same numbers in the same places.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::make::fault::{is_invisible, plant, Fault};
+///
+/// let net = parse("arch 2-2 linear\nL1.W[:, :] = [1, 2, 3, 4]\nL1.b[:] = [5, 6]")?;
+/// // Exchanged outputs: the same numbers, in other places.
+/// assert!(is_invisible(&plant(&net, Fault::SwappedOutputs { rows: (0, 1) })?, &net));
+/// // A shifted bias changes a number.
+/// assert!(!is_invisible(&plant(&net, Fault::OutputBias { row: 0 })?, &net));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn is_invisible(faulty: &Network<Rational>, healthy: &Network<Rational>) -> bool {
     if faulty.widths() != healthy.widths() || faulty.acts() != healthy.acts() {
         return false;

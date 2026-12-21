@@ -2,16 +2,17 @@
 
 **Author.** [Peter Styk](https://styk.tv), under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).
 
-**Status.** This is fastwsp's design authority. It describes the repository at the commit that holds it, and each release's tag keeps the copy that release was built from. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
+**Status.** This is fastwsp's design authority. It describes the repository at the commit that holds it, and each release's tag keeps the copy that release was built from. The structure it describes exists, and **every capability in its index is implemented**. The registry's status field says so, and so does the status column of [CAPABILITIES.csv](CAPABILITIES.csv).
 
 **Source.** One source, [FASTWSP-NOTEBOOK.ipynb](FASTWSP-NOTEBOOK.ipynb), fastwsp's notebook.
 - It is cited as **NB §n**; **P1–P6** are its six problem statements (NB §5).
 - The work the notebook builds on is credited in [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
 
-**Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5, §7.4 and §8) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
+**Generated blocks.** The figures and tables this document quotes from the index (§0, §3, §4, §5, §7.4, §8 and §9.1) are computed from the crate's registry, [lib/rust/src/registry.rs](lib/rust/src/registry.rs), by [tools/cds.py](tools/cds.py).
 - `python tools/cds.py` prints them, section by section.
 - `python tools/cds.py --check FASTWSP-SPEC-LLD.md` confirms that this document quotes each one verbatim and names every capability. The test `tests/test_spec.py` runs that check, so this document cannot drift from the crate without a test failing.
-- `python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX.csv` writes the whole index, with each capability's credit, published method, what it rests on, carries and is checked by, and its level, as data: [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv). The test `tests/test_index.py` confirms that the file is what the crate renders.
+- `python tools/cds.py --csv CAPABILITIES.csv` writes the whole index, with each capability's credit, published method, what it rests on, carries and is checked by, and its level, as data, followed by the second scoring's columns (§4.5), which it carries from the file: [CAPABILITIES.csv](CAPABILITIES.csv). The test `tests/test_index.py` confirms that the index's columns are what the crate renders and that the second scoring's hold against it.
+- `python tools/cds.py --rustdoc` writes the crate's two generated pages for docs.rs: `lib/rust/doc/index.md`, the capability index on the front page, each code linked to its entry item, and `lib/rust/doc/levels.md`, the levels and the tree on the registry's page (§5.9). The test `tests/test_rustdoc.py` confirms that both are what the crate renders.
 
 **The documents.** Each has one job (§11): [README.md](README.md) is the public page, this document is the design, the notebook is the mathematics, and [ATTRIBUTIONS.md](ATTRIBUTIONS.md) credits the sources.
 
@@ -182,13 +183,14 @@ fastwsp/                               the repository; no Cargo workspace
 ├── FASTWSP-NOTEBOOK.ipynb        the mathematics, proven through fastwsp: its 165 checks are cells
 ├── FASTWSP-SCAFFOLD.ipynb        how the capabilities rest on one another: laws, each held by a test
 ├── ATTRIBUTIONS.md                    the sources
-├── FASTWSP-DETERMINISM-SCORE-INDEX.csv  the index as data, generated (tools/cds.py --csv)
+├── CAPABILITIES.csv                   the index as data, generated (tools/cds.py --csv), and the second scoring
 ├── .github/workflows/check.yml        every pull request and push to main: the gate, and a version built once
 ├── .github/workflows/platforms.yml    check.yml runs it: each wheel built and proven on its own platform, one identity
 ├── .github/workflows/release.yml      a tag on main publishes the check run's files to crates.io, PyPI and npm
 ├── lib/
 │   ├── rust/                          crate `fastwsp`, published to crates.io
 │   │   ├── Cargo.toml  Cargo.lock     standalone; no dependency table
+│   │   ├── doc/      index.md  levels.md   generated (tools/cds.py --rustdoc): the front page's index, the levels
 │   │   ├── src/
 │   │   │   ├── lib.rs                 #![forbid(unsafe_code)]; pub mod error, registry and the seven strata
 │   │   │   ├── error.rs               one enum, one variant per kind of refusal
@@ -239,7 +241,7 @@ fastwsp/                               the repository; no Cargo workspace
 ├── examples/                          one folder an example, each standing alone; never published
 │   └── live/                          fastwsp in a browser Worker, its time and memory drawn as it runs
 ├── tests/                             across the libraries, run against the built package (§9.2)
-│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_ground.py  test_law.py  test_measure.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_timing.py  test_memory.py  test_stubs.py  test_lex.py  test_js.mjs
+│   ├── test_carrier.py  test_refusals.py  test_layout.py  test_ground.py  test_law.py  test_measure.py  test_readme.py  test_spec.py  test_docs.py  test_index.py  test_notebook.py  test_ledger.py  test_know.py  test_search.py  test_host.py  test_make.py  test_abstain.py  test_observed.py  test_lean.py  test_regress.py  test_timing.py  test_memory.py  test_stubs.py  test_lex.py  test_rustdoc.py  test_js.mjs
 │   ├── regress-declared.txt           the differences from the last release a change makes on purpose
 │   └── memory-budget.txt              the most memory each case of the memory run may take (§9.6)
 └── tools/
@@ -359,7 +361,7 @@ Where the crate compares with standard errors, it compares the exact variances a
 
 ### 4.5 The second scoring
 
-Every capability was scored a second time, independently of the first, before 1.0.0. The first scores are those 0.5.0 published, or, for a capability added since, those it was added with. [FASTWSP-DETERMINISM-SECOND-SCORING.csv](FASTWSP-DETERMINISM-SECOND-SCORING.csv) holds both scorings and how each disagreement was settled; `tools/cds.py` checks it against the crate and renders the tables of this section from it.
+Every capability was scored a second time, independently of the first, before 1.0.0. The first scores are those 0.5.0 published, or, for a capability added since, those it was added with. The last columns of [CAPABILITIES.csv](CAPABILITIES.csv) hold both scorings and how each disagreement was settled (until 0.8.9 they were a file of their own); `tools/cds.py` checks them against the crate and renders the tables of this section from them.
 
 **The second scorer** was seven AI agents, Claude Sonnet 5.5, one for each stratum, run in parallel. Each was given three things and told to read nothing else:
 - the rubric: the question of §4, the tables of §4.1, the core class, and the rule of §4.4 that the code decides;
@@ -490,7 +492,7 @@ NET-FORWARD, since the network computes in float mode's number, `Float`, and flo
 the network over a domain. Each measured edge is declared, as one the capability rests on or one it only carries
 (§5.9); the network carries `Float`, so resting on has no loop.
 
-The same index, with every column, is [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv).
+The same index, with every column, is [CAPABILITIES.csv](CAPABILITIES.csv).
 
 ### 5.1 ground: 25 capabilities, mean CDS 94.2
 
@@ -728,7 +730,7 @@ Without a loop, rests-on gives each capability a level, as Parnas defines levels
 and level i on something of level i − 1 and nothing higher. The tree is rests-on less every edge that a longer path
 implies. For a relation without loops it is unique, the transitive reduction: A. V. Aho, M. R. Garey and J. D.
 Ullman, "The transitive reduction of a directed graph", SIAM J. Comput. 1(2) (1972), Theorem 1, p. 132.
-`tools/cds.py` computes both from the registry.
+`tools/cds.py` computes both from the registry, for this section and for the `registry` module's page on docs.rs.
 
 [FASTWSP-SCAFFOLD.ipynb](FASTWSP-SCAFFOLD.ipynb) runs these laws through the installed package (0.8.8). It covers T1,
 T2, T7, the tree, and T3 to T5 with each named exception and its reading, read from the registry. It also runs five
@@ -3012,7 +3014,8 @@ Every capability in the index is implemented, every notebook check is green, and
 | `lib/rust/src/error.rs` | `Error::NAMES` lists every variant once, in order; every error has a message. |
 | `lib/rust/tests/registry.rs` | The index: codes unique and well formed; each code names its module, and the module its stratum; module names unique; anchors are sections or problem statements; CDS is the sum of its parts and the bands partition it; a method is named exactly when the capability is not fastwsp's own, an extended one names its departure, and every named method is credited; **the figures this document publishes**: the number of capabilities, their number by guarantee, the extensions, the methods as published, extended and fastwsp's own, the mean, the bands, and each stratum's count and mean; exactly the capabilities the test lists claim to be implemented. |
 | `lib/rust/tests/architecture.rs` | The shape: `src/` holds the root files and one folder per stratum; each folder holds exactly its modules; a stratum uses only the strata before it; each module names exactly its capabilities; unsafe code is forbidden (L11); the manifest declares no dependency (L2). |
-| `lib/rust/src/lib.rs` | The README's Rust example compiles and runs as a doctest. |
+| `lib/rust/src/lib.rs` | The front page's examples, where to start and one from each stratum, and the README's Rust example compile and run as doctests. |
+| each capability's entry item | Its example compiles and runs as a doctest (below). |
 | `lib/rust/tests/nb01_count.rs` … `nb15_ledger.rs` | **The 165 checks.** Each test is named after the claim it ports, for example `the_two_invisible_faults_leave_exactly_the_same_numbers`. A claim that quotes a seed-free figure must match it exactly: the edit sizes 2, 1, 6 and 8; the 57 weights of D5; 576 reorderings of a 3-4-4-2 network; a 19-rule limit under 10⁶. A claim about seeded figures must hold as a claim. The notebook holds each group's checks as cells, next to the law each one confirms (§9.2). |
 | `lib/rust/tests/seeds.rs` | Every seed-dependent claim under seeds 0 … 99. NB §15.2 asks that a seeded claim hold for every seed; this test is that sweep, inside the gate. A check that names `SEED-STREAMS` is ported as a function of the seed, which its test runs under the notebook's seed; `seeds.rs` runs each such function under every seed. `cargo test` leaves it out; the gate runs it under the `sweep` profile, optimised, with a test build's overflow checks and debug assertions kept on. It runs one thread a core, but one thread in all under musl, whose allocator takes one lock for every thread: there the sweep took 1100 s on four threads and 216 s on one. |
 | `lib/rust/tests/identity.rs` | **The identity run**: P1 on D5 with two arms over four repeats, in exact mode, under one seed. It prints `identity <digest>`, the SHA-256 of the record's bytes, and requires only that the run is one run: written twice it writes the same bytes, read back it writes them again, and each replays the other. It also scales D5's reference to whole weights (NET-SCALED, §6.2) and requires its `f64` path to give the exact outputs at all 512 points, so a platform whose floats round otherwise fails it. No digest is typed into the repository; CI requires every platform's to be equal (§9.3). `cargo test` leaves it out; the gate runs it here and as `wasm32-wasip1` under `tools/wasi.mjs` and requires the two to agree. |
@@ -3022,6 +3025,8 @@ Every capability in the index is implemented, every notebook check is green, and
 | `lib/rust/tests/folds.rs` | **The fold law** (§6.20): every fold of the crate, under every policy it takes, over every cut of a seeded stream in three: identity, associativity, commutation and one pass for every item and only what matches; the same in order for the last w, with a cut where the order matters; identity and commutation for the k commonest, with a cut where a merge is not one pass. The public API only. |
 | `lib/rust/tests/scaled.rs` | **The scaled network held** (NET-SCALED, §6.2): at every point of D1 to D8 under seeds 0 … 99, 1,049 points a seed, and of the timing run's five networks, 1,000 points each, the network scaled to whole weights has a bound below $2^{53}$, gives $C$ times the outputs, and its `f64` path gives the exact outputs. |
 | each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). |
+
+**Examples.** Each capability's first entry item carries a runnable example, which shows the capability at work and asserts what it returns. **Each of the 121 capabilities carries a runnable example** on its first entry item, a doctest that `cargo test` runs. None is declared without one. `tests/test_rustdoc.py` counts them from the source. A capability without one must be named in `tools/cds.py`'s `NO_EXAMPLE`, with its reason, and the test refuses one named there that has gained an example, so the list only shrinks.
 
 **Group sizes.** Group nbNN ports the checks of NB chapter NN: count 13, symmetry 9, vocabulary 18, datasets 17 + 9 = 26, faults 7, growth 12, gates 10, measurement 9, cost 8, text 9, oracle 8, arms 13, reading 14, protocol 7, ledger 2. That makes 165, the number the notebook's last cell prints.
 
@@ -3044,7 +3049,8 @@ Every capability in the index is implemented, every notebook check is green, and
 - `test_readme.py`: the README is one text in four places. Each of its two Python examples, a network read and edited and a repair posed to a programmer through a socket, prints what it says. Its index section is what `tools/cds.py` renders from the crate and `lib/js/js/api.js`.
 - `test_spec.py`: this document quotes every generated block verbatim and names every capability, and this list names every file of `tests/`.
 - `test_docs.py`: the changelog holds an Unreleased section only at its top and each version once, newest first, and the entry of the version the packages carry unless an Unreleased section is being written above it. Every link from the documents into the repository, relative or by its GitHub URL, names a file that is here, and a heading there when it names one. Every capability code they name exists; every name and year in a capability's credit appears in ATTRIBUTIONS.md; nothing points outside the repository.
-- `test_index.py`: FASTWSP-DETERMINISM-SCORE-INDEX.csv is what `tools/cds.py --csv` renders from the crate. Each capability names a method exactly when it is not fastwsp's own, and a departure exactly when it is extended.
+- `test_rustdoc.py`: the crate's two generated pages, `lib/rust/doc/index.md` and `levels.md`, are what `tools/cds.py --rustdoc` renders from the crate, and each is included where it belongs. Each code on the front page links to its entry item, through its module where the item needs a feature. Each capability's first entry item carries a runnable example, or is declared without one with its reason, and a declared capability that has gained one is refused.
+- `test_index.py`: CAPABILITIES.csv's index columns are what `tools/cds.py --csv` renders from the crate, and its second scoring's columns are carried from the file. Each capability names a method exactly when it is not fastwsp's own, and a departure exactly when it is extended.
 - `test_deps.py`: every public function, type and constant of the crate has an owner (T0), no capability reaches one of a later stratum (T1), no capabilities rest on one another (T2), and each capability's code reaches exactly what it declares it rests on or carries, less what it rests on and re-derives (T6), as `tools/deps.py` measures them (§5, §5.9). On small cores, each planted with one fault, it finds the item no capability names, the name that is no item of its module, the reach into a later stratum, a reach declared neither way, a carry the code does not make and a loop of resting on; it tells a call from a type only, and finds the strongly connected components as Tarjan finds them (SIAM J. Comput. 1(2), 1972, §4), on a chain of 50,000 without deep recursion.
 - `test_notebook.py`: the notebook's stored outputs are what a fresh run prints, and it holds each group's checks in the registry's number. Each check imports only the entries of the capabilities it names, from their own modules. Each group is ported to Rust in `lib/rust/tests/<group>.rs`, with one test for each of its checks, in order, under a doc comment that states the check's claim word for word, and no two ported checks share a name. The scaffold notebook's stored outputs are what a fresh run prints, and each of its laws ran, green exactly when fastwsp implements the capabilities it names. Each law imports only the entries of those capabilities, and names a test that the file it names holds. Its exceptions to the composition laws, readings included, are the ones `lib/rust/tests/registry.rs` names.
 
@@ -3195,13 +3201,13 @@ None of these touches a name or a type: 0.5.0 decided the ones that did, below t
 | [README.md](README.md) | The public page, on GitHub, crates.io, PyPI and npm. Its index section is generated. | `tests/test_readme.py` |
 | [FASTWSP-NOTEBOOK.ipynb](FASTWSP-NOTEBOOK.ipynb) | The mathematics, proven through fastwsp: each check is a cell that runs through the installed package, and each group of checks is ported to Rust (§9.1). | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
 | [FASTWSP-SCAFFOLD.ipynb](FASTWSP-SCAFFOLD.ipynb) | How the capabilities rest on one another (§5.9): the composition laws over the registry, and five chains of the mathematics, each with the broken part that breaks it. Each law is a cell that runs through the installed package and names the test that holds it in the gate. | `tests/test_notebook.py`; `tests/test_docs.py` for its links and codes |
-| [FASTWSP-DETERMINISM-SCORE-INDEX.csv](FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor, status, credit and published method. Generated. | `tests/test_index.py` |
-| [FASTWSP-DETERMINISM-SECOND-SCORING.csv](FASTWSP-DETERMINISM-SECOND-SCORING.csv) | The second, independent scoring as data: for each capability the first and the second scores, the second scorer's reasons, and how each disagreement was settled (§4.5). Written once, not generated. | `tests/test_index.py`, which checks it against the registry; `tests/test_spec.py` for the tables §4.5 renders from it |
+| The crate's page on docs.rs: [lib/rust/src/lib.rs](lib/rust/src/lib.rs), with [index.md](lib/rust/doc/index.md) and [levels.md](lib/rust/doc/levels.md) | Where to start, one example from each stratum and the capability index, each code linked to its entry item, whose page carries its example; the levels and the tree on the registry's page. docs.rs builds it with every feature, and marks each item behind a feature. Its index and levels are generated. | `cargo test` for every example; `cargo doc` with warnings denied for every link; `tests/test_rustdoc.py` for the generated pages and the count of examples |
+| [CAPABILITIES.csv](CAPABILITIES.csv) | The index as data: one row per capability, with its scores, anchor, status, credit, published method, what it rests on, carries and is checked by, and its level, all generated; then the second, independent scoring: the first and the second scores, the second scorer's reasons, and how each disagreement was settled (§4.5), written once and carried. | `tests/test_index.py`, which renders the first part and checks the second against the registry; `tests/test_spec.py` for the tables §4.5 renders from it |
 | [ATTRIBUTIONS.md](ATTRIBUTIONS.md) | Every source the notebook names, and every work a capability's credit names, credited. | `tests/test_docs.py` for the names and years in the credits; review for the rest |
 | [CHANGELOG.md](CHANGELOG.md) | What each release changes for code that uses fastwsp, newest first, written with each change under an Unreleased section that `tools/bump.py` names after the version. | `tests/test_docs.py` for its order and its links; the release, which refuses a version without its entry (§9.3); review for the rest |
 
 Four rules hold for all of them:
 - No document claims more than the registry's status says.
-- A generated block is never edited by hand. Change the registry, then regenerate the README (`python tools/cds.py --readme README.md lib/rust/README.md lib/python/README.md lib/js/README.md`) and the CSV (`python tools/cds.py --csv FASTWSP-DETERMINISM-SCORE-INDEX.csv`), and update this document until `--check` passes.
+- A generated block is never edited by hand. Change the registry, then regenerate the README (`python tools/cds.py --readme README.md lib/rust/README.md lib/python/README.md lib/js/README.md`) the CSV (`python tools/cds.py --csv CAPABILITIES.csv`) and the crate's pages (`python tools/cds.py --rustdoc`), and update this document until `--check` passes.
 - No document refers to a file outside the repository.
 - A change to a law or to the index is recorded in the next version of this document.

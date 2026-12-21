@@ -113,7 +113,7 @@ The npm package carries every one of the Python package's 186 names, and its reg
 
 What remains before 1.0.0, and the test that says when each step is done, is set out in [§8 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10).
 
-The full index lists every capability with its code, scores, notebook anchor, credit and published method (64 of 121 rest on work that can be named, and 49 compute a published method): [§5 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#5-capability-index), or [as CSV](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX.csv). [§7.4](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#74-published-methods) names each method and what departs from it.
+The full index lists every capability with its code, scores, notebook anchor, credit and published method (64 of 121 rest on work that can be named, and 49 compute a published method): [§5 of the design](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#5-capability-index), or [as CSV](https://github.com/FastWSP/fastwsp/blob/main/CAPABILITIES.csv). [§7.4](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#74-published-methods) names each method and what departs from it.
 
 <!-- fastwsp:index:end -->
 
@@ -124,7 +124,7 @@ The full index lists every capability with its code, scores, notebook anchor, cr
 | [FASTWSP-NOTEBOOK.ipynb](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-NOTEBOOK.ipynb) | The mathematics, chapters 1–15 and problems P1–P6, with the 165 checks that run through fastwsp |
 | [FASTWSP-SCAFFOLD.ipynb](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SCAFFOLD.ipynb) | How the capabilities rest on one another: laws over the registry and the mathematics, each held in the gate by the test it names |
 | [FASTWSP-SPEC-LLD.md](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md) | The design: [naming](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#3-naming), [the score](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#4-the-core-determinism-score-cds), [the full index](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#5-capability-index), [the hard parts](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#6-low-level-design-of-the-hard-parts), [the road to 1.0](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#8-the-road-to-10) and [the tests](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-SPEC-LLD.md#9-conformance-and-ci) |
-| [FASTWSP-DETERMINISM-SCORE-INDEX.csv](https://github.com/FastWSP/fastwsp/blob/main/FASTWSP-DETERMINISM-SCORE-INDEX.csv) | The index as data: one row per capability, with its scores, anchor, credit and published method |
+| [CAPABILITIES.csv](https://github.com/FastWSP/fastwsp/blob/main/CAPABILITIES.csv) | The index as data: one row per capability, with its scores, anchor, credit, published method, what it rests on and its level, and the second, independent scoring |
 | [ATTRIBUTIONS.md](https://github.com/FastWSP/fastwsp/blob/main/ATTRIBUTIONS.md) | Everyone whose work fastwsp and the notebook rest on |
 | [CHANGELOG.md](https://github.com/FastWSP/fastwsp/blob/main/CHANGELOG.md) | What each release changes for code that uses fastwsp, newest first |
 | [examples/](https://github.com/FastWSP/fastwsp/tree/main/examples) | Examples that run fastwsp, each standing alone: the first runs it in a browser Worker and draws its time and memory as it runs |

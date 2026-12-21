@@ -85,6 +85,20 @@ impl Numerators {
 
 /// Exact numbers stacked in one array: a shape, row-major, and a whole numerator for each place
 /// over one positive denominator (BLOCK-VALUE). Always in its canonical form (see the module).
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::block::Block;
+/// use fastwsp::ground::num::Rational;
+///
+/// let (half, quarter) = (Rational::new(1, 2)?, Rational::new(1, 4)?);
+/// let block = Block::from_rationals(&[2], &[half, quarter])?;
+/// assert_eq!(block.shape(), [2]);
+/// assert_eq!(block.values(), [half, quarter]);
+/// assert_eq!(block.value(1), quarter);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Block {
     shape: Vec<usize>,

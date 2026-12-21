@@ -3,15 +3,18 @@
 Every number comes from the installed fastwsp package, whose fastwsp.registry is the Rust crate's
 fastwsp::registry, and from lib/js/js/api.js, which places the npm package's names. This file holds only
 words: what each CDS level and band means, the worked examples, the readings that settle how code is scored, and how
-the tables are laid out. The second scoring (FASTWSP-DETERMINISM-SECOND-SCORING.csv) is data: this file checks it
-against the crate before it renders LLD §4.5 from it.
+the tables are laid out. CAPABILITIES.csv holds both kinds of column: the index, rendered from the crate, and the
+second scoring, which is data written once. This file renders the first, carries the second from the file itself, and
+checks it against the crate before it renders LLD §4.5 from it.
 
     python tools/cds.py                          print every block a coverage document quotes
     python tools/cds.py --check DOC.md           confirm DOC.md quotes each block verbatim and names every code
     python tools/cds.py --readme FILE...         rewrite the generated index section of each README
     python tools/cds.py --readme-check FILE...   confirm each README's generated index section is current
-    python tools/cds.py --csv FILE               write the whole index, with credits and methods, as CSV
-    python tools/cds.py --csv-check FILE         confirm the CSV is what the crate renders
+    python tools/cds.py --csv FILE               write the whole index and the second scoring as one CSV
+    python tools/cds.py --csv-check FILE         confirm the CSV is what the crate renders, beside the second scoring
+    python tools/cds.py --rustdoc                write the crate's index and levels pages, lib/rust/doc/*.md
+    python tools/cds.py --rustdoc-check          confirm both pages are what the crate renders
 
 Run it with the Python that has fastwsp installed (tools/gate.sh builds it into the local virtualenv).
 """
@@ -131,8 +134,8 @@ NOTEBOOK_NAME = "FASTWSP-NOTEBOOK.ipynb"
 NOTEBOOK_URL = REPO_URL + NOTEBOOK_NAME
 NOTEBOOK_CHECK = re.compile(r'@check\(\s*"\w+"((?:\s*,\s*"[A-Z0-9-]+")*)')
 SPEC_URL = REPO_URL + "FASTWSP-SPEC-LLD.md"
-CSV_NAME = "FASTWSP-DETERMINISM-SCORE-INDEX.csv"
-SECOND_NAME = "FASTWSP-DETERMINISM-SECOND-SCORING.csv"
+CSV_NAME = "CAPABILITIES.csv"
+# The second scoring's columns: data written once, carried by CAPABILITIES.csv after the index's columns.
 SECOND_COLUMNS = ["code", "exposed",
                   "first_class", "first_K", "first_C", "first_S", "first_CDS",
                   "second_class", "second_K", "second_C", "second_S", "second_CDS",
@@ -291,11 +294,12 @@ def second_scoring(ix, text=None):
     reading cited that LLD §4.4 does not name for that component.
     """
     if text is None:
-        text = (ROOT / SECOND_NAME).read_text(encoding="utf-8")
+        text = (ROOT / CSV_NAME).read_text(encoding="utf-8")
     rows = list(csv.DictReader(io.StringIO(text)))
     faults = []
-    if not rows or list(rows[0]) != SECOND_COLUMNS:
-        raise ValueError(f"{SECOND_NAME}: the columns are not {', '.join(SECOND_COLUMNS)}")
+    if not rows or list(rows[0]) != CSV_COLUMNS + SECOND_COLUMNS[1:]:
+        raise ValueError(f"{CSV_NAME}: the columns are not {', '.join(CSV_COLUMNS + SECOND_COLUMNS[1:])}")
+    rows = [{k: r[k] for k in SECOND_COLUMNS} for r in rows]
     if [r["code"] for r in rows] != [c.code for c in ix.caps]:
         faults.append("the rows are not the registry's capabilities, once each and in its order")
     final = {c.code: {"G": c.guarantee, "K": c.k, "C": c.c, "S": c.s} for c in ix.caps}
@@ -342,7 +346,7 @@ def second_scoring(ix, text=None):
             if wrong:
                 faults.append(f"{code} {comp}: cites {', '.join(wrong)}, not a reading of {comp} (§4.4)")
     if faults:
-        raise ValueError(f"{SECOND_NAME}:\n" + "\n".join(faults))
+        raise ValueError(f"{CSV_NAME}:\n" + "\n".join(faults))
     return rows
 
 
@@ -564,6 +568,7 @@ def blocks(ix):
     out.append(("§5.9 tree", tree_table(ix)))
     out.append(("§6.10 javascript", js_table(ix)))
     out.append(("§7.4 methods", methods_table(ix)))
+    out.append(("§9.1 examples", examples_figure(ix)))
 
     sizes = ", ".join(f"{g.name} {g.checks[0]}" if len(g.checks) == 1 else
                       f"{g.name} {' + '.join(map(str, g.checks))} = {g.total}" for g in ix.groups)
@@ -727,15 +732,174 @@ def readme(ix, paths, write):
     return write or not stale
 
 
-def index_csv(ix):
+# ---------------------------------------------------------------------------------------------------------------
+# The crate's page on docs.rs: two generated pages, and an example on each capability's entry item
+# ---------------------------------------------------------------------------------------------------------------
+RUST_SRC = ROOT / "lib" / "rust" / "src"
+RUSTDOC = {"index": ROOT / "lib" / "rust" / "doc" / "index.md", "levels": ROOT / "lib" / "rust" / "doc" / "levels.md"}
+RUSTDOC_NOTE = "<!-- generated by tools/cds.py --rustdoc from the crate; do not edit by hand -->"
+# A capability whose first entry item carries no runnable example, with the reason. The list only shrinks: a test
+# refuses a capability named here that has gained one. It is empty: every capability has its example.
+NO_EXAMPLE = {}
+ITEM = r"^[ \t]*pub(?:\([a-z]+\))? (?:const fn|fn|struct|enum|trait|type|const|static) {}\b"
+NOT_RUN = ("text", "ignore", "no_run", "compile_fail")
+FEATURE = re.compile(r'^#\[cfg\(feature = "([a-z0-9_-]+)"\)\]$')
+
+
+def entry_item(c):
+    """Where a capability's first entry item is declared: the file, its lines, and the index of the declaration's
+    line. An entry is `module::item`, `module::Type::method` (in an `impl` of the type) or `module::Enum::Variant`.
+    A LookupError names an entry that is not found."""
+    parts = c.entry[0].split("::")
+    path = RUST_SRC / c.stratum / f"{parts[0]}.rs"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    item = re.compile(ITEM.format(re.escape(parts[-1])))
+    if len(parts) == 2:
+        found = [i for i, line in enumerate(lines) if item.match(line)]
+    else:
+        ty = re.escape(parts[1])
+        opens = [re.compile(rf"^impl(?:<[^>]*>)? (?:[\w:<>, ]+ for )?{ty}\b"), re.compile(rf"^pub enum {ty}\b")]
+        inner = [item, re.compile(rf"^    {re.escape(parts[2])}\b")]
+        found, inside = [], None
+        for i, line in enumerate(lines):
+            if line.startswith("}"):
+                inside = None
+            elif inside is None:
+                inside = next((k for k, rx in enumerate(opens) if rx.match(line)), None)
+            elif inner[inside].match(line):
+                found.append(i)
+    if not found:
+        raise LookupError(f"{c.code}: its entry {c.entry[0]} is not declared in {path.relative_to(ROOT).as_posix()}")
+    return path, lines, found[0]
+
+
+def item_header(lines, i):
+    """The doc lines above line `i`, without `///`, and the features its `#[cfg(feature = ...)]` attributes name."""
+    doc, features = [], []
+    for line in reversed(lines[:i]):
+        s = line.strip()
+        if s.startswith("///"):
+            doc.append(s[3:])
+        elif s.startswith("#["):
+            features += FEATURE.findall(s)
+        else:
+            break
+    return doc[::-1], features
+
+
+def runnable(doc):
+    """The runnable code blocks in doc lines: every fenced block but those marked text, ignore, no_run or
+    compile_fail."""
+    n, inside = 0, False
+    for line in doc:
+        s = line.strip()
+        if s.startswith("```"):
+            if not inside:
+                n += not any(word in s[3:] for word in NOT_RUN)
+            inside = not inside
+    return n
+
+
+def examples(ix):
+    """Each capability's runnable examples on its first entry item, by code, counted from the source."""
+    out = {}
+    for c in ix.caps:
+        _, lines, i = entry_item(c)
+        out[c.code] = runnable(item_header(lines, i)[0])
+    return out
+
+
+def example_problems(ix, count=None, declared=None):
+    """What is wrong with the examples: a capability with none that is not declared, a declared capability that has
+    one, a declared code the crate does not have, and a declaration without its reason. `count` and `declared`
+    default to the source's count and NO_EXAMPLE."""
+    count = examples(ix) if count is None else count
+    declared = NO_EXAMPLE if declared is None else declared
+    codes = [c.code for c in ix.caps]
+    return ([f"{c}: no runnable example on its first entry item, and not declared" for c in codes
+             if not count[c] and c not in declared]
+            + [f"{c}: declared without an example, and has {count[c]}; remove it from NO_EXAMPLE" for c in codes
+               if count[c] and c in declared]
+            + [f"{c}: declared, and not a capability" for c in sorted(set(declared) - set(codes))]
+            + [f"{c}: declared without a reason" for c, why in declared.items() if not why.strip()])
+
+
+def examples_figure(ix):
+    have = sum(1 for n in examples(ix).values() if n)
+    if have == len(ix.caps):
+        return (f"**Each of the {have} capabilities carries a runnable example** on its first entry item, a doctest "
+                f"that `cargo test` runs. None is declared without one.")
+    return (f"**{have} of the {len(ix.caps)} capabilities carry a runnable example** on their first entry item, each "
+            f"a doctest that `cargo test` runs. {words(len(NO_EXAMPLE)).capitalize()} "
+            f"{'is' if len(NO_EXAMPLE) == 1 else 'are'} declared without one, each with its reason.")
+
+
+def entry_link(c):
+    """The capability's code as an intra-doc link to its first entry item. An item behind a feature is linked
+    through its module, with the feature named, since a build without the feature has no item to link to."""
+    _, lines, i = entry_item(c)
+    features = item_header(lines, i)[1]
+    if features:
+        module = c.entry[0].split("::")[0]
+        return f"[`{c.code}`](crate::{c.stratum}::{module}) (feature `{'`, `'.join(features)}`)"
+    return f"[`{c.code}`](crate::{c.stratum}::{c.entry[0]})"
+
+
+def rustdoc_index(ix):
+    """The front page's capability index: each stratum's question, then its capabilities, each linked to its
+    entry item."""
+    t = [RUSTDOC_NOTE, "", "# The capability index", "",
+         f"The crate's {len(ix.caps)} capabilities, stratum by stratum. Each code links to its entry item, whose "
+         f"documentation carries a runnable example. The class is what the result promises, and CDS is the Core "
+         f"Determinism Score; [`registry`] says what both mean, and holds every capability as data."]
+    for s in ix.strata:
+        caps = ix.by_stratum(s.name)
+        t += ["", f"## [`{s.name}`]", "", s.question, "", "| Code | Capability | Class | CDS |", "|---|---|---|--:|"]
+        t += [f"| {entry_link(c)} | {c.name} | {GUARANTEE[c.guarantee][0]} | {c.cds} |" for c in caps]
+    return "\n".join(t) + "\n"
+
+
+def rustdoc_levels(ix):
+    """The registry's page: Parnas's levels and the tree, as LLD §5.9 states them."""
+    return "\n".join([
+        RUSTDOC_NOTE, "", "# Levels and the tree", "", edge_figure(ix), "",
+        "A capability rests on the capabilities its result is built from. Level 0 rests on nothing, and level i on "
+        "something of level i − 1 and nothing higher (Parnas, Proc. 3rd ICSE, 1978, p. 269). The tree keeps each "
+        "edge that no longer path implies, the transitive reduction (Aho, Garey & Ullman, SIAM J. Comput. 1(2), "
+        "1972); the edges it drops are listed beside it.", "",
+        "## The levels", "", levels_list(ix), "", "## The tree", "", tree_table(ix), ""])
+
+
+def rustdoc(ix, write):
+    stale = []
+    for name, text in (("index", rustdoc_index(ix)), ("levels", rustdoc_levels(ix))):
+        path = RUSTDOC[name]
+        current = path.read_text(encoding="utf-8") if path.exists() else None
+        if current != text:
+            stale.append(path)
+            if write:
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+    for path in stale:
+        print(("rewrote " if write else "STALE ") + path.relative_to(ROOT).as_posix())
+    if not write:
+        print(f"{len(RUSTDOC) - len(stale)} of {len(RUSTDOC)} generated rustdoc pages are current.")
+    return write or not stale
+
+
+def index_csv(ix, text=None):
+    """CAPABILITIES.csv: the index's columns rendered from the crate, then the second scoring's, carried from `text`
+    (by default the file itself) once `second_scoring` has checked them."""
+    second = {r["code"]: r for r in second_scoring(ix, text)}
     out = io.StringIO()
     w = csv.writer(out, lineterminator="\n")
-    w.writerow(CSV_COLUMNS)
+    w.writerow(CSV_COLUMNS + SECOND_COLUMNS[1:])
     level = levels(ix.caps)
     for c in ix.caps:
         w.writerow([c.code, c.stratum, c.module, c.name, ", ".join(c.entry), c.guarantee, c.g, c.k, c.c, c.s, c.cds, c.band,
                     c.anchor, c.status, c.credit, c.method, c.relation, c.departure, ", ".join(c.rests_on),
-                    ", ".join(c.carries), ", ".join(c.checked_by), level[c.code]])
+                    ", ".join(c.carries), ", ".join(c.checked_by), level[c.code]]
+                   + [second[c.code][k] for k in SECOND_COLUMNS[1:]])
     return out.getvalue()
 
 
@@ -764,6 +928,8 @@ def main(argv):
         return 0 if check(ix, argv[1]) else 1
     if argv[:1] in (["--readme"], ["--readme-check"]) and len(argv) > 1:
         return 0 if readme(ix, argv[1:], write=argv[0] == "--readme") else 1
+    if argv in (["--rustdoc"], ["--rustdoc-check"]):
+        return 0 if rustdoc(ix, write=argv[0] == "--rustdoc") else 1
     if argv:
         print(__doc__, file=sys.stderr)
         return 2

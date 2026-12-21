@@ -232,6 +232,25 @@ impl Ledger {
     /// Appends a record, chained to the one before. Refused with `OutsideDomain` once the ledger
     /// has ended, for the kind `end` (see [`Ledger::end`]), and for a kind or a field name that is
     /// empty or holds a space or a line break.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::measure::ledger::{first_break, Ledger, Record};
+    ///
+    /// let mut ledger = Ledger::new();
+    /// ledger.append(&Record::new("note", "-", &[("text", "first".to_string())]))?;
+    /// ledger.append(&Record::new("note", "-", &[("text", "second".to_string())]))?;
+    /// ledger.end()?;
+    /// assert_eq!(ledger.records().len(), 3);
+    /// assert_eq!(first_break(ledger.records()), None);
+    /// // Change one byte of the first record, and the second no longer chains to it.
+    /// let mut records = ledger.records().to_vec();
+    /// let at = records[0].windows(5).position(|w| w == b"first").expect("the text");
+    /// records[0][at] = b'F';
+    /// assert_eq!(first_break(&records), Some(1));
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
     pub fn append(&mut self, record: &Record) -> Result<(), Error> {
         let bytes = self.chain.append(record)?;
         self.records.push(bytes);
@@ -647,6 +666,29 @@ fn first_difference(
 /// Replays a session's ledger (LEDGER-REPLAY's law: byte for byte). It reads the seed, the task
 /// and the settings from the header and the answers from the records, derives every other byte
 /// again, and gives the first [`Divergence`], or `None` when every byte is reproduced.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::ground::text::{render, Digits, Layout};
+/// use fastwsp::make::data::from_rule;
+/// use fastwsp::measure::ledger::{replay, Divergence, Session};
+/// use fastwsp::measure::oracle::Budget;
+///
+/// let answer = render(&from_rule("D7", None)?.reference, Layout::Dense, Digits::Exact);
+/// let mut session = Session::new("D7", Seed(1), Budget(2), None, Mode::Exact)?;
+/// assert_eq!(session.evaluate(&answer)?.0, Some(Rational::ONE));
+/// session.evaluate("not a network")?;
+/// let ledger = session.finish();
+/// // From the seed, the task, the settings and the answers, every byte is derived again.
+/// assert_eq!(replay(ledger.records()), None);
+/// let cut = &ledger.records()[..ledger.records().len() - 1];
+/// assert_eq!(replay(cut), Some(Divergence::NoEnd));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn replay(records: &[Vec<u8>]) -> Option<Divergence> {
     let Some(first) = records.first() else {
         return Some(Divergence::NoEnd);

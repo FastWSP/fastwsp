@@ -336,6 +336,20 @@ pub const NAMES: [&str; 8] = ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8"];
 /// D1, D2, D6 and D8 draw from the seed, each from its own stream, and are refused without one.
 /// D3, D4, D5 and D7 draw nothing, and a seed given to them changes nothing. Any other name is
 /// refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::make::data::from_rule;
+///
+/// let d7 = from_rule("D7", None)?;
+/// assert_eq!(d7.points.len(), 100); // every point of 0..=9 × 0..=9
+/// // D1 draws its parameters, so it needs a seed; the same seed draws the same table.
+/// assert!(from_rule("D1", None).is_err());
+/// assert_eq!(from_rule("D1", Some(Seed(7)))?, from_rule("D1", Some(Seed(7)))?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn from_rule(name: &str, seed: Option<Seed>) -> Result<Table, Error> {
     const OP: &str = "a rule table";
     let stream = |what: &str| {
@@ -416,6 +430,19 @@ pub struct Draws {
 /// reports their number, the smallest share of a class among them, and whether the compiled
 /// list, in both layouts, is right on every point of each. Only the drawn tables with classes,
 /// D1, D2 and D6, have draws to check; any other name is refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::make::data::check_every_draw;
+///
+/// let draws = check_every_draw("D1")?;
+/// assert!(draws.count > 1);
+/// assert!(draws.compiler_exact); // the compiled list is right on every point of every draw
+/// // D7 draws nothing, so it has no draws to check.
+/// assert!(check_every_draw("D7").is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn check_every_draw(name: &str) -> Result<Draws, Error> {
     let tables = match name {
         "D1" => (4..=12).map(d1).collect::<Result<Vec<_>, _>>()?,
@@ -491,6 +518,21 @@ pub(crate) fn move_rows(net: &Network<Rational>, to: &[usize]) -> Result<Network
 /// label keeps its index.
 ///
 /// Refused: a curve, which has no labels; a permutation that is not one of `0..a`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::make::data::{from_rule, relabel_twin, Points};
+///
+/// let d7 = from_rule("D7", None)?;
+/// let twin = relabel_twin(&d7, None)?;
+/// let (Points::Classes(a), Points::Classes(b)) = (&d7.points, &twin.points) else { unreachable!() };
+/// let classes = d7.classes.len();
+/// // Every label moves up by one, and the classes are renamed to match.
+/// assert!(a.iter().zip(b).all(|((x, y), (u, v))| x == u && *v == (y + 1) % classes));
+/// assert_eq!(twin.classes[1], d7.classes[0]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn relabel_twin(table: &Table, permutation: Option<&[usize]>) -> Result<Table, Error> {
     const OP: &str = "a relabelled twin";
     let Points::Classes(points) = &table.points else {
@@ -668,6 +710,21 @@ pub struct Split {
 ///
 /// Refused: a `minimum` of 0, and a split that would leave a part under `minimum` points, so a
 /// table too small for three parts is never split into an empty one.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::make::data::{from_rule, split};
+///
+/// let d7 = from_rule("D7", None)?;
+/// let parts = split(&d7, Seed(1), 5)?;
+/// assert!(parts.split);
+/// assert_eq!(parts.aim.len() + parts.select.len() + parts.report.len(), d7.points.len());
+/// // Too few points to split into parts of at least 30 each: every role sees the whole table.
+/// assert!(!split(&d7, Seed(1), 30)?.split);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn split(table: &Table, seed: Seed, minimum: usize) -> Result<Split, Error> {
     const OP: &str = "a split";
     if minimum == 0 {
@@ -994,6 +1051,29 @@ pub struct Lookup {
 ///   k commonest (input, class) counts, bounded and saying by how much ([`Lookup::slack`]), with
 ///   the default exact from a count of each class; the last w points, exactly over them; or only
 ///   what matches a filter on a point's role or class.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::decide;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::law::table::{Keep, Role};
+/// use fastwsp::make::data::ObservedFold;
+///
+/// let r = Rational::integer;
+/// let classes = ["no".to_string(), "yes".to_string()];
+/// let mut fold = ObservedFold::new(&[vec![r(0), r(1)]], &classes, Keep::All)?;
+/// fold.add(&[r(1)], 1, Role::Aim)?;
+/// fold.add(&[r(1)], 1, Role::Aim)?;
+/// fold.add(&[r(1)], 0, Role::Aim)?;
+/// fold.add(&[r(0)], 0, Role::Aim)?;
+/// let lookup = fold.result()?;
+/// // The commonest class at each input, compiled; 3 of the 4 labels can be met.
+/// assert_eq!(decide(&lookup.reference, &[r(1)])?, 1);
+/// assert_eq!(decide(&lookup.reference, &[r(0)])?, 0);
+/// assert_eq!(lookup.ceiling, Rational::new(3, 4)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObservedFold {
     domain: Vec<Vec<Rational>>,
@@ -1727,6 +1807,19 @@ impl Table {
     /// table has none; one `point` for each point, its values and then its answer; and
     /// `reference`, the network in its grammar. Exact numbers are written `p/q` in lowest terms.
     /// [`Table::read`] reads the bytes back.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::make::data::{from_rule, Table};
+    ///
+    /// let d7 = from_rule("D7", None)?;
+    /// let bytes = d7.bytes();
+    /// assert!(bytes.starts_with(b"record 5\ntable\n"));
+    /// assert_eq!(Table::read(&bytes)?, d7);
+    /// assert_eq!(d7.digest().len(), 64);
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
     pub fn bytes(&self) -> Vec<u8> {
         let mut out = field("record", "table");
         out.extend(field("name", &self.name));
@@ -1977,6 +2070,24 @@ fn bayes_overflow() -> Error {
 /// [`NaiveBayesFold::scores`] scores a document for every class at `2^f`, and
 /// [`NaiveBayesFold::network`] compiles the same scores into a one-layer network, read by
 /// `ground::net::decide`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::make::data::NaiveBayesFold;
+///
+/// // 3 terms, 2 classes; a document is its list of term indices.
+/// let mut a = NaiveBayesFold::new(3, 2)?;
+/// a.add(&[0, 0, 1], 0)?;
+/// let mut b = NaiveBayesFold::new(3, 2)?;
+/// b.add(&[2, 2, 1], 1)?;
+/// a.merge(&b)?;
+/// assert_eq!(a.count(0, 0), 2);
+/// assert_eq!(a.documents(), [1, 1]);
+/// let scores = a.scores(&[0, 0], 16)?;
+/// assert!(scores[0] > scores[1]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NaiveBayesFold {
     terms: usize,

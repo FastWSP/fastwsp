@@ -51,6 +51,23 @@ pub fn tabulate(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<Vec
 /// (NB P3, §14.3). Networks with different numbers of outputs are different functions.
 ///
 /// This decides equality on the domain only, and exactly. It says nothing about points outside it.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::law::table::same_function;
+///
+/// let xor = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n\
+///                  L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")?;
+/// let sum = parse("arch 2-1 linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [0]")?;
+/// let r = Rational::integer;
+/// // On {0, 1}² they differ at (1, 1); on the points with one bit set they agree.
+/// assert!(!same_function(&xor, &sum, &[vec![r(0), r(1)], vec![r(0), r(1)]])?);
+/// assert!(same_function(&xor, &sum, &[vec![r(1)], vec![r(0)]])?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn same_function(
     a: &Network<Rational>,
     b: &Network<Rational>,
@@ -90,6 +107,22 @@ fn no_points(operation: &'static str) -> Error {
 
 /// The share of the points the network decides right: `#{(x, y) : decide(net, x) = y} / n`,
 /// exactly (NB P1, §14.1). In `Mode::Float` the decisions are taken in `f64`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::law::table::agreement;
+///
+/// // Two outputs, x and −x: the decision is 0 for x > 0 and 1 for x < 0.
+/// let net = parse("arch 1-2 linear\nL1.W[:, :] = [1, -1]\nL1.b[:] = [0, 0]")?;
+/// let r = Rational::integer;
+/// let points = [(vec![r(1)], 0), (vec![r(2)], 0), (vec![r(-1)], 1), (vec![r(-3)], 0)];
+/// assert_eq!(agreement(&net, &points, Mode::Exact)?, Rational::new(3, 4)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn agreement(net: &Network<Rational>, points: &[Point], mode: Mode) -> Result<Rational, Error> {
     if points.is_empty() {
         return Err(no_points("agreement"));
@@ -466,6 +499,18 @@ impl Filter {
 /// Every fold reports the items it saw and the items it kept: a discarded item is counted, never
 /// silent. Each fold takes the policies that keep its memory bounded and mean something for its
 /// items, and refuses the rest.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::law::table::Keep;
+///
+/// assert_eq!("commonest 3".parse::<Keep>()?, Keep::Commonest(3));
+/// assert_eq!(Keep::Last(5).to_string(), "last 5");
+/// assert_eq!("only class 1".parse::<Keep>()?.to_string(), "only class 1");
+/// assert!("only".parse::<Keep>().is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Keep {
     /// Every item: the result is the list form's, exactly. The default.

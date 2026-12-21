@@ -131,20 +131,119 @@ pub enum Setting {
     /// The zero-feedback setting (NB §1.5, §14.1), B = 0: one answer with no look at a score.
     /// The host must have no calls left, so every offer scores as `BudgetSpent` and costs
     /// nothing. Refused: a host with calls left.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::edit::diff;
+    /// use fastwsp::ground::gate::Candidate;
+    /// use fastwsp::ground::net::Mode;
+    /// use fastwsp::ground::seed::Seed;
+    /// use fastwsp::host::socket::{Answer, Session, Setting};
+    /// use fastwsp::host::task::{Task, Verdict};
+    /// use fastwsp::make::data::{from_rule, split};
+    /// use fastwsp::make::fault::{plant, Fault};
+    /// use fastwsp::measure::oracle::{Budget, Host};
+    /// use fastwsp::Error;
+    ///
+    /// let d7 = from_rule("D7", None)?;
+    /// let faulty = plant(&d7.reference, Fault::HotUnit { unit: 1 })?;
+    /// let parts = split(&d7, Seed(1), 5)?;
+    /// let task = Task::repair(&d7, &faulty, 0, &parts)?;
+    /// let host = Host::new(&d7, parts, Budget(0), None, Mode::Exact, None, None)?;
+    /// let mut session = Session::start(Setting::Once, &task, host)?;
+    /// // No look at a score: every offer is BudgetSpent, and costs nothing.
+    /// let ticket = session.offer(&Candidate::from(&d7.reference));
+    /// assert!(matches!(session.score(&ticket), Err(Error::BudgetSpent { budget: 0 })));
+    /// let outcome = session.submit(Answer::Edit(diff(&faulty, &d7.reference)?.to_string()))?;
+    /// assert!(matches!(outcome.verdict, Verdict::Repair { full: true, .. }));
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
     Once,
     /// The budgeted setting (NB §14.1), B ≥ 1: the programmer may have candidates scored up to
     /// its budget before it answers; the protocol compares B ∈ {5, 10, 25, 50}. Refused: a host
     /// with no calls left, which is [`Setting::Once`].
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::net::Mode;
+    /// use fastwsp::ground::seed::Seed;
+    /// use fastwsp::host::socket::{Session, Setting};
+    /// use fastwsp::host::task::Task;
+    /// use fastwsp::make::data::{from_rule, split};
+    /// use fastwsp::make::fault::{plant, Fault};
+    /// use fastwsp::measure::oracle::{Budget, Host};
+    ///
+    /// let d7 = from_rule("D7", None)?;
+    /// let faulty = plant(&d7.reference, Fault::HotUnit { unit: 1 })?;
+    /// let parts = split(&d7, Seed(1), 5)?;
+    /// let host = |b| Host::new(&d7, parts.clone(), Budget(b), None, Mode::Exact, None, None);
+    /// let session = Session::start(Setting::Budgeted, &Task::repair(&d7, &faulty, 5, &parts)?, host(5)?)?;
+    /// assert_eq!(session.remaining(), 5);
+    /// // A host with no calls left is the zero-feedback setting, not this one.
+    /// assert!(Session::start(Setting::Budgeted, &Task::repair(&d7, &faulty, 0, &parts)?, host(0)?).is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
     Budgeted,
     /// The recipe setting (NB §9.2, §14.5): the answer must be a [`Recipe`], a program whose
     /// length does not grow with P, which the host reads as data and realizes. Any other answer
     /// is refused in the verdict as "not a recipe", a result like any other. The budget is the
     /// host's, 0 or more. Refused: a task that does not take a network (only write and grow do).
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::net::Mode;
+    /// use fastwsp::ground::num::Rational;
+    /// use fastwsp::ground::seed::Seed;
+    /// use fastwsp::host::socket::{Answer, Session, Setting};
+    /// use fastwsp::host::task::{Task, Verdict};
+    /// use fastwsp::make::build::Recipe;
+    /// use fastwsp::make::data::{from_rule, split};
+    /// use fastwsp::measure::oracle::{Budget, Host};
+    ///
+    /// let d7 = from_rule("D7", None)?;
+    /// let task = Task::write(&d7, (&d7.features, &d7.classes), "arch 2-4-2-3 relu relu linear", 100, 0)?;
+    /// let start = || -> Result<Session, fastwsp::Error> {
+    ///     let host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(0), None, Mode::Exact, None, None)?;
+    ///     Session::start(Setting::Recipe, &task, host)
+    /// };
+    /// // The answer is a program the host reads as data and realizes, never runs.
+    /// let text = r#"compile_rules("if x0 - x1 >= 1: 2\nelif x0 - x1 < 0: 1\nelse: 0", 3, [[0, 9], [0, 9]])"#;
+    /// let recipe = Recipe::parse(text)?;
+    /// let outcome = start()?.submit(Answer::Recipe(recipe))?;
+    /// assert!(matches!(outcome.verdict, Verdict::Write { right, within: true, .. } if right == Rational::ONE));
+    /// // Any other answer is refused in the verdict.
+    /// let other = start()?.submit(Answer::Network("arch 2-3 linear".into()))?;
+    /// assert_eq!(other.verdict, Verdict::Refused(vec!["not a recipe"]));
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
     Recipe,
     /// The healthy-network control (P5, NB §12.3): the network is already right on every point,
     /// and leaving it unchanged is a permitted answer, so here nothing is the empty edit and
     /// scores as unchanged. The verdict is the healthy kind's: unchanged, and the damage
     /// otherwise. The budget is the host's, 0 or more. Refused: a task that is not P5.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::net::Mode;
+    /// use fastwsp::ground::num::Rational;
+    /// use fastwsp::ground::seed::Seed;
+    /// use fastwsp::host::socket::{Answer, Session, Setting};
+    /// use fastwsp::host::task::{Task, Verdict};
+    /// use fastwsp::make::data::{from_rule, split};
+    /// use fastwsp::measure::oracle::{Budget, Host};
+    ///
+    /// let d7 = from_rule("D7", None)?;
+    /// let task = Task::healthy(&d7, &d7.reference, 0)?;
+    /// let host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(0), None, Mode::Exact, None, None)?;
+    /// // The empty edit is a permitted answer: the network is already right.
+    /// let outcome = Session::start(Setting::Healthy, &task, host)?.submit(Answer::Edit(String::new()))?;
+    /// assert_eq!(outcome.verdict, Verdict::Healthy { unchanged: true, damage: Rational::ZERO });
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
     Healthy,
 }
 
@@ -226,6 +325,36 @@ fn judged(setting: Setting, task: &Task, answer: &Answer) -> Result<Verdict, Err
 /// (§6.10): the caller shows the [`Session::view`] to its programmer, offers the candidates it
 /// sends and scores them when it likes, in any order or at once, and submits the answer. The
 /// session holds its host, with the select and the report part, and is never read as a value.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::edit::diff;
+/// use fastwsp::ground::gate::Candidate;
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::host::socket::{Answer, Session, Setting};
+/// use fastwsp::host::task::{Task, Verdict};
+/// use fastwsp::make::data::{from_rule, split};
+/// use fastwsp::make::fault::{plant, Fault};
+/// use fastwsp::measure::oracle::{Budget, Host};
+///
+/// let d7 = from_rule("D7", None)?;
+/// let faulty = plant(&d7.reference, Fault::HotUnit { unit: 1 })?;
+/// let parts = split(&d7, Seed(1), 5)?;
+/// let task = Task::repair(&d7, &faulty, 2, &parts)?;
+/// let host = Host::new(&d7, parts, Budget(2), None, Mode::Exact, None, None)?;
+/// let mut session = Session::start(Setting::Budgeted, &task, host)?;
+/// // The caller shows the view, offers candidates, scores them when it likes, and submits.
+/// assert!(session.view().starts_with(b"task 6\nrepair\n"));
+/// let ticket = session.offer(&Candidate::from(&faulty));
+/// assert!(session.score(&ticket)?.0 < Some(Rational::ONE));
+/// let outcome = session.submit(Answer::Edit(diff(&faulty, &d7.reference)?.to_string()))?;
+/// assert!(matches!(outcome.verdict, Verdict::Repair { full: true, .. }));
+/// assert_eq!(outcome.calls, 1);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Debug)]
 pub struct Session {
     setting: Setting,
@@ -352,6 +481,34 @@ pub struct Readings {
 ///
 /// Refused: a task that is not P4; a curve, which has no labels to move; a network of one
 /// layer, which has no symmetric copy; tanh, which the exact reader refuses.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::host::socket::{Answer, Reader};
+/// use fastwsp::host::task::{Task, Verdict};
+/// use fastwsp::make::data::from_rule;
+///
+/// let d7 = from_rule("D7", None)?;
+/// let reader = Reader::start(&Task::read(&d7, &d7.reference)?, Seed(1), 2)?;
+/// let rule = "if x0 - x1 >= 1: 2\nelif x0 - x1 < 0: 1\nelse: 0";
+/// // The answers for the network, its relabelled twin, its symmetric copy and random weights.
+/// let twin = "if x0 - x1 >= 1: 0\nelif x0 - x1 < 0: 2\nelse: 1";
+/// let answers = [
+///     Answer::Reading(rule.into()),
+///     Answer::Reading(twin.into()),
+///     Answer::Reading(rule.into()),
+///     Answer::Nothing,
+/// ];
+/// let readings = reader.submit(answers)?;
+/// assert_eq!(readings.network.verdict, Verdict::Read { agreement: Rational::ONE, size: 2 });
+/// assert!(readings.same);
+/// // "No rule" is right on the random network exactly when none exists within the cap.
+/// assert_eq!(readings.random_right, !readings.exists);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reader {
     tasks: [Task; 4],

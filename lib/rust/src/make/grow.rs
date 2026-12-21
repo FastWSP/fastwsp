@@ -138,6 +138,22 @@ fn widen(
 ///
 /// Refused: an unknown layer, the output layer, and an `incoming` that is not one weight for
 /// each input of the layer.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::xor;
+/// use fastwsp::make::grow::add_silent_unit;
+/// use fastwsp::law::table::same_function;
+///
+/// let r = Rational::integer;
+/// let bits = vec![vec![r(0), r(1)]; 2];
+/// let wider = add_silent_unit(&xor()?, "L1", &[r(5), r(-7)], &r(3))?;
+/// assert_eq!(wider.widths(), [2, 3, 1]);
+/// assert!(same_function(&wider, &xor()?, &bits)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn add_silent_unit(
     net: &Network<Rational>,
     layer: &str,
@@ -168,6 +184,24 @@ pub fn add_silent_unit(
 /// The input goes last so that every address survives (L7): a weight is addressed by layer, row
 /// and column, and the new column comes after every old one. Inputs carry no names in the text,
 /// so nothing is renamed and nothing can clash. Every network accepts a silent input.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::xor;
+/// use fastwsp::make::grow::add_silent_input;
+///
+/// let r = Rational::integer;
+/// let more = add_silent_input(&xor()?)?;
+/// assert_eq!(more.widths(), [3, 2, 1]);
+/// // Whatever the new input holds, the outputs are xor's.
+/// for z in [r(-4), r(0), r(9)] {
+///     assert_eq!(forward(&more, &[r(1), r(0), z])?, [r(1)]);
+/// }
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn add_silent_input(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
     let first = &net.layers()[0];
     let cols = first.cols();
@@ -195,6 +229,22 @@ pub fn add_silent_input(net: &Network<Rational>) -> Result<Network<Rational>, Er
 /// linear the outputs are equal in exact arithmetic.
 ///
 /// Refused: an unknown layer, the output layer, and a unit the layer does not have.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::xor;
+/// use fastwsp::make::grow::split_unit;
+/// use fastwsp::law::table::same_function;
+///
+/// let r = Rational::integer;
+/// let bits = vec![vec![r(0), r(1)]; 2];
+/// let wider = split_unit(&xor()?, "L1", 1)?;
+/// assert_eq!(wider.widths(), [2, 3, 1]);
+/// assert!(same_function(&wider, &xor()?, &bits)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn split_unit(
     net: &Network<Rational>,
     layer: &str,
@@ -234,6 +284,25 @@ pub fn split_unit(
 ///   layer `[I, −I]` with bias 0 is added too, so the outputs keep their width.
 ///
 /// The inserted layers take fresh names after `after`; no layer is renamed.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::xor;
+/// use fastwsp::make::grow::add_identity_layer;
+/// use fastwsp::law::table::same_function;
+///
+/// let r = Rational::integer;
+/// let bits = vec![vec![r(0), r(1)]; 2];
+/// let deeper = add_identity_layer(&xor()?, "L1", false)?;
+/// assert_eq!(deeper.widths(), [2, 2, 2, 1]);
+/// assert!(same_function(&deeper, &xor()?, &bits)?);
+/// // After a linear layer a plain relu identity would clip, and is refused.
+/// assert!(add_identity_layer(&xor()?, "L2", false).is_err());
+/// assert_eq!(add_identity_layer(&xor()?, "L2", true)?.widths(), [2, 2, 1, 2, 1]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn add_identity_layer(
     net: &Network<Rational>,
     after: &str,
@@ -322,6 +391,22 @@ pub fn add_identity_layer(
 /// last layer a linear layer `(1/ε) I` is added instead. tanh has no exact identity, so the result
 /// is near: `|tanh(ε h)/ε − h| ≤ ε² |h|³ / 3`, and the next layer carries that error through its
 /// weights. `ε` must be positive. The inserted layers take fresh names after `after`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::{evaluate, Mode, Outputs};
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::build::xor;
+/// use fastwsp::make::grow::add_near_identity_layer;
+///
+/// let r = Rational::integer;
+/// let deeper = add_near_identity_layer(&xor()?, "L1", &Rational::new(1, 100)?)?;
+/// assert_eq!(deeper.widths(), [2, 2, 2, 1]);
+/// let Outputs::Float(y) = evaluate(&deeper, &[r(1), r(0)], Mode::Float)? else { unreachable!() };
+/// assert!((y[0] - 1.0).abs() < 1e-3); // near, not equal: tanh has no exact identity
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn add_near_identity_layer(
     net: &Network<Rational>,
     after: &str,

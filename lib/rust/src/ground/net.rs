@@ -438,6 +438,19 @@ pub fn default_names(k: usize) -> Vec<String> {
 }
 
 /// A feed-forward network: layers whose shapes chain, each reading the one before.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::text::{parse, render, Digits, Layout};
+///
+/// let xor = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n\
+///                  L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")?;
+/// assert_eq!(xor.widths(), [2, 2, 1]);
+/// // Its text reads back as the same network.
+/// assert_eq!(parse(&render(&xor, Layout::Dense, Digits::Exact))?, xor);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Network<S> {
     layers: Vec<Layer<S>>,
@@ -846,6 +859,22 @@ fn key(row: &[Rational]) -> u64 {
 ///
 /// `x` must have as many values as the network has inputs. In exact arithmetic a tanh layer is
 /// refused with [`Error::InexactRefused`]; it is never treated as linear.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+///
+/// let xor = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n\
+///                  L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")?;
+/// let r = Rational::integer;
+/// for (a, b, want) in [(0, 0, 0), (0, 1, 1), (1, 0, 1), (1, 1, 0)] {
+///     assert_eq!(forward(&xor, &[r(a), r(b)])?, [r(want)]);
+/// }
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn forward<S: Scalar>(net: &Network<S>, x: &[S]) -> Result<Vec<S>, Error> {
     let inputs = net.layers[0].cols;
     if x.len() != inputs {
@@ -921,6 +950,23 @@ pub fn decide<S: Scalar>(net: &Network<S>, x: &[S]) -> Result<usize, Error> {
 /// it answers, it answers as [`decide`] does. Raising the margin never turns an abstention into
 /// an answer. Refused with `OutsideDomain` for a negative margin, a network with one output, and
 /// interval mode.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::{decide_or_abstain, Mode};
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+///
+/// // Two outputs, x and −x.
+/// let net = parse("arch 1-2 linear\nL1.W[:, :] = [1, -1]\nL1.b[:] = [0, 0]")?;
+/// let r = Rational::integer;
+/// assert_eq!(decide_or_abstain(&net, &[r(3)], &r(1), Mode::Exact)?, Some(0));
+/// // A lead of 6 is not more than a margin of 10, and a tie always abstains.
+/// assert_eq!(decide_or_abstain(&net, &[r(3)], &r(10), Mode::Exact)?, None);
+/// assert_eq!(decide_or_abstain(&net, &[r(0)], &r(1), Mode::Exact)?, None);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn decide_or_abstain(
     net: &Network<Rational>,
     x: &[Rational],
@@ -1235,6 +1281,24 @@ const OP_SCALED: &str = "a scaled network";
 /// a domain that does not give each input a non-empty list of values. A scale or a weight past
 /// `i128` is `Overflow`. A bound past `u128` is kept as `u128::MAX`: the network is then scaled,
 /// and only its `f64` path is refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::{forward, scaled};
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+///
+/// let net = parse("arch 2-1 linear\nL1.W[:, :] = [1/2, 1/3]\nL1.b[:] = [1/6]")?;
+/// let r = Rational::integer;
+/// let domain = [vec![r(0), r(1), r(2)], vec![r(0), r(1), r(2)]];
+/// let whole = scaled(&net, &domain)?;
+/// // Computed in whole numbers, it gives the network's own outputs.
+/// for x in [[r(0), r(0)], [r(1), r(2)], [r(2), r(1)]] {
+///     assert_eq!(whole.forward(&x)?, forward(&net, &x)?);
+/// }
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn scaled(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<Scaled, Error> {
     let refuse = |reason: String| Error::OutsideDomain {
         operation: OP_SCALED,

@@ -325,6 +325,41 @@ impl Plan {
 /// fewer repeats than the rule's, no arms or a name twice, repeats that are not a whole multiple
 /// of the arms, for P2 a task budget that is not the rule's, for P4 repeats that are not a whole
 /// multiple of 3, and for P6 candidates of which none is right.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::edit::diff;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::host::protocol::{judge, plan, Judgement};
+/// use fastwsp::host::socket::Answer;
+/// use fastwsp::host::task::Task;
+/// use fastwsp::make::data::from_rule;
+/// use fastwsp::make::fault::{plant, Fault};
+/// use fastwsp::measure::stat::SuccessRule;
+///
+/// let d7 = from_rule("D7", None)?;
+/// // P5, the healthy control: leaving the network as it is is allowed.
+/// let task = Task::healthy(&d7, &d7.reference, 0)?;
+/// let rule = SuccessRule::new("P5", &[])?;
+/// // Two arms, 4 repeats: every refusal comes now, before any call.
+/// let run = plan(&task, &rule, &rule.digest(), &["keep", "break"], 4, Seed(1), 0)?;
+/// let harm = diff(&d7.reference, &plant(&d7.reference, Fault::HotUnit { unit: 1 })?)?.to_string();
+/// let mut outcomes = Vec::new();
+/// for (i, call) in run.calls().iter().enumerate() {
+///     let answer = if call.arm == "keep" { Answer::Edit(String::new()) } else { Answer::Edit(harm.clone()) };
+///     outcomes.push(run.start(i)?.submit(answer)?);
+/// }
+/// let record = judge(&run, &outcomes)?;
+/// assert_eq!(record.calls.len(), 8);
+/// // Each arm judged by the rule, its repeats together.
+/// let tags: Vec<&str> = record.judgements.iter().map(|(_, j)| match j {
+///     Judgement::Verdict(v) => v.tag,
+///     _ => "-",
+/// }).collect();
+/// assert_eq!(tags, ["success", "failed"]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[allow(clippy::too_many_arguments)]
 pub fn plan(
     task: &Task,

@@ -139,6 +139,18 @@ fn code_of(x: Dyadic, m: u32, e: i32) -> i8 {
 
 /// Vectors of one dimension as int8 codes, each with one dyadic scale (VEC-INT8). Always in
 /// its canonical form (see the module): equal vectors give equal codes, scales and bytes.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::vec::Int8Vectors;
+///
+/// // Two vectors of dimension 2: (3, 4) and (6, 8), which point the same way.
+/// let v = Int8Vectors::from_i64(2, &[3, 4, 6, 8])?;
+/// assert_eq!((v.len(), v.dim()), (2, 2));
+/// assert_eq!(v.cosine(0, &v, 1, 8)?, 256);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Int8Vectors {
     dim: usize,

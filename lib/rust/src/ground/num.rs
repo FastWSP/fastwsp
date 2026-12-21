@@ -48,6 +48,20 @@ pub trait Scalar: Clone + PartialOrd {
 ///
 /// Two rationals are equal exactly when their reduced forms are, so equality, hashing and
 /// ordering are exact.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+///
+/// let a = Rational::new(6, -4)?;
+/// assert_eq!((a.numerator(), a.denominator()), (-3, 2));
+/// assert_eq!(a, "-3/2".parse()?);
+/// let tenth = Rational::new(1, 10)?;
+/// assert_eq!(tenth.checked_add(&tenth)?.checked_add(&tenth)?, Rational::new(3, 10)?);
+/// assert!(Rational::new(1, 0).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Rational {
     num: i128,
@@ -670,6 +684,20 @@ impl End for Rational {
 /// An interval `[lo, hi]` of doubles that contains a true value: after every operation that can
 /// round (`+`, `×`), its ends move outward by one unit in the last place, so the true result
 /// stays inside. `relu` maps ends to ends exactly and never widens (Moore 1966).
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{Interval, Rational};
+///
+/// let third = Rational::new(1, 3)?;
+/// assert!(Interval::of(&third).contains(&third));
+/// let near = Interval::around(&third, &Rational::new(1, 100)?)?;
+/// assert!(near.contains(&Rational::new(33, 100)?));
+/// assert!(!near.contains(&Rational::new(1, 2)?));
+/// assert!(Interval::new(1.0, 0.0).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Interval {
     lo: f64,
@@ -895,6 +923,19 @@ fn exact_in_floats(net: &Network<Rational>, x: &[Rational]) -> Result<bool, Erro
 /// every operation rounded up, so it is itself an upper bound. A point where every weight,
 /// input, product and partial sum is exactly a double has error 0. A tanh layer is refused: the
 /// crate's tanh has no proven error bound yet.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{float_error, Rational};
+/// use fastwsp::ground::text::parse;
+///
+/// let net = parse("arch 1-1 linear\nL1.W[:, :] = [1/3]\nL1.b[:] = [1/7]")?;
+/// let domain = [vec![Rational::integer(0), Rational::integer(1), Rational::integer(2)]];
+/// let bound = float_error(&net, &domain)?;
+/// assert!(bound > 0.0 && bound < 1e-12);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn float_error(net: &Network<Rational>, domain: &[Vec<Rational>]) -> Result<f64, Error> {
     if net.acts().contains(&Act::Tanh) {
         return Err(Error::OutsideDomain {
@@ -1003,6 +1044,20 @@ fn isqrt(n: u128) -> u128 {
 ///
 /// Refused with [`Error::OutsideDomain`] when `x ≤ 0`, or `frac_bits` passes
 /// [`LOG2_FRAC_BITS`].
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{log2_fixed, Rational};
+///
+/// // log₂ 8 = 3, so with 4 binary places it is 3 · 16.
+/// assert_eq!(log2_fixed(&Rational::integer(8), 4)?, 48);
+/// // log₂ 3 = 1.58496…, and 1.58496… · 256 = 405.75…: the answer is 405, or one below.
+/// let r = log2_fixed(&Rational::integer(3), 8)?;
+/// assert!(r == 404 || r == 405);
+/// assert!(log2_fixed(&Rational::integer(0), 8).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn log2_fixed(x: &Rational, frac_bits: u32) -> Result<i128, Error> {
     let out = |reason: String| Error::OutsideDomain {
         operation: "the fixed-point binary logarithm",
@@ -1060,6 +1115,19 @@ pub fn log2_fixed(x: &Rational, frac_bits: u32) -> Result<i128, Error> {
 /// no direction), when `dot² > norm2_a · norm2_b`, which no two vectors give, or when
 /// `frac_bits` passes [`COS_FRAC_BITS`]; with [`Error::Overflow`] when `dot²` or
 /// `norm2_a · norm2_b` leaves `u128`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::cos_fixed;
+///
+/// // (1, 0) and (1, 1): the cosine is 1/√2, and ⌊256/√2⌋ = 181.
+/// assert_eq!(cos_fixed(1, 1, 2, 8)?, 181);
+/// // (1, 0) and (0, 1) are orthogonal; (1, 0) and (−1, 0) are opposite.
+/// assert_eq!(cos_fixed(0, 1, 1, 8)?, 0);
+/// assert_eq!(cos_fixed(-1, 1, 1, 8)?, -256);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn cos_fixed(dot: i128, norm2_a: i128, norm2_b: i128, frac_bits: u32) -> Result<i128, Error> {
     let out = |reason: String| Error::OutsideDomain {
         operation: "the fixed-point cosine",

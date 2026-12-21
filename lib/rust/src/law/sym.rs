@@ -136,6 +136,24 @@ impl Pair {
 /// columns move with them. The function is unchanged (NB §2.1).
 ///
 /// `order` must be a permutation of `0..rows`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::law::sym::permute;
+/// use fastwsp::law::table::same_function;
+///
+/// let xor = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n\
+///                  L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")?;
+/// let swapped = permute(&xor, "L1", &[1, 0])?;
+/// let bits = vec![vec![Rational::integer(0), Rational::integer(1)]; 2];
+/// // Other weights, the same function.
+/// assert_ne!(swapped, xor);
+/// assert!(same_function(&swapped, &xor, &bits)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn permute(
     net: &Network<Rational>,
     layer: &str,
@@ -163,6 +181,24 @@ pub fn permute(
 /// Multiplies one unit's incoming row and bias by `c` and its outgoing column by `1/c`
 /// (NB §2.2). On relu this keeps the function for `c > 0` only; on linear for any `c ≠ 0`; on
 /// tanh it is no symmetry. Anything else is refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::law::sym::rescale;
+/// use fastwsp::law::table::same_function;
+///
+/// let xor = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n\
+///                  L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")?;
+/// let bits = vec![vec![Rational::integer(0), Rational::integer(1)]; 2];
+/// let scaled = rescale(&xor, "L1", 1, &Rational::integer(3))?;
+/// assert!(same_function(&scaled, &xor, &bits)?);
+/// // relu(−3z) is not −3 relu(z): a negative factor is refused on a relu unit.
+/// assert!(rescale(&xor, "L1", 1, &Rational::integer(-3)).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn rescale(
     net: &Network<Rational>,
     layer: &str,
@@ -192,6 +228,25 @@ pub fn rescale(
 
 /// Negates one unit's incoming row, bias and outgoing column (NB §2.3). It keeps the function on
 /// an odd activation, tanh or linear, and is refused on relu.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::law::sym::flip;
+/// use fastwsp::law::table::same_function;
+///
+/// // A linear hidden layer is odd, so negating a unit in and out keeps the function.
+/// let net = parse("arch 2-2-1 linear linear\nL1.W[:, :] = [1, 2, 3, 4]\nL1.b[:] = [1, 0]\n\
+///                  L2.W[:, :] = [1, -1]\nL2.b[:] = [0]")?;
+/// let grid = vec![vec![Rational::integer(-1), Rational::integer(0), Rational::integer(2)]; 2];
+/// assert!(same_function(&flip(&net, "L1", 0)?, &net, &grid)?);
+/// // relu is not odd: refused.
+/// let relu = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 2, 3, 4]\nL2.W[:, :] = [1, -1]")?;
+/// assert!(flip(&relu, "L1", 0).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn flip(net: &Network<Rational>, layer: &str, unit: usize) -> Result<Network<Rational>, Error> {
     let op = "a sign flip";
     let mut p = Pair::take(net, layer, op)?;
@@ -241,6 +296,22 @@ fn compare(a: &[Rational], b: &[Rational]) -> Ordering {
 /// second (`merge_duplicates`) leaves the network's function and gives it a canonical form.
 /// Refused with [`Error::Overflow`] when a row's normalizing factor is beyond 128 bits: the gcd of
 /// its numerators is 2^127 when every one is 0 or `i128::MIN`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::law::sym::{canonical, permute, rescale};
+///
+/// let xor = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n\
+///                  L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")?;
+/// let moved = rescale(&permute(&xor, "L1", &[1, 0])?, "L1", 0, &Rational::new(5, 2)?)?;
+/// // Two settings of one function under the symmetries share one canonical form.
+/// assert_ne!(moved, xor);
+/// assert_eq!(canonical(&moved)?, canonical(&xor)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn canonical(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
     normal_form(net, true)
 }
@@ -328,6 +399,26 @@ const LINEAR_SCALES: [(i128, i128); 4] = [(-2, 1), (-1, 2), (1, 2), (2, 1)];
 /// function and has the same canonical form. The same seed gives the same copy. Refused: a network
 /// of one layer, which has no hidden unit, and a draw that moves nothing, which happens only when
 /// no hidden unit has a non-zero row.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::law::sym::{canonical, symmetric_copy};
+/// use fastwsp::law::table::same_function;
+///
+/// let xor = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n\
+///                  L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")?;
+/// let copy = symmetric_copy(&xor, Seed(2026))?;
+/// let bits = vec![vec![Rational::integer(0), Rational::integer(1)]; 2];
+/// assert!(same_function(&copy, &xor, &bits)?);
+/// assert_eq!(canonical(&copy)?, canonical(&xor)?);
+/// // The same seed draws the same copy.
+/// assert_eq!(symmetric_copy(&xor, Seed(2026))?, copy);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn symmetric_copy(net: &Network<Rational>, seed: Seed) -> Result<Network<Rational>, Error> {
     const OP: &str = "a symmetric copy";
     let refuse = |reason: &str| Error::OutsideDomain {

@@ -176,6 +176,22 @@ fn well_shaped(layers: &[Written], inputs: usize, outputs: usize) -> bool {
 /// - **finite**: a double that is infinite or not a number fails it.
 /// - **bound**: a finite value with `|v| > 10^6` fails it.
 /// - **size**: more than `max_params` weights and biases fail it.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::gate::{check, Candidate, Gate};
+/// use fastwsp::ground::text::parse;
+///
+/// let xor = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n\
+///                  L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")?;
+/// let candidate = Candidate::from(&xor);
+/// // 2 inputs, 1 output and 9 weights and biases: every gate passes.
+/// assert!(check(&candidate, 2, 1, 9).is_empty());
+/// assert_eq!(check(&candidate, 2, 1, 8), [Gate::Size]);
+/// assert_eq!(check(&candidate, 3, 1, 9), [Gate::Shape]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn check(candidate: &Candidate, inputs: usize, outputs: usize, max_params: u128) -> Vec<Gate> {
     let layers = match candidate {
         Candidate::Layers(l) if well_shaped(l, inputs, outputs) => l,
@@ -221,6 +237,25 @@ pub enum Stated {
 /// The network is evaluated exactly, so a tanh layer is refused with `InexactRefused`. A stated
 /// decision that is not one of the outputs, stated outputs of the wrong length, and an input of
 /// the wrong length are refused with `OutsideDomain`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::gate::{spot_check, Stated};
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+///
+/// let xor = parse("arch 2-2-1 relu linear\nL1.W[:, :] = [1, 1, 1, 1]\nL1.b[:] = [0, -1]\n\
+///                  L2.W[:, :] = [1, -2]\nL2.b[:] = [0]")?;
+/// let r = Rational::integer;
+/// let cases = [
+///     (vec![r(0), r(1)], Stated::Outputs(vec![r(1)])),
+///     (vec![r(1), r(1)], Stated::Outputs(vec![r(1)])),
+/// ];
+/// // The second statement is wrong about XOR, so the check names it.
+/// assert_eq!(spot_check(&xor, &cases)?, [1]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn spot_check(
     net: &Network<Rational>,
     cases: &[(Vec<Rational>, Stated)],

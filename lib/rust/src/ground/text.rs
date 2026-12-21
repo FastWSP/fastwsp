@@ -700,6 +700,17 @@ pub fn render(net: &Network<Rational>, layout: Layout, digits: Digits) -> String
 }
 
 /// The length of a network's text, in characters: the cost of showing it (NB §9.1, §10).
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::text::{length, parse, render, Digits, Layout};
+///
+/// let net = parse("arch 2-1 linear\nL1.W[:, :] = [1/2, -3]\nL1.b[:] = [0]")?;
+/// let text = render(&net, Layout::Dense, Digits::Exact);
+/// assert_eq!(length(&net, Layout::Dense, Digits::Exact), text.chars().count());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn length(net: &Network<Rational>, layout: Layout, digits: Digits) -> usize {
     render(net, layout, digits).chars().count()
 }

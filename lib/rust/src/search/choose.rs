@@ -20,6 +20,27 @@ use crate::Error;
 /// lowest index. A candidate that does not read, or fails a free gate, is never kept; `None` when
 /// every candidate does. It costs no call, and no score leaves the host. Refused with no
 /// candidates, since a choice among none is not a choice.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::gate::Candidate;
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::make::data::{from_rule, split};
+/// use fastwsp::make::fault::{plant, Fault};
+/// use fastwsp::measure::oracle::{Budget, Host};
+/// use fastwsp::search::choose::pick;
+///
+/// let d7 = from_rule("D7", None)?;
+/// let host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(0), None, Mode::Exact, None, None)?;
+/// let faulty = plant(&d7.reference, Fault::HotUnit { unit: 1 })?;
+/// let candidates = [Candidate::from(&faulty), Candidate::read("not a network"), Candidate::from(&d7.reference)];
+/// // Chosen on the select part, which the programmer never sees; no call is spent.
+/// assert_eq!(pick(&host, &candidates)?, Some(2));
+/// assert!(pick(&host, &[]).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn pick(host: &Host, candidates: &[Candidate]) -> Result<Option<usize>, Error> {
     if candidates.is_empty() {
         return Err(Error::OutsideDomain {

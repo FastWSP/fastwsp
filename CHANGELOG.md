@@ -7,6 +7,32 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- **An example on every capability.** Each of the 121 capabilities' first entry items now carries a runnable
+  example in its documentation, a doctest: it shows the capability at work and asserts what it returns. Before, 7 had
+  one.
+- **The crate's page on docs.rs teaches.** It starts with where to start, a network written as text, read back as a
+  rule, checked and recorded, and then one example from each stratum. Below them is the capability index, each code
+  linked to its entry item. The `registry` module's page now shows the levels and the tree. docs.rs builds the crate
+  with every feature, and marks the items that need the `trained` feature. The crate also declares its keywords and
+  categories for crates.io. See [LLD §11](FASTWSP-SPEC-LLD.md#11-the-documents-and-their-authority).
+
+### Changed
+
+- **One CSV: `CAPABILITIES.csv`.** `FASTWSP-DETERMINISM-SCORE-INDEX.csv` and
+  `FASTWSP-DETERMINISM-SECOND-SCORING.csv` are merged into it: the index's columns, then the second scoring's, one row
+  per capability. `tools/cds.py --csv CAPABILITIES.csv` writes it. The two old files are removed; links to them now
+  point at the release that held them. Nothing in the packages changes.
+
+### Tests
+
+- **The page and the examples in the gate.** `tests/test_rustdoc.py` holds the two generated pages to what
+  `tools/cds.py --rustdoc` renders from the crate, and counts the examples from the source. A capability without one
+  must be declared with its reason, and one declared that has gained an example is refused.
+
 ## 0.8.8
 
 ### Added
@@ -515,7 +541,7 @@ No change for code that uses fastwsp.
 
 ### Added
 
-- [FASTWSP-DETERMINISM-SECOND-SCORING.csv](FASTWSP-DETERMINISM-SECOND-SCORING.csv): the second scoring as data. For
+- [FASTWSP-DETERMINISM-SECOND-SCORING.csv](https://github.com/FastWSP/fastwsp/blob/v0.5.2/FASTWSP-DETERMINISM-SECOND-SCORING.csv): the second scoring as data. For
   each capability it holds the first and the second scores, the second scorer's reason for each component, and how each
   disagreement was settled.
 

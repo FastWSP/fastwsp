@@ -310,6 +310,22 @@ fn check(rows: &[Row], g: &[Rational]) -> Result<(), Error> {
 ///
 /// Refused with `OutsideDomain` when a row's width is not `g`'s, and with `Overflow` when a
 /// number of the solution, or of a step to it, needs more than 128 bits.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lp::{maximize, Solution};
+/// use fastwsp::ground::num::Rational;
+///
+/// // max x + y subject to x ≤ 1 and y ≤ 2.
+/// let r = Rational::integer;
+/// let rows = vec![(vec![r(1), r(0)], r(1)), (vec![r(0), r(1)], r(2))];
+/// let Solution::Optimal { value, x, .. } = maximize(&rows, &[r(1), r(1)])? else {
+///     panic!("the program is feasible and bounded");
+/// };
+/// assert_eq!((value, x), (r(3), vec![r(1), r(2)]));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn maximize(rows: &[Row], g: &[Rational]) -> Result<Solution, Error> {
     check(rows, g)?;
     let point = |tight: &[usize]| {

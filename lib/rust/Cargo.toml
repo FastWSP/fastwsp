@@ -10,6 +10,13 @@ repository = "https://github.com/FastWSP/fastwsp"
 homepage = "https://fastwsp.com"
 description = "Weight-space programming without a training loop: small feed-forward networks written, read, grown, repaired and measured directly in their weights, in exact arithmetic."
 readme = "README.md"
+keywords = ["neural-network", "exact-arithmetic", "verification", "rational", "weight-space"]
+categories = ["mathematics", "science", "algorithms"]
+
+# docs.rs builds every feature, so the trained arm is on the crate's page, marked as needing its feature.
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []

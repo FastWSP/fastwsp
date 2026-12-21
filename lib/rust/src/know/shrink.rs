@@ -67,6 +67,20 @@ fn keep_one(mut gone: Vec<usize>, rows: usize) -> Vec<usize> {
 /// Removes every hidden unit whose outgoing column is all zero: nothing hears it (NB §6.1, run
 /// backwards). It sweeps from the last hidden layer to the first, so a unit heard only by units
 /// it removed goes too. The function is unchanged everywhere.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::shrink::drop_unheard;
+/// use fastwsp::make::build::xor;
+/// use fastwsp::make::grow::add_silent_unit;
+///
+/// let r = Rational::integer;
+/// let wider = add_silent_unit(&xor()?, "L1", &[r(5), r(-7)], &r(3))?;
+/// assert_eq!(drop_unheard(&wider)?, xor()?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn drop_unheard(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
     let mut out = net.clone();
     for i in (0..out.layers().len().saturating_sub(1)).rev() {
@@ -90,6 +104,20 @@ pub fn drop_unheard(net: &Network<Rational>) -> Result<Network<Rational>, Error>
 ///
 /// Refused: an input the network does not read, an input some unit listens to (the first such unit
 /// is named), and the network's only input.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::know::shrink::drop_unheard_input;
+/// use fastwsp::make::build::xor;
+/// use fastwsp::make::grow::add_silent_input;
+///
+/// let more = add_silent_input(&xor()?)?;
+/// assert_eq!(drop_unheard_input(&more, 2)?, xor()?);
+/// // Input 0 is heard: refused.
+/// assert!(drop_unheard_input(&xor()?, 0).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn drop_unheard_input(
     net: &Network<Rational>,
     input: usize,
@@ -163,6 +191,27 @@ fn allowed(act: Act, c: &Rational) -> bool {
 /// and bias, is `c` times an earlier unit's and the activation allows `c`, the later unit goes
 /// and the earlier unit's outgoing column gains `c` times the later one's. With relu that is
 /// `c > 0`; with tanh `c = ±1`; with linear any `c ≠ 0`. The function is unchanged everywhere.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::know::shrink::merge_duplicates;
+///
+/// let r = Rational::integer;
+/// // The second unit is twice the first: 3 relu(x − 1) + relu(2x − 2) = 5 relu(x − 1).
+/// let net = parse("arch 1-2-1 relu linear\nL1.W[:, :] = [1, 2]\nL1.b[:] = [-1, -2]\nL2.W[:, :] = [3, 1]")?;
+/// let merged = merge_duplicates(&net)?;
+/// assert_eq!(merged.widths(), [1, 1, 1]);
+/// assert_eq!(merged.weights(), parse("arch 1-1-1 relu linear\nL1.W[:, :] = [1]\nL1.b[:] = [-1]\n\
+///                                     L2.W[:, :] = [5]")?.weights());
+/// for x in [-3, 0, 1, 4] {
+///     assert_eq!(forward(&merged, &[r(x)])?, forward(&net, &[r(x)])?);
+/// }
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn merge_duplicates(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
     let mut out = net.clone();
     for i in 0..out.layers().len().saturating_sub(1) {
@@ -284,6 +333,19 @@ fn drop_one_identity(net: &Network<Rational>) -> Result<Option<Network<Rational>
 ///
 /// A near identity, tanh with a small factor, is not exact, and is kept. The function is
 /// unchanged everywhere.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::know::shrink::drop_identity_layers;
+/// use fastwsp::make::build::xor;
+/// use fastwsp::make::grow::add_identity_layer;
+///
+/// let deeper = add_identity_layer(&add_identity_layer(&xor()?, "L1", false)?, "L2", true)?;
+/// assert_eq!(deeper.widths(), [2, 2, 2, 1, 2, 1]);
+/// assert_eq!(drop_identity_layers(&deeper)?, xor()?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn drop_identity_layers(net: &Network<Rational>) -> Result<Network<Rational>, Error> {
     let mut out = net.clone();
     while let Some(next) = drop_one_identity(&out)? {
@@ -295,6 +357,25 @@ pub fn drop_identity_layers(net: &Network<Rational>) -> Result<Network<Rational>
 /// Removes the hidden relu units that are dead on the box: their interval upper bound is at most
 /// 0, so they output 0 everywhere on it. The function is unchanged on the box, and no claim is
 /// made off it. Refused as the bounds are refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::forward;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::know::shrink::drop_dead;
+///
+/// let r = Rational::integer;
+/// // relu(x) + relu(−x) = |x|; on x ∈ [0, 5] the second unit is dead.
+/// let net = parse("arch 1-2-1 relu linear\nL1.W[:, :] = [1, -1]\nL2.W[:, :] = [1, 1]")?;
+/// let small = drop_dead(&net, &[(r(0), r(5))])?;
+/// assert_eq!(small.widths(), [1, 1, 1]);
+/// assert_eq!(forward(&small, &[r(4)])?, forward(&net, &[r(4)])?);
+/// // No claim off the box.
+/// assert_ne!(forward(&small, &[r(-2)])?, forward(&net, &[r(-2)])?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn drop_dead(net: &Network<Rational>, domain: &[Range]) -> Result<Network<Rational>, Error> {
     let status = unit_status(net, domain)?;
     let mut out = net.clone();

@@ -140,6 +140,28 @@ pub fn invisible_candidates(
 
 /// The repair of an invisible fault by enumerating its class: the transpositions of
 /// [`invisible_candidates`], `C(a, 2) + C(d, 2)` of them, the first that agrees fully.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::read::RuleList;
+/// use fastwsp::law::count::Layout;
+/// use fastwsp::make::build::compile_rules;
+/// use fastwsp::make::fault::{is_invisible, plant, Fault};
+/// use fastwsp::search::repair::{invisible, Move};
+///
+/// let r = Rational::integer;
+/// let spec = RuleList::parse("if x0 >= 5: 1\nelif x0 + x1 >= 7: 2\nelse: 0", 2, 3)?;
+/// let domain = vec![(0..=9).map(r).collect::<Vec<_>>(); 2];
+/// let healthy = compile_rules(spec.rules(), 0, 3, &domain, Layout::Weighted)?;
+/// let swapped = plant(&healthy, Fault::SwappedOutputs { rows: (0, 2) })?;
+/// assert!(is_invisible(&swapped, &healthy));
+/// let (repaired, change) = invisible(&swapped, &spec, &domain)?.expect("a repair");
+/// assert_eq!(repaired, healthy);
+/// assert_eq!(change, Some(Move::Outputs(vec![2, 1, 0])));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn invisible(
     net: &Network<Rational>,
     spec: &RuleList,
@@ -196,6 +218,29 @@ fn inverse(order: &[usize]) -> Vec<usize> {
 /// output rows (or input columns) are put in that order, and the result is kept if it agrees
 /// fully. One renaming reaches beyond the transpositions of [`invisible`]: a cycle of three
 /// outputs is one renaming.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::read::RuleList;
+/// use fastwsp::law::count::Layout;
+/// use fastwsp::make::build::compile_rules;
+/// use fastwsp::make::fault::{plant, Fault};
+/// use fastwsp::search::repair::{from_reading, invisible};
+///
+/// let r = Rational::integer;
+/// let spec = RuleList::parse("if x0 >= 5: 1\nelif x0 + x1 >= 7: 2\nelse: 0", 2, 3)?;
+/// let domain = vec![(0..=9).map(r).collect::<Vec<_>>(); 2];
+/// let healthy = compile_rules(spec.rules(), 0, 3, &domain, Layout::Weighted)?;
+/// // A cycle of three outputs: no one transposition undoes it.
+/// let cycled = plant(&plant(&healthy, Fault::SwappedOutputs { rows: (0, 1) })?,
+///                    Fault::SwappedOutputs { rows: (1, 2) })?;
+/// assert_eq!(invisible(&cycled, &spec, &domain)?, None);
+/// let (repaired, _) = from_reading(&cycled, &spec, &domain)?.expect("a repair");
+/// assert_eq!(repaired, healthy);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn from_reading(
     net: &Network<Rational>,
     spec: &RuleList,
@@ -240,6 +285,28 @@ pub fn from_reading(
 /// The move is the edit program of the changes made. Refused with `Overflow` when a unit's common
 /// factor is beyond 128 bits (2^127, for a row whose every number is 0 or `i128::MIN`), since
 /// `1/g` cannot be written.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::read::{grade, RuleList};
+/// use fastwsp::law::count::Layout;
+/// use fastwsp::make::build::compile_rules;
+/// use fastwsp::make::fault::{plant, Fault};
+/// use fastwsp::search::repair::{visible, Move};
+///
+/// let r = Rational::integer;
+/// let spec = RuleList::parse("if x0 >= 5: 1\nelif x0 + x1 >= 7: 2\nelse: 0", 2, 3)?;
+/// let domain = vec![(0..=9).map(r).collect::<Vec<_>>(); 2];
+/// let healthy = compile_rules(spec.rules(), 0, 3, &domain, Layout::Weighted)?;
+/// let hot = plant(&healthy, Fault::HotUnit { unit: 1 })?;
+/// assert!(grade(&spec, &hot, &domain)?.0 < r(1));
+/// let (repaired, change) = visible(&hot, &spec, &domain)?.expect("a repair");
+/// assert_eq!(grade(&spec, &repaired, &domain)?.0, r(1));
+/// assert!(matches!(change, Some(Move::Program(_))));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn visible(
     net: &Network<Rational>,
     spec: &RuleList,
@@ -397,6 +464,26 @@ fn largest(scores: &[Rational]) -> usize {
 /// points or no passes, or a point has the wrong number of values or a class outside the
 /// outputs; and with [`Error::Overflow`] where any step leaves `i128`: a product, a score, a
 /// weight or a bias. Where `decide` gives a choice at a point, the perceptron's is the same.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::{decide, Act, Network};
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::search::repair::perceptron;
+///
+/// let r = Rational::integer;
+/// // AND of two bits, from a network of zeros: one linear layer, two classes.
+/// let start = Network::zeros(&[2, 2], &[Act::Linear])?;
+/// let points = [(vec![r(0), r(0)], 0), (vec![r(0), r(1)], 0), (vec![r(1), r(0)], 0), (vec![r(1), r(1)], 1)];
+/// let learned = perceptron(&start, &points, 20)?;
+/// assert!(learned.converged);
+/// for (x, y) in &points {
+///     assert_eq!(decide(&learned.network, x)?, *y);
+/// }
+/// assert!(!learned.mistakes.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn perceptron(
     start: &Network<Rational>,
     points: &[Point],
@@ -652,6 +739,32 @@ pub enum Winnow {
 /// points differ in length or hold none, or a value or a class is not 0 or 1; and with
 /// [`Error::Overflow`] where `−θ`, a weight or a sum leaves `i128`, which repeated demotions by an
 /// `α` that is not whole reach soonest.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::decide;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::search::repair::{winnow, Winnow};
+///
+/// let r = Rational::integer;
+/// // The target x0 ∨ x2 over every point of {0, 1}³.
+/// let points: Vec<_> = (0..8)
+///     .map(|k: i128| {
+///         let x = vec![r(k >> 2 & 1), r(k >> 1 & 1), r(k & 1)];
+///         let y = usize::from(k >> 2 & 1 == 1 || k & 1 == 1);
+///         (x, y)
+///     })
+///     .collect();
+/// let learned = winnow(&points, r(2), r(2), Winnow::Eliminate, 10)?;
+/// assert!(learned.converged);
+/// // Theorem 7's bound, αk(log_α θ + 1) + n/θ = 2·2·2 + 3/2.
+/// assert!(learned.mistakes.len() <= 9);
+/// for (x, y) in &points {
+///     assert_eq!(decide(&learned.network, x)?, *y);
+/// }
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn winnow(
     points: &[Point],
     alpha: Rational,

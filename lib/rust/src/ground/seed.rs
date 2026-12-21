@@ -52,6 +52,21 @@ pub struct Seed(pub u64);
 impl Seed {
     /// The stream with this name, from its first draw. The same seed and name always give the
     /// same stream; names are part of the API and are written into the ledger.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::seed::Seed;
+    ///
+    /// let mut a = Seed(7).stream("data.split");
+    /// let mut b = Seed(7).stream("data.split");
+    /// let draws = (0..5).map(|_| a.below(10)).collect::<Result<Vec<u64>, _>>()?;
+    /// assert_eq!(draws, (0..5).map(|_| b.below(10)).collect::<Result<Vec<u64>, _>>()?);
+    /// assert!(draws.iter().all(|&d| d < 10));
+    /// // Another name is another stream.
+    /// assert_ne!(Seed(7).stream("data.split").next_u64(), Seed(7).stream("oracle.batch").next_u64());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
     pub fn stream(&self, name: &str) -> Stream {
         Stream {
             key: mix(self.0 ^ fnv1a(name.as_bytes())),

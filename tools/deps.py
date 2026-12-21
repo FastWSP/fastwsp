@@ -36,7 +36,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "lib" / "rust" / "src"
-INDEX = ROOT / "FASTWSP-DETERMINISM-SCORE-INDEX.csv"
+INDEX = ROOT / "CAPABILITIES.csv"
 OUTSIDE = {"registry", "error"}
 LINE = re.compile(r"^//! - ([A-Z0-9]+(?:-[A-Z0-9]+)+) .*?: (.*)$")
 

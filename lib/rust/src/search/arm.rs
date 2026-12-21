@@ -71,12 +71,55 @@ fn random_edit(
 }
 
 /// The arm that leaves the network as it is: recovery 0 by definition.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::make::data::{from_rule, split};
+/// use fastwsp::make::fault::{plant, Fault};
+/// use fastwsp::measure::oracle::{Budget, Host};
+/// use fastwsp::measure::stat::gains;
+/// use fastwsp::search::arm::no_edit;
+///
+/// let d7 = from_rule("D7", None)?;
+/// let mut host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(5), None, Mode::Exact, None, None)?;
+/// let start = plant(&d7.reference, Fault::HotUnit { unit: 1 })?;
+/// let run = no_edit(&mut host, &start)?;
+/// assert_eq!((run.r#final == start, run.calls), (true, 0));
+/// assert_eq!(gains(&[run])?.recovery, Some(Rational::ZERO));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn no_edit(host: &mut Host, start: &Network<Rational>) -> Result<Run, Error> {
     host.record(start, start, start, None)
 }
 
 /// The reference repair: the difference to the healthy network applied, which leaves the
 /// healthy network itself (NB §10.4). The ceiling of a repair.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::make::data::{from_rule, split};
+/// use fastwsp::make::fault::{plant, Fault};
+/// use fastwsp::measure::oracle::{Budget, Host};
+/// use fastwsp::measure::stat::gains;
+/// use fastwsp::search::arm::reference;
+///
+/// let d7 = from_rule("D7", None)?;
+/// let mut host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(5), None, Mode::Exact, None, None)?;
+/// let start = plant(&d7.reference, Fault::HotUnit { unit: 1 })?;
+/// let run = reference(&mut host, &start, &d7.reference)?;
+/// // The healthy network itself: the ceiling of a repair.
+/// assert_eq!(run.r#final, d7.reference);
+/// assert_eq!(gains(&[run])?.recovery, Some(Rational::ONE));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn reference(
     host: &mut Host,
     start: &Network<Rational>,
@@ -93,6 +136,27 @@ pub fn reference(
 
 /// The placebo: one random edit of `size` weights, drawn from the stream `arm.placebo` of `seed`,
 /// and left in place whatever it scores. It costs no call.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::law::count::edit_size;
+/// use fastwsp::make::data::{from_rule, split};
+/// use fastwsp::make::fault::{plant, Fault};
+/// use fastwsp::measure::oracle::{Budget, Host};
+/// use fastwsp::search::arm::placebo;
+///
+/// let d7 = from_rule("D7", None)?;
+/// let mut host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(5), None, Mode::Exact, None, None)?;
+/// let start = plant(&d7.reference, Fault::HotUnit { unit: 1 })?;
+/// let run = placebo(&mut host, &start, 3, Seed(1))?;
+/// // One random edit of 3 weights, left in place whatever it scores, for no call.
+/// assert!(edit_size(&run.start, &run.r#final)? <= 3);
+/// assert_eq!(run.calls, 0);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn placebo(
     host: &mut Host,
     start: &Network<Rational>,
@@ -113,6 +177,26 @@ pub const MISSES: u32 = 1000;
 ///
 /// An edit that fails the gates costs nothing and another is drawn; after [`MISSES`] in a row the
 /// search is refused. A start that fails the gates is refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::make::data::{from_rule, split};
+/// use fastwsp::make::fault::{plant, Fault};
+/// use fastwsp::measure::oracle::{Budget, Host};
+/// use fastwsp::search::arm::random_search;
+///
+/// let d7 = from_rule("D7", None)?;
+/// let mut host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(5), None, Mode::Exact, None, None)?;
+/// let start = plant(&d7.reference, Fault::HotUnit { unit: 1 })?;
+/// let run = random_search(&mut host, &start, 2, Seed(1))?;
+/// assert!(run.calls <= 5);
+/// let (first, best) = run.seen.expect("the start is scored");
+/// assert!(best >= first); // an edit replaces the best only when it scores higher
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn random_search(
     host: &mut Host,
     start: &Network<Rational>,
@@ -154,6 +238,27 @@ pub fn random_search(
 /// The majority floor: the network of the start's shape whose weights are all zero but the
 /// output bias of the aim part's commonest class, which is 1. It answers that class everywhere
 /// and costs no call. Refused on a curve, which has no classes.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::{decide, Mode};
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::make::data::{from_rule, split};
+/// use fastwsp::measure::oracle::{Budget, Host};
+/// use fastwsp::search::arm::majority;
+///
+/// let d7 = from_rule("D7", None)?;
+/// let mut host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(5), None, Mode::Exact, None, None)?;
+/// let run = majority(&mut host, &d7.reference)?;
+/// // One class everywhere, for no call.
+/// let r = Rational::integer;
+/// let class = decide(&run.r#final, &[r(0), r(0)])?;
+/// assert_eq!(decide(&run.r#final, &[r(9), r(4)])?, class);
+/// assert_eq!(run.calls, 0);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn majority(host: &mut Host, start: &Network<Rational>) -> Result<Run, Error> {
     let class = host
         .commonest()
@@ -219,6 +324,25 @@ fn slope_f64(act: crate::ground::net::Act, z: f64, a: f64) -> f64 {
 ///
 /// Refused for 0 labels or more than the aim part holds, and for an output width the table does
 /// not have.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::net::Mode;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::make::data::{from_rule, split};
+/// use fastwsp::measure::oracle::{Budget, Host};
+/// use fastwsp::search::arm::trained;
+///
+/// let d7 = from_rule("D7", None)?;
+/// let mut host = Host::new(&d7, split(&d7, Seed(1), 5)?, Budget(5), None, Mode::Exact, None, None)?;
+/// // The start's architecture fitted on 20 labelled points: 10 steps at rate 1/10.
+/// let run = trained(&mut host, &d7.reference, 20, 10, &Rational::new(1, 10)?, Seed(1))?;
+/// assert_eq!(run.r#final.widths(), d7.reference.widths());
+/// assert_eq!(run.calls, 0); // it pays in labels, not calls
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[cfg(feature = "trained")]
 pub fn trained(
     host: &mut Host,

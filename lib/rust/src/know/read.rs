@@ -95,6 +95,23 @@ fn key(c: &Comparison) -> (Vec<Rational>, u8, Rational) {
 /// Two readings are equal when their **normal forms** are: the same inputs, outputs and default,
 /// the same rules in the same order, and within each rule the same set of comparisons, sorted
 /// and without repeats.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::read::RuleList;
+///
+/// let r = Rational::integer;
+/// let list = RuleList::parse("if x0 >= 5: 1\nelif x0 + x1 > 6: 2\nelse: 0", 2, 3)?;
+/// assert_eq!(list.decide(&[r(7), r(9)])?, 1);
+/// assert_eq!(list.decide(&[r(3), r(4)])?, 2);
+/// assert_eq!(list.size(), 2);
+/// // `>` is read in place as `>=`.
+/// assert_eq!(list, RuleList::parse("if x0 >= 5: 1\nelif x0 + x1 >= 7: 2\nelse: 0", 2, 3)?);
+/// assert!(RuleList::parse("if x0 * x1 >= 5: 1\nelse: 0", 2, 3).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 #[derive(Clone, Debug)]
 pub struct RuleList {
     inputs: usize,
@@ -320,6 +337,24 @@ impl fmt::Display for RuleList {
 ///
 /// Refused with `OutsideDomain` when the reading's inputs or outputs are not the network's, and
 /// as the table is refused; a tanh network is `InexactRefused`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::read::{grade, RuleList};
+/// use fastwsp::law::count::Layout;
+/// use fastwsp::make::build::compile_truth_table;
+///
+/// let r = Rational::integer;
+/// let bits = vec![vec![r(0), r(1)]; 2];
+/// let xor = compile_truth_table(&[0, 1, 1, 0], 0, 2, Layout::Weighted, 16)?;
+/// let right = RuleList::parse("if x0 + x1 == 1: 1\nelse: 0", 2, 2)?;
+/// let or = RuleList::parse("if x0 + x1 >= 1: 1\nelse: 0", 2, 2)?;
+/// assert_eq!(grade(&right, &xor, &bits)?.0, r(1));
+/// assert_eq!(grade(&or, &xor, &bits)?, (Rational::new(3, 4)?, 1)); // wrong at (1, 1)
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn grade(
     reading: &RuleList,
     net: &Network<Rational>,
@@ -392,6 +427,25 @@ fn literal(a: &[Rational], c: Rational, negated: bool) -> Comparison {
 ///   number negated minus `(m − 1)`.
 /// - Rule `i`, counted from 1 of `r`, has one output weight, exactly `2^(r−i+1)`, in the row of
 ///   its action, and exactly one output bias is 1, the default; the others are 0.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::read::{by_position, RuleList};
+/// use fastwsp::law::count::Layout;
+/// use fastwsp::law::sym::permute;
+/// use fastwsp::make::build::compile_rules;
+///
+/// let r = Rational::integer;
+/// let list = RuleList::parse("if x0 >= 5: 1\nelif x0 + x1 >= 7: 2\nelse: 0", 2, 3)?;
+/// let domain = vec![(0..=9).map(r).collect::<Vec<_>>(); 2];
+/// let net = compile_rules(list.rules(), 0, 3, &domain, Layout::Weighted)?;
+/// assert_eq!(by_position(&net), Some(list));
+/// // It trusts every position: the same function with its hidden units moved is not read.
+/// assert_eq!(by_position(&permute(&net, "L1", &[1, 0, 2, 3])?), None);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn by_position(net: &Network<Rational>) -> Option<RuleList> {
     let (l1, l2, l3) = three(net)?;
     if l1.rows() % 2 != 0 || l2.cols() != l1.rows() || l2.rows() > 126 {
@@ -507,6 +561,25 @@ pub const MATCHINGS: usize = 4096;
 ///
 /// Comparisons are written in the order of their step's lowest unit. Refused with
 /// `OutsideDomain` when the units can be paired in more than [`MATCHINGS`] ways.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::know::read::{by_structure, RuleList};
+/// use fastwsp::law::count::Layout;
+/// use fastwsp::law::sym::{permute, rescale};
+/// use fastwsp::make::build::compile_rules;
+///
+/// let r = Rational::integer;
+/// let list = RuleList::parse("if x0 >= 5: 1\nelif x0 + x1 >= 7: 2\nelse: 0", 2, 3)?;
+/// let domain = vec![(0..=9).map(r).collect::<Vec<_>>(); 2];
+/// let net = compile_rules(list.rules(), 0, 3, &domain, Layout::Weighted)?;
+/// // Moved and rescaled hidden units read the same.
+/// let moved = rescale(&permute(&net, "L1", &[3, 2, 1, 0])?, "L1", 0, &r(7))?;
+/// assert_eq!(by_structure(&moved)?, Some(list));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn by_structure(net: &Network<Rational>) -> Result<Option<RuleList>, Error> {
     let Some((l1, l2, l3)) = three(net) else {
         return Ok(None);
@@ -810,6 +883,24 @@ impl Synthesis<'_> {
 /// size is the least among the candidate lists within the cap, not over all lists; a reading by
 /// structure is returned as read, and the cap does not bound it. The cost is exponential in the
 /// cap. Refused as the domain is refused; a tanh network is `InexactRefused`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::text::parse;
+/// use fastwsp::know::read::{general, grade};
+///
+/// let r = Rational::integer;
+/// // No compiler wrote this one: outputs relu(x0 − x1) and relu(x1 − x0).
+/// let net = parse("arch 2-2-2 relu linear\nL1.W[:, :] = [1, -1, -1, 1]\nL1.b[:] = [0, 0]\n\
+///                  L2.W[:, :] = [1, 0, 0, 1]\nL2.b[:] = [0, 0]")?;
+/// let domain = vec![(0..=3).map(r).collect::<Vec<_>>(); 2];
+/// let reading = general(&net, &domain, 4)?.expect("a list within the cap");
+/// assert_eq!(grade(&reading, &net, &domain)?, (r(1), reading.size()));
+/// assert_eq!(reading.decide(&[r(1), r(3)])?, 1);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn general(
     net: &Network<Rational>,
     domain: &[Vec<Rational>],

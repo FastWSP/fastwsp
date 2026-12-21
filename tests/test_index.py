@@ -1,14 +1,14 @@
-"""The index as CSV is what the crate's registry renders.
+"""CAPABILITIES.csv: the index as the crate's registry renders it, and the second scoring beside it.
 
-FASTWSP-DETERMINISM-SCORE-INDEX.csv holds one row per capability: its code, stratum, module, name, entry, the four
-CDS components and their sum, its band, its anchor in the notebook, its status, its credit, the published method it
-implements and how it relates to it. tools/cds.py renders it from the installed crate, so it cannot drift from the
-code.
+It holds one row per capability. Its first columns are the index: the code, stratum, module, name, entry, the four
+CDS components and their sum, the band, the anchor in the notebook, the status, the credit, the published method it
+implements and how it relates to it, what it rests on, carries and is checked by, and its level. tools/cds.py renders
+them from the installed crate, so they cannot drift from the code.
 
-FASTWSP-DETERMINISM-SECOND-SCORING.csv holds the second, independent scoring (LLD §4.5): for each capability the first
-scores, the second with its reasons, and how each disagreement was settled. It is data, not rendered, so tools/cds.py
-checks it against the crate: every capability once, and a ruling exactly where the first, the second and the final
-score do not all agree, each of a kind that fits the three and citing the readings of LLD §4.4.
+Its last columns are the second, independent scoring (LLD §4.5): the first scores, the second with its reasons, and how
+each disagreement was settled. They are data, written once and carried from the file, so tools/cds.py checks them
+against the crate: every capability once, and a ruling exactly where the first, the second and the final score do not
+all agree, each of a kind that fits the three and citing the readings of LLD §4.4.
 """
 import csv
 import importlib.util
@@ -34,6 +34,22 @@ class IndexCsv(unittest.TestCase):
         path = ROOT / tool.CSV_NAME
         self.assertEqual(path.read_text(encoding="utf-8"), tool.index_csv(tool.Index()),
                          "stale: run python tools/cds.py --csv " + tool.CSV_NAME)
+
+    def test_the_second_scoring_is_carried_and_the_index_is_rendered(self):
+        tool = load_tool()
+        ix = tool.Index()
+        text = (ROOT / tool.CSV_NAME).read_text(encoding="utf-8")
+        rows = list(csv.DictReader(io.StringIO(text)))
+        self.assertEqual(list(rows[0]), tool.CSV_COLUMNS + tool.SECOND_COLUMNS[1:])
+        rows[0]["second_reason_G"] += " Read again."
+        rows[0]["name"] = "a name the crate does not give"
+        out = io.StringIO()
+        w = csv.DictWriter(out, fieldnames=list(rows[0]), lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
+        again = next(csv.DictReader(io.StringIO(tool.index_csv(ix, out.getvalue()))))
+        self.assertTrue(again["second_reason_G"].endswith(" Read again."), "a data column is carried")
+        self.assertEqual(again["name"], "exact rationals", "an index column is rendered from the crate")
 
 
 class Methods(unittest.TestCase):
@@ -111,7 +127,7 @@ class SecondScoring(unittest.TestCase):
     def setUp(self):
         self.tool = load_tool()
         self.ix = self.tool.Index()
-        self.text = (ROOT / self.tool.SECOND_NAME).read_text(encoding="utf-8")
+        self.text = (ROOT / self.tool.CSV_NAME).read_text(encoding="utf-8")
 
     def refusal(self, text):
         with self.assertRaises(ValueError) as caught:
