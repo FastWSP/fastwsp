@@ -7,6 +7,32 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `measure::stat::mcnemar` and `McNemar` (STAT-MCNEMAR, STAT-MCNEMAR-MID-P): the exact McNemar test of two
+  classifiers compared item by item, and its mid-p, as Fagerland, Lydersen & Laake (2013) give them. It takes the
+  wins and losses that `selective_paired`, `SelectivePairedFold::result` and `selective_lean_paired` count, the items
+  only one of the two got right. The exact conditional p is twice the smaller binomial tail and at most 1; the mid-p
+  takes away the chance of the count seen, or half of it when the counts are equal, so 1/2 with no discordant item.
+  `exact` and `mid_exact` are the fractions where they fit `i128`, every pair of up to 127 and 126 discordant items,
+  and `None` otherwise; `bounds` and `mid_bounds` are always intervals of doubles that hold them. Past the fractions a
+  walk over the smaller count's binomial terms, in doubles with a power of two kept apart, encloses each p, its
+  rounding bounded once at the end: about 3 ns a step in a release build, `2^-23` wide relatively at `2^28` steps,
+  the most it takes before it refuses, and no memory
+  ([§6.37 of the design](FASTWSP-SPEC-LLD.md#637-the-exact-mcnemar-test-and-its-mid-p-stat-mcnemar-stat-mcnemar-mid-p)).
+- Python `fastwsp.measure.stat.mcnemar` and `McNemar`, the exact values as `Fraction`s; JavaScript `measure.stat`
+  `mcnemar` and `McNemar`, exact texts or `null`, the counts safe integers or `BigInt`s.
+
+### Tests
+
+- Fagerland, Lydersen & Laake's two tables exactly in Rust, Python and JavaScript; every pair of up to 126 discordant
+  items against a row of Pascal's triangle in Rust, and inside the walk's intervals; 300 seeded pairs of up to 2,000
+  items against `Fraction` in Python; the first pairs past `i128`, a value below every double, `u64::MAX` and the
+  walk's limit, timed in the release build; the paired folds' counts fed to it; a regression case; and the memory
+  run's `mcnemar` case in all three, which takes nothing in Rust or JavaScript.
+
 ## 0.8.15
 
 ### Added

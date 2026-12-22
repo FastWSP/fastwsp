@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 132 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 134 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -142,6 +142,8 @@ What does a score say under a budget, and how is it recorded?
 | [`STAT-PK`](crate::measure::stat::segment_probes) | Pk: a segmentation against a reference, by a probe of k units | exact | 100 |
 | [`STAT-WINDOWDIFF`](crate::measure::stat::segment_probes) | WindowDiff: boundaries counted against a reference's in a probe of k units | exact | 100 |
 | [`STAT-INFORMATION-GAIN`](crate::measure::stat::information_gain) | information gain, chosen exactly, a tie given whole | certified | 82 |
+| [`STAT-MCNEMAR`](crate::measure::stat::mcnemar) | the exact McNemar test, exact where it fits and always enclosed | certified | 87 |
+| [`STAT-MCNEMAR-MID-P`](crate::measure::stat::mcnemar) | the McNemar test's mid-p, exact where it fits and always enclosed | certified | 87 |
 | [`RANK-BM25`](crate::measure::rank::Collection) | BM25 relevance in fixed point, from a collection folded by its counts | bounded | 79 |
 | [`RANK-PAGERANK`](crate::measure::rank::pagerank) | personalised PageRank's top k, its order proved or given as groups | certified | 82 |
 | [`RANK-PRECISION-AT-K`](crate::measure::rank::precision_at_k) | the share of a ranking's first k places that hold a relevant document | exact | 95 |

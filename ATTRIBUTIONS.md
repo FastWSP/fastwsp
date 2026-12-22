@@ -295,6 +295,18 @@ In order of publication. The notebook cites each one in the section that uses it
   merged are a summary of the union, within the same error and size. Theorem 1 (§2) shows that Misra and Gries's
   summaries are: add the counters, take the (k + 1)-th largest from every one, and remove the ones not left positive.
   Credited in `TABLE-KEEP`, whose k commonest merge this way.
+- Fagerland, M. W., Lydersen, S., & Laake, P. (2013). [The McNemar test for binary matched-pairs data: mid-p and
+  asymptotic are better than exact conditional](https://doi.org/10.1186/1471-2288-13-91). BMC Medical Research
+  Methodology, 13, 91; open access, CC BY 2.0. Given the n discordant pairs, the count of one kind is binomial
+  (n, 1/2) under the null (eq. 3); the exact conditional p, twice the smaller tail, 1 when the two counts are equal
+  (eq. 4); the mid-p, that less the point probability of the count seen, or 1 less half of it when the counts are
+  equal (eq. 5 and 6); and their worked tables, Bentur et al.'s 1 and 7 and Cavo et al.'s 6 and 16, whose p-values
+  the crate, Python and JavaScript give exactly: 9/128 and 5/128, 13757/262144 and 145499/4194304. Credited in
+  `STAT-MCNEMAR` and `STAT-MCNEMAR-MID-P` as the earliest record of either that has been read, extended: each exact
+  where its fraction fits 128 bits, and always enclosed. They cite McNemar, Q. (1947), Note on the sampling error of
+  the difference between correlated proportions or percentages, Psychometrika, 12, 153–157, for the test's
+  statistic, and credit the mid-p approach to Lancaster, H. O. (1961), Significance tests in discrete distributions,
+  Journal of the American Statistical Association, 56(294), 223–234. Neither has yet been read here.
 - Steele, G. L., Jr., Lea, D., & Flood, C. H. (2014). [Fast Splittable Pseudorandom Number
   Generators](https://doi.org/10.1145/2660193.2660195). OOPSLA 2014. SplitMix and its golden gamma, read at a counter.
   Credited in `SEED-STREAMS`.

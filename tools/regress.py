@@ -1077,6 +1077,17 @@ def stat_information_gain():
             run(lambda: split_gain([top, 1])))
 
 
+@case("measure.stat.mcnemar", "measure.stat.McNemar")
+def stat_mcnemar():
+    from fastwsp.measure.stat import mcnemar
+    top = (1 << 64) - 1
+    pairs = [(1, 7), (7, 1), (6, 16), (0, 0), (3, 3), (63, 64), (0, 126), (1, 127), (64, 64), (400, 600),
+             (0, 5000), (1 << 20, (1 << 20) + 1024), (top - 1, 1)]
+    return ([show(mcnemar(w, l)) for w, l in pairs],
+            run(lambda: mcnemar(top, 1)), run(lambda: mcnemar((1 << 28) + 1, (1 << 28) + 1)),
+            run(lambda: mcnemar(-1, 0)))
+
+
 @case("measure.stat.SelectiveFold", "measure.stat.SelectivePairedFold", "measure.stat.SelectiveLeanFold",
       "measure.stat.Reply", needs=("measure.stat.SelectiveLeanFold.bytes",))
 def stat_folds():

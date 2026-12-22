@@ -183,6 +183,8 @@ BUILT = {
     "fastwsp.measure.stat.SegmentProbes.window_diff ->": FRACTION,
     "fastwsp.measure.stat.depth ->": FRACTION,
     "fastwsp.measure.stat.gains(runs)": "{PyRun} | Iterable[{PyRun}]",
+    "fastwsp.measure.stat.McNemar.exact ->": "Fraction | None",
+    "fastwsp.measure.stat.McNemar.mid_exact ->": "Fraction | None",
     "fastwsp.measure.stat.offer ->": FRACTION,
     "fastwsp.measure.stat.random_pick ->": FRACTION,
     "fastwsp.measure.stat.random_pick_cases ->": FRACTION,

@@ -39,7 +39,9 @@
 //! its gain added to a choice fold, and the candidates narrowed in place to value 0 of the chosen
 //! attribute; `ranking`, a ranking of 10,000 documents, document `i` of gain level `(7919i mod 101)
 //! mod 10` of 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, measured against a recall base of its gains and 1,000
-//! more of 1: its average precision over that base, its DCG at base 2, and its nDCG.
+//! more of 1: its average precision over that base, its DCG at base 2, and its nDCG; `mcnemar`,
+//! the exact McNemar test of 2^20 wins against 2^20 + 1,024 losses, a walk of 2^20 steps, and of
+//! 6 against 16.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -69,7 +71,7 @@ use fastwsp::measure::rank::{
     average_precision, discounted_cumulated_gain, normalized_discounted_cumulated_gain, pagerank,
     Collection,
 };
-use fastwsp::measure::stat::{split_gain, ChoiceFold, Permutations, TwoWayFold};
+use fastwsp::measure::stat::{mcnemar, split_gain, ChoiceFold, Permutations, TwoWayFold};
 use fastwsp::search::repair::{averaged_perceptron, perceptron, winnow, Winnow};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -442,6 +444,14 @@ fn main() {
     });
     print("ranking", (peak, held));
     drop((gains, recall_base, measured));
+
+    let (peak, held, _tested) = measure(|| {
+        (
+            mcnemar(1 << 20, (1 << 20) + 1024).expect("the test"),
+            mcnemar(6, 16).expect("the test"),
+        )
+    });
+    print("mcnemar", (peak, held));
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

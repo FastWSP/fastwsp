@@ -6525,6 +6525,77 @@ fn stat_choose(gains: Vec<PyRef<'_, PyInformationGain>>) -> PyResult<Option<PyCh
     Ok(fold.choice().map(PyChoice))
 }
 
+/// The exact McNemar test of two classifiers compared item by item, and its mid-p (STAT-MCNEMAR,
+/// STAT-MCNEMAR-MID-P): `exact` and `mid_exact` as `Fraction`s where they fit in `i128`, else
+/// `None`, and `bounds` and `mid_bounds`, intervals of doubles that hold them, always.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "McNemar")]
+struct PyMcNemar(stat::McNemar);
+
+#[pymethods]
+impl PyMcNemar {
+    /// The items the first classifier won.
+    #[getter]
+    fn wins(&self) -> u64 {
+        self.0.wins()
+    }
+
+    /// The items it lost.
+    #[getter]
+    fn losses(&self) -> u64 {
+        self.0.losses()
+    }
+
+    /// The exact conditional p, or `None` where it does not fit.
+    #[getter]
+    fn exact<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0.exact().map(|r| fraction(py, &r)).transpose()
+    }
+
+    /// An interval of doubles holding the exact p.
+    #[getter]
+    fn bounds(&self) -> PyInterval {
+        PyInterval(self.0.bounds())
+    }
+
+    /// The mid-p, or `None` where it does not fit.
+    #[getter]
+    fn mid_exact<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0.mid_exact().map(|r| fraction(py, &r)).transpose()
+    }
+
+    /// An interval of doubles holding the mid-p.
+    #[getter]
+    fn mid_bounds(&self) -> PyInterval {
+        PyInterval(self.0.mid_bounds())
+    }
+
+    fn __eq__(&self, other: &PyMcNemar) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        let (b, m) = (self.0.bounds(), self.0.mid_bounds());
+        format!(
+            "McNemar(wins={}, losses={}, bounds=[{:?}, {:?}], mid_bounds=[{:?}, {:?}])",
+            self.0.wins(),
+            self.0.losses(),
+            b.lo(),
+            b.hi(),
+            m.lo(),
+            m.hi()
+        )
+    }
+}
+
+/// The exact McNemar test and its mid-p from the items two classifiers disagree on: `wins` where
+/// the first did better, `losses` where it did worse, as `selective_paired` gives them.
+#[pyfunction]
+fn stat_mcnemar(wins: Count<u64>, losses: Count<u64>) -> PyResult<PyMcNemar> {
+    stat::mcnemar(wins.0, losses.0)
+        .map(PyMcNemar)
+        .map_err(refused)
+}
+
 /// The arrangements of a permutation test within blocks (STAT-PERMUTATION-TEST): `blocks` gives
 /// each block's number of units; every arrangement but the identity where they number at most
 /// `draws`, else `draws` drawn from `seed` on the stream `name`. `arrangement(k)` is a list of the
@@ -8157,6 +8228,8 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stat_information_gain, m)?)?;
     m.add_function(wrap_pyfunction!(stat_split_gain, m)?)?;
     m.add_function(wrap_pyfunction!(stat_choose, m)?)?;
+    m.add("stat_McNemar", py.get_type::<PyMcNemar>())?;
+    m.add_function(wrap_pyfunction!(stat_mcnemar, m)?)?;
     m.add("stat_Permutations", py.get_type::<PyPermutations>())?;
     m.add("stat_PValue", py.get_type::<PyPValue>())?;
     m.add("stat_SuccessRule", py.get_type::<PySuccessRule>())?;

@@ -10,6 +10,7 @@ own Table 45 from his Table 44, which tests/stat-fisher-1925-table-44.txt holds 
 import itertools
 import math
 import random
+import time
 import unittest
 from pathlib import Path
 from decimal import Decimal, localcontext
@@ -26,6 +27,7 @@ from fastwsp.measure.rank import (AveragePrecision, Collection, PageRank, averag
                                   discounted_cumulated_gain, normalized_cumulated_gain,
                                   normalized_discounted_cumulated_gain, pagerank, precision_at_k)
 from fastwsp.measure.stat import Choice, ChoiceFold, InformationGain, choose, information_gain, split_gain
+from fastwsp.measure.stat import McNemar, SelectivePairedFold, mcnemar, selective_paired
 from fastwsp.measure.stat import (Gains, InterCoder, InterCoderFold, Permutations, PValue, SegmentProbes, TwoWay,
                                   TwoWayFold, depth, gains, inter_coder, offer, random_pick, random_pick_cases, se,
                                   se_paired, se_paired_variance, se_variance, segment_probes, selection_gain, two_way,
@@ -1064,6 +1066,87 @@ class PermutationTest(unittest.TestCase):
             p.arrangement(5)
         with self.assertRaises(OutsideDomain):
             p.p_value(0, [1, 2])
+
+
+class McNemarTests(unittest.TestCase):
+    """The exact McNemar test and its mid-p (Fagerland, Lydersen & Laake 2013, eq. 3 to 6): each value against its
+    definition computed here with Fraction, exactly where the binding gives it and inside its bounds always."""
+
+    @staticmethod
+    def definition(w, l):
+        n, m = w + l, min(w, l)
+        point = F(math.comb(n, w), 2 ** n)
+        if w == l:
+            return F(1), 1 - point / 2
+        p = F(2 * sum(math.comb(n, x) for x in range(m + 1)), 2 ** n)
+        return p, p - point
+
+    def holds(self, interval, value):
+        self.assertLessEqual(F(interval.lo), value, (interval, value))
+        self.assertLessEqual(value, F(interval.hi), (interval, value))
+
+    def test_the_sources_two_tables(self):
+        for (w, l), p, mid in (((1, 7), F(9, 128), F(5, 128)), ((6, 16), F(13757, 262144), F(145499, 4194304))):
+            t = mcnemar(w, l)
+            self.assertIsInstance(t, McNemar)
+            self.assertEqual((t.wins, t.losses, t.exact, t.mid_exact), (w, l, p, mid))
+            self.holds(t.bounds, p)
+            self.holds(t.mid_bounds, mid)
+            self.assertEqual(mcnemar(l, w).exact, p)
+        self.assertEqual((mcnemar(0, 0).exact, mcnemar(0, 0).mid_exact), (1, F(1, 2)))
+
+    def test_against_the_definition_to_two_thousand_items(self):
+        rng = random.Random(20261222)
+        exact = enclosed = 0
+        for _ in range(300):
+            n = rng.choice([rng.randrange(130), rng.randrange(2001)])
+            w = rng.choice([rng.randrange(n + 1), n // 2, (n + 1) // 2, 0])
+            p, mid = self.definition(w, n - w)
+            t = mcnemar(w, n - w)
+            for got, bounds, want in ((t.exact, t.bounds, p), (t.mid_exact, t.mid_bounds, mid)):
+                self.holds(bounds, want)
+                if got is None:
+                    enclosed += 1
+                    self.assertGreater(n, 126)
+                else:
+                    exact += 1
+                    self.assertEqual(got, want)
+        self.assertTrue(exact > 100 and enclosed > 100, (exact, enclosed))
+
+    def test_the_paired_comparison_feeds_it(self):
+        key = [0, 1] * 5
+        a = [0, 1, 0, 1, 0, 1, 0, 1, None, 0]
+        b = [1, 0, 1, 0, 1, 0, 1, 1, None, 1]
+        fold = SelectivePairedFold()
+        fold.add_all(a, b, key)
+        self.assertEqual(fold.result(), selective_paired(a, b, key))
+        self.assertEqual(mcnemar(*fold.result()), mcnemar(*selective_paired(a, b, key)))
+        self.assertEqual(mcnemar(*fold.result()).exact, F(9, 128))
+
+    def test_extreme_counts_and_the_walks_limit(self):
+        top = (1 << 64) - 1
+        with self.assertRaises(fastwsp.Overflow):
+            mcnemar(top, 1)
+        for bad in ((-1, 0), (0, 1 << 64)):
+            with self.assertRaises((OutsideDomain, fastwsp.Overflow)):
+                mcnemar(*bad)
+        t = mcnemar(top - 1, 1)
+        self.assertEqual((t.exact, t.bounds.lo, t.bounds.hi), (None, 0.0, 5e-324))
+        steps = 1 << 28
+        with self.assertRaises(OutsideDomain):
+            mcnemar(steps + 1, steps + 1)
+        # The largest walk the release build allows: an odd split as even as it can be, so the p is 1 and the mid-p
+        # 1 less C(n, m) / 2^n, which is sqrt(2 / (pi n)) to within 1e-13 at this n.
+        start = time.perf_counter()
+        t = mcnemar(steps, steps + 1)
+        took = time.perf_counter() - start
+        self.assertLess(took, 5.0)
+        self.assertEqual(t.bounds.hi, 1.0)
+        self.assertLess(1.0 - t.bounds.lo, 1e-6)
+        near = 1 - math.sqrt(2 / (math.pi * (2 * steps + 1)))
+        self.assertTrue(t.mid_bounds.lo - 1e-12 <= near <= t.mid_bounds.hi + 1e-12, (t.mid_bounds, near))
+        self.assertLess(t.mid_bounds.hi - t.mid_bounds.lo, 1e-6)
+
 
 if __name__ == "__main__":
     unittest.main()

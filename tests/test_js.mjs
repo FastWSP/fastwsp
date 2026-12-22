@@ -1859,6 +1859,35 @@ test("a ranking's measures are Python's: the papers' examples, exact texts, and 
   assert.throws(() => precisionAtK([1.5], 1), refusal("OutsideDomain"));
 });
 
+test("the McNemar test is Python's: the source's two tables exactly, bounds that hold the value, u64 counts", () => {
+  const { McNemar, SelectivePairedFold, mcnemar, selectivePaired } = measure.stat;
+  const t = mcnemar(1, 7);
+  assert.ok(t instanceof McNemar);
+  assert.deepEqual([t.wins, t.losses, t.exact, t.midExact], [1, 7, "9/128", "5/128"]);
+  assert.ok(t.bounds.contains("9/128") && t.midBounds.contains("5/128"));
+  const cavo = mcnemar(16n, 6);
+  assert.deepEqual([cavo.exact, cavo.midExact], ["13757/262144", "145499/4194304"]);
+  assert.ok(mcnemar(6, 16).bounds.contains("13757/262144") && cavo.equals(mcnemar(16, 6n)));
+  assert.deepEqual([mcnemar(0, 0).exact, mcnemar(0, 0).midExact], ["1", "1/2"]);
+  // Past 127 items: no exact text, and bounds that hold the value Python's Fraction gives, 2.7284641560660184e-10.
+  const large = mcnemar(400, 600);
+  assert.deepEqual([large.exact, large.midExact], [null, null]);
+  assert.ok(large.bounds.lo < 2.72846415607e-10 && 2.72846415606e-10 < large.bounds.hi);
+  assert.ok(large.bounds.hi - large.bounds.lo < 1e-21);
+  const key = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1];
+  const a = [0, 1, 0, 1, 0, 1, 0, 1, null, 0], b = [1, 0, 1, 0, 1, 0, 1, 1, null, 1];
+  const pair = new SelectivePairedFold();
+  pair.addAll(a, b, key);
+  assert.ok(mcnemar(...pair.result()).equals(mcnemar(...selectivePaired(a, b, key))));
+  assert.equal(mcnemar(...pair.result()).exact, "9/128");
+  const top = (1n << 64n) - 1n;
+  const edge = mcnemar(top - 1n, 1);
+  assert.deepEqual([edge.wins, edge.losses, edge.exact, edge.bounds.lo, edge.bounds.hi], [top - 1n, 1, null, 0, 5e-324]);
+  assert.throws(() => mcnemar(top, 1), refusal("Overflow"));
+  assert.throws(() => mcnemar(2 ** 28 + 1, 2 ** 28 + 1), refusal("OutsideDomain", { operation: "the McNemar test" }));
+  for (const bad of [-1, 1.5, "7"]) assert.throws(() => mcnemar(bad, 0), refusal("OutsideDomain"));
+});
+
 test("sets as bitsets meet, join and differ as Sets do, in place too, and their words are Python's", () => {
   const { Bits } = ground.bits;
   let seed = 64;
@@ -2263,8 +2292,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 132);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11527);
+  assert.equal(caps.length, 134);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11701);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -2277,7 +2306,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 316);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 320);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);

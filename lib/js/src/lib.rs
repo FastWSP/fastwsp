@@ -6729,6 +6729,59 @@ pub fn stat_choose(
     Ok(fold.choice().map(JsChoice))
 }
 
+/// The exact McNemar test of two classifiers compared item by item, and its mid-p (STAT-MCNEMAR,
+/// STAT-MCNEMAR-MID-P): `exact` and `midExact` as exact texts where they fit in `i128`, else
+/// `null`, and `bounds` and `midBounds`, intervals of doubles that hold them, always.
+#[wasm_bindgen(js_name = McNemar)]
+pub struct JsMcNemar(stat::McNemar);
+
+#[wasm_bindgen(js_class = McNemar)]
+impl JsMcNemar {
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn wins(&self) -> JsValue {
+        tally(self.0.wins())
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn losses(&self) -> JsValue {
+        tally(self.0.losses())
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "string | null")]
+    pub fn exact(&self) -> JsValue {
+        optional_exact(&self.0.exact())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn bounds(&self) -> JsInterval {
+        JsInterval(self.0.bounds())
+    }
+
+    #[wasm_bindgen(getter = midExact, unchecked_return_type = "string | null")]
+    pub fn mid_exact(&self) -> JsValue {
+        optional_exact(&self.0.mid_exact())
+    }
+
+    #[wasm_bindgen(getter = midBounds)]
+    pub fn mid_bounds(&self) -> JsInterval {
+        JsInterval(self.0.mid_bounds())
+    }
+
+    pub fn equals(&self, other: &JsMcNemar) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The exact McNemar test and its mid-p from the items two classifiers disagree on: `wins` where
+/// the first did better, `losses` where it did worse, as `selectivePaired` gives them; each a
+/// safe integer or a `BigInt`.
+#[wasm_bindgen]
+pub fn stat_mcnemar(wins: JsValue, losses: JsValue) -> Out<JsMcNemar> {
+    stat::mcnemar(count(&wins)?, count(&losses)?)
+        .map(JsMcNemar)
+        .map_err(refused)
+}
+
 /// The largest of some gains, found exactly: `best`, every index whose gain is the largest, in
 /// increasing order; `multiplied`, the comparisons whole numbers settled.
 #[wasm_bindgen(js_name = Choice)]

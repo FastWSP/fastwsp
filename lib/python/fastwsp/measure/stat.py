@@ -1,6 +1,6 @@
-"""fastwsp.measure.stat: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test; two coders' agreement beyond chance, by Cohen's kappa and Scott's pi; a segmentation against a reference, by Pk and WindowDiff; information gain, and the largest chosen exactly.
+"""fastwsp.measure.stat: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test; two coders' agreement beyond chance, by Cohen's kappa and Scott's pi; a segmentation against a reference, by Pk and WindowDiff; information gain, and the largest chosen exactly; the exact McNemar test and its mid-p.
 
-Implemented: STAT-STANDARD-ERROR, as se, se_paired, se_variance and se_paired_variance; STAT-OPTIMIZERS-CURSE, as selection_gain; STAT-OFFER, as offer, random_pick and random_pick_cases; STAT-WIDTH-DEPTH, as width and depth; STAT-GAINS, as gains and Gains; STAT-PREREGISTERED, as SuccessRule, Evidence, judge and above; STAT-SELECTIVE, as selective, Selective, SelectiveFold, selective_paired and SelectivePairedFold; STAT-SELECTIVE-LEAN, as selective_lean, SelectiveLean, SelectiveLeanFold, selective_lean_paired, SelectiveLeanPaired, Reply and reply; STAT-TWO-WAY-ANOVA, as two_way, TwoWay and TwoWayFold; STAT-PERMUTATION-TEST, as Permutations and PValue; STAT-COHEN-KAPPA and STAT-SCOTT-PI, as inter_coder, InterCoder and InterCoderFold; STAT-PK and STAT-WINDOWDIFF, as segment_probes and SegmentProbes; STAT-INFORMATION-GAIN, as information_gain, split_gain, InformationGain, choose, Choice and ChoiceFold.
+Implemented: STAT-STANDARD-ERROR, as se, se_paired, se_variance and se_paired_variance; STAT-OPTIMIZERS-CURSE, as selection_gain; STAT-OFFER, as offer, random_pick and random_pick_cases; STAT-WIDTH-DEPTH, as width and depth; STAT-GAINS, as gains and Gains; STAT-PREREGISTERED, as SuccessRule, Evidence, judge and above; STAT-SELECTIVE, as selective, Selective, SelectiveFold, selective_paired and SelectivePairedFold; STAT-SELECTIVE-LEAN, as selective_lean, SelectiveLean, SelectiveLeanFold, selective_lean_paired, SelectiveLeanPaired, Reply and reply; STAT-TWO-WAY-ANOVA, as two_way, TwoWay and TwoWayFold; STAT-PERMUTATION-TEST, as Permutations and PValue; STAT-COHEN-KAPPA and STAT-SCOTT-PI, as inter_coder, InterCoder and InterCoderFold; STAT-PK and STAT-WINDOWDIFF, as segment_probes and SegmentProbes; STAT-INFORMATION-GAIN, as information_gain, split_gain, InformationGain, choose, Choice and ChoiceFold; STAT-MCNEMAR and STAT-MCNEMAR-MID-P, as mcnemar and McNemar.
 """
 
 from fastwsp._fastwsp import stat_Choice as Choice
@@ -10,6 +10,7 @@ from fastwsp._fastwsp import stat_Gains as Gains
 from fastwsp._fastwsp import stat_InformationGain as InformationGain
 from fastwsp._fastwsp import stat_InterCoder as InterCoder
 from fastwsp._fastwsp import stat_InterCoderFold as InterCoderFold
+from fastwsp._fastwsp import stat_McNemar as McNemar
 from fastwsp._fastwsp import stat_PValue as PValue
 from fastwsp._fastwsp import stat_Permutations as Permutations
 from fastwsp._fastwsp import stat_Reply as Reply
@@ -30,6 +31,7 @@ from fastwsp._fastwsp import stat_gains as gains
 from fastwsp._fastwsp import stat_information_gain as information_gain
 from fastwsp._fastwsp import stat_inter_coder as inter_coder
 from fastwsp._fastwsp import stat_judge as judge
+from fastwsp._fastwsp import stat_mcnemar as mcnemar
 from fastwsp._fastwsp import stat_offer as offer
 from fastwsp._fastwsp import stat_random_pick as random_pick
 from fastwsp._fastwsp import stat_random_pick_cases as random_pick_cases
@@ -48,4 +50,4 @@ from fastwsp._fastwsp import stat_split_gain as split_gain
 from fastwsp._fastwsp import stat_two_way as two_way
 from fastwsp._fastwsp import stat_width as width
 
-__all__ = ["Choice", "ChoiceFold", "Evidence", "Gains", "InformationGain", "InterCoder", "InterCoderFold", "PValue", "Permutations", "Reply", "SegmentProbes", "Selective", "SelectiveFold", "SelectiveLean", "SelectiveLeanFold", "SelectiveLeanPaired", "SelectivePairedFold", "SuccessRule", "TwoWay", "TwoWayFold", "above", "choose", "depth", "gains", "information_gain", "inter_coder", "judge", "offer", "random_pick", "random_pick_cases", "reply", "se", "se_paired", "se_paired_variance", "se_variance", "segment_probes", "selection_gain", "selective", "selective_lean", "selective_lean_paired", "selective_paired", "split_gain", "two_way", "width"]
+__all__ = ["Choice", "ChoiceFold", "Evidence", "Gains", "InformationGain", "InterCoder", "InterCoderFold", "McNemar", "PValue", "Permutations", "Reply", "SegmentProbes", "Selective", "SelectiveFold", "SelectiveLean", "SelectiveLeanFold", "SelectiveLeanPaired", "SelectivePairedFold", "SuccessRule", "TwoWay", "TwoWayFold", "above", "choose", "depth", "gains", "information_gain", "inter_coder", "judge", "mcnemar", "offer", "random_pick", "random_pick_cases", "reply", "se", "se_paired", "se_paired_variance", "se_variance", "segment_probes", "selection_gain", "selective", "selective_lean", "selective_lean_paired", "selective_paired", "split_gain", "two_way", "width"]

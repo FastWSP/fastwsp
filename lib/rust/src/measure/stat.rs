@@ -1,4 +1,4 @@
-//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test; two coders' agreement beyond chance; a segmentation against a reference; information gain, and the largest chosen exactly.
+//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test; two coders' agreement beyond chance; a segmentation against a reference; information gain, and the largest chosen exactly; the exact McNemar test and its mid-p.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -17,6 +17,8 @@
 //! - STAT-PK Pk: a segmentation against a reference, by a probe of k units: [`segment_probes`], [`SegmentProbes`], implemented
 //! - STAT-WINDOWDIFF WindowDiff: boundaries counted against a reference's in a probe of k units: [`segment_probes`], [`SegmentProbes`], implemented
 //! - STAT-INFORMATION-GAIN information gain, chosen exactly, a tie given whole: [`information_gain`], [`split_gain`], [`InformationGain`], [`choose`], [`Choice`], [`ChoiceFold`], [`GAIN_WHOLE_BITS`], implemented
+//! - STAT-MCNEMAR the exact McNemar test, exact where it fits and always enclosed: [`mcnemar`], [`McNemar`], [`MCNEMAR_STEPS`], implemented
+//! - STAT-MCNEMAR-MID-P the McNemar test's mid-p, exact where it fits and always enclosed: [`mcnemar`], [`McNemar`], [`MCNEMAR_STEPS`], implemented
 //!
 //! The laws of NB §8, in exact arithmetic wherever the law is rational. The probabilities of
 //! offer, choice, width and depth are exact, and so are the squares of the standard errors; a
@@ -38,6 +40,12 @@
 //! One more chooses among attributes by what their values tell of a class: Quinlan's (1986) gain in Shannon's
 //! (1948) entropy, over any number of classes. The gain is held as a sum of `k · log₂ k` terms of whole counts, so
 //! two gains compare exactly and a tie is given whole; its values in bits are enclosures.
+//!
+//! The last judges two classifiers compared item by item on the same items: given the items only
+//! one of them got right, is the split between them more uneven than chance gives? The exact
+//! McNemar test and its mid-p, as Fagerland, Lydersen & Laake (2013) give them, are exact
+//! fractions while they fit and always enclosed; the counts come from the paired comparisons
+//! above.
 
 use crate::error::amount;
 use crate::ground::net::{self, Mode, Network, Outputs};
@@ -3646,6 +3654,301 @@ pub fn choose(gains: &[InformationGain]) -> Result<Option<Choice>, Error> {
     Ok(fold.choice())
 }
 
+const MCNEMAR: &str = "the McNemar test";
+
+/// The most steps [`mcnemar`]'s walk takes, `2^28`: the smaller count may be at most this. A
+/// release build takes it in under a second; `2^32` steps would take more than ten.
+pub const MCNEMAR_STEPS: u64 = 1 << 28;
+
+/// The exact McNemar test of two classifiers compared item by item, and its mid-p
+/// ([`mcnemar`]): two-sided p-values for the hypothesis that each discordant item is as likely
+/// to go either way.
+///
+/// Each is exact where its fraction fits in `i128`, and always enclosed in an interval of
+/// doubles. The exact p fits for every pair of counts with at most 127 discordant items, the
+/// mid-p for every pair with at most 126; past that, the p of equal counts, which is 1, and
+/// otherwise only where a power of two cancels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct McNemar {
+    wins: u64,
+    losses: u64,
+    exact: Option<Rational>,
+    bounds: num::Interval,
+    mid_exact: Option<Rational>,
+    mid_bounds: num::Interval,
+}
+
+impl McNemar {
+    /// The items the first classifier won: right where the second was not, or better.
+    pub const fn wins(&self) -> u64 {
+        self.wins
+    }
+
+    /// The items it lost.
+    pub const fn losses(&self) -> u64 {
+        self.losses
+    }
+
+    /// The exact conditional p (STAT-MCNEMAR) exactly: with `n` the wins and losses together and `m`
+    /// the smaller, `min(1, 2 · Σ_{x ≤ m} C(n, x) / 2^n)`. `None` where the fraction, or a binomial
+    /// summed to it, does not fit in 128 bits.
+    pub const fn exact(&self) -> Option<Rational> {
+        self.exact
+    }
+
+    /// An interval of doubles that holds the exact p: the tightest one around [`exact`](Self::exact)
+    /// where that is given, and else the walk's (see [`mcnemar`]).
+    pub const fn bounds(&self) -> num::Interval {
+        self.bounds
+    }
+
+    /// The mid-p (STAT-MCNEMAR-MID-P) exactly: the exact p less `C(n, wins) / 2^n`, or
+    /// `1 − C(n, m) / 2^(n+1)` when the wins and losses are equal. `None` where its fraction does
+    /// not fit, as for [`exact`](Self::exact).
+    pub const fn mid_exact(&self) -> Option<Rational> {
+        self.mid_exact
+    }
+
+    /// An interval of doubles that holds the mid-p, as [`bounds`](Self::bounds) holds the p.
+    pub const fn mid_bounds(&self) -> num::Interval {
+        self.mid_bounds
+    }
+}
+
+/// The exact McNemar test and its mid-p (STAT-MCNEMAR, STAT-MCNEMAR-MID-P), from the items two
+/// classifiers disagree on: `wins` where the first did better, `losses` where it did worse, as
+/// [`selective_paired`], [`SelectivePairedFold::result`] and [`selective_lean_paired`] give
+/// them. The items they agree on tell nothing here.
+///
+/// Under the hypothesis that the two do equally well, given `n = wins + losses`, the wins are
+/// binomial `(n, 1/2)`: the chance of `x` is `C(n, x) / 2^n`. The exact conditional p is twice
+/// the smaller tail, at most 1; the mid-p takes away the chance of the count seen, or half of it
+/// when the counts are equal, and Fagerland, Lydersen & Laake (2013) recommend it, the exact
+/// test being conservative. With no discordant item, `n = 0`, the p is 1 and the mid-p
+/// `1 − 1/2`, as their eq. 6 gives.
+///
+/// Where a fraction does not fit, its interval comes from a walk over `x = 0 … m`, `m` the
+/// smaller count: each `C(n, x) / 2^n` is kept as a double and a power of two apart, so `2^-n`
+/// never underflows on the way, multiplied a step at a time by `(n − x) / (x + 1)` and summed in
+/// doubles rounded to nearest. Every value on the way is positive and normal, so the sum is
+/// within `γ_k = k·u / (1 − k·u)` of the true one, relatively, `u = 2^-53` and `k` the most
+/// roundings any term passes, `2m + 1` (`3m + 1` past `n = 2^53`, where `n − x` is rounded
+/// too). The interval is that, widened outward once and scaled into doubles at the end, the low
+/// end down (to 0 below every double) and the high end up. The walk takes `m` steps and no
+/// memory, about 3 ns a step in a release build, and its interval is about `4m · 2^-53` wide,
+/// relatively: `2^-31` at `m = 2^20`, `2^-23` at `2^28`.
+///
+/// Refused with `Overflow` when `wins + losses` passes `2^64 − 1`, and with `OutsideDomain` when
+/// `m` passes [`MCNEMAR_STEPS`], `2^28`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::stat::{mcnemar, selective_paired};
+///
+/// // Two classifiers on ten items, None an abstention. The first is right on seven the second
+/// // gets wrong, and wrong on one the second gets right; they tie on the other two.
+/// let key = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1];
+/// let a = [Some(0), Some(1), Some(0), Some(1), Some(0), Some(1), Some(0), Some(1), None, Some(0)];
+/// let b = [Some(1), Some(0), Some(1), Some(0), Some(1), Some(0), Some(1), Some(1), None, Some(1)];
+/// let (wins, losses) = selective_paired(&a, &b, &key)?;
+/// assert_eq!((wins, losses), (7, 1));
+/// // Fagerland, Lydersen & Laake's first table: 0.0703 and 0.0391, exactly.
+/// let test = mcnemar(wins, losses)?;
+/// assert_eq!(test.exact(), Some(Rational::new(9, 128)?));
+/// assert_eq!(test.mid_exact(), Some(Rational::new(5, 128)?));
+/// // Past 127 discordant items the fractions pass i128; the bounds always hold the value.
+/// let large = mcnemar(400, 600)?;
+/// assert_eq!(large.exact(), None);
+/// assert!(2.7e-10 < large.bounds().lo() && large.bounds().hi() < 2.8e-10);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn mcnemar(wins: u64, losses: u64) -> Result<McNemar, Error> {
+    wins.checked_add(losses)
+        .ok_or(Error::Overflow { operation: MCNEMAR })?;
+    let (exact, mid_exact) = mcnemar_exact(wins, losses);
+    let (bounds, mid_bounds) = match (exact, mid_exact) {
+        (Some(p), Some(mid)) => (num::Interval::of(&p), num::Interval::of(&mid)),
+        _ => {
+            let (walk, mid_walk) = mcnemar_walk(wins, losses)?;
+            (
+                exact.map_or(walk, |p| num::Interval::of(&p)),
+                mid_exact.map_or(mid_walk, |mid| num::Interval::of(&mid)),
+            )
+        }
+    };
+    Ok(McNemar {
+        wins,
+        losses,
+        exact,
+        bounds,
+        mid_exact,
+        mid_bounds,
+    })
+}
+
+/// `C(n, x + 1)` from `c = C(n, x)`: `q·k + (r·k)/d` with `q, r = divmod(c, d)`, `k = n − x`,
+/// `d = x + 1`, so nothing on the way passes the coefficient built; `None` where that passes
+/// `u128`.
+fn next_binomial(c: u128, n: u64, x: u64) -> Option<u128> {
+    let (k, d) = (u128::from(n - x), u128::from(x) + 1);
+    let (q, r) = (c / d, c % d);
+    q.checked_mul(k)?.checked_add(r.checked_mul(k)? / d)
+}
+
+/// `num / 2^e` reduced, where it fits a [`Rational`].
+fn dyadic(num: u128, e: u64) -> Option<Rational> {
+    let shared = u64::from(num.trailing_zeros()).min(e);
+    let (num, e) = (num >> shared, e - shared);
+    if e > 126 {
+        return None;
+    }
+    Rational::new(i128::try_from(num).ok()?, 1 << e).ok()
+}
+
+/// The exact p and mid-p, each where it fits. The binomials pass `u128` within 128 steps of
+/// `x = 0` once `n` passes 255, so the loops are short whatever the counts.
+fn mcnemar_exact(wins: u64, losses: u64) -> (Option<Rational>, Option<Rational>) {
+    let (n, m) = (wins + losses, wins.min(losses));
+    let mut c = 1u128;
+    let mut tail = Some(1u128);
+    for x in 0..m {
+        match next_binomial(c, n, x) {
+            Some(next) => {
+                c = next;
+                tail = tail.and_then(|t| t.checked_add(c));
+            }
+            None => {
+                return (
+                    if wins == losses {
+                        Some(Rational::ONE)
+                    } else {
+                        None
+                    },
+                    None,
+                )
+            }
+        }
+    }
+    if wins == losses {
+        let point = n.checked_add(1).and_then(|e| dyadic(c, e));
+        let mid = point.and_then(|f| Rational::ONE.checked_sub(&f).ok());
+        return (Some(Rational::ONE), mid);
+    }
+    let p = tail.and_then(|t| dyadic(t, n - 1));
+    let mid = p.and_then(|p| p.checked_sub(&dyadic(c, n)?).ok());
+    (p, mid)
+}
+
+/// `2^k` for `−1022 ≤ k ≤ 1023`, exactly.
+fn power_of_two(k: i128) -> f64 {
+    f64::from_bits(((k + 1023) as u64) << 52)
+}
+
+/// `x · 2^e` for `x` 0 or a normal double, as the doubles below and above it: itself twice
+/// while it is a normal double, and below that the doubles either side, 0 and the least
+/// subnormal at worst.
+fn scaled(x: f64, e: i128) -> (f64, f64) {
+    if x == 0.0 {
+        return (0.0, 0.0);
+    }
+    let bits = x.to_bits();
+    // x = f · 2^k with f in [1, 2).
+    let k = ((bits >> 52) & 0x7ff) as i128 - 1023;
+    let f = f64::from_bits((bits & !(0x7ff << 52)) | (1023 << 52));
+    let total = k + e;
+    if total > 1023 {
+        (f64::MAX, f64::INFINITY)
+    } else if total >= -1022 {
+        let y = f * power_of_two(total);
+        (y, y)
+    } else if total < -1080 {
+        (0.0, f64::from_bits(1))
+    } else {
+        // Exact into the normal range, then one rounding to the nearest subnormal.
+        let y = f * power_of_two(total + 600) * power_of_two(-600);
+        (num::next_down(y).max(0.0), num::next_up(y))
+    }
+}
+
+/// `γ_k = k·u / (1 − k·u)` with `u = 2^-53`, rounded up: how far, relatively, `k` roundings to
+/// nearest can move a positive value whose every step stays a normal double. 0 for none.
+fn rounding_gamma(k: u64) -> f64 {
+    if k == 0 {
+        return 0.0;
+    }
+    let ku = k as f64 / (1u64 << 53) as f64;
+    num::next_up(ku / num::next_down(1.0 - ku))
+}
+
+/// The doubles below and above a positive value computed as `v` within `γ` of it, relatively.
+fn within(v: f64, gamma: f64) -> (f64, f64) {
+    if gamma == 0.0 {
+        return (v, v);
+    }
+    (
+        num::next_down(v / num::next_up(1.0 + gamma)),
+        num::next_up(v / num::next_down(1.0 - gamma)),
+    )
+}
+
+/// The intervals of the p and the mid-p by the walk over `x = 0 … m` (see [`mcnemar`]).
+///
+/// The walk runs in doubles rounded to nearest, every value positive and normal: a ratio is at
+/// least 1, as `x < m ≤ n/2`, and the term and sum are scaled down by `2^200`, exactly, when the
+/// term passes `10^60`. Each operation's result is then the exact one times `1 + δ`, `|δ| ≤ u`.
+/// A ratio takes one rounding, or two where `n` passes `2^53` and `n − x` is rounded too
+/// (`x + 1 ≤ m ≤ 2^28` never is), and a term one more, so term `x` is `c·x` roundings from its
+/// true value, `c` 2 or 3; it then passes `m − x + 1` additions of the sum. The sum of positive terms is so within
+/// `γ_{c·m+1}` of the true one, and the last term within `γ_{c·m}`.
+fn mcnemar_walk(wins: u64, losses: u64) -> Result<(num::Interval, num::Interval), Error> {
+    let (n, m) = (wins + losses, wins.min(losses));
+    if m > MCNEMAR_STEPS {
+        return Err(refuse(
+            MCNEMAR,
+            format!("the smaller count {m} passes the walk's {MCNEMAR_STEPS} steps"),
+        ));
+    }
+    const SCALE: f64 = 1.0 / (1u128 << 100) as f64 / (1u128 << 100) as f64;
+    // The term C(n, x) / 2^n and the sum of the terms so far, each as a double times 2^e.
+    let (mut t, mut s, mut e) = (1.0f64, 1.0f64, -i128::from(n));
+    for x in 0..m {
+        t *= (n - x) as f64 / (x + 1) as f64;
+        s += t;
+        if t > 1e60 {
+            t *= SCALE;
+            s *= SCALE;
+            e += 200;
+        }
+    }
+    let c = if n < 1 << 53 { 2 } else { 3 };
+    let (t_lo, t_hi) = within(t, rounding_gamma(c * m));
+    let (s_lo, s_hi) = within(s, rounding_gamma(if m == 0 { 0 } else { c * m + 1 }));
+    let up = |x: f64, e: i128| scaled(x, e).1.min(1.0);
+    let down = |x: f64, e: i128| scaled(x, e).0.min(1.0);
+    let (p, mid) = if wins == losses {
+        // p = 1; mid = 1 − t/2.
+        let (lo, hi) = (down(t_lo, e - 1), up(t_hi, e - 1));
+        (
+            num::Interval::new(1.0, 1.0)?,
+            num::Interval::new(
+                num::next_down(1.0 - hi).max(0.0),
+                num::next_up(1.0 - lo).min(1.0),
+            )?,
+        )
+    } else {
+        // p = 2s; mid = 2s − t, at least s.
+        let p = num::Interval::new(down(s_lo, e + 1), up(s_hi, e + 1))?;
+        let (d_lo, d_hi) = (
+            num::next_down(2.0 * s_lo - t_hi).max(0.0),
+            num::next_up(2.0 * s_hi - t_lo),
+        );
+        (p, num::Interval::new(down(d_lo, e), up(d_hi, e))?)
+    };
+    Ok((p, mid))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6355,5 +6658,234 @@ mod information_gain_tests {
         let near = split_gain(&[half, half - 2]).unwrap();
         assert!(one.gain().lo() <= near.gain().hi() && near.gain().lo() <= one.gain().hi());
         assert!(matches!(one.order(&near), Err(Error::Overflow { .. })));
+    }
+}
+
+#[cfg(test)]
+mod mcnemar_tests {
+    use super::*;
+    use crate::law::table::Keep;
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    /// `num / den` from `u128`s, the twos they share taken out first, so `2^127` may be a
+    /// denominator on the way.
+    fn frac(mut num: u128, mut den: u128) -> Rational {
+        while num.is_multiple_of(2) && den.is_multiple_of(2) && den > 1 {
+            (num, den) = (num / 2, den / 2);
+        }
+        Rational::new(i128::try_from(num).unwrap(), i128::try_from(den).unwrap()).unwrap()
+    }
+
+    /// Row `n` of Pascal's triangle by additions alone, up to `n = 126`.
+    fn pascal(n: usize) -> Vec<u128> {
+        let mut row = vec![1u128];
+        for _ in 0..n {
+            let mut next = vec![1u128; row.len() + 1];
+            for x in 1..row.len() {
+                next[x] = row[x - 1] + row[x];
+            }
+            row = next;
+        }
+        row
+    }
+
+    /// The exact p and the mid-p by their definitions (Fagerland, Lydersen & Laake 2013, eq. 3
+    /// to 6), from the row: twice the smaller tail and at most 1; less the point probability
+    /// of the count seen, or 1 less half of it when the two counts are equal.
+    fn by_definition(w: u64, l: u64) -> (Rational, Rational) {
+        let n = (w + l) as usize;
+        let row = pascal(n);
+        let m = w.min(l) as usize;
+        let tail: u128 = row[..=m].iter().sum();
+        let whole = 1u128 << n;
+        if w == l {
+            (Rational::ONE, frac(2 * whole - row[m], 2 * whole))
+        } else {
+            (
+                frac(2 * tail, whole),
+                frac(2 * tail - row[w as usize], whole),
+            )
+        }
+    }
+
+    /// Their two worked tables, Bentur et al. and Cavo et al., recomputed exactly: the values
+    /// they print to four places (0.0703 and 0.0391; 0.0525 and 0.0347).
+    #[test]
+    fn the_sources_tables_exactly() {
+        for (w, l, p, mid) in [
+            (1, 7, q(9, 128), q(5, 128)),
+            (6, 16, q(13757, 262144), q(145499, 4194304)),
+        ] {
+            let t = mcnemar(w, l).unwrap();
+            assert_eq!((t.wins(), t.losses()), (w, l));
+            assert_eq!((t.exact(), t.mid_exact()), (Some(p), Some(mid)));
+            assert_eq!(t.bounds(), num::Interval::of(&p));
+            assert_eq!(t.mid_bounds(), num::Interval::of(&mid));
+            let (walk, mid_walk) = mcnemar_walk(w, l).unwrap();
+            assert!(walk.contains(&p) && mid_walk.contains(&mid));
+        }
+    }
+
+    /// No discordant pair: eq. 4's rule gives 1, and eq. 6 gives 1/2. Equal counts give 1.
+    #[test]
+    fn no_pairs_and_equal_counts() {
+        let t = mcnemar(0, 0).unwrap();
+        assert_eq!(
+            (t.exact(), t.mid_exact()),
+            (Some(Rational::ONE), Some(q(1, 2)))
+        );
+        let t = mcnemar(3, 3).unwrap();
+        // 1 − C(6, 3)/2^7 = 1 − 20/128.
+        assert_eq!(
+            (t.exact(), t.mid_exact()),
+            (Some(Rational::ONE), Some(q(27, 32)))
+        );
+        // An odd n split as evenly as it can be: the smaller tail is half, so the p is 1.
+        let t = mcnemar(63, 64).unwrap();
+        assert_eq!(t.exact(), Some(Rational::ONE));
+        assert_eq!(t.mid_exact(), None);
+        assert_eq!((t.bounds().lo(), t.bounds().hi()), (1.0, 1.0));
+    }
+
+    #[test]
+    fn symmetric_in_the_two_counts() {
+        for (w, l) in [(0, 1), (1, 7), (6, 16), (50, 77), (0, 5000), (123_456, 7)] {
+            let (a, b) = (mcnemar(w, l).unwrap(), mcnemar(l, w).unwrap());
+            assert_eq!((a.wins(), a.losses()), (b.losses(), b.wins()));
+            assert_eq!((a.exact(), a.mid_exact()), (b.exact(), b.mid_exact()));
+            assert_eq!((a.bounds(), a.mid_bounds()), (b.bounds(), b.mid_bounds()));
+        }
+    }
+
+    /// Every pair up to 126 discordant items: both exact values equal the definitions over a
+    /// row of Pascal's triangle, and the walk's intervals, which the large pairs rest on, hold
+    /// them.
+    #[test]
+    fn every_pair_to_126_against_pascal_and_inside_the_walk() {
+        for n in 0..=126u64 {
+            for w in 0..=n {
+                let (p, mid) = by_definition(w, n - w);
+                let t = mcnemar(w, n - w).unwrap();
+                assert_eq!(t.exact(), Some(p), "{w}, {}", n - w);
+                assert_eq!(t.mid_exact(), Some(mid), "{w}, {}", n - w);
+                let (walk, mid_walk) = mcnemar_walk(w, n - w).unwrap();
+                assert!(walk.contains(&p), "{w}, {}: {walk} {p}", n - w);
+                assert!(mid_walk.contains(&mid), "{w}, {}: {mid_walk} {mid}", n - w);
+            }
+        }
+    }
+
+    /// The exact p fits every pair to 127 items and, at 128, only the even split; the mid-p
+    /// fits none at 127. Where it does not fit, the bounds are the walk's.
+    #[test]
+    fn where_the_fractions_stop_fitting() {
+        for w in 0..=127 {
+            let t = mcnemar(w, 127 - w).unwrap();
+            assert!(t.exact().is_some());
+            assert_eq!(t.mid_exact(), None);
+            assert_eq!(t.mid_bounds(), mcnemar_walk(w, 127 - w).unwrap().1);
+        }
+        let fits: Vec<u64> = (0..=128)
+            .filter(|&w| mcnemar(w, 128 - w).unwrap().exact().is_some())
+            .collect();
+        assert_eq!(fits, [64]);
+        let t = mcnemar(1, 127).unwrap();
+        assert_eq!(t.bounds(), mcnemar_walk(1, 127).unwrap().0);
+        // 2 · 129 / 2^128, a double, within a few units in the last place.
+        let want = 258.0 / 2f64.powi(128);
+        assert!(t.bounds().lo() <= want && want <= t.bounds().hi());
+        assert!(t.bounds().hi().to_bits() - t.bounds().lo().to_bits() <= 16);
+    }
+
+    /// Past the doubles: `2 · 2^-5000` is below the least subnormal, so the bounds are 0 and it.
+    #[test]
+    fn a_value_below_every_double() {
+        let t = mcnemar(0, 5000).unwrap();
+        assert_eq!(t.exact(), None);
+        for b in [t.bounds(), t.mid_bounds()] {
+            assert_eq!((b.lo(), b.hi()), (0.0, f64::from_bits(1)));
+        }
+    }
+
+    /// A pair of the size an evaluation of a thousand items gives, against the value to 17
+    /// places from Python's `Fraction` by the definitions: the doubles either side of it meet
+    /// the bounds, which are a few units in the last place wide.
+    #[test]
+    fn a_thousand_items_against_the_definition() {
+        let t = mcnemar(400, 600).unwrap();
+        assert_eq!((t.exact(), t.mid_exact()), (None, None));
+        for (b, v) in [
+            (t.bounds(), 2.7284641560660184e-10),
+            (t.mid_bounds(), 2.265073348661045e-10),
+        ] {
+            assert!(
+                b.lo() <= num::next_up(v) && num::next_down(v) <= b.hi(),
+                "{b} {v}"
+            );
+            assert!(b.hi() - b.lo() < v * 1e-12, "{b}");
+        }
+    }
+
+    /// Counts at the ends of `u64`: their sum past it is refused; at it, the walk is two steps.
+    #[test]
+    fn extreme_counts() {
+        assert!(matches!(mcnemar(u64::MAX, 1), Err(Error::Overflow { .. })));
+        for (w, l) in [(u64::MAX - 1, 1), (u64::MAX, 0), (1, u64::MAX - 1)] {
+            let t = mcnemar(w, l).unwrap();
+            assert_eq!((t.exact(), t.mid_exact()), (None, None));
+            for b in [t.bounds(), t.mid_bounds()] {
+                assert_eq!((b.lo(), b.hi()), (0.0, f64::from_bits(1)));
+            }
+        }
+        // The walk is refused past its steps, before it starts: a release build takes the
+        // largest it allows in under a second (the Python tests time it).
+        for (w, l) in [
+            (MCNEMAR_STEPS + 1, MCNEMAR_STEPS + 3),
+            (u64::MAX / 2, u64::MAX / 2),
+        ] {
+            assert!(matches!(mcnemar(w, l), Err(Error::OutsideDomain { .. })));
+            assert!(matches!(mcnemar(l, w), Err(Error::OutsideDomain { .. })));
+        }
+    }
+
+    /// The paired folds count the two numbers; a test of their result is the test of the
+    /// comparison over the items kept.
+    #[test]
+    fn the_paired_fold_feeds_it() {
+        let key = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1];
+        let a = [
+            Some(0),
+            Some(1),
+            Some(0),
+            Some(1),
+            Some(0),
+            Some(1),
+            Some(0),
+            Some(1),
+            None,
+            Some(0),
+        ];
+        let b = [
+            Some(1),
+            Some(0),
+            Some(1),
+            Some(0),
+            Some(1),
+            Some(0),
+            Some(1),
+            Some(1),
+            None,
+            Some(1),
+        ];
+        let mut fold = SelectivePairedFold::new(Keep::All).unwrap();
+        fold.add_all(&a, &b, &key).unwrap();
+        let (w, l) = fold.result().unwrap();
+        let (sw, sl) = selective_paired(&a, &b, &key).unwrap();
+        assert_eq!((w, l), (7, 1));
+        assert_eq!(mcnemar(w, l).unwrap(), mcnemar(sw, sl).unwrap());
+        assert_eq!(mcnemar(w, l).unwrap().exact(), Some(q(9, 128)));
     }
 }

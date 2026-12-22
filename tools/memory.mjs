@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking"];
+  "ranking", "mcnemar"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -275,6 +275,15 @@ if (isMainThread) {
         ndcg: normalizedDiscountedCumulatedGain(gains, recallBase, 2) };
     } else {
       line = false; // a release from before the ranking measures
+    }
+  } else if (name === "mcnemar") {
+    if (fastwsp.measure.stat?.mcnemar) {
+      const { mcnemar } = fastwsp.measure.stat;
+      before = memory();
+      mcnemar(6, 16).free();
+      held = mcnemar(2 ** 20, 2 ** 20 + 1024);
+    } else {
+      line = false; // a release from before the McNemar test
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

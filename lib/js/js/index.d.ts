@@ -274,6 +274,8 @@ export declare namespace measure {
     type InterCoder = m.InterCoder;
     const InterCoderFold: typeof m.InterCoderFold;
     type InterCoderFold = m.InterCoderFold;
+    const McNemar: typeof m.McNemar;
+    type McNemar = m.McNemar;
     const SegmentProbes: typeof m.SegmentProbes;
     type SegmentProbes = m.SegmentProbes;
     const PValue: typeof m.PValue;
@@ -308,6 +310,7 @@ export declare namespace measure {
     const interCoder: typeof m.stat_inter_coder;
     const segmentProbes: typeof m.stat_segment_probes;
     const judge: typeof m.stat_judge;
+    const mcnemar: typeof m.stat_mcnemar;
     const offer: typeof m.stat_offer;
     const randomPick: typeof m.stat_random_pick;
     const randomPickCases: typeof m.stat_random_pick_cases;
