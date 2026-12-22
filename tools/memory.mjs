@@ -263,10 +263,13 @@ if (isMainThread) {
       line = false; // a release from before bit sets
     }
   }
-  parentPort.postMessage(line ? `memory js ${version} ${name} peak ${memory() - before}` : "");
-  held?.net?.free();
-  held?.rows?.free();
-  held?.sets?.forEach((s) => s.free());
-  held?.alive?.free();
-  held?.free();
+  // The line is read first and posted last, so an error in freeing what the case holds ends the run on every
+  // platform, not only where it reaches the main thread before the line does.
+  const out = line ? `memory js ${version} ${name} peak ${memory() - before}` : "";
+  // What a case set on what it holds is its own property; a class's getter of the same name (TwoWay's `rows`) is not.
+  const free = (v) => typeof v?.free === "function" && v.free();
+  for (const key of ["net", "rows", "alive"]) if (held && Object.hasOwn(held, key)) free(held[key]);
+  if (held && Object.hasOwn(held, "sets")) held.sets.forEach(free);
+  free(held); // a case may hold its values in a plain object
+  parentPort.postMessage(out);
 }
