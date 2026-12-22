@@ -404,7 +404,7 @@ const PAGERANK: &str = "PageRank";
 
 /// Personalised PageRank's highest nodes, each order proved or given as a group (RANK-PAGERANK):
 /// the estimates the iteration reached, the radius proved around every one of them, and the top
-/// `k` as groups.
+/// `k` as groups. [`pagerank`]'s example reads one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PageRank {
     estimate: Vec<f64>,

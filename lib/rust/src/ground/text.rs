@@ -558,6 +558,8 @@ pub(crate) fn apply_statements(
 /// with its number and its reason. A matrix with a value too many is a count error found while
 /// reading (`19 values for 18 places`), never a shape found later.
 ///
+/// # Example
+///
 /// ```
 /// use fastwsp::ground::text::parse;
 /// let net = parse("arch 1-2-1-2 relu relu linear\nL1.W[:, :] = [1, 1]\nL1.b[:] = [-10, -11]\n\

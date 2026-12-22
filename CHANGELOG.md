@@ -7,6 +7,38 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- **`measure::stat::choose` shows a question chosen.** Its documentation runs an example: eight candidates held as a
+  `ground::bits::Bits`, and three yes-or-no questions, each the set it answers yes for. A question's gain is its
+  split's, yes against no, counted by `intersection_count` and given by `split_gain`. The two questions that halve the
+  candidates tell one bit each, exactly, and both are chosen. `ChoiceFold` reaches the same choice one gain at a time,
+  and a question already answered tells nothing and is not chosen. The page also says how it differs from
+  `search::choose`, which chooses among candidate networks by their scores.
+
+### Changed
+
+- **The documentation of 0.8.11 to 0.8.14's additions.**
+  - The `measure::stat` module's summary, the line docs.rs shows in the module list, now names information gain.
+  - `rank::PageRank` and `graph::Propagated` point to the examples that read them, and `stat::ChoiceFold` to
+    `choose`'s.
+- **Every example under its heading.** Nine functions ran their example under no "# Example" heading:
+  - `ground::edit::apply` and `project_out`;
+  - `ground::text::parse`;
+  - `law::count::params`, `edit_share` and `rounding_shift`;
+  - `law::table::tabulate` and `support`;
+  - `make::data::from_points`.
+
+  Each now has one, as every other example does. Nothing the packages do changes.
+
+### Tests
+
+- **An example is found by its heading.** `tests/test_rustdoc.py` refuses an item whose documentation runs an example
+  under no "# Example" heading (`tools/cds.py`'s `unheaded_examples`), so a reader that finds an item's example by its
+  heading finds them all. See [LLD §9.1](FASTWSP-SPEC-LLD.md#91-tests-inside-each-library).
+
 ## 0.8.14
 
 ### Added

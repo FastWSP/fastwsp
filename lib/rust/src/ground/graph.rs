@@ -361,7 +361,7 @@ pub(crate) fn distribution(
 
 /// The values of a fixed number of propagation steps (GRAPH-PROPAGATE): for each node a lower end
 /// in whole units of `2^-62`, and one slack for all, so each true value lies in
-/// `[lower, lower + slack]`.
+/// `[lower, lower + slack]`. [`propagate`]'s example reads one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Propagated {
     value: Vec<u64>,

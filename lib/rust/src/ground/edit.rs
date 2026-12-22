@@ -113,6 +113,8 @@ impl<'a> From<&'a Edit> for Source<'a> {
 /// indices or count of values do not fit the network, is an [`Error::GrammarError`] listing every
 /// such line; an arithmetic overflow is [`Error::Overflow`].
 ///
+/// # Example
+///
 /// ```
 /// use fastwsp::ground::{edit, text};
 /// let net = text::parse("arch 1-1 linear\nL1.W[0, 0] = 2")?;
@@ -175,6 +177,8 @@ pub fn diff(a: &Network<Rational>, b: &Network<Rational>) -> Result<Edit, Error>
 /// edit writes one statement `L<k>.W[:, j] = [...]` for each column it changes, in column order,
 /// so it changes at most rows × |J| weights (NB §1.4). `d` must have one entry for each row and
 /// must not be zero; every column must exist. Repeated columns count once.
+///
+/// # Example
 ///
 /// ```
 /// use fastwsp::ground::{edit, text};

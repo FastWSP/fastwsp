@@ -901,6 +901,8 @@ pub struct Observed {
 /// not list, or a class out of range; and what the rule compiler refuses, as a value that is
 /// not whole.
 ///
+/// # Example
+///
 /// ```
 /// use fastwsp::ground::num::Rational;
 /// use fastwsp::make::data::from_points;

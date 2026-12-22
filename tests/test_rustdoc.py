@@ -74,6 +74,16 @@ class Examples(unittest.TestCase):
         self.assertEqual(self.tool.runnable(doc), 2)
         self.assertEqual(self.tool.runnable([" ```ignore", " ```", " ```compile_fail", " ```"]), 0)
 
+    def test_every_example_is_under_an_example_heading(self):
+        self.assertEqual(self.tool.unheaded_examples(), [])
+
+    def test_an_example_before_its_heading_is_found(self):
+        self.assertEqual(self.tool.unheaded([" Adds.", "", " ```", " add();", " ```"]), 1)
+        self.assertEqual(self.tool.unheaded([" Adds.", "", " # Example", "", " ```", " add();", " ```"]), 0)
+        self.assertEqual(self.tool.unheaded([" # Examples", " ```rust", " ```", " ```", " ```"]), 0)
+        # a formula shown as text needs no heading, and a line of a block is never read as a heading
+        self.assertEqual(self.tool.unheaded([" ```text", " x = 1", " ```", " ```", " # Example", " ```"]), 1)
+
     def test_a_missing_example_and_a_stale_declaration_are_refused(self):
         count = dict(self.count, **{"NUM-RATIONAL": 0})
         self.assertEqual(self.tool.example_problems(self.ix, count),

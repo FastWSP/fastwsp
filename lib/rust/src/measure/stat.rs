@@ -1,4 +1,4 @@
-//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test; two coders' agreement beyond chance; a segmentation against a reference.
+//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test; two coders' agreement beyond chance; a segmentation against a reference; information gain, and the largest chosen exactly.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -3540,7 +3540,7 @@ impl Choice {
 /// The largest gain so far, given one gain at a time ([`choose`] as a fold): a gain's index is the
 /// number added before it. Only the best gain seen is held, its ties by index alone, so a choice
 /// among any number of attributes holds one gain's terms, and a caller may compute each gain, add
-/// it and let it go.
+/// it and let it go. [`choose`]'s example adds gains to one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChoiceFold {
     best: Vec<usize>,
@@ -3600,6 +3600,44 @@ impl ChoiceFold {
 /// The largest gain among `gains`, exactly (STAT-INFORMATION-GAIN): `None` when no gain is above
 /// 0, and for no gains, since a split that tells nothing is not chosen. A [`ChoiceFold`] over the
 /// gains in order, refused as it is.
+///
+/// It chooses among attributes by what they tell; `search::choose`, a later stratum, chooses
+/// among candidate networks by their scores.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::bits::Bits;
+/// use fastwsp::measure::stat::{choose, split_gain, ChoiceFold};
+///
+/// // Eight candidates in play, and three yes-or-no questions, each the set it answers yes for.
+/// let alive = Bits::full(8)?;
+/// let questions = [
+///     Bits::from_members(8, &[0, 1, 2, 3])?, // halves them
+///     Bits::from_members(8, &[0, 2, 4, 6])?, // halves them another way
+///     Bits::from_members(8, &[7])?,          // singles one out
+/// ];
+/// // Each candidate is its own class, so a question's gain is its split's: yes against no.
+/// let mut gains = Vec::new();
+/// for q in &questions {
+///     let yes = alive.intersection_count(q)? as u64;
+///     gains.push(split_gain(&[yes, alive.count() as u64 - yes])?);
+/// }
+/// // The two halvings tell one bit each, exactly: the tie is given whole, for the caller to settle.
+/// let choice = choose(&gains)?.expect("a question that tells something");
+/// assert_eq!(choice.best(), &[0, 1]);
+/// // The same choice one gain at a time, each let go once added: the fold holds the best alone.
+/// let mut fold = ChoiceFold::new();
+/// for g in &gains {
+///     fold.add(g)?;
+/// }
+/// assert_eq!(fold.choice(), Some(choice));
+/// // Once the first halving is answered "yes", it tells nothing more, and is never chosen.
+/// let narrowed = alive.intersection(&questions[0])?;
+/// let again = narrowed.intersection_count(&questions[0])? as u64;
+/// assert_eq!(choose(&[split_gain(&[again, narrowed.count() as u64 - again])?])?, None);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
 pub fn choose(gains: &[InformationGain]) -> Result<Option<Choice>, Error> {
     let mut fold = ChoiceFold::new();
     for g in gains {

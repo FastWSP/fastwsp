@@ -19,6 +19,8 @@ use crate::Error;
 ///
 /// It needs at least two widths, and no width may be zero. A count past `u128` is refused.
 ///
+/// # Example
+///
 /// ```
 /// use fastwsp::law::count::params;
 /// assert_eq!(params(&[500, 32, 32, 5]).unwrap(), 17_253);
@@ -85,6 +87,8 @@ pub fn edit_size<S: Clone + PartialEq>(a: &Network<S>, b: &Network<S>) -> Result
 /// The share of an edit, exactly: `changed / total` (NB §1.4, ρ = ‖Δ‖₀ / P).
 ///
 /// `total` must be at least 1 and `changed` at most `total`.
+///
+/// # Example
 ///
 /// ```
 /// use fastwsp::law::count::edit_share;
@@ -207,6 +211,8 @@ pub fn signature(net: &Network<Rational>) -> Result<(Rational, usize), Error> {
 /// The bound holds under either tie rule, and it is reached: weights and bias all `δ` from their
 /// rounded values, in the direction of the input's signs. Exact; past 38 decimals `δ` leaves the
 /// 128-bit range and is refused with `Overflow`.
+///
+/// # Example
 ///
 /// ```
 /// use fastwsp::ground::num::Rational;

@@ -800,6 +800,39 @@ def runnable(doc):
     return n
 
 
+EXAMPLE_HEADING = re.compile(r"#{1,6}\s+Examples?$")
+PUB_ITEM = re.compile(r"\s*pub(?:\(crate\))?\s+(?:const\s+)?(?:fn|struct|enum|trait|type|const|static)\s+(\w+)")
+
+
+def unheaded(doc):
+    """The runnable code blocks in doc lines that no "# Example" heading comes before: a reader that looks for an
+    item's example by its heading, as a documentation site does, would miss them."""
+    n, inside, headed = 0, False, False
+    for line in doc:
+        s = line.strip()
+        if s.startswith("```"):
+            if not inside and not headed:
+                n += not any(word in s[3:] for word in NOT_RUN)
+            inside = not inside
+        elif not inside and EXAMPLE_HEADING.match(s):
+            headed = True
+    return n
+
+
+def unheaded_examples(src=RUST_SRC):
+    """Each public item of the crate whose documentation runs an example under no "# Example" heading, as
+    `path:line name`. A module's own page (`//!`) is not an item, and keeps its own headings."""
+    out = []
+    for path in sorted(src.rglob("*.rs")):
+        body = path.read_text(encoding="utf-8").partition("#[cfg(test)]")[0]
+        lines = body.split("\n")
+        for i, line in enumerate(lines):
+            m = PUB_ITEM.match(line)
+            if m and unheaded(item_header(lines, i)[0]):
+                out.append(f"{path.relative_to(src).as_posix()}:{i + 1} {m.group(1)}")
+    return out
+
+
 def examples(ix):
     """Each capability's runnable examples on its first entry item, by code, counted from the source."""
     out = {}

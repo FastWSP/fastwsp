@@ -30,6 +30,8 @@ pub type Row = (Vec<Rational>, Vec<Rational>);
 /// The whole table of a network on a domain: each point with its exact outputs, first input
 /// slowest (NB §4.1).
 ///
+/// # Example
+///
 /// ```
 /// use fastwsp::ground::{num::Rational, text::parse};
 /// use fastwsp::law::table::tabulate;
@@ -217,6 +219,8 @@ pub struct Support {
 /// Refused: what [`tabulate`] refuses; no parts at all; a domain that lists a value twice for one
 /// input; and a point that does not lie on the domain, either for its number of values or for a
 /// value its input does not list.
+///
+/// # Example
 ///
 /// ```
 /// use fastwsp::ground::{num::Rational, text::parse};
