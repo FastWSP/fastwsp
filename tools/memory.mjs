@@ -16,7 +16,7 @@ import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
-  "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged"];
+  "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -210,8 +210,27 @@ if (isMainThread) {
     } else {
       line = false; // a release from before the averaged perceptron
     }
+  } else if (name === "rows" || name === "pagerank") {
+    if (ground.graph?.Rows) {
+      const [from, to, counts] = [new Uint32Array(100000), new Uint32Array(100000), new Uint32Array(100000)];
+      for (let u = 0, e = 0; u < 2000; u++) {
+        for (let i = 0; i < 50; i++, e++) [from[e], to[e], counts[e]] = [u, (u * 7919 + i * 104729) % 2000, 1 + ((u + i) % 5)];
+      }
+      if (name === "rows") {
+        before = memory();
+        held = new ground.graph.Rows(2000, from, to, counts);
+      } else {
+        const rows = new ground.graph.Rows(2000, from, to, counts);
+        before = memory();
+        held = fastwsp.measure.rank.pagerank(rows, [[0, 1]], "17/20", 10, 1000);
+        held.rows = rows;
+      }
+    } else {
+      line = false; // a release from before the graph
+    }
   }
   parentPort.postMessage(line ? `memory js ${version} ${name} peak ${memory() - before}` : "");
   held?.net?.free();
+  held?.rows?.free();
   held?.free();
 }

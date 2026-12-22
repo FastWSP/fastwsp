@@ -21,6 +21,8 @@ rust two-way 7168
 rust permutation 45056
 rust learning 270336
 rust averaged 325632
+rust rows 2244608
+rust pagerank 89088
 js load 1376256
 js forward 655360
 js stream 327680
@@ -38,3 +40,5 @@ js two-way 65536
 js permutation 131072
 js learning 2686976
 js averaged 2621440
+js rows 4718592
+js pagerank 65536

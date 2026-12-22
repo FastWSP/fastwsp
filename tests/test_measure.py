@@ -21,7 +21,8 @@ from fastwsp.ground.num import log2_fixed
 from fastwsp.make.data import from_rule, split
 from fastwsp.make.fault import plant
 from fastwsp.measure.oracle import Aim, Budget, Host, rescore_exact
-from fastwsp.measure.rank import Collection
+from fastwsp.ground.graph import Rows
+from fastwsp.measure.rank import Collection, PageRank, pagerank
 from fastwsp.measure.stat import (Gains, InterCoder, InterCoderFold, Permutations, PValue, SegmentProbes, TwoWay,
                                   TwoWayFold, depth, gains, inter_coder, offer, random_pick, random_pick_cases, se,
                                   se_paired, se_paired_variance, se_variance, segment_probes, selection_gain, two_way,
@@ -538,6 +539,107 @@ def dealt(blocks, seed, name, k):
             order[start + top], order[start + j] = order[start + j], order[start + top]
         start += n
     return order
+
+
+def _pagerank(edges, n, restart, d):
+    """π = (1 − d)·v·(I − dP)⁻¹, solved exactly in Fractions: (I − dP)ᵀ·πᵀ = (1 − d)·vᵀ."""
+    rows = {}
+    for a, b, w in edges:
+        rows.setdefault(a, {}).setdefault(b, 0)
+        rows[a][b] += w
+    m = [[F(int(i == j)) for j in range(n)] + [F(0)] for i in range(n)]
+    for a, row in rows.items():
+        total = sum(row.values())
+        for b, w in row.items():
+            if total:
+                m[b][a] -= d * F(w, total)
+    for u, w in restart:
+        m[u][n] += (1 - d) * F(w)
+    for c in range(n):
+        p = next(r for r in range(c, n) if m[r][c] != 0)
+        m[c], m[p] = m[p], m[c]
+        m[c] = [x / m[c][c] for x in m[c]]
+        for r in range(n):
+            if r != c and m[r][c] != 0:
+                f = m[r][c]
+                m[r] = [x - f * y for x, y in zip(m[r], m[c])]
+    return [m[i][n] for i in range(n)]
+
+
+class PersonalisedPageRank(unittest.TestCase):
+    """PageRank's top k, its order proved by a radius that holds for the exact shares, against the exact solution in
+    Fractions. The cases are the crate's, so the three languages are held to the same answers."""
+
+    EXAMPLE = [(0, 1, 1), (0, 2, 1), (1, 0, 1), (1, 3, 1), (2, 0, 1)]
+
+    def check(self, pr, exact, k):
+        for v, pi in enumerate(exact):
+            self.assertLessEqual(abs(F(pr.estimate(v)) - pi), F(pr.radius), v)
+        groups = pr.groups
+        for i, g in enumerate(groups):
+            for later in groups[i + 1:]:
+                self.assertTrue(all(exact[a] > exact[b] for a in g for b in later), groups)
+        flat = [v for g in groups for v in g]
+        self.assertGreaterEqual(len(flat), min(k, len(exact)))
+        if groups:
+            rest = [exact[u] for u in range(len(exact)) if u not in flat]
+            self.assertTrue(all(exact[a] >= r for a in groups[-1] for r in rest))
+        for w in zip(groups, groups[1:]):
+            self.assertGreater(pr.estimate(w[0][-1]) - pr.estimate(w[1][0]), 2 * pr.radius)
+
+    def test_the_example_proves_its_order_and_keeps_the_twins_together(self):
+        rows = Rows(4, self.EXAMPLE)
+        pr = pagerank(rows, [(0, 1)], F(17, 20), 4, 1000)
+        self.assertIsInstance(pr, PageRank)
+        self.assertEqual((pr.groups, pr.decided), ([[0], [1, 2], [3]], False))
+        self.assertEqual(pr.estimate(1), pr.estimate(2))
+        # The values JavaScript pins, bit for bit.
+        self.assertEqual((pr.steps, pr.radius), (121, 5.319818659662212e-15))
+        self.assertEqual(pr.estimates, [0.32742155525238736, 0.13915416098226469, 0.13915416098226469,
+                                        0.05914051841746246])
+        self.check(pr, _pagerank(self.EXAMPLE, 4, [(0, 1)], F(17, 20)), 4)
+        one = pagerank(rows, [(0, 1)], F(17, 20), 1, 1000)
+        self.assertEqual((one.groups, one.decided), ([[0]], True))
+        self.assertLess(one.steps, pr.steps)
+        self.assertEqual(len(pr.estimates), 4)
+
+    def test_over_random_graphs_the_radius_holds_and_the_groups_are_in_order(self):
+        rng = random.Random(1998)
+        for _ in range(120):
+            n = rng.randint(1, 7)
+            edges = [(rng.randrange(n), rng.randrange(n), rng.choice([1, 2, 3, 5, (1 << 60) + 7]))
+                     for _ in range(rng.randint(0, 14))]
+            rows = Rows(n, edges)
+            d = rng.choice([F(17, 20), F(1, 2), F(99, 100), F(1, 7)])
+            a = rng.randrange(n)
+            restart = [(a, 1)] if rng.random() < 0.5 else [(a, F(1, 3)), (rng.randrange(n), F(2, 3))]
+            k = rng.randint(0, n)
+            pr = pagerank(rows, restart, d, k, rng.choice([0, 1, 5, 1000]))
+            self.check(pr, _pagerank(edges, n, restart, d), k)
+
+    def test_the_radius_is_the_residual_over_one_minus_d(self):
+        pr = pagerank(Rows(2, [(0, 1, 1)]), [(0, 1)], F(1, 2), 1, 0)
+        self.assertTrue(2 <= pr.radius < 2 + 1e-14, pr.radius)
+        self.assertEqual((pr.steps, pr.groups, pr.estimates), (0, [[0, 1]], [1.0, 0.0]))
+
+    def test_unreached_nodes_tie_at_zero_and_a_row_of_no_weight_leaks(self):
+        rows = Rows(5, [(0, 1, 1), (0, 2, 1), (1, 0, 1), (2, 0, 1), (3, 4, 1)])
+        pr = pagerank(rows, [(0, 1)], F(17, 20), 4, 10_000)
+        self.assertEqual(pr.groups, [[0], [1, 2], [3, 4]])
+        self.assertLess(pr.steps, 10_000)
+        self.assertEqual((pr.estimate(3), pr.estimate(9)), (0.0, 0.0))
+        self.assertLess(sum(pagerank(Rows(2, [(0, 1, 1)]), [(0, 1)], F(1, 2), 2, 1000).estimates), 0.76)
+
+    def test_what_pagerank_refuses(self):
+        rows = Rows(2, [(0, 1, 1)])
+        for d in (0, 1, F(3, 2), F(-1, 2)):
+            with self.assertRaises(OutsideDomain):
+                pagerank(rows, [(0, 1)], d, 1, 10)
+        for restart in ([(5, 1)], [(0, F(1, 2))], [(0, F(3, 2)), (1, F(-1, 2))]):
+            with self.assertRaises(OutsideDomain):
+                pagerank(rows, restart, F(1, 2), 1, 10)
+        with self.assertRaises(InexactRefused):
+            pagerank(rows, [(0, 1)], 0.85, 1, 10)
 
 
 class PermutationTest(unittest.TestCase):

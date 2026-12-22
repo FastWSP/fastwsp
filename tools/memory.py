@@ -10,7 +10,7 @@ the timing run's workload through every exact, float and scaled pass; `stream`, 
 points added 1,000 times; `stream-block`, the same with the points given as two blocks, the inputs and the classes;
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
-`two-way`, `permutation`, `learning` and `averaged`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case
+`two-way`, `permutation`, `learning`, `averaged`, `rows` and `pagerank`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case
 uses, as a release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -34,7 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
-         "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged"]
+         "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -252,6 +252,21 @@ def case(name):
         start = parse("arch 64-4 linear")
         before = peak_rss()
         averaged = averaged_perceptron(start, counted, 5)  # noqa: F841
+    elif name in ("rows", "pagerank"):
+        try:
+            from fastwsp.ground.graph import Rows
+            from fastwsp.measure.rank import pagerank
+        except ImportError:
+            return None  # a release from before the graph: no line
+        from fractions import Fraction
+        edges = [(u, (u * 7919 + i * 104729) % 2000, 1 + (u + i) % 5) for u in range(2000) for i in range(50)]
+        if name == "rows":
+            before = peak_rss()
+            rows = Rows(2000, edges)
+        else:
+            rows = Rows(2000, edges)
+            before = peak_rss()
+            ranked = pagerank(rows, [(0, 1)], Fraction(17, 20), 10, 1000)  # noqa: F841
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

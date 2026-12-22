@@ -30,7 +30,9 @@
 //! arrangements drawn of 1,000 units in ten blocks of 100, a statistic computed at each, and their
 //! p-value; `learning`, the perceptron for five passes over 1,000 points of 64 values in four
 //! classes from a zero network, and Winnow's demotion for five passes over 1,000 points of 64 bits;
-//! `averaged`, the averaged perceptron for the same five passes over the same 1,000 points.
+//! `averaged`, the averaged perceptron for the same five passes over the same 1,000 points; `rows`,
+//! weighted rows of 2,000 nodes built from 100,000 edges, 50 from each node; `pagerank`, the
+//! personalised PageRank of node 0 over those rows, its top 10, at d = 17/20.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -46,6 +48,7 @@
 mod workload;
 
 use fastwsp::ground::block::Block;
+use fastwsp::ground::graph::Rows;
 use fastwsp::ground::lex::{block_scores, hashed_counts, tile, Cutoff, Splitter, SuffixRules};
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
@@ -54,7 +57,7 @@ use fastwsp::ground::text::parse;
 use fastwsp::ground::vec::Int8Vectors;
 use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::data::{from_points, from_rule, NaiveBayesFold, ObservedFold, Points};
-use fastwsp::measure::rank::Collection;
+use fastwsp::measure::rank::{pagerank, Collection};
 use fastwsp::measure::stat::{Permutations, TwoWayFold};
 use fastwsp::search::repair::{averaged_perceptron, perceptron, winnow, Winnow};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -353,6 +356,25 @@ fn main() {
         measure(|| averaged_perceptron(&start, &counted, 5).expect("the averaged perceptron"));
     print("averaged", (peak, held));
     drop(averaged);
+
+    let edges: Vec<(usize, usize, u64)> = (0..2_000_usize)
+        .flat_map(|u| {
+            (0..50_usize).map(move |i| {
+                (
+                    u,
+                    (u * 7919 + i * 104_729) % 2_000,
+                    1 + ((u + i) % 5) as u64,
+                )
+            })
+        })
+        .collect();
+    let (peak, held, rows) = measure(|| Rows::from_counts(2_000, &edges).expect("the rows"));
+    print("rows", (peak, held));
+    let d = Rational::new(17, 20).expect("d");
+    let (peak, held, ranked) =
+        measure(|| pagerank(&rows, &[(0, Rational::ONE)], &d, 10, 1_000).expect("the ranking"));
+    print("pagerank", (peak, held));
+    drop((rows, ranked));
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

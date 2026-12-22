@@ -177,6 +177,17 @@ In order of publication. The notebook cites each one in the section that uses it
   average smoothing, and the cutoffs s̄ − σ and s̄ − σ/2. Credited in `LEX-TEXTTILING` and `LEX-TEXTTILING-DEPTH`, each
   extended: the cosine is exact in fixed point, and the cutoff is decided by comparing squares or given as a fixed
   depth, on any exact gap scores.
+- Page, L., Brin, S., Motwani, R., & Winograd, T. (1998). The PageRank Citation Ranking: Bringing Order to the Web.
+  Manuscript in progress. The draft read here is dated 29 January 1998 and prints no authors; they are named as Brin &
+  Page (1998) cite it, their reference [7]. The rank of a page as where a walk goes that follows a link or turns to a
+  source of rank E (Definition 1), computed by iterating from E (§2.6), and E a single page for a personalised
+  PageRank (§6). Credited in `GRAPH-PROPAGATE`, extended: a fixed number of steps in integers at 2^62, every floor
+  counted, so each value is enclosed exactly. Credited in `RANK-PAGERANK`, extended: an edge's share is its weight over
+  its row's total, a row of no weight passes nothing on, and the order of the top k is proved or given as groups.
+- Brin, S., & Page, L. (1998). [The anatomy of a large-scale hypertextual Web search
+  engine](https://doi.org/10.1016/S0169-7552(98)00110-X). Computer Networks and ISDN Systems, 30(1–7), 107–117.
+  PageRank with the damping factor d ("We usually set d to 0.85", §2.1.1), and the variation that adds it to a single
+  page or a group of pages, for personalisation (§2.1.2). Credited in `RANK-PAGERANK`.
 - Pevzner, L., & Hearst, M. A. (2002). [A Critique and Improvement of an Evaluation Metric for Text
   Segmentation](https://aclanthology.org/J02-1002/). Computational Linguistics, 28(1), 19–36. Pk as it is computed:
   a probe of k units moved along the text, a penalty where the hypothesis and the reference disagree on whether its two
@@ -188,6 +199,9 @@ In order of publication. The notebook cites each one in the section that uses it
   paper](https://aclanthology.org/W97-0304/), Text Segmentation Using Exponential Models, Proceedings of EMNLP 1997,
   35–46, which has been read: it defines P_μ, a probability of agreement over a distribution of distances, of which Pk
   is the error at the one distance k.
+- Haveliwala, T. H. (2002). [Topic-Sensitive PageRank](https://doi.org/10.1145/511446.511513). Proceedings of the
+  11th International Conference on World Wide Web, 517–526. Personalised PageRank in the form computed here, its
+  equation 5, with α = 1 − d and the personalisation vector p = v. Credited in `GRAPH-PROPAGATE` and `RANK-PAGERANK`.
 - Artstein, R., & Poesio, M. (2008). [Inter-coder agreement for computational
   linguistics](https://doi.org/10.1162/coli.07-034-R2). Computational Linguistics, 34(4), 555–596. The account of
   Cohen's kappa and Scott's pi that their two credits rest on (§2.4), and its worked example (§2.7, Tables 4 and 5),

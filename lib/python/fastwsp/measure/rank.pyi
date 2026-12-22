@@ -3,9 +3,10 @@
 from collections.abc import Sequence
 from fractions import Fraction
 from typing import ClassVar, Self, final
+from fastwsp.ground.graph import Rows
 from fastwsp.ground.num import Rational
 
-__all__ = ["Collection"]
+__all__ = ["Collection", "PageRank", "pagerank"]
 
 
 @final
@@ -25,3 +26,24 @@ class Collection:
     def __eq__(self, value: Collection, /) -> bool: ...
     def __repr__(self) -> str: ...
     __hash__: ClassVar[None]  # type: ignore[assignment]
+
+
+@final
+class PageRank:
+    @property
+    def groups(self) -> list[list[int]]: ...
+    @property
+    def decided(self) -> bool: ...
+    @property
+    def radius(self) -> float: ...
+    def estimate(self, v: int) -> float: ...
+    @property
+    def estimates(self) -> list[float]: ...
+    @property
+    def steps(self) -> int: ...
+    def __eq__(self, value: PageRank, /) -> bool: ...
+    def __repr__(self) -> str: ...
+    __hash__: ClassVar[None]  # type: ignore[assignment]
+
+
+def pagerank(rows: Rows, restart: Sequence[tuple[int, Rational | int | Fraction]], d: Rational | int | Fraction, k: int, max_steps: int) -> PageRank: ...

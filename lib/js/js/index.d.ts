@@ -33,6 +33,13 @@ export declare namespace ground {
     const check: typeof m.gate_check;
     const spotCheck: typeof m.gate_spot_check;
   }
+  namespace graph {
+    const Propagated: typeof m.Propagated;
+    type Propagated = m.Propagated;
+    const Rows: typeof m.Rows;
+    type Rows = m.Rows;
+    const propagate: typeof m.graph_propagate;
+  }
   namespace lex {
     const Pieces: typeof m.Pieces;
     type Pieces = m.Pieces;
@@ -236,6 +243,9 @@ export declare namespace measure {
   namespace rank {
     const Collection: typeof m.Collection;
     type Collection = m.Collection;
+    const PageRank: typeof m.PageRank;
+    type PageRank = m.PageRank;
+    const pagerank: typeof m.rank_pagerank;
   }
   namespace stat {
     const Evidence: typeof m.Evidence;

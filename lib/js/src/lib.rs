@@ -14,7 +14,7 @@
 //! as a `BigInt`, a `u128` or an `i128` as its decimal text, which a `u128` going in may also be;
 //! counts and indices as numbers.
 
-use fastwsp::ground::{block, edit, gate, lex, lp, net, num, seed, text, vec};
+use fastwsp::ground::{block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -1632,6 +1632,72 @@ impl JsCollection {
     }
 }
 
+/// Personalised PageRank's top `k` (RANK-PAGERANK): `groups`, the top `k` in order as groups,
+/// every member of a group proved above every member of the groups after it; `decided`, true when
+/// every group is one node; `radius`, proved around every estimate; `estimate(v)` and
+/// `estimates`, a `Float64Array`, the iteration's doubles; `steps`, the steps it took.
+#[wasm_bindgen(js_name = PageRank)]
+pub struct JsPageRank(rank::PageRank);
+
+#[wasm_bindgen(js_class = PageRank)]
+impl JsPageRank {
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly (readonly number[])[]")]
+    pub fn groups(&self) -> JsValue {
+        groups_out(self.0.groups())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn decided(&self) -> bool {
+        self.0.decided()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn radius(&self) -> f64 {
+        self.0.radius()
+    }
+
+    pub fn estimate(&self, v: JsValue) -> Out<f64> {
+        Ok(self.0.estimate(count(&v)?))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn estimates(&self) -> js_sys::Float64Array {
+        js_sys::Float64Array::from(self.0.estimates())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn steps(&self) -> u32 {
+        self.0.steps()
+    }
+
+    pub fn equals(&self, other: &JsPageRank) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The personalised PageRank of `restart` over `rows`, `x = d·x·P + (1 − d)·v`, its top `k`
+/// proved in order or given as groups (RANK-PAGERANK): `restart` is `v`, an array of `[node,
+/// weight]` pairs of exact non-negative weights summing to 1; `d` exact, in `(0, 1)`; at most
+/// `maxSteps` steps.
+#[wasm_bindgen]
+pub fn rank_pagerank(
+    rows: &JsRows,
+    restart: JsValue,
+    d: JsValue,
+    k: JsValue,
+    max_steps: JsValue,
+) -> Out<JsPageRank> {
+    rank::pagerank(
+        &rows.0,
+        &distribution_of(&restart, "a restart")?,
+        &exact(&d)?,
+        count(&k)?,
+        count(&max_steps)?,
+    )
+    .map(JsPageRank)
+    .map_err(refused)
+}
+
 /// TextTiling's boundaries from gap scores: `smoothed` and `depths` (exact texts, one a gap) and
 /// `boundaries` (the gaps that are boundaries, in increasing order).
 #[wasm_bindgen(js_name = Tiling)]
@@ -1988,6 +2054,217 @@ pub fn lp_verify(rows: JsValue, g: JsValue, solution: JsValue) -> Out<Vec<String
         Err(reason) => return Ok(vec![format!("the answer does not read: {reason}")]),
     };
     lp::verify(&rows, &g, &solution).map_err(refused)
+}
+
+// ground.graph
+
+/// Node indices given as a `Uint32Array`, copied once into the module's memory, or as an array of
+/// counts.
+fn nodes_of(v: &JsValue, what: &'static str) -> Out<Vec<usize>> {
+    if let Some(t) = v.dyn_ref::<js_sys::Uint32Array>() {
+        return Ok(t.to_vec().into_iter().map(|x| x as usize).collect());
+    }
+    indices(v, what)
+}
+
+/// Whole weights given as a `Uint32Array` or a `BigUint64Array`, copied once into the module's
+/// memory, or as an array of safe integers or `BigInt`s.
+fn weights_of(v: &JsValue) -> Out<Vec<u64>> {
+    if let Some(t) = v.dyn_ref::<js_sys::Uint32Array>() {
+        return Ok(t.to_vec().into_iter().map(u64::from).collect());
+    }
+    if let Some(t) = v.dyn_ref::<js_sys::BigUint64Array>() {
+        return Ok(t.to_vec());
+    }
+    list(v, "weights")?.iter().map(count).collect()
+}
+
+/// Edges given as three arrays of one length, each edge `(from[i], to[i], weight[i])`.
+fn edges_of<W>(from: &JsValue, to: &JsValue, weights: Vec<W>) -> Out<Vec<(usize, usize, W)>> {
+    let (from, to) = (
+        nodes_of(from, "the edges' sources")?,
+        nodes_of(to, "the edges' targets")?,
+    );
+    if from.len() != to.len() || from.len() != weights.len() {
+        return Err(outside(
+            "graph rows",
+            format!(
+                "{} sources, {} targets and {} weights; one each an edge",
+                from.len(),
+                to.len(),
+                weights.len()
+            ),
+        ));
+    }
+    Ok(from
+        .into_iter()
+        .zip(to)
+        .zip(weights)
+        .map(|((a, b), w)| (a, b, w))
+        .collect())
+}
+
+/// A distribution over nodes: an array of `[node, weight]` pairs, each weight exact.
+fn distribution_of(v: &JsValue, what: &'static str) -> Out<Vec<(usize, Rational)>> {
+    list(v, what)?
+        .iter()
+        .map(|p| {
+            let items = list(p, what)?;
+            let [node, weight] = items.as_slice() else {
+                return Err(outside(what, "a pair is not [node, weight]".into()));
+            };
+            Ok((count(node)?, exact(weight)?))
+        })
+        .collect()
+}
+
+/// Weighted rows (GRAPH-ROWS): `new Rows(n, from, to, counts)` from three arrays of one length,
+/// each edge `(from[i], to[i], counts[i])`, the nodes a `Uint32Array` or an array of counts and the
+/// counts a `Uint32Array`, a `BigUint64Array` or an array of whole numbers; `Rows.fromWeights(n,
+/// from, to, weights)` from exact non-negative weights, each row scaled by the least common
+/// multiple of its denominators. Repeated edges add, a weight of 0 is dropped, an edge from a node
+/// to itself is kept. `row(u)` is `[targets, weights]`, a `Uint32Array` and a `BigUint64Array`;
+/// `total(u)` decimal text; `share(u, v)` exact text.
+#[wasm_bindgen(js_name = Rows)]
+pub struct JsRows(graph::Rows);
+
+#[wasm_bindgen(js_class = Rows)]
+impl JsRows {
+    #[wasm_bindgen(constructor)]
+    pub fn new(n: JsValue, from: JsValue, to: JsValue, counts: JsValue) -> Out<JsRows> {
+        let edges = edges_of(&from, &to, weights_of(&counts)?)?;
+        graph::Rows::from_counts(count(&n)?, &edges)
+            .map(JsRows)
+            .map_err(refused)
+    }
+
+    /// The rows from exact non-negative weights.
+    #[wasm_bindgen(js_name = fromWeights)]
+    pub fn from_weights(n: JsValue, from: JsValue, to: JsValue, weights: JsValue) -> Out<JsRows> {
+        let edges = edges_of(&from, &to, exacts(&weights)?)?;
+        graph::Rows::from_weights(count(&n)?, &edges)
+            .map(JsRows)
+            .map_err(refused)
+    }
+
+    /// The number of nodes.
+    #[wasm_bindgen(getter)]
+    pub fn nodes(&self) -> usize {
+        self.0.nodes()
+    }
+
+    /// The number of edges, repeated ones counted once.
+    #[wasm_bindgen(getter)]
+    pub fn edges(&self) -> usize {
+        self.0.edges()
+    }
+
+    /// Row `u`: `[targets, weights]`, the nodes it points to in increasing order.
+    #[wasm_bindgen(unchecked_return_type = "readonly [Uint32Array, BigUint64Array]")]
+    pub fn row(&self, u: JsValue) -> Out<JsValue> {
+        let (targets, weights) = self.0.row(count(&u)?);
+        Ok(frozen([
+            js_sys::Uint32Array::from(targets).into(),
+            js_sys::BigUint64Array::from(weights).into(),
+        ]))
+    }
+
+    /// Row `u`'s total weight, as decimal text.
+    pub fn total(&self, u: JsValue) -> Out<String> {
+        Ok(self.0.total(count(&u)?).to_string())
+    }
+
+    /// The share of the edge from `u` to `v` in `u`'s row, as exact text: `"0"` where there is
+    /// none.
+    pub fn share(&self, u: JsValue, v: JsValue) -> Out<String> {
+        self.0
+            .share(count(&u)?, count(&v)?)
+            .map(|r| r.to_string())
+            .map_err(refused)
+    }
+
+    /// The bytes the rows hold.
+    #[wasm_bindgen(getter)]
+    pub fn bytes(&self) -> usize {
+        self.0.bytes()
+    }
+
+    pub fn equals(&self, other: &JsRows) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The values of a fixed number of propagation steps (GRAPH-PROPAGATE): `lower(v)` and
+/// `upper(v)` as exact texts, the true value between them; `slack`, the one width of every
+/// interval; `scaled`, the lower ends in whole units of `2^-62` as a `BigUint64Array`, and
+/// `scaledSlack` as decimal text; `top(k)`, the `k` highest as groups.
+#[wasm_bindgen(js_name = Propagated)]
+pub struct JsPropagated(graph::Propagated);
+
+#[wasm_bindgen(js_class = Propagated)]
+impl JsPropagated {
+    pub fn lower(&self, v: JsValue) -> Out<String> {
+        self.0
+            .lower(count(&v)?)
+            .map(|r| r.to_string())
+            .map_err(refused)
+    }
+
+    pub fn upper(&self, v: JsValue) -> Out<String> {
+        self.0
+            .upper(count(&v)?)
+            .map(|r| r.to_string())
+            .map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn slack(&self) -> Out<String> {
+        self.0.slack().map(|r| r.to_string()).map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn scaled(&self) -> js_sys::BigUint64Array {
+        js_sys::BigUint64Array::from(self.0.scaled())
+    }
+
+    #[wasm_bindgen(getter = scaledSlack)]
+    pub fn scaled_slack(&self) -> String {
+        self.0.scaled_slack().to_string()
+    }
+
+    /// The `k` highest nodes, in order, as groups.
+    #[wasm_bindgen(unchecked_return_type = "readonly (readonly number[])[]")]
+    pub fn top(&self, k: JsValue) -> Out<JsValue> {
+        Ok(groups_out(&self.0.top(count(&k)?)))
+    }
+
+    pub fn equals(&self, other: &JsPropagated) -> bool {
+        self.0 == other.0
+    }
+}
+
+fn groups_out(groups: &[Vec<usize>]) -> JsValue {
+    frozen(groups.iter().map(|g| frozen(g.iter().map(|v| n(*v)))))
+}
+
+/// `steps` steps of `x = d·x·P + (1 − d)·v` from `x = v` (GRAPH-PROPAGATE), in integers at scale
+/// `2^62`, every floor counted: `start` is `v`, an array of `[node, weight]` pairs of exact
+/// non-negative weights summing to 1; `d` exact, in `[0, 1]`.
+#[wasm_bindgen]
+pub fn graph_propagate(
+    rows: &JsRows,
+    start: JsValue,
+    d: JsValue,
+    steps: JsValue,
+) -> Out<JsPropagated> {
+    graph::propagate(
+        &rows.0,
+        &distribution_of(&start, "a start")?,
+        &exact(&d)?,
+        count(&steps)?,
+    )
+    .map(JsPropagated)
+    .map_err(refused)
 }
 
 // ground.gate

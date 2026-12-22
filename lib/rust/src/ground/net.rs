@@ -1220,8 +1220,9 @@ pub fn grid(domain: &[Vec<Rational>], inputs: usize) -> Result<Vec<Vec<Rational>
     }
 }
 
-/// The exact network as `f64` weights, each the nearest double within two units in the last
-/// place (see [`Rational::to_f64`]).
+/// The exact network as `f64` weights, each a double within three units in the last place of
+/// its exact value, and the nearest where its numerator and denominator are below `2^53` (see
+/// [`Rational::to_f64`]).
 pub fn to_float(net: &Network<Rational>) -> Network<Float> {
     net.map(|r| Float(r.to_f64()))
 }

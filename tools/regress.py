@@ -338,6 +338,29 @@ def lp_simplex():
             run(lambda: maximize([([1], 1)], [1, 1])), run(lambda: maximize([([1 << 127], 1)], [1])))
 
 
+@case("ground.graph.Rows", "ground.graph.Propagated", "ground.graph.propagate")
+def graph_rows_and_propagate():
+    from fastwsp.ground.graph import Rows, propagate
+    edges = [(0, 1, 3), (0, 2, 1), (1, 0, 1), (1, 3, 2), (2, 2, 1), (2, 4, 5), (3, 1, 7)]
+    rows = Rows(5, edges)
+    top = (1 << 64) - 1
+    big = Rows(2, [(0, 0, top), (0, 1, top)])
+    halves = Rows.from_weights(2, [(0, 0, F(1, 3)), (0, 1, F(1, 6)), (0, 1, F(1, 6))])
+    runs = [propagate(rows, start, d, steps) for d in (F(17, 20), F(1, 3), 0, 1)
+            for start in ([(0, 1)], [(1, F(1, 3)), (3, F(2, 3))]) for steps in (0, 1, 9)]
+    return (show(rows), [rows.row(u) for u in range(5)], [rows.total(u) for u in range(5)],
+            [rows.share(0, v) for v in range(5)], rows.bytes, show(big), big.total(0), big.share(0, 1),
+            show(halves), Rows(3, [(2, 0, 1), (1, 1, 0), (0, 2, 4), (0, 2, 2)]) == Rows(3, [(0, 2, 6), (2, 0, 1)]),
+            [(p.scaled, p.scaled_slack, p.slack, [(p.lower(v), p.upper(v)) for v in range(5)], p.top(3))
+             for p in runs],
+            run(lambda: Rows(2, [(0, 2, 1)])), run(lambda: Rows(2, [(0, 1, -1)])),
+            run(lambda: Rows(2, [(0, 1, 1 << 64)])), run(lambda: Rows(2, [(0, 1, top), (0, 1, 1)])),
+            run(lambda: Rows.from_weights(2, [(0, 1, F(-1, 2))])),
+            run(lambda: Rows.from_weights(2, [(0, 0, F(1, (1 << 61) - 1)), (0, 1, F(1, (1 << 31) - 1))])),
+            run(lambda: propagate(rows, [(0, 1)], F(3, 2), 1)), run(lambda: propagate(rows, [(0, F(1, 2))], 1, 1)),
+            run(lambda: propagate(rows, [(5, 1)], 1, 1)), run(lambda: propagate(rows, [(0, F(1, 1 << 65))], 0, 1)))
+
+
 @case("ground.edit.Edit")
 def edit_text():
     from fastwsp.ground.edit import Edit
@@ -853,6 +876,25 @@ def rank_bm25_rank():
     return [ranked, c.rank([0], [], 1, 0, 16), run(lambda: Collection().rank([0], [], 1, 0, 16)),
             run(lambda: c.rank([0], [], -1, 0, 16)), run(lambda: c.rank([0], [], 1, 2, 16)),
             run(lambda: c.rank([0], [], 1, 0, 49)), run(lambda: blank.rank([0], [[1], [0]], 1, F(1, 2), 16, 0))]
+
+
+@case("measure.rank.pagerank", "measure.rank.PageRank")
+def rank_pagerank():
+    from fastwsp.ground.graph import Rows
+    from fastwsp.measure.rank import pagerank
+    twins = Rows(4, [(0, 1, 1), (0, 2, 1), (1, 0, 1), (2, 0, 1), (1, 3, 1), (2, 3, 1), (3, 0, 1)])
+    edges = [(0, 1, 3), (0, 2, 1), (1, 0, 1), (1, 3, 2), (2, 2, 1), (2, 4, 5), (3, 1, 7)]
+    rows = Rows(5, edges)
+    out = [pagerank(g, v, d, k, steps) for g, v, d, k, steps in
+           [(twins, [(0, 1)], F(17, 20), 4, 1000), (twins, [(0, 1)], F(17, 20), 1, 1000),
+            (twins, [(0, 1)], F(17, 20), 2, 1000), (rows, [(0, 1)], F(1, 2), 5, 1000),
+            (rows, [(1, F(1, 3)), (3, F(2, 3))], F(17, 20), 2, 1000), (rows, [(0, 1)], F(17, 20), 5, 0),
+            (Rows(3, []), [(1, 1)], F(1, 2), 3, 10)]]
+    return ([(p.groups, p.decided, p.radius, p.estimates, p.steps, [p.estimate(v) for v in range(len(p.estimates))])
+             for p in out],
+            run(lambda: pagerank(rows, [(0, 1)], 0, 1, 10)), run(lambda: pagerank(rows, [(0, 1)], 1, 1, 10)),
+            run(lambda: pagerank(rows, [(0, F(1, 2))], F(1, 2), 1, 10)),
+            run(lambda: pagerank(rows, [(9, 1)], F(1, 2), 1, 10)))
 
 
 @case("measure.stat.se", "measure.stat.se_variance", "measure.stat.se_paired", "measure.stat.se_paired_variance")

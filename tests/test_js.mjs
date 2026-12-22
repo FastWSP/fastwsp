@@ -1701,6 +1701,67 @@ test("Pk and WindowDiff of a segmentation against a reference, as Python gives t
   assert.throws(() => segmentProbes(10, 4, [], 2), refusal("OutsideDomain"));
 });
 
+test("weighted rows and a fixed number of propagation steps are Python's, each value enclosed exactly", () => {
+  const { Propagated, Rows, propagate } = ground.graph;
+  const rows = new Rows(3, new Uint32Array([2, 0, 0, 0, 1]), new Uint32Array([0, 2, 1, 2, 1]), [1, 4, 1, 2, 0]);
+  assert.deepEqual([rows.nodes, rows.edges, rows.total(0), rows.share(0, 2), rows.share(0, 0)], [3, 3, "7", "6/7", "0"]);
+  const [targets, weights] = rows.row(0);
+  assert.ok(targets instanceof Uint32Array && weights instanceof BigUint64Array);
+  assert.deepEqual([[...targets], [...weights]], [[1, 2], [1n, 6n]]);
+  assert.ok(rows.equals(new Rows(3, [0, 0, 2], [1, 2, 0], new BigUint64Array([1n, 6n, 1n]))));
+  const same = Rows.fromWeights(2, [0, 0, 0], [0, 1, 1], ["1/3", "1/6", "1/6"]);
+  assert.deepEqual([[...same.row(0)[1]], same.share(0, 1)], [[2n, 2n], "1/2"]);
+  const top = 2n ** 64n - 1n;
+  const big = new Rows(2, [0, 0], [0, 1], [top, top]);
+  assert.deepEqual([big.total(0), big.share(0, 1)], [String(2n * top), "1/2"]);
+  const op = { operation: "graph rows" };
+  assert.throws(() => new Rows(2, [0], [2], [1]), refusal("OutsideDomain", op));
+  assert.throws(() => new Rows(2, [0, 0], [1], [1]), refusal("OutsideDomain", op));
+  assert.throws(() => new Rows(2, [0, 0], [1, 1], [top, 1n]), refusal("Overflow", op));
+  assert.throws(() => new Rows(2, [0], [1], [-1]), refusal("OutsideDomain"));
+  assert.throws(() => Rows.fromWeights(2, [0], [1], ["-1/2"]), refusal("OutsideDomain", op));
+  // The values Python pins: three steps from 1/3 at 1 and 2/3 at 3, d = 13/20.
+  const graph = new Rows(5, [0, 0, 1, 1, 2, 2, 3], [1, 2, 0, 3, 2, 4, 1], [3, 1, 1, 2, 1, 5, 7]);
+  const p = propagate(graph, [[1, "1/3"], [3, "2/3"]], "13/20", 3);
+  assert.ok(p instanceof Propagated);
+  assert.deepEqual([...p.scaled], [397112069542800037n, 2219806241932407993n, 95166731325869342n,
+    1870284210051990584n, 29316765574319939n]);
+  assert.deepEqual([p.scaledSlack, p.slack, p.lower(1), p.upper(1)], ["19", "19/4611686018427387904",
+    "2219806241932407993/4611686018427387904", "554951560483102003/1152921504606846976"]);
+  assert.deepEqual(p.top(3), [[1], [3], [0]]);
+  assert.ok(Object.isFrozen(p.top(3)) && Object.isFrozen(p.top(3)[0]));
+  const twins = new Rows(3, [0, 0, 1, 2], [1, 2, 0, 0], [1, 1, 1, 1]);
+  assert.deepEqual(propagate(twins, [[0, 1]], "13/20", 3).top(2), [[0], [1, 2]]);
+  const path = propagate(new Rows(3, [0, 1], [1, 2], [1, 1]), [[0, 1]], "1/2", 2);
+  assert.deepEqual([0, 1, 2].map((v) => path.lower(v)).concat(path.slack), ["1/2", "1/4", "1/4", "0"]);
+  const how = { operation: "graph propagation" };
+  for (const [start, d] of [[[[0, 1]], "3/2"], [[[0, "1/2"]], "1/2"], [[[5, 1]], "1/2"]]) {
+    assert.throws(() => propagate(twins, start, d, 1), refusal("OutsideDomain", how));
+  }
+  assert.throws(() => propagate(twins, [[0, 1]], `1/${2n ** 66n + 1n}`, 1), refusal("Overflow", how));
+  assert.throws(() => propagate(twins, [[0, 1]], 0.5, 1), refusal("InexactRefused"));
+});
+
+test("personalised PageRank's top k is Python's, its order proved or given as groups", () => {
+  const { PageRank, pagerank } = measure.rank;
+  const rows = new ground.graph.Rows(4, [0, 0, 1, 1, 2], [1, 2, 0, 3, 0], [1, 1, 1, 1, 1]);
+  const pr = pagerank(rows, [[0, 1]], "17/20", 4, 1000);
+  assert.ok(pr instanceof PageRank);
+  assert.deepEqual([pr.groups, pr.decided, pr.steps, pr.radius], [[[0], [1, 2], [3]], false, 121, 5.319818659662212e-15]);
+  assert.ok(pr.estimates instanceof Float64Array);
+  assert.deepEqual([...pr.estimates], [0.32742155525238736, 0.13915416098226469, 0.13915416098226469, 0.05914051841746246]);
+  const one = pagerank(rows, [[0, 1]], "17/20", 1, 1000);
+  assert.deepEqual([one.groups, one.decided, one.steps, one.radius, one.estimate(3), one.estimate(9)],
+    [[[0]], true, 17, 0.07160931289352775, 0.0587008978062471, 0]);
+  const leak = pagerank(new ground.graph.Rows(2, [0], [1], [1]), [[0, 1]], "1/2", 1, 0);
+  assert.ok(leak.radius >= 2 && leak.radius < 2 + 1e-14);
+  assert.deepEqual([leak.steps, leak.groups], [0, [[0, 1]]]);
+  const op = { operation: "PageRank" };
+  for (const d of [0, 1, "3/2"]) assert.throws(() => pagerank(rows, [[0, 1]], d, 1, 10), refusal("OutsideDomain", op));
+  assert.throws(() => pagerank(rows, [[0, "1/2"]], "1/2", 1, 10), refusal("OutsideDomain", op));
+  assert.throws(() => pagerank(rows, [[0, 1]], 0.85, 1, 10), refusal("InexactRefused"));
+});
+
 test("the perceptron and its average repair naive Bayes's network, and Winnow learns a disjunction, as Python does", () => {
   const { Learned, averagedPerceptron, perceptron, winnow } = search.repair;
   const docs = [[[3, 5, 4], 0], [[3, 0, 5, 2], 0], [[1, 0, 5, 0, 1], 1], [[1, 4, 3, 0], 2], [[4, 2], 2],
@@ -1996,8 +2057,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 123);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10735);
+  assert.equal(caps.length, 126);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10994);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -2010,7 +2071,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 298);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 304);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);
@@ -2032,7 +2093,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
   const strata = registry.strata();
   assert.deepEqual(strata.map((s) => [s.name, s.rank]),
     [["ground", 1], ["law", 2], ["make", 3], ["know", 4], ["measure", 5], ["search", 6], ["host", 7]]);
-  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex", "vec", "lp"],
+  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex", "vec", "lp", "graph"],
     question: "What is a number, a network, a text and an edit, and is a given value admissible?" });
   for (const c of caps) assert.ok(strata.find((s) => s.name === c.stratum).modules.includes(c.module), c.code);
   assert.deepEqual(registry.bands(), [{ name: "Law", low: 95 }, { name: "Proof", low: 80 }, { name: "Bound", low: 60 },

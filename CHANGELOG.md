@@ -7,6 +7,37 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::graph::Rows` (GRAPH-ROWS): a weighted graph held by its rows, each node's edges in increasing order with a
+  whole weight and the row's total, so an edge's share of its row is exact. Built from counts or from exact weights
+  (each row scaled by the least common multiple of its denominators); repeated edges add and an edge of weight 0 is
+  dropped. It holds 20 bytes an edge and 20 a node, and is built in place: 2,000 nodes and 100,000 edges hold
+  2,040,004 bytes, the build's peak too.
+- `ground::graph::propagate` and `Propagated` (GRAPH-PROPAGATE): a fixed number of steps of `x = d·x·P + (1 − d)·v`
+  from `v`, in integers at 2^62. Every floor is counted, so each true value lies exactly in `[lower, lower + slack]`;
+  `top(k)` gives the highest nodes in order, as groups where the intervals do not separate them. The iteration is
+  Page, Brin, Motwani & Winograd's (1998) and the form Haveliwala's (2002)
+  ([§6.34 of the design](FASTWSP-SPEC-LLD.md#634-weighted-rows-and-personalised-pagerank-graph-rows-graph-propagate-rank-pagerank)).
+- `measure::rank::pagerank` and `PageRank` (RANK-PAGERANK): personalised PageRank's top `k`, its order proved. It
+  iterates in doubles until the order is proved, a step stops falling, or `max_steps` are taken, then bounds every
+  node's distance from the true PageRank by `‖r‖₁ / (1 − d)`, computed in outward-rounded intervals for the
+  exact shares and `d`. Neighbours not apart by twice that radius come in one group, so an exact tie is never broken. An
+  edge's share is its weight over its row's total, and a row of no weight passes nothing on.
+- Python `fastwsp.ground.graph` (`Rows`, `Propagated`, `propagate`) and `fastwsp.measure.rank.pagerank` and
+  `PageRank`; JavaScript `ground.graph` (`Rows`, taking the edges as typed arrays, `Propagated`, `propagate`) and
+  `measure.rank.pagerank` and `PageRank`.
+
+### Changed
+
+- `Rational::to_f64`'s documentation said its double is within two units in the last place of the exact value. It
+  can be more: the numerator and the denominator are each rounded and their quotient rounded again, and
+  `1252281126245216946637/9938239455012149` comes out 2.19 units away. It now says three units, and the nearest
+  double where both are below 2^53. `Rational::enclose` is unchanged and sound: it widens by two units only where the
+  numerator or the denominator is exact. The second scoring of 0.8.11's capabilities found it.
+
 ## 0.8.10
 
 ### Added

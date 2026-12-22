@@ -6,7 +6,7 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
-use fastwsp::ground::{block, edit, gate, lex, lp, net, num, seed, text, vec};
+use fastwsp::ground::{block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -2278,6 +2278,83 @@ impl PyCollection {
     }
 }
 
+/// Personalised PageRank's top `k` (RANK-PAGERANK): `groups`, the top `k` in order as groups, every
+/// member of a group proved above every member of the groups after it; `decided`, true when every
+/// group is one node; `radius`, proved around every estimate; `estimate(v)` and `estimates`, the
+/// iteration's doubles; `steps`, the steps it took.
+#[pyclass(frozen, module = "fastwsp.measure.rank", name = "PageRank")]
+struct PyPageRank(rank::PageRank);
+
+#[pymethods]
+impl PyPageRank {
+    /// The top `k` in order, as groups.
+    #[getter]
+    fn groups(&self) -> Vec<Vec<usize>> {
+        self.0.groups().to_vec()
+    }
+
+    /// True when every group is one node.
+    #[getter]
+    fn decided(&self) -> bool {
+        self.0.decided()
+    }
+
+    /// The radius proved around every estimate.
+    #[getter]
+    fn radius(&self) -> f64 {
+        self.0.radius()
+    }
+
+    /// Node `v`'s estimate.
+    fn estimate(&self, v: Count<usize>) -> f64 {
+        self.0.estimate(v.0)
+    }
+
+    /// Every node's estimate.
+    #[getter]
+    fn estimates(&self) -> Vec<f64> {
+        self.0.estimates().to_vec()
+    }
+
+    /// The steps the iteration took.
+    #[getter]
+    fn steps(&self) -> u32 {
+        self.0.steps()
+    }
+
+    fn __eq__(&self, other: &PyPageRank) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "PageRank(groups={:?}, decided={}, radius={:e}, steps={})",
+            self.0.groups(),
+            self.0.decided(),
+            self.0.radius(),
+            self.0.steps()
+        )
+    }
+}
+
+/// The personalised PageRank of `restart` over `rows`, `x = d·x·P + (1 − d)·v`, its top `k`
+/// proved in order or given as groups (RANK-PAGERANK): `restart` is `v`, pairs `(node, weight)` of
+/// exact non-negative weights summing to 1; `d` exact, in `(0, 1)`; at most `max_steps` steps.
+#[pyfunction]
+fn rank_pagerank(
+    rows: &PyRows,
+    restart: Vec<(Count<usize>, Exact)>,
+    d: Exact,
+    k: Count<usize>,
+    max_steps: Count<u32>,
+) -> PyResult<PyPageRank> {
+    let restart: Vec<(usize, num::Rational)> =
+        restart.into_iter().map(|(u, w)| (u.0, w.0)).collect();
+    rank::pagerank(&rows.0, &restart, &d.0, k.0, max_steps.0)
+        .map(PyPageRank)
+        .map_err(refused)
+}
+
 /// Multinomial naive Bayes, counted as a fold (DATA-NAIVE-BAYES), after McCallum & Nigam (1998):
 /// `NaiveBayesFold(terms, classes)` over a vocabulary of `terms` term indices; `add(document,
 /// cls)` adds a labelled document of term indices, a token outside the vocabulary counted aside in
@@ -2750,6 +2827,161 @@ fn lp_verify(
         Err(reason) => return Ok(vec![format!("the answer does not read: {reason}")]),
     };
     lp::verify(&lp_rows(rows), &g, &solution).map_err(refused)
+}
+
+/// Weighted rows (GRAPH-ROWS): `Rows(n, edges)` from edges `(from, to, count)` of whole counts, or
+/// `Rows.from_weights(n, edges)` from exact non-negative weights, each row scaled by the least
+/// common multiple of its denominators. Repeated edges add, a weight of 0 is dropped, an edge from
+/// a node to itself is kept. `nodes`, `edges`, `row(u)` (targets, weights), `total(u)`, `share(u,
+/// v)` as a `Fraction`, and `bytes`, what the rows hold.
+#[pyclass(frozen, module = "fastwsp.ground.graph", name = "Rows")]
+struct PyRows(graph::Rows);
+
+#[pymethods]
+impl PyRows {
+    #[new]
+    fn new(
+        n: Count<usize>,
+        edges: Vec<(Count<usize>, Count<usize>, Count<u64>)>,
+    ) -> PyResult<Self> {
+        let edges: Vec<(usize, usize, u64)> =
+            edges.into_iter().map(|(a, b, w)| (a.0, b.0, w.0)).collect();
+        graph::Rows::from_counts(n.0, &edges)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The rows of `n` nodes from edges `(from, to, weight)` of exact non-negative weights.
+    #[staticmethod]
+    fn from_weights(
+        n: Count<usize>,
+        edges: Vec<(Count<usize>, Count<usize>, Exact)>,
+    ) -> PyResult<Self> {
+        let edges: Vec<(usize, usize, num::Rational)> =
+            edges.into_iter().map(|(a, b, w)| (a.0, b.0, w.0)).collect();
+        graph::Rows::from_weights(n.0, &edges)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The number of nodes.
+    #[getter]
+    fn nodes(&self) -> usize {
+        self.0.nodes()
+    }
+
+    /// The number of edges, repeated ones counted once.
+    #[getter]
+    fn edges(&self) -> usize {
+        self.0.edges()
+    }
+
+    /// Row `u`: the nodes it points to, in increasing order, and their weights.
+    fn row(&self, u: Count<usize>) -> (Vec<u32>, Vec<u64>) {
+        let (targets, weights) = self.0.row(u.0);
+        (targets.to_vec(), weights.to_vec())
+    }
+
+    /// Row `u`'s total weight.
+    fn total(&self, u: Count<usize>) -> u128 {
+        self.0.total(u.0)
+    }
+
+    /// The share of the edge from `u` to `v` in `u`'s row, exactly: 0 where there is none.
+    fn share<'py>(
+        &self,
+        py: Python<'py>,
+        u: Count<usize>,
+        v: Count<usize>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.share(u.0, v.0).map_err(refused)?)
+    }
+
+    /// The bytes the rows hold.
+    #[getter]
+    fn bytes(&self) -> usize {
+        self.0.bytes()
+    }
+
+    fn __eq__(&self, other: &PyRows) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Rows(nodes={}, edges={})", self.0.nodes(), self.0.edges())
+    }
+}
+
+/// The values of a fixed number of propagation steps (GRAPH-PROPAGATE): `lower(v)` and `upper(v)`
+/// as `Fraction`s, the true value between them; `slack`, the one width of every interval; `scaled`
+/// and `scaled_slack`, the same in whole units of `2^-62`; `top(k)`, the `k` highest as groups.
+#[pyclass(frozen, module = "fastwsp.ground.graph", name = "Propagated")]
+struct PyPropagated(graph::Propagated);
+
+#[pymethods]
+impl PyPropagated {
+    /// Node `v`'s lower end.
+    fn lower<'py>(&self, py: Python<'py>, v: Count<usize>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.lower(v.0).map_err(refused)?)
+    }
+
+    /// Node `v`'s upper end.
+    fn upper<'py>(&self, py: Python<'py>, v: Count<usize>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.upper(v.0).map_err(refused)?)
+    }
+
+    /// The slack: every true value lies at most this above its lower end.
+    #[getter]
+    fn slack<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.slack().map_err(refused)?)
+    }
+
+    /// Each node's lower end, in whole units of `2^-62`.
+    #[getter]
+    fn scaled(&self) -> Vec<u64> {
+        self.0.scaled().to_vec()
+    }
+
+    /// The slack, in whole units of `2^-62`.
+    #[getter]
+    fn scaled_slack(&self) -> u128 {
+        self.0.scaled_slack()
+    }
+
+    /// The `k` highest nodes, in order, as groups: every member of a group is above every member of
+    /// the groups after it; the last group runs on while each next node is not separated from the
+    /// one before it, so every node left out is below every node given.
+    fn top(&self, k: Count<usize>) -> Vec<Vec<usize>> {
+        self.0.top(k.0)
+    }
+
+    fn __eq__(&self, other: &PyPropagated) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Propagated(nodes={}, scaled_slack={})",
+            self.0.scaled().len(),
+            self.0.scaled_slack()
+        )
+    }
+}
+
+/// `steps` steps of `x = d·x·P + (1 − d)·v` from `x = v` (GRAPH-PROPAGATE), in integers at scale
+/// `2^62`, every floor counted: `start` is `v`, pairs `(node, weight)` of exact non-negative
+/// weights summing to 1; `d` exact, in `[0, 1]`.
+#[pyfunction]
+fn graph_propagate(
+    rows: &PyRows,
+    start: Vec<(Count<usize>, Exact)>,
+    d: Exact,
+    steps: Count<u32>,
+) -> PyResult<PyPropagated> {
+    let start: Vec<(usize, num::Rational)> = start.into_iter().map(|(u, w)| (u.0, w.0)).collect();
+    graph::propagate(&rows.0, &start, &d.0, steps.0)
+        .map(PyPropagated)
+        .map_err(refused)
 }
 
 /// An interval `[lo, hi]` of doubles holding a true value. Interval mode rounds every `+` and `×`
@@ -7524,7 +7756,12 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("vec_Int8Vectors", py.get_type::<PyInt8Vectors>())?;
     m.add_function(wrap_pyfunction!(lp_maximize, m)?)?;
     m.add_function(wrap_pyfunction!(lp_verify, m)?)?;
+    m.add("graph_Rows", py.get_type::<PyRows>())?;
+    m.add("graph_Propagated", py.get_type::<PyPropagated>())?;
+    m.add_function(wrap_pyfunction!(graph_propagate, m)?)?;
     m.add("rank_Collection", py.get_type::<PyCollection>())?;
+    m.add_function(wrap_pyfunction!(rank_pagerank, m)?)?;
+    m.add("rank_PageRank", py.get_type::<PyPageRank>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;
     m.add_function(wrap_pyfunction!(net_decide, m)?)?;

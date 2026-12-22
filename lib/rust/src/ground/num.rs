@@ -279,8 +279,10 @@ impl Rational {
         }
     }
 
-    /// The nearest `f64`, within two units in the last place: the numerator and the
-    /// denominator are each rounded once, and their quotient once more.
+    /// A double near the value, within three units in the last place: the numerator and the
+    /// denominator are each rounded once, and their quotient once more, so it can be more than
+    /// two units away (`1252281126245216946637/9938239455012149` is 2.19). Where both are below
+    /// `2^53` they are exact, and it is the nearest double.
     pub fn to_f64(&self) -> f64 {
         self.num as f64 / self.den as f64
     }
@@ -329,8 +331,10 @@ impl Rational {
     }
 
     /// The two adjacent doubles that enclose this value, `lo ≤ self ≤ hi`, or one double twice
-    /// when it is exactly a double. Where a double near it cannot be read exactly, the enclosure
-    /// widens by two units in the last place each side of [`to_f64`](Self::to_f64).
+    /// when it is exactly a double. Where a double near it cannot be read exactly (its exact value
+    /// would need more than 127 bits), the numerator is below `2^53` or the denominator is 1, so
+    /// one of them is exact and [`to_f64`](Self::to_f64) is within one and a half units; the
+    /// enclosure then widens by two units in the last place each side of it.
     pub fn enclose(&self) -> (f64, f64) {
         let f = self.to_f64();
         let exact = |g: f64| Self::from_f64(g).ok();
@@ -1853,6 +1857,29 @@ mod tests {
         assert!(q(m, 2) > q(m - 2, 2));
         // 1 + 1/(m − 1) against 1 + 1/(m − 2): the second part decides, after one turn.
         assert!(q(m, m - 1) < q(m - 1, m - 2));
+    }
+
+    #[test]
+    fn to_f64_can_pass_two_units_and_stays_within_three() {
+        // Numerator and denominator both past 2^53, each rounded, and the quotient rounded again.
+        let r = q(1252281126245216946637, 9938239455012149);
+        let f = r.to_f64();
+        let at = Rational::from_f64(f).unwrap();
+        let unit = Rational::from_f64(next_up(f))
+            .unwrap()
+            .checked_sub(&at)
+            .unwrap();
+        let err = at.checked_sub(&r).unwrap();
+        let err = if err < Rational::ZERO {
+            Rational::ZERO.checked_sub(&err).unwrap()
+        } else {
+            err
+        };
+        assert!(err > unit.checked_mul(&q(2, 1)).unwrap());
+        assert!(err < unit.checked_mul(&q(3, 1)).unwrap());
+        let (lo, hi) = r.enclose();
+        assert!(Rational::from_f64(lo).unwrap() < r && r < Rational::from_f64(hi).unwrap());
+        assert_eq!(next_up(lo), hi);
     }
 
     #[test]

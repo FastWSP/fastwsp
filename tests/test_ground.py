@@ -25,6 +25,7 @@ from fastwsp import GrammarError, OutsideDomain, Overflow
 from fastwsp.ground.block import Block
 from fastwsp.ground.edit import Edit, apply, diff, project_out
 from fastwsp.ground.gate import check, spot_check
+from fastwsp.ground.graph import Propagated, Rows, propagate
 from fastwsp.ground.lp import maximize, verify
 from fastwsp.ground.net import Network, Scaled, forward, scaled
 from fastwsp.ground.num import Interval, Rational, cos_fixed, float_error, log2_fixed
@@ -542,6 +543,122 @@ class LinearPrograms(unittest.TestCase):
         except Overflow:
             return
         self.assertEqual(verify(rows, [-top, top], answer), [])
+
+
+def _steps(edges, n, start, d, steps):
+    """x_{t+1} = d·x_t·P + (1 − d)·v from x_0 = v, in Fractions, by the definition."""
+    rows = {}
+    for a, b, w in edges:
+        rows.setdefault(a, {}).setdefault(b, 0)
+        rows[a][b] += w
+    v = [F(0)] * n
+    for u, w in start:
+        v[u] += F(w)
+    x = list(v)
+    for _ in range(steps):
+        nxt = [(1 - d) * w for w in v]
+        for a, row in rows.items():
+            total = sum(row.values())
+            if total:
+                for b, w in row.items():
+                    nxt[b] += d * x[a] * F(w, total)
+        x = nxt
+    return x
+
+
+class Graphs(unittest.TestCase):
+    """Weighted rows and a fixed number of propagation steps, each value enclosed exactly. The cases are the crate's,
+    so the three languages are held to the same answers."""
+
+    EDGES = [(0, 1, 3), (0, 2, 1), (1, 0, 1), (1, 3, 2), (2, 2, 1), (2, 4, 5), (3, 1, 7)]
+
+    def test_rows_add_repeats_drop_zeros_and_keep_self_edges(self):
+        rows = Rows(3, [(2, 0, 1), (0, 2, 4), (0, 1, 1), (0, 2, 2), (1, 1, 0)])
+        self.assertEqual((rows.nodes, rows.edges), (3, 3))
+        self.assertEqual(rows.row(0), ([1, 2], [1, 6]))
+        self.assertEqual(rows.row(1), ([], []))
+        self.assertEqual((rows.total(0), rows.share(0, 2), rows.share(0, 0)), (7, F(6, 7), 0))
+        self.assertIsInstance(rows.share(0, 2), F)
+        self.assertEqual(rows, Rows(3, [(0, 1, 1), (0, 2, 6), (2, 0, 1)]))
+        self.assertEqual(rows.bytes, Rows(3, [(0, 1, 1), (0, 2, 6), (2, 0, 1)]).bytes)
+        same = Rows.from_weights(2, [(0, 0, F(1, 3)), (0, 1, F(1, 6)), (0, 1, Rational(1, 6))])
+        self.assertEqual((same.row(0), same.share(0, 1)), (([0, 1], [2, 2]), F(1, 2)))
+
+    def test_what_rows_refuse(self):
+        with self.assertRaises(OutsideDomain):
+            Rows(2, [(0, 2, 1)])
+        with self.assertRaises(OutsideDomain):
+            Rows(2, [(0, 1, -1)])
+        with self.assertRaises(Overflow):
+            Rows(2, [(0, 1, 1 << 64)])
+        with self.assertRaises(Overflow):
+            Rows(2, [(0, 1, (1 << 64) - 1), (0, 1, 1)])
+        with self.assertRaises(OutsideDomain):
+            Rows.from_weights(2, [(0, 1, F(-1, 2))])
+        with self.assertRaises(Overflow):
+            Rows.from_weights(2, [(0, 0, F(1, (1 << 61) - 1)), (0, 1, F(1, (1 << 31) - 1))])
+        top = (1 << 64) - 1
+        big = Rows(2, [(0, 0, top), (0, 1, top)])
+        self.assertEqual((big.total(0), big.share(0, 1)), (2 * top, F(1, 2)))
+
+    def test_every_true_value_lies_in_its_interval(self):
+        rows = Rows(5, self.EDGES)
+        for d in (F(13, 20), F(17, 20), F(1, 3), F(0), F(1)):
+            for start in ([(0, 1)], [(1, F(1, 3)), (3, F(2, 3))]):
+                for steps in (0, 1, 3, 9):
+                    p = propagate(rows, start, d, steps)
+                    exact = _steps(self.EDGES, 5, start, d, steps)
+                    for v, x in enumerate(exact):
+                        self.assertLessEqual(p.lower(v), x)
+                        self.assertLessEqual(x, p.upper(v))
+                        self.assertEqual(p.upper(v) - p.lower(v), p.slack)
+                    self.assertEqual(p.slack, F(p.scaled_slack, 1 << 62))
+                    self.assertLess(p.scaled_slack, 1000)
+        # The values JavaScript pins.
+        p = propagate(rows, [(1, F(1, 3)), (3, F(2, 3))], F(13, 20), 3)
+        self.assertEqual(p.scaled, [397112069542800037, 2219806241932407993, 95166731325869342, 1870284210051990584,
+                                    29316765574319939])
+        self.assertEqual((p.scaled_slack, p.top(3)), (19, [[1], [3], [0]]))
+
+    def test_over_random_graphs_every_value_is_enclosed(self):
+        rng = random.Random(811)
+        for _ in range(150):
+            n = rng.randint(1, 7)
+            edges = [(rng.randrange(n), rng.randrange(n), rng.choice([1, 2, 3, 7, (1 << 60) + 7]))
+                     for _ in range(rng.randint(0, 12))]
+            rows = Rows(n, edges)
+            d = F(rng.randint(0, 20), 20)
+            a = rng.randrange(n)
+            start = [(a, 1)] if rng.random() < 0.5 else [(a, F(1, 3)), (rng.randrange(n), F(2, 3))]
+            steps = rng.randint(0, 6)
+            p = propagate(rows, start, d, steps)
+            for v, x in enumerate(_steps(edges, n, start, d, steps)):
+                self.assertTrue(p.lower(v) <= x <= p.upper(v), (edges, start, d, steps, v))
+
+    def test_one_step_from_an_exact_start_loses_exactly_its_slack(self):
+        rows = Rows(4, [(0, 1, 3), (0, 2, 4), (1, 0, 1), (1, 3, 2), (2, 2, 5), (2, 3, 6), (3, 0, 9)])
+        for d in (F(13, 20), F(1, 3), F(17, 20), F((1 << 64) - 3, (1 << 64) - 1)):
+            p = propagate(rows, [(0, F(1, 2)), (1, F(1, 4)), (3, F(1, 4))], d, 1)
+            self.assertEqual(p.scaled_slack, (1 << 62) - sum(p.scaled))
+            self.assertGreater(p.scaled_slack, 0)
+
+    def test_twins_are_one_group_and_the_path_is_exact(self):
+        twins = Rows(3, [(0, 1, 1), (0, 2, 1), (1, 0, 1), (2, 0, 1)])
+        self.assertEqual(propagate(twins, [(0, 1)], F(13, 20), 3).top(2), [[0], [1, 2]])
+        self.assertEqual(propagate(twins, [(0, 1)], F(13, 20), 3).top(0), [])
+        path = propagate(Rows(3, [(0, 1, 1), (1, 2, 1)]), [(0, 1)], F(1, 2), 2)
+        self.assertEqual([path.lower(v) for v in range(3)], [F(1, 2), F(1, 4), F(1, 4)])
+        self.assertEqual((path.slack, path.top(2)), (0, [[0], [1, 2]]))
+        self.assertIsInstance(path, Propagated)
+
+    def test_what_propagation_refuses(self):
+        rows = Rows(3, [(0, 1, 1)])
+        for start, d in (([(0, 1)], F(3, 2)), ([(0, 1)], F(-1, 2)), ([(0, F(1, 2))], F(1, 2)), ([(5, 1)], F(1, 2)),
+                         ([(0, F(3, 2)), (1, F(-1, 2))], F(1, 2))):
+            with self.assertRaises(OutsideDomain):
+                propagate(rows, start, d, 1)
+        with self.assertRaises(Overflow):
+            propagate(rows, [(0, 1)], F(1, (1 << 66) + 1), 1)
 
 
 class ScaledNetwork(unittest.TestCase):

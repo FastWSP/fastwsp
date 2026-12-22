@@ -1,4 +1,5 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities STAT-PK and STAT-WINDOWDIFF are added after STAT-SCOTT-PI: Pk and WindowDiff, a segmentation against a reference by a probe of k units, exact (LLD §6.33)
-registry_records the registry holds 123 capabilities, with STAT-PK and STAT-WINDOWDIFF
+registry_capabilities GRAPH-ROWS and GRAPH-PROPAGATE are added after LP-SIMPLEX and RANK-PAGERANK after RANK-BM25: weighted rows, propagation with every floor counted, personalised PageRank's top k proved or given as groups (LLD §6.34)
+registry_strata_bands_and_checks the ground stratum holds graph
+registry_records the registry holds 126 capabilities, with GRAPH-ROWS, GRAPH-PROPAGATE and RANK-PAGERANK

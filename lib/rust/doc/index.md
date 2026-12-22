@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 123 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 126 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -35,6 +35,8 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`LEX-TEXTTILING-DEPTH`](crate::ground::lex::tile) | TextTiling's depths and boundaries, on any exact gap scores | exact | 95 |
 | [`VEC-INT8`](crate::ground::vec::Int8Vectors) | int8 codes of vectors, with an exact similarity and a certified bound | certified | 87 |
 | [`LP-SIMPLEX`](crate::ground::lp::maximize) | linear programs, exact and certified | exact | 88 |
+| [`GRAPH-ROWS`](crate::ground::graph::Rows) | weighted rows, held exactly and compactly | exact | 95 |
+| [`GRAPH-PROPAGATE`](crate::ground::graph::propagate) | a fixed number of propagation steps in integers, every floor counted | certified | 82 |
 
 ## [`law`]
 
@@ -139,6 +141,7 @@ What does a score say under a budget, and how is it recorded?
 | [`STAT-PK`](crate::measure::stat::segment_probes) | Pk: a segmentation against a reference, by a probe of k units | exact | 100 |
 | [`STAT-WINDOWDIFF`](crate::measure::stat::segment_probes) | WindowDiff: boundaries counted against a reference's in a probe of k units | exact | 100 |
 | [`RANK-BM25`](crate::measure::rank::Collection) | BM25 relevance in fixed point, from a collection folded by its counts | bounded | 79 |
+| [`RANK-PAGERANK`](crate::measure::rank::pagerank) | personalised PageRank's top k, its order proved or given as groups | certified | 82 |
 | [`LEDGER-HASH-CHAIN`](crate::measure::ledger::Ledger::append) | append-only chained record | exact | 100 |
 | [`LEDGER-REPLAY`](crate::measure::ledger::replay) | replay to identical bytes | exact | 95 |
 

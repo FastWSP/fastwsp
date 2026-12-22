@@ -225,22 +225,22 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 123);
+    assert_eq!(CAPABILITIES.len(), 126);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [92, 12, 7, 6, 6],
+        [93, 14, 7, 6, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 47);
+    assert_eq!(count(Capability::is_extension), 50);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 41, 72], "as published, extended, own");
+    assert_eq!(by_relation, [10, 43, 73], "as published, extended, own");
     assert_eq!(mean_cds(CAPABILITIES.iter()), "87.3");
     let by_band: Vec<usize> = Band::ALL
         .iter()
@@ -248,7 +248,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_band,
-        [71, 28, 12, 6, 6],
+        [72, 30, 12, 6, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -256,11 +256,11 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
         .collect();
     let want = [
-        (25, "94.2"),
+        (27, "93.7"),
         (15, "92.2"),
         (25, "91.6"),
         (15, "87.3"),
-        (23, "92.0"),
+        (24, "91.5"),
         (12, "74.6"),
         (8, "48.8"),
     ];
@@ -305,6 +305,8 @@ fn exactly_these_capabilities_are_implemented() {
             "LEX-TEXTTILING-DEPTH",
             "VEC-INT8",
             "LP-SIMPLEX",
+            "GRAPH-ROWS",
+            "GRAPH-PROPAGATE",
             "COUNT-PARAMS",
             "COUNT-EDIT",
             "COUNT-COMPILED",
@@ -381,6 +383,7 @@ fn exactly_these_capabilities_are_implemented() {
             "STAT-PK",
             "STAT-WINDOWDIFF",
             "RANK-BM25",
+            "RANK-PAGERANK",
             "LEDGER-HASH-CHAIN",
             "LEDGER-REPLAY",
             "ARM-NO-EDIT",
@@ -720,7 +723,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [298, 113, 48]
+        [304, 113, 48]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));

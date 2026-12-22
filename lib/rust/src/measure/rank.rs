@@ -1,8 +1,10 @@
-//! `rank`: documents scored against a query by BM25, from the counts of a collection.
+//! `rank`: documents scored against a query by BM25, from the counts of a collection, and the nodes of
+//! weighted rows by personalised PageRank.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - RANK-BM25 BM25 relevance in fixed point, from a collection folded by its counts: [`Collection`], implemented
+//! - RANK-PAGERANK personalised PageRank's top k, its order proved or given as groups: [`pagerank`], [`PageRank`], implemented
 //!
 //! **Documents arrive as term indices.** A document is the indices of its terms, in any order,
 //! each once for each time it occurs. Which words are terms, which are stop words left out, and
@@ -27,10 +29,37 @@
 //! A term repeated in the query counts again (their §3.5.1). The logarithm is in base 2, and each
 //! term's weight is taken at `2^f` and floored, so a score is a whole number: see
 //! [`Collection::bm25`] for what that floor keeps.
+//!
+//! **PageRank** ranks the nodes of weighted rows ([`crate::ground::graph::Rows`]) by where a walk
+//! spends its time when at each step it follows an edge with probability `d`, in proportion to the
+//! edge's share of its row, and restarts from a distribution `v` otherwise:
+//!
+//! ```text
+//! π = d·π·P + (1 − d)·v,   so   π = (1 − d)·v·(I − dP)⁻¹
+//! ```
+//!
+//! In this form it is Haveliwala's equation 5 (2002), with `α = 1 − d` and `p = v`. The walk is
+//! Page, Brin, Motwani & Winograd's (1998): their source of rank `E` (Definition 1) is `v` here,
+//! and a single page for their personalised PageRank (§6); Brin & Page (1998) take `d` near 0.85.
+//! It is computed, as they compute it, by iterating from `v`. Three departures:
+//! an edge's share is its weight over its row's total, not one over the row's length; a row of no
+//! weight passes nothing on, so what reaches it leaves the walk (no self-link is added and nothing
+//! is re-injected) and `π` sums to at most 1; and the iteration stops when the order of the top
+//! `k` is proved, not when a step falls below a tolerance.
+//!
+//! **The proof** (own): for any `x`, the residual `r = (1 − d)·v + d·x·P − x` gives
+//! `π − x = r·(I − dP)⁻¹ = Σ dᵏ·r·Pᵏ`, and no row of `P` sums past 1, so every `|π_u − x_u|` is at
+//! most `‖r‖₁ / (1 − d)`. Iterating, the residual of `x_t` is `x_{t+1} − x_t`, so the bound is
+//! read from each step for free; the one judged is computed again in outward-rounded intervals
+//! ([`crate::ground::num::Interval`]) for the exact shares and `d`, so it holds for them and not
+//! only for their doubles. Two nodes are in order when their estimates differ by more than twice
+//! that radius; nodes that are not are given together as a group, and an exact tie, as twins in
+//! the rows give, is never broken by rounding.
 
 use std::collections::BTreeMap;
 
-use crate::ground::num::{log2_fixed, Rational, LOG2_FRAC_BITS};
+use crate::ground::graph::{distribution, groups, Rows};
+use crate::ground::num::{log2_fixed, next_down, next_up, Interval, Rational, LOG2_FRAC_BITS};
 use crate::Error;
 
 const OP: &str = "BM25";
@@ -356,6 +385,269 @@ impl<'c> Scorer<'c> {
     }
 }
 
+const PAGERANK: &str = "PageRank";
+
+/// Personalised PageRank's highest nodes, each order proved or given as a group (RANK-PAGERANK):
+/// the estimates the iteration reached, the radius proved around every one of them, and the top
+/// `k` as groups.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageRank {
+    estimate: Vec<f64>,
+    radius: f64,
+    groups: Vec<Vec<usize>>,
+    steps: u32,
+}
+
+impl PageRank {
+    /// The top `k` in order, as groups: every member of a group is proved above every member of
+    /// the groups after it. Inside a group, nodes are given by estimate, a tie to the lower index,
+    /// and each is within twice the radius of the one before it (an exact tie or a difference too
+    /// small to prove), so their order is not proved. The last group runs on past the `k`-th node
+    /// for as long as each next node is within twice the radius of the one before it, so it can
+    /// hold more than `k` nodes in all, and every node left out is proved below every node given.
+    pub fn groups(&self) -> &[Vec<usize>] {
+        &self.groups
+    }
+
+    /// True when every group is one node: the order of the top `k`, and that they are the top `k`,
+    /// are proved.
+    pub fn decided(&self) -> bool {
+        self.groups.iter().all(|g| g.len() == 1)
+    }
+
+    /// The radius proved around every estimate: each node's PageRank lies within it.
+    pub fn radius(&self) -> f64 {
+        self.radius
+    }
+
+    /// Node `v`'s estimate: 0 from `n` on.
+    pub fn estimate(&self, v: usize) -> f64 {
+        self.estimate.get(v).copied().unwrap_or(0.0)
+    }
+
+    /// Every node's estimate.
+    pub fn estimates(&self) -> &[f64] {
+        &self.estimate
+    }
+
+    /// The steps the iteration took.
+    pub fn steps(&self) -> u32 {
+        self.steps
+    }
+}
+
+/// The personalised PageRank of `restart` over `rows`, `x = d·x·P + (1 − d)·v`, its top `k`
+/// proved in order or given as groups (RANK-PAGERANK).
+///
+/// `restart` is `v`: pairs `(node, weight)` of exact non-negative weights summing to 1, repeated
+/// nodes adding. From `x₀ = v` it iterates in doubles. Each step's change `δ` bounds the new
+/// iterate's distance from the PageRank by `d·δ / (1 − d)`; when that bound separates the top
+/// `k + 1`, or `δ` stops falling, or `max_steps` are taken, the residual of the iterate is
+/// computed in outward-rounded intervals, for the exact shares and `d`, and the order is judged
+/// with the radius it proves. A judgement the running bound asked for that does not decide is
+/// made once more when the iteration ends, so the residual is computed at most twice. Refused: `d` outside `(0, 1)`, a node not below `n`, a negative
+/// weight, weights not summing to 1.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::graph::Rows;
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::rank::pagerank;
+///
+/// // 0 points to 1 and 2 alike; each points back to 0, and 1 to 3 as well.
+/// let rows = Rows::from_counts(4, &[(0, 1, 1), (0, 2, 1), (1, 0, 1), (1, 3, 1), (2, 0, 1)])?;
+/// let (from_0, d) = ([(0, Rational::ONE)], Rational::new(17, 20)?);
+/// // 1 and 2 are reached alike, so their PageRanks are equal: one group, never split.
+/// let pr = pagerank(&rows, &from_0, &d, 2, 1000)?;
+/// assert_eq!(pr.groups(), &[vec![0], vec![1, 2]]);
+/// assert!(!pr.decided());
+/// // 0 is proved first, and 3 last of all.
+/// let pr = pagerank(&rows, &from_0, &d, 4, 1000)?;
+/// assert_eq!(pr.groups(), &[vec![0], vec![1, 2], vec![3]]);
+/// assert!(pr.estimate(3) + pr.radius() < pr.estimate(2) - pr.radius());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn pagerank(
+    rows: &Rows,
+    restart: &[(usize, Rational)],
+    d: &Rational,
+    k: usize,
+    max_steps: u32,
+) -> Result<PageRank, Error> {
+    let n = rows.nodes();
+    if d.numerator() <= 0 || d.numerator() >= d.denominator() {
+        return Err(Error::OutsideDomain {
+            operation: PAGERANK,
+            reason: format!("the damping {d} is outside (0, 1)"),
+        });
+    }
+    let v = distribution(PAGERANK, n, restart)?;
+    let one_minus = Rational::ONE.checked_sub(d)?;
+    let (df, rf) = (d.to_f64(), one_minus.to_f64());
+    let base: Vec<(usize, f64)> = v.iter().map(|(u, w)| (*u, rf * w.to_f64())).collect();
+    let mut x = vec![0.0f64; n];
+    for (u, w) in &v {
+        x[*u] = w.to_f64();
+    }
+    let mut next = vec![0.0f64; n];
+    let mut order: Vec<usize> = Vec::new();
+    let (mut steps, mut last, mut judged) = (0u32, f64::INFINITY, false);
+    while steps < max_steps {
+        step(rows, &x, &mut next, df, &base);
+        let delta: f64 = x.iter().zip(&next).map(|(a, b)| (a - b).abs()).sum();
+        std::mem::swap(&mut x, &mut next);
+        steps += 1;
+        if delta == 0.0 || delta >= last {
+            break; // the iteration has reached the doubles' noise
+        }
+        last = delta;
+        if !judged && top_separated(&x, k, 2.0 * (df * delta / rf), &mut order) {
+            let pr = judge(rows, x.clone(), &v, d, &one_minus, k, steps)?;
+            if pr.decided() {
+                return Ok(pr);
+            }
+            judged = true; // the bound and the proof disagree: iterate on, judge once at the end
+        }
+    }
+    judge(rows, x, &v, d, &one_minus, k, steps)
+}
+
+/// One step, `next = d·x·P + (1 − d)·v`, in doubles.
+fn step(rows: &Rows, x: &[f64], next: &mut [f64], d: f64, base: &[(usize, f64)]) {
+    next.fill(0.0);
+    let (targets, shares) = (rows.targets(), rows.shares());
+    for (u, &xu) in x.iter().enumerate() {
+        if xu == 0.0 {
+            continue;
+        }
+        let m = d * xu;
+        let span = rows.span(u);
+        for (&t, &share) in targets[span.clone()].iter().zip(&shares[span]) {
+            next[t as usize] += m * share;
+        }
+    }
+    for &(u, b) in base {
+        next[u] += b;
+    }
+}
+
+/// True when every two neighbours among the highest `k + 1` differ by more than `gap`.
+fn top_separated(x: &[f64], k: usize, gap: f64, order: &mut Vec<usize>) -> bool {
+    let m = k.saturating_add(1).min(x.len());
+    if m < 2 {
+        return true;
+    }
+    if m <= SCAN {
+        // One pass, keeping the highest m in order: most nodes are turned away by one comparison.
+        order.clear();
+        for (i, &xi) in x.iter().enumerate() {
+            if order.len() == m {
+                if xi <= x[order[m - 1]] {
+                    continue; // an equal value goes to the lower index, already kept
+                }
+                order.pop();
+            }
+            let at = order.partition_point(|&j| x[j] >= xi);
+            order.insert(at, i);
+        }
+    } else {
+        let by = |a: &usize, b: &usize| x[*b].total_cmp(&x[*a]).then(a.cmp(b));
+        order.clear();
+        order.extend(0..x.len());
+        if m < order.len() {
+            order.select_nth_unstable_by(m - 1, by);
+        }
+        order.truncate(m);
+        order.sort_unstable_by(by);
+    }
+    order.windows(2).all(|w| next_down(x[w[0]] - x[w[1]]) > gap)
+}
+
+/// Up to this many highest are kept by one pass, past it by selection.
+const SCAN: usize = 64;
+
+/// The radius proved around `x`, and the top `k` as groups by it.
+fn judge(
+    rows: &Rows,
+    x: Vec<f64>,
+    v: &[(usize, Rational)],
+    d: &Rational,
+    one_minus: &Rational,
+    k: usize,
+    steps: u32,
+) -> Result<PageRank, Error> {
+    let radius = residual(rows, &x, v, d, one_minus)?;
+    let mut order: Vec<usize> = (0..x.len()).collect();
+    order.sort_unstable_by(|&a, &b| x[b].total_cmp(&x[a]).then(a.cmp(&b)));
+    let gap = 2.0 * radius;
+    let groups = groups(&order, k, |a, b| next_down(x[a] - x[b]) > gap);
+    Ok(PageRank {
+        estimate: x,
+        radius,
+        groups,
+        steps,
+    })
+}
+
+/// `‖r‖₁ / (1 − d)` rounded up, `r = (1 − d)·v + d·x·P − x` computed in outward-rounded intervals
+/// for the exact shares and `d`. Since `π − x = r·(I − dP)⁻¹ = Σ dᵏ·r·Pᵏ` and no row's shares sum
+/// past 1, every `|π_u − x_u|` is at most `‖r‖₁ / (1 − d)`.
+fn residual(
+    rows: &Rows,
+    x: &[f64],
+    v: &[(usize, Rational)],
+    d: &Rational,
+    one_minus: &Rational,
+) -> Result<f64, Error> {
+    let ends = |r: &Rational| {
+        let i = Interval::of(r);
+        (i.lo(), i.hi())
+    };
+    let (targets, weights, shares) = (rows.targets(), rows.weights(), rows.shares());
+    let mut flow = vec![(0.0f64, 0.0f64); x.len()];
+    for (u, &xu) in x.iter().enumerate() {
+        if xu == 0.0 {
+            continue;
+        }
+        let total = rows.total(u);
+        for e in rows.span(u) {
+            let t = targets[e] as usize;
+            flow[t] = Interval::add_scaled(flow[t], xu, share_ends(weights[e], total, shares[e]))?;
+        }
+    }
+    let (dd, om) = (ends(d), ends(one_minus));
+    let mut at = v.iter().peekable();
+    let mut norm = 0.0f64;
+    for (u, &xu) in x.iter().enumerate() {
+        let mut r = Interval::product(dd, flow[u])?;
+        if let Some((_, w)) = at.next_if(|(node, _)| *node == u) {
+            r = Interval::sum(r, Interval::product(om, ends(w))?)?;
+        }
+        r = Interval::sum(r, (-xu, -xu))?;
+        norm = next_up(norm + r.0.abs().max(r.1.abs()));
+    }
+    Ok(next_up(norm / om.0))
+}
+
+/// Two doubles around `weight / total`, given `share`, the double the rows hold for it.
+fn share_ends(weight: u64, total: u128, share: f64) -> (f64, f64) {
+    const EXACT: u64 = 1 << 53;
+    if u128::from(weight) == total {
+        (1.0, 1.0)
+    } else if weight <= EXACT && total <= u128::from(EXACT) {
+        // Both are doubles exactly, so `share` is their quotient rounded once.
+        (next_down(share), next_up(share))
+    } else {
+        // Three roundings, each within half a unit: four units each side hold them.
+        let (mut lo, mut hi) = (share, share);
+        for _ in 0..4 {
+            (lo, hi) = (next_down(lo), next_up(hi));
+        }
+        (lo, hi)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,5 +913,251 @@ mod tests {
             empty.rank(&[0], &[vec![1], vec![2]], k1, b, 8, 5).unwrap(),
             [(0, 0), (1, 0)]
         );
+    }
+
+    // PageRank, against the exact solution of π·(I − dP) = (1 − d)·v in rationals.
+    fn solve(rows: &Rows, v: &[(usize, Rational)], d: &Rational) -> Vec<Rational> {
+        let n = rows.nodes();
+        // A = (I − dP)ᵀ, b = (1 − d)·v: A·πᵀ = b.
+        let mut a = vec![vec![Rational::ZERO; n + 1]; n];
+        for (i, row) in a.iter_mut().enumerate() {
+            row[i] = Rational::ONE;
+        }
+        let edges = (0..n).flat_map(|u| rows.row(u).0.iter().map(move |&t| (u, t as usize)));
+        for (u, t) in edges {
+            let p = d.checked_mul(&rows.share(u, t).unwrap()).unwrap();
+            a[t][u] = a[t][u].checked_sub(&p).unwrap();
+        }
+        let one_minus = Rational::ONE.checked_sub(d).unwrap();
+        for (u, w) in v {
+            let cell = &mut a[*u][n];
+            *cell = cell
+                .checked_add(&one_minus.checked_mul(w).unwrap())
+                .unwrap();
+        }
+        for c in 0..n {
+            let p = (c..n).find(|&r| a[r][c] != Rational::ZERO).unwrap();
+            a.swap(c, p);
+            let pivot = a[c][c];
+            let lead: Vec<Rational> = a[c]
+                .iter()
+                .map(|x| x.checked_div(&pivot).unwrap())
+                .collect();
+            for (r, row) in a.iter_mut().enumerate() {
+                let f = row[c];
+                if r == c {
+                    row.clone_from(&lead);
+                } else if f != Rational::ZERO {
+                    for (cell, l) in row.iter_mut().zip(&lead) {
+                        *cell = cell.checked_sub(&f.checked_mul(l).unwrap()).unwrap();
+                    }
+                }
+            }
+        }
+        a.into_iter().map(|row| row[n]).collect()
+    }
+
+    fn encloses(pr: &PageRank, exact: &[Rational]) {
+        for (u, pi) in exact.iter().enumerate() {
+            let (lo, hi) = pi.enclose();
+            let x = pr.estimate(u);
+            assert!(
+                next_down(x - pr.radius()) <= lo && hi <= next_up(x + pr.radius()),
+                "{u}"
+            );
+        }
+    }
+
+    fn graphs() -> Vec<Rows> {
+        vec![
+            // A cycle with a self-edge, uneven weights and a row of no weight (4).
+            Rows::from_counts(
+                5,
+                &[
+                    (0, 1, 3),
+                    (0, 2, 1),
+                    (1, 0, 1),
+                    (1, 3, 2),
+                    (2, 2, 1),
+                    (2, 4, 5),
+                    (3, 1, 7),
+                ],
+            )
+            .unwrap(),
+            // Weights past 2^53, so a double's share is not one rounding of the exact share.
+            Rows::from_counts(
+                3,
+                &[
+                    (0, 1, u64::MAX),
+                    (0, 2, u64::MAX / 3 * 2),
+                    (1, 0, 1 << 60),
+                    (2, 0, u64::MAX / 5),
+                    (2, 1, u64::MAX / 5 * 4),
+                ],
+            )
+            .unwrap(),
+        ]
+    }
+
+    #[test]
+    fn pagerank_encloses_the_exact_solution_and_proves_its_order() {
+        let r = |n, d| Rational::new(n, d).unwrap();
+        for rows in graphs() {
+            let n = rows.nodes();
+            for d in [r(17, 20), r(1, 2), r(99, 100), r(1, 7)] {
+                for v in [
+                    vec![(0, Rational::ONE)],
+                    vec![(1, r(1, 3)), (n - 1, r(2, 3))],
+                ] {
+                    let exact = solve(&rows, &v, &d);
+                    for k in [0, 1, 2, n] {
+                        for max_steps in [0, 1, 5, 1000] {
+                            let pr = pagerank(&rows, &v, &d, k, max_steps).unwrap();
+                            encloses(&pr, &exact);
+                            assert!(pr.steps() <= max_steps);
+                            // Every node of a group is above every node of the groups after it.
+                            let flat: Vec<usize> = pr.groups().iter().flatten().copied().collect();
+                            for (i, g) in pr.groups().iter().enumerate() {
+                                for later in &pr.groups()[i + 1..] {
+                                    for a in g {
+                                        for b in later {
+                                            assert!(exact[*a] > exact[*b]);
+                                        }
+                                    }
+                                }
+                            }
+                            // And the groups hold the top k: nothing left out is above them.
+                            for u in (0..n).filter(|u| !flat.contains(u)) {
+                                if let Some(g) = pr.groups().last() {
+                                    assert!(g.iter().all(|a| exact[*a] >= exact[u]));
+                                }
+                            }
+                            assert!(flat.len() >= k.min(n));
+                            // The rule: neighbours across groups differ by more than twice the
+                            // radius, neighbours inside a group by no more.
+                            let x = |u: usize| pr.estimate(u);
+                            let gap = 2.0 * pr.radius();
+                            for w in pr.groups().windows(2) {
+                                let (a, b) = (*w[0].last().unwrap(), w[1][0]);
+                                assert!(next_down(x(a) - x(b)) > gap);
+                            }
+                            for g in pr.groups() {
+                                for w in g.windows(2) {
+                                    assert!(next_down(x(w[0]) - x(w[1])) <= gap);
+                                }
+                            }
+                        }
+                    }
+                    let pr = pagerank(&rows, &v, &d, n, 1000).unwrap();
+                    assert!(pr.decided(), "{d}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pagerank_ties_unreached_nodes_and_refusals() {
+        let r = |n, d| Rational::new(n, d).unwrap();
+        // Twins 1 and 2; 3 and 4 unreached from 0, so exactly 0 both.
+        let rows =
+            Rows::from_counts(5, &[(0, 1, 1), (0, 2, 1), (1, 0, 1), (2, 0, 1), (3, 4, 1)]).unwrap();
+        let one = [(0, Rational::ONE)];
+        let pr = pagerank(&rows, &one, &r(17, 20), 2, 10_000).unwrap();
+        assert_eq!(pr.groups(), &[vec![0], vec![1, 2]]);
+        assert!(pr.steps() < 10_000); // it stopped where the doubles stopped falling
+        let pr = pagerank(&rows, &one, &r(17, 20), 4, 10_000).unwrap();
+        assert_eq!(pr.groups(), &[vec![0], vec![1, 2], vec![3, 4]]);
+        assert_eq!((pr.estimate(3), pr.estimate(9)), (0.0, 0.0));
+        // A row of no weight: the mass that reaches it leaves.
+        let leak = Rows::from_counts(2, &[(0, 1, 1)]).unwrap();
+        let pr = pagerank(&leak, &one, &r(1, 2), 2, 1000).unwrap();
+        assert!(pr.estimates().iter().sum::<f64>() < 0.76);
+        for d in [Rational::ZERO, Rational::ONE, r(3, 2), r(-1, 2)] {
+            assert!(matches!(
+                pagerank(&rows, &one, &d, 1, 10),
+                Err(Error::OutsideDomain { .. })
+            ));
+        }
+        for v in [
+            vec![(5, Rational::ONE)],
+            vec![(0, r(1, 2))],
+            vec![(0, r(3, 2)), (1, r(-1, 2))],
+        ] {
+            let got = pagerank(&rows, &v, &r(1, 2), 1, 10);
+            assert!(matches!(got, Err(Error::OutsideDomain { .. })), "{v:?}");
+        }
+        // Every node asked for: the groups hold them all, and nothing wraps.
+        let all = pagerank(&rows, &one, &r(17, 20), usize::MAX, 10_000).unwrap();
+        assert_eq!(all.groups().iter().map(Vec::len).sum::<usize>(), 5);
+        assert_eq!(
+            all.groups(),
+            pagerank(&rows, &one, &r(17, 20), 5, 10_000)
+                .unwrap()
+                .groups()
+        );
+    }
+
+    #[test]
+    fn pagerank_radius_is_the_residual_over_one_minus_d() {
+        // 0 → 1, 1 a row of no weight, d = 1/2, no step: x = (1, 0), r = (−1/2, 1/2), ‖r‖₁ = 1, so the
+        // radius is 1 / (1/2) = 2, up to the rounding of the bound itself.
+        let rows = Rows::from_counts(2, &[(0, 1, 1)]).unwrap();
+        let half = Rational::new(1, 2).unwrap();
+        let pr = pagerank(&rows, &[(0, Rational::ONE)], &half, 1, 0).unwrap();
+        assert!(
+            pr.radius() >= 2.0 && pr.radius() < 2.0 + 1e-14,
+            "{}",
+            pr.radius()
+        );
+        assert_eq!(pr.steps(), 0);
+        assert_eq!(pr.groups(), &[vec![0, 1]]); // 1 − 0 is within 2·2
+    }
+
+    #[test]
+    fn share_ends_hold_the_exact_share() {
+        let big = [u64::MAX, u64::MAX - 1, (1 << 53) + 1, (1 << 60) + 7, 3, 1];
+        let small = [1u64, 2, 3, 7, 10, (1 << 53) - 1];
+        for set in [&big[..], &small[..]] {
+            for &w in set {
+                for &other in set {
+                    let total = u128::from(w) + u128::from(other);
+                    let share = w as f64 / total as f64;
+                    let (lo, hi) = share_ends(w, total, share);
+                    let exact = Rational::new(i128::from(w), total as i128).unwrap();
+                    let (elo, ehi) = exact.enclose();
+                    assert!(lo <= elo && ehi <= hi, "{w} / {total}");
+                    assert!(hi - lo <= 8.0 * f64::EPSILON * share, "{w} / {total}");
+                }
+            }
+        }
+        assert_eq!(share_ends(5, 5, 1.0), (1.0, 1.0));
+    }
+
+    #[test]
+    fn the_highest_by_one_pass_and_by_selection_agree_with_a_sort() {
+        // Values with many ties, as an iteration's exact zeros and twins give.
+        let mut state = 7u64;
+        let x: Vec<f64> = (0..300)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                ((state >> 59) as f64) / 8.0
+            })
+            .collect();
+        let mut sorted: Vec<usize> = (0..x.len()).collect();
+        sorted.sort_by(|&a, &b| x[b].total_cmp(&x[a]).then(a.cmp(&b)));
+        let mut order = Vec::new();
+        for k in [1, 5, SCAN - 1, SCAN, 100, 299, 400] {
+            let separated = top_separated(&x, k, 0.0, &mut order);
+            let m = (k + 1).min(x.len());
+            assert_eq!(order, sorted[..m], "{k}");
+            assert_eq!(
+                separated,
+                order.windows(2).all(|w| x[w[0]] > x[w[1]]),
+                "{k}"
+            );
+        }
+        assert!(top_separated(&x, 0, 1e9, &mut order));
     }
 }
