@@ -1698,6 +1698,118 @@ pub fn rank_pagerank(
     .map_err(refused)
 }
 
+/// The share of the first `k` places of a ranking that hold a relevant document, a gain above 0
+/// (RANK-PRECISION-AT-K), as an exact text; places past the ranking hold none. `gains` one whole
+/// number a document, in rank order: a `Uint32Array`, a `BigUint64Array` or an array.
+#[wasm_bindgen]
+pub fn rank_precision_at_k(gains: JsValue, k: JsValue) -> Out<String> {
+    rank::precision_at_k(&weights_of(&gains)?, count(&k)?)
+        .map(|p| p.to_string())
+        .map_err(refused)
+}
+
+/// A ranking's average precision (RANK-AVERAGE-PRECISION): `exact`, its exact text, or `null`
+/// where its sum passes 128 bits; `bounds`, an `Interval` that always holds it;
+/// `relevantRetrieved`, the documents of a gain above 0; `over`, the denominator, the recall base
+/// or else the relevant retrieved, a number, or a `BigInt` past 2⁵³ − 1.
+#[wasm_bindgen(js_name = AveragePrecision)]
+pub struct JsAveragePrecision(rank::AveragePrecision);
+
+#[wasm_bindgen(js_class = AveragePrecision)]
+impl JsAveragePrecision {
+    #[wasm_bindgen(getter, unchecked_return_type = "string | null")]
+    pub fn exact(&self) -> JsValue {
+        optional_exact(&self.0.exact())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn bounds(&self) -> JsInterval {
+        JsInterval(self.0.bounds())
+    }
+
+    #[wasm_bindgen(getter = relevantRetrieved, unchecked_return_type = "number | bigint")]
+    pub fn relevant_retrieved(&self) -> JsValue {
+        tally(self.0.relevant_retrieved())
+    }
+
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn over(&self) -> JsValue {
+        tally(self.0.over())
+    }
+
+    pub fn equals(&self, other: &JsAveragePrecision) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The precision after each relevant document of a ranking, summed and divided by `recallBase`,
+/// the topic's relevant documents, or when it is absent by the relevant retrieved.
+#[wasm_bindgen]
+pub fn rank_average_precision(gains: JsValue, recall_base: JsValue) -> Out<JsAveragePrecision> {
+    let recall_base = given(&recall_base).map(count::<u64>).transpose()?;
+    rank::average_precision(&weights_of(&gains)?, recall_base)
+        .map(JsAveragePrecision)
+        .map_err(refused)
+}
+
+/// The cumulated gain at every rank (RANK-DCG), a `BigUint64Array`.
+#[wasm_bindgen]
+pub fn rank_cumulated_gain(gains: JsValue) -> Out<js_sys::BigUint64Array> {
+    rank::cumulated_gain(&weights_of(&gains)?)
+        .map(|c| js_sys::BigUint64Array::from(&c[..]))
+        .map_err(refused)
+}
+
+/// Intervals of doubles as `{lo, hi}`, two `Float64Array`s of one length: 16 bytes a value, and
+/// nothing to free. Each end is copied out before the other is gathered, so the module holds one
+/// end's doubles at a time beside the intervals.
+fn ends_out(v: &[num::Interval]) -> Out<JsValue> {
+    let o = Object::new();
+    for (name, end) in [
+        ("lo", num::Interval::lo as fn(&num::Interval) -> f64),
+        ("hi", num::Interval::hi),
+    ] {
+        let ends: Vec<f64> = v.iter().map(end).collect();
+        Reflect::set(&o, &s(name), &js_sys::Float64Array::from(&ends[..]))?;
+    }
+    Ok(Object::freeze(&o).into())
+}
+
+/// The discounted cumulated gain at every rank (RANK-DCG), each held between `lo[i]` and `hi[i]`:
+/// ranks below `base` undiscounted, a gain at rank `i ≥ base` divided by `log_base(i)`.
+#[wasm_bindgen(unchecked_return_type = "Readonly<{ lo: Float64Array; hi: Float64Array }>")]
+pub fn rank_discounted_cumulated_gain(gains: JsValue, base: JsValue) -> Out<JsValue> {
+    let dcg =
+        rank::discounted_cumulated_gain(&weights_of(&gains)?, count(&base)?).map_err(refused)?;
+    ends_out(&dcg)
+}
+
+/// The cumulated gain over the ideal's at every rank (RANK-NDCG), exact texts: the ideal is
+/// `recallBase`'s gains, highest first, then zeros.
+#[wasm_bindgen(unchecked_return_type = "string[]")]
+pub fn rank_normalized_cumulated_gain(gains: JsValue, recall_base: JsValue) -> Out<JsValue> {
+    rank::normalized_cumulated_gain(&weights_of(&gains)?, &weights_of(&recall_base)?)
+        .map(|n| exacts_out(&n))
+        .map_err(refused)
+}
+
+/// The discounted cumulated gain over the ideal's at every rank (RANK-NDCG), each held between
+/// `lo[i]` and `hi[i]`.
+#[wasm_bindgen(unchecked_return_type = "Readonly<{ lo: Float64Array; hi: Float64Array }>")]
+pub fn rank_normalized_discounted_cumulated_gain(
+    gains: JsValue,
+    recall_base: JsValue,
+    base: JsValue,
+) -> Out<JsValue> {
+    let n = rank::normalized_discounted_cumulated_gain(
+        &weights_of(&gains)?,
+        &weights_of(&recall_base)?,
+        count(&base)?,
+    )
+    .map_err(refused)?;
+    ends_out(&n)
+}
+
 /// TextTiling's boundaries from gap scores: `smoothed` and `depths` (exact texts, one a gap) and
 /// `boundaries` (the gaps that are boundaries, in increasing order).
 #[wasm_bindgen(js_name = Tiling)]

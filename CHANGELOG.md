@@ -7,6 +7,42 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `measure::rank::precision_at_k` (RANK-PRECISION-AT-K): the relevant documents among a ranking's first `k`, over
+  `k`, an exact fraction. A ranking is its documents' gains, whole numbers in rank order, and a gain above 0 is
+  relevant; places past a shorter ranking hold none.
+- `measure::rank::average_precision` and `AveragePrecision` (RANK-AVERAGE-PRECISION): the precision after each
+  relevant document, summed, over the relevant documents retrieved (Harman 1994) or over a recall base given (the
+  TREC appendix, NIST 2007). `exact` is the fraction where every partial sum fits `i128`, and `None` otherwise;
+  `bounds` is always an interval of doubles that holds it, a few units in the last place wide below `2^30`
+  documents, however small the value.
+- `measure::rank::cumulated_gain` and `discounted_cumulated_gain` (RANK-DCG): Järvelin & Kekäläinen's cumulated gain,
+  exactly, and their discounted cumulated gain at a base of at least 2, ranks below the base undiscounted (2002),
+  which at base 2 is their 2000 rule. Each discounted value is an interval that holds it, summed in fixed point, so it
+  is the same on every platform and is widened by its logarithms, about `2^-46` of it, however long the ranking.
+- `measure::rank::normalized_cumulated_gain` and `normalized_discounted_cumulated_gain` (RANK-NDCG): each rank's
+  value over the ideal ranking's, the ideal a recall base's gains highest first; the first exact, the second an
+  interval that holds the quotient. Both walk the ranking and its ideal a rank at a time: the average precision, DCG
+  and nDCG of a ranking of 10,000 documents peak at 352,768 bytes in Rust and hold 320,000, the two vectors of
+  intervals ([§6.36 of the design](FASTWSP-SPEC-LLD.md#636-a-ranking-measured-by-its-gains-rank-precision-at-k-rank-average-precision-rank-dcg-rank-ndcg)).
+- Python `fastwsp.measure.rank` `precision_at_k`, `average_precision`, `AveragePrecision`, `cumulated_gain`,
+  `discounted_cumulated_gain`, `normalized_cumulated_gain` and `normalized_discounted_cumulated_gain`, exact values
+  as `Fraction`s; JavaScript `measure.rank` `precisionAtK`, `averagePrecision`, `AveragePrecision`, `cumulatedGain`
+  (a `BigUint64Array`), `discountedCumulatedGain`, `normalizedCumulatedGain` (exact texts) and
+  `normalizedDiscountedCumulatedGain`, the intervals as `{lo, hi}`, two `Float64Array`s, 16 bytes a value and nothing
+  to free. The same case grows JavaScript's module memory by 524,288 bytes.
+
+### Tests
+
+- Järvelin & Kekäläinen's example ranking and the TREC appendix's, exactly, in Rust, Python and JavaScript; seeded
+  rankings against exact fractions (Rust) and against values to 60 digits (Python), the bounds within four units in
+  the last place; a small average precision, a short ranking past `i128` and huge late gains, each held narrow; the
+  same bits pinned in Python and JavaScript; and the memory run's `ranking` case in all three, held to limits in Rust
+  and JavaScript.
+
 ## 0.8.13
 
 ### Changed

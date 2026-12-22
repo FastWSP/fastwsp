@@ -37,7 +37,9 @@
 //! `(7919m + 104,729a + am) mod 10,007 mod 10` of attribute `a`; `gain`, three questions over those
 //! sets from every member: each attribute's split of the candidates counted against its 10 sets,
 //! its gain added to a choice fold, and the candidates narrowed in place to value 0 of the chosen
-//! attribute.
+//! attribute; `ranking`, a ranking of 10,000 documents, document `i` of gain level `(7919i mod 101)
+//! mod 10` of 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, measured against a recall base of its gains and 1,000
+//! more of 1: its average precision over that base, its DCG at base 2, and its nDCG.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -63,7 +65,10 @@ use fastwsp::ground::text::parse;
 use fastwsp::ground::vec::Int8Vectors;
 use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::data::{from_points, from_rule, NaiveBayesFold, ObservedFold, Points};
-use fastwsp::measure::rank::{pagerank, Collection};
+use fastwsp::measure::rank::{
+    average_precision, discounted_cumulated_gain, normalized_discounted_cumulated_gain, pagerank,
+    Collection,
+};
 use fastwsp::measure::stat::{split_gain, ChoiceFold, Permutations, TwoWayFold};
 use fastwsp::search::repair::{averaged_perceptron, perceptron, winnow, Winnow};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -420,6 +425,23 @@ fn main() {
     });
     print("gain", (peak, held));
     drop((sets, alive));
+
+    let level = [0, 0, 0, 0, 0, 0, 0, 1, 2, 3];
+    let gains: Vec<u64> = (0..10_000_usize)
+        .map(|i| level[i * 7919 % 101 % 10])
+        .collect();
+    let mut recall_base = gains.clone();
+    recall_base.extend([1; 1000]);
+    let relevant = recall_base.iter().filter(|&&g| g > 0).count() as u64;
+    let (peak, held, measured) = measure(|| {
+        (
+            average_precision(&gains, Some(relevant)).expect("the average precision"),
+            discounted_cumulated_gain(&gains, 2).expect("the DCG"),
+            normalized_discounted_cumulated_gain(&gains, &recall_base, 2).expect("the nDCG"),
+        )
+    });
+    print("ranking", (peak, held));
+    drop((gains, recall_base, measured));
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

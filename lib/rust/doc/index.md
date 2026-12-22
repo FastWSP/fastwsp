@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 128 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 132 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -144,6 +144,10 @@ What does a score say under a budget, and how is it recorded?
 | [`STAT-INFORMATION-GAIN`](crate::measure::stat::information_gain) | information gain, chosen exactly, a tie given whole | certified | 82 |
 | [`RANK-BM25`](crate::measure::rank::Collection) | BM25 relevance in fixed point, from a collection folded by its counts | bounded | 79 |
 | [`RANK-PAGERANK`](crate::measure::rank::pagerank) | personalised PageRank's top k, its order proved or given as groups | certified | 82 |
+| [`RANK-PRECISION-AT-K`](crate::measure::rank::precision_at_k) | the share of a ranking's first k places that hold a relevant document | exact | 95 |
+| [`RANK-AVERAGE-PRECISION`](crate::measure::rank::average_precision) | average precision, exact where it fits and always enclosed | certified | 87 |
+| [`RANK-DCG`](crate::measure::rank::cumulated_gain) | cumulated gain, and discounted cumulated gain enclosed | certified | 87 |
+| [`RANK-NDCG`](crate::measure::rank::normalized_cumulated_gain) | cumulated gains over the ideal's, from a recall base | certified | 87 |
 | [`LEDGER-HASH-CHAIN`](crate::measure::ledger::Ledger::append) | append-only chained record | exact | 100 |
 | [`LEDGER-REPLAY`](crate::measure::ledger::replay) | replay to identical bytes | exact | 95 |
 

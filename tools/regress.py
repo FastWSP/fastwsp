@@ -918,6 +918,35 @@ def rank_pagerank():
             run(lambda: pagerank(rows, [(9, 1)], F(1, 2), 1, 10)))
 
 
+@case("measure.rank.precision_at_k", "measure.rank.average_precision", "measure.rank.AveragePrecision",
+      "measure.rank.cumulated_gain", "measure.rank.discounted_cumulated_gain",
+      "measure.rank.normalized_cumulated_gain", "measure.rank.normalized_discounted_cumulated_gain")
+def rank_measures():
+    from fastwsp.measure.rank import (average_precision, cumulated_gain, discounted_cumulated_gain,
+                                      normalized_cumulated_gain, normalized_discounted_cumulated_gain,
+                                      precision_at_k)
+    g = [3, 2, 3, 0, 0, 1, 2, 2, 3, 0]
+    ideal = [1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 0]
+    late = [0] * 88
+    for r in [11, 13, 17, 19, 23, 25, 29, 31, 37, 41, 43, 47, 49, 53, 59, 61, 64, 67, 71, 73, 79, 81, 83]:
+        late[r - 1] = 1
+    late.append(1)
+    top = 2 ** 64 - 1
+    return ([precision_at_k(g, k) for k in (1, 5, 10, 20)],
+            [average_precision(x, r) for x, r in [([1, 1, 0, 1, 0, 0, 1], 4), ([1, 1, 0, 1, 0, 0, 1], None),
+                                                  ([1, 1, 0, 1, 0, 0, 1], 5), ([0, 0], 3), ([1], top),
+                                                  (late, None)]],
+            cumulated_gain(g), cumulated_gain([top]),
+            [discounted_cumulated_gain(x, b) for x, b in [(g, 2), (g, 3), (g, 10), ([top] * 3, 4), ([0, 0, top], 2)]],
+            normalized_cumulated_gain(g, ideal), normalized_discounted_cumulated_gain(g, ideal, 2),
+            normalized_cumulated_gain([5], [1]),
+            run(lambda: precision_at_k(g, 0)), run(lambda: average_precision([0, 0], None)),
+            run(lambda: average_precision([1], 0)), run(lambda: average_precision([1, 1], 1)),
+            run(lambda: cumulated_gain([top, 1])), run(lambda: discounted_cumulated_gain(g, 1)),
+            run(lambda: normalized_cumulated_gain(g, [0, 0])),
+            run(lambda: normalized_discounted_cumulated_gain(g, [], 2)))
+
+
 @case("measure.stat.se", "measure.stat.se_variance", "measure.stat.se_paired", "measure.stat.se_paired_variance")
 def stat_errors():
     from fastwsp.measure.stat import se, se_paired, se_paired_variance, se_variance

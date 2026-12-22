@@ -16,7 +16,8 @@ import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
-  "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain"];
+  "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
+  "ranking"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -261,6 +262,19 @@ if (isMainThread) {
       }
     } else {
       line = false; // a release from before bit sets
+    }
+  } else if (name === "ranking") {
+    if (fastwsp.measure.rank?.averagePrecision) {
+      const { averagePrecision, discountedCumulatedGain, normalizedDiscountedCumulatedGain } = fastwsp.measure.rank;
+      const level = [0, 0, 0, 0, 0, 0, 0, 1, 2, 3];
+      const gains = Uint32Array.from({ length: 10000 }, (_, i) => level[(i * 7919) % 101 % 10]);
+      const recallBase = Uint32Array.from([...gains, ...new Array(1000).fill(1)]);
+      const relevant = recallBase.filter((g) => g > 0).length;
+      before = memory();
+      held = { ap: averagePrecision(gains, relevant), dcg: discountedCumulatedGain(gains, 2),
+        ndcg: normalizedDiscountedCumulatedGain(gains, recallBase, 2) };
+    } else {
+      line = false; // a release from before the ranking measures
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

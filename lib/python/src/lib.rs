@@ -2355,6 +2355,129 @@ fn rank_pagerank(
         .map_err(refused)
 }
 
+/// Gains as whole numbers, one a ranked document, in rank order.
+fn gains_of(gains: Vec<Count<u64>>) -> Vec<u64> {
+    gains.into_iter().map(|g| g.0).collect()
+}
+
+/// The share of the first `k` places of a ranking that hold a relevant document, a gain above 0
+/// (RANK-PRECISION-AT-K), as an exact `Fraction`; places past the ranking hold none.
+#[pyfunction]
+fn rank_precision_at_k<'py>(
+    py: Python<'py>,
+    gains: Vec<Count<u64>>,
+    k: Count<usize>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let p = rank::precision_at_k(&gains_of(gains), k.0).map_err(refused)?;
+    fraction(py, &p)
+}
+
+/// A ranking's average precision (RANK-AVERAGE-PRECISION): `exact`, the `Fraction`, or `None`
+/// where its sum passes 128 bits; `bounds`, an `Interval` that always holds it; `relevant_retrieved`,
+/// the documents of a gain above 0; `over`, the denominator, the recall base or else the relevant
+/// retrieved.
+#[pyclass(frozen, module = "fastwsp.measure.rank", name = "AveragePrecision")]
+struct PyAveragePrecision(rank::AveragePrecision);
+
+#[pymethods]
+impl PyAveragePrecision {
+    /// The exact value, or `None` where it does not fit.
+    #[getter]
+    fn exact<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        self.0.exact().map(|r| fraction(py, &r)).transpose()
+    }
+
+    /// An interval of doubles holding the value.
+    #[getter]
+    fn bounds(&self) -> PyInterval {
+        PyInterval(self.0.bounds())
+    }
+
+    /// The relevant documents the ranking holds.
+    #[getter]
+    fn relevant_retrieved(&self) -> u64 {
+        self.0.relevant_retrieved()
+    }
+
+    /// The denominator: the recall base, or else the relevant retrieved.
+    #[getter]
+    fn over(&self) -> u64 {
+        self.0.over()
+    }
+
+    fn __eq__(&self, other: &PyAveragePrecision) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        let b = self.0.bounds();
+        format!(
+            "AveragePrecision(bounds=[{:?}, {:?}], relevant_retrieved={}, over={})",
+            b.lo(),
+            b.hi(),
+            self.0.relevant_retrieved(),
+            self.0.over()
+        )
+    }
+}
+
+/// The precision after each relevant document of a ranking, summed and divided by `recall_base`,
+/// the topic's relevant documents, or when it is `None` by the relevant retrieved.
+#[pyfunction]
+#[pyo3(signature = (gains, recall_base = None))]
+fn rank_average_precision(
+    gains: Vec<Count<u64>>,
+    recall_base: Option<Count<u64>>,
+) -> PyResult<PyAveragePrecision> {
+    rank::average_precision(&gains_of(gains), recall_base.map(|r| r.0))
+        .map(PyAveragePrecision)
+        .map_err(refused)
+}
+
+/// The cumulated gain at every rank (RANK-DCG), whole numbers.
+#[pyfunction]
+fn rank_cumulated_gain(gains: Vec<Count<u64>>) -> PyResult<Vec<u64>> {
+    rank::cumulated_gain(&gains_of(gains)).map_err(refused)
+}
+
+/// The discounted cumulated gain at every rank (RANK-DCG), each an `Interval` holding it: ranks
+/// below `base` undiscounted, a gain at rank `i ≥ base` divided by `log_base(i)`.
+#[pyfunction]
+fn rank_discounted_cumulated_gain(
+    gains: Vec<Count<u64>>,
+    base: Count<u64>,
+) -> PyResult<Vec<PyInterval>> {
+    rank::discounted_cumulated_gain(&gains_of(gains), base.0)
+        .map(|v| v.into_iter().map(PyInterval).collect())
+        .map_err(refused)
+}
+
+/// The cumulated gain over the ideal's at every rank (RANK-NDCG), exact `Fraction`s: the ideal is
+/// `recall_base`'s gains, highest first, then zeros.
+#[pyfunction]
+fn rank_normalized_cumulated_gain<'py>(
+    py: Python<'py>,
+    gains: Vec<Count<u64>>,
+    recall_base: Vec<Count<u64>>,
+) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let n = rank::normalized_cumulated_gain(&gains_of(gains), &gains_of(recall_base))
+        .map_err(refused)?;
+    fractions(py, &n)
+}
+
+/// The discounted cumulated gain over the ideal's at every rank (RANK-NDCG), each an `Interval`
+/// holding it.
+#[pyfunction]
+fn rank_normalized_discounted_cumulated_gain(
+    gains: Vec<Count<u64>>,
+    recall_base: Vec<Count<u64>>,
+    base: Count<u64>,
+) -> PyResult<Vec<PyInterval>> {
+    rank::normalized_discounted_cumulated_gain(&gains_of(gains), &gains_of(recall_base), base.0)
+        .map(|v| v.into_iter().map(PyInterval).collect())
+        .map_err(refused)
+}
+
 /// Multinomial naive Bayes, counted as a fold (DATA-NAIVE-BAYES), after McCallum & Nigam (1998):
 /// `NaiveBayesFold(terms, classes)` over a vocabulary of `terms` term indices; `add(document,
 /// cls)` adds a labelled document of term indices, a token outside the vocabulary counted aside in
@@ -8097,6 +8220,16 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("bits_Bits", py.get_type::<PyBits>())?;
     m.add("rank_Collection", py.get_type::<PyCollection>())?;
     m.add_function(wrap_pyfunction!(rank_pagerank, m)?)?;
+    m.add_function(wrap_pyfunction!(rank_precision_at_k, m)?)?;
+    m.add("rank_AveragePrecision", py.get_type::<PyAveragePrecision>())?;
+    m.add_function(wrap_pyfunction!(rank_average_precision, m)?)?;
+    m.add_function(wrap_pyfunction!(rank_cumulated_gain, m)?)?;
+    m.add_function(wrap_pyfunction!(rank_discounted_cumulated_gain, m)?)?;
+    m.add_function(wrap_pyfunction!(rank_normalized_cumulated_gain, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        rank_normalized_discounted_cumulated_gain,
+        m
+    )?)?;
     m.add("rank_PageRank", py.get_type::<PyPageRank>())?;
     m.add("net_Address", py.get_type::<PyAddress>())?;
     m.add_function(wrap_pyfunction!(net_forward, m)?)?;

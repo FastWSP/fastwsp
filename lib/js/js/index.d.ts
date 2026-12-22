@@ -245,11 +245,19 @@ export declare namespace measure {
     const rescoreExact: typeof m.oracle_rescore_exact;
   }
   namespace rank {
+    const AveragePrecision: typeof m.AveragePrecision;
+    type AveragePrecision = m.AveragePrecision;
     const Collection: typeof m.Collection;
     type Collection = m.Collection;
     const PageRank: typeof m.PageRank;
     type PageRank = m.PageRank;
+    const averagePrecision: typeof m.rank_average_precision;
+    const cumulatedGain: typeof m.rank_cumulated_gain;
+    const discountedCumulatedGain: typeof m.rank_discounted_cumulated_gain;
+    const normalizedCumulatedGain: typeof m.rank_normalized_cumulated_gain;
+    const normalizedDiscountedCumulatedGain: typeof m.rank_normalized_discounted_cumulated_gain;
     const pagerank: typeof m.rank_pagerank;
+    const precisionAtK: typeof m.rank_precision_at_k;
   }
   namespace stat {
     const Choice: typeof m.Choice;

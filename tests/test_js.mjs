@@ -1800,6 +1800,65 @@ test("personalised PageRank's top k is Python's, its order proved or given as gr
   assert.throws(() => pagerank(rows, [[0, 1]], 0.85, 1, 10), refusal("InexactRefused"));
 });
 
+test("a ranking's measures are Python's: the papers' examples, exact texts, and intervals pinned to the bit", () => {
+  const { AveragePrecision, averagePrecision, cumulatedGain, discountedCumulatedGain, normalizedCumulatedGain,
+    normalizedDiscountedCumulatedGain, precisionAtK } = measure.rank;
+  const bits = (x) => {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, x);
+    return view.getBigUint64(0).toString(16);
+  };
+  const G = [3, 2, 3, 0, 0, 1, 2, 2, 3, 0], IDEAL = [3, 3, 3, 2, 2, 2, 1, 1, 1, 1];
+  const top = (1n << 64n) - 1n;
+  assert.deepEqual([1, 5, 10, 20].map((k) => precisionAtK(G, k)), ["1", "3/5", "7/10", "7/20"]);
+  assert.equal(precisionAtK(Uint32Array.from(G), 5), "3/5");
+  assert.equal(precisionAtK(BigUint64Array.from([top, 0n, 1n]), 2), "1/2");
+  const ap = averagePrecision([1, 1, 0, 1, 0, 0, 1], 4);
+  assert.ok(ap instanceof AveragePrecision);
+  assert.deepEqual([ap.exact, ap.relevantRetrieved, ap.over], ["93/112", 4, 4]);
+  assert.ok(ap.bounds.contains("93/112"));
+  assert.ok(averagePrecision([1, 1, 0, 1, 0, 0, 1]).equals(ap));
+  assert.equal(averagePrecision([1, 1, 0, 1, 0, 0, 1], 5).exact, "93/140");
+  const thin = averagePrecision([1], top);
+  assert.deepEqual([thin.exact, thin.over], [`1/${top}`, top]);
+  // A sum past 128 bits: no exact text, and the bounds Python gives.
+  const long = averagePrecision(Array.from({ length: 1000 }, (_, i) => (i % 10 === 3 ? 1 : 0)), 150);
+  assert.deepEqual([long.exact, long.relevantRetrieved, bits(long.bounds.lo), bits(long.bounds.hi)],
+    [null, 100, "3fb1cce850ab77b3", "3fb1cce850ab77b4"]);
+  const cg = cumulatedGain(G);
+  assert.ok(cg instanceof BigUint64Array);
+  assert.deepEqual([...cg], [3n, 5n, 8n, 8n, 8n, 9n, 11n, 13n, 16n, 16n]);
+  const dcg = discountedCumulatedGain(G, 2);
+  assert.ok(dcg.lo instanceof Float64Array && dcg.hi instanceof Float64Array && Object.isFrozen(dcg));
+  const printed = [3, 5, 6.89, 6.89, 6.89, 7.28, 7.99, 8.66, 9.61, 9.61];
+  assert.deepEqual([...dcg.lo].map((x) => Math.round(x * 100) / 100), printed);
+  assert.deepEqual([...dcg.hi].map((x) => Math.round(x * 100) / 100), printed);
+  const ten = discountedCumulatedGain(G, 10);
+  assert.deepEqual([ten.lo[9], ten.hi[9]], [16, 16]);
+  const recallBase = [1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 0];
+  assert.deepEqual(normalizedCumulatedGain(G, recallBase),
+    ["1", "5/6", "8/9", "8/11", "8/13", "3/5", "11/16", "13/17", "8/9", "16/19"]);
+  const nd = normalizedDiscountedCumulatedGain(G, IDEAL, 2);
+  assert.deepEqual([nd.lo[0], nd.hi[0]], [1, 1]);
+  // The bits Python pins, and Rust gives on every platform.
+  const pin = averagePrecision([1, 0, 1, 0, 0, 1, 0, 0, 0, 1], 6).bounds;
+  assert.equal([pin.lo, pin.hi, dcg.lo[9], dcg.hi[9], nd.lo[9], nd.hi[9]].map(bits).join(" "),
+    "3fdb60b60b60b60b 3fdb60b60b60b60c 402335d1fe081738 402335d1fe081741 3fe9f9235884f3f3 3fe9f9235884f40b");
+  const op = { operation: "a ranking measure" };
+  assert.throws(() => precisionAtK(G, 0), refusal("OutsideDomain", op));
+  for (const [gains, r] of [[[0, 0], undefined], [[], undefined], [[1], 0], [[1, 1], 1]]) {
+    assert.throws(() => averagePrecision(gains, r), refusal("OutsideDomain", op));
+  }
+  for (const base of [0, 1]) assert.throws(() => discountedCumulatedGain(G, base), refusal("OutsideDomain", op));
+  for (const empty of [[], [0, 0]]) {
+    assert.throws(() => normalizedCumulatedGain(G, empty), refusal("OutsideDomain", op));
+    assert.throws(() => normalizedDiscountedCumulatedGain(G, empty, 2), refusal("OutsideDomain", op));
+  }
+  assert.throws(() => cumulatedGain([top, 1n]), refusal("Overflow"));
+  assert.throws(() => precisionAtK([-1], 1), refusal("OutsideDomain"));
+  assert.throws(() => precisionAtK([1.5], 1), refusal("OutsideDomain"));
+});
+
 test("sets as bitsets meet, join and differ as Sets do, in place too, and their words are Python's", () => {
   const { Bits } = ground.bits;
   let seed = 64;
@@ -2204,8 +2263,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 128);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11171);
+  assert.equal(caps.length, 132);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11527);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -2218,7 +2277,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 307);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 316);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);

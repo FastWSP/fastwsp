@@ -181,6 +181,13 @@ In order of publication. The notebook cites each one in the section that uses it
 - Chen, A. M., Lu, H., & Hecht-Nielsen, R. (1993). [On the geometry of feedforward neural network error
   surfaces](https://doi.org/10.1162/neco.1993.5.6.910). Neural Computation, 5(6), 910–927. Permutations and sign flips
   as a group, and minimal search sets. Credited in `SYM-PERMUTE`, `SYM-SIGN-FLIP` and `SYM-CANONICAL`.
+- Harman, D. (1994). [Overview of the Second Text REtrieval Conference
+  (TREC-2)](https://www-nlpir.nist.gov/projects/irlib/pubs/sp500215/sp500215_text/01_007.txt). In D. K. Harman (Ed.),
+  The Second Text REtrieval Conference (TREC-2), NIST Special Publication 500-215. Its two single-value measures
+  (§4.2): the non-interpolated average precision, the precision after each relevant document retrieved averaged over
+  the relevant documents retrieved, and the precision after 100 documents. Credited in `RANK-PRECISION-AT-K` and
+  `RANK-AVERAGE-PRECISION` as the earliest record of either that has been read; it names no earlier source for them,
+  and none has been found.
 - Hearst, M. A. (1997). [TextTiling: Segmenting Text into Multi-paragraph Subtopic
   Passages](https://aclanthology.org/J97-1003/). Computational Linguistics, 23(1), 33–64. Block comparison of
   token-sequences by the cosine of term counts, depth scores of the valleys by climbing to the peaks on each side,
@@ -198,6 +205,11 @@ In order of publication. The notebook cites each one in the section that uses it
   engine](https://doi.org/10.1016/S0169-7552(98)00110-X). Computer Networks and ISDN Systems, 30(1–7), 107–117.
   PageRank with the damping factor d ("We usually set d to 0.85", §2.1.1), and the variation that adds it to a single
   page or a group of pages, for personalisation (§2.1.2). Credited in `RANK-PAGERANK`.
+- Järvelin, K., & Kekäläinen, J. (2000). [IR evaluation methods for retrieving highly relevant
+  documents](https://doi.org/10.1145/345508.345545). Proceedings of the 23rd Annual International ACM SIGIR
+  Conference, 41–48, read in its reprint in ACM SIGIR Forum 51(2), 2017, which keeps the original pages. Cumulated
+  gain and discounted cumulated gain, with a logarithm of base b, and their worked example. Credited in `RANK-DCG`,
+  whose discount at a base above 2 is their 2002 paper's.
 - Pevzner, L., & Hearst, M. A. (2002). [A Critique and Improvement of an Evaluation Metric for Text
   Segmentation](https://aclanthology.org/J02-1002/). Computational Linguistics, 28(1), 19–36. Pk as it is computed:
   a probe of k units moved along the text, a penalty where the hypothesis and the reference disagree on whether its two
@@ -212,6 +224,17 @@ In order of publication. The notebook cites each one in the section that uses it
 - Haveliwala, T. H. (2002). [Topic-Sensitive PageRank](https://doi.org/10.1145/511446.511513). Proceedings of the
   11th International Conference on World Wide Web, 517–526. Personalised PageRank in the form computed here, its
   equation 5, with α = 1 − d and the personalisation vector p = v. Credited in `GRAPH-PROPAGATE` and `RANK-PAGERANK`.
+- Järvelin, K., & Kekäläinen, J. (2002). [Cumulated gain-based evaluation of IR
+  techniques](https://doi.org/10.1145/582415.582418). ACM Transactions on Information Systems, 20(4), 422–446. DCG with
+  the ranks below the base undiscounted (§2.2), the ideal vector, the recall base sorted by gain (eq. 4), and the
+  normalized vectors, each over the ideal's component by component (§2.3, eq. 5). Credited in `RANK-DCG` and
+  `RANK-NDCG`, extended: the cumulated gains exact, and the discounted ones enclosed in intervals of doubles.
+- NIST (2007). [Common Evaluation Measures](https://trec.nist.gov/pubs/trec16/appendices/measures.pdf). An appendix of
+  The Sixteenth Text REtrieval Conference (TREC 2007), on the measures trec_eval reports. The file names no author and
+  carries no date; the year rests on the address it is published at. Average precision over all the relevant
+  documents, one never retrieved counting precision 0, with its worked example (93/112 exactly), and precision at
+  document cut-offs. Credited in `RANK-AVERAGE-PRECISION`, for the form over all the relevant documents, and in
+  `RANK-PRECISION-AT-K`.
 - Artstein, R., & Poesio, M. (2008). [Inter-coder agreement for computational
   linguistics](https://doi.org/10.1162/coli.07-034-R2). Computational Linguistics, 34(4), 555–596. The account of
   Cohen's kappa and Scott's pi that their two credits rest on (§2.4), and its worked example (§2.7, Tables 4 and 5),

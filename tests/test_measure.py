@@ -22,7 +22,9 @@ from fastwsp.make.data import from_rule, split
 from fastwsp.make.fault import plant
 from fastwsp.measure.oracle import Aim, Budget, Host, rescore_exact
 from fastwsp.ground.graph import Rows
-from fastwsp.measure.rank import Collection, PageRank, pagerank
+from fastwsp.measure.rank import (AveragePrecision, Collection, PageRank, average_precision, cumulated_gain,
+                                  discounted_cumulated_gain, normalized_cumulated_gain,
+                                  normalized_discounted_cumulated_gain, pagerank, precision_at_k)
 from fastwsp.measure.stat import Choice, ChoiceFold, InformationGain, choose, information_gain, split_gain
 from fastwsp.measure.stat import (Gains, InterCoder, InterCoderFold, Permutations, PValue, SegmentProbes, TwoWay,
                                   TwoWayFold, depth, gains, inter_coder, offer, random_pick, random_pick_cases, se,
@@ -641,6 +643,182 @@ class PersonalisedPageRank(unittest.TestCase):
                 pagerank(rows, restart, F(1, 2), 1, 10)
         with self.assertRaises(InexactRefused):
             pagerank(rows, [(0, 1)], 0.85, 1, 10)
+
+
+# The bits of four ranking measures, which Rust gives on every platform and JavaScript pins too.
+PINNED = {
+    "ap": ("0x1.b60b60b60b60bp-2", "0x1.b60b60b60b60cp-2"),
+    "dcg": ("0x1.335d1fe081738p+3", "0x1.335d1fe081741p+3"),
+    "dcg10": ("0x1.0000000000000p+4", "0x1.0000000000000p+4"),
+    "ndcg": ("0x1.9f9235884f3f3p-1", "0x1.9f9235884f40bp-1"),
+}
+
+
+class RankingMeasures(unittest.TestCase):
+    """A ranking measured by its gains: each value held to its definition here, in Fractions for the exact ones and to
+    60 digits for the logarithms, so every interval is seen to hold the real value."""
+
+    G = [3, 2, 3, 0, 0, 1, 2, 2, 3, 0]  # Järvelin & Kekäläinen's G', and their topic's ideal I'
+    IDEAL = [3, 3, 3, 2, 2, 2, 1, 1, 1, 1]
+
+    @staticmethod
+    def ap(gains, recall_base=None):
+        """Average precision as a Fraction: the precision after each relevant document, over the recall base."""
+        found, total = 0, F(0)
+        for i, g in enumerate(gains, 1):
+            if g > 0:
+                found += 1
+                total += F(found, i)
+        return total / (recall_base or found)
+
+    @staticmethod
+    def dcg(gains, base):
+        """DCG at every rank to 60 digits, by the 2002 rule: ranks below the base undiscounted."""
+        with localcontext() as ctx:
+            ctx.prec = 60
+            out, s, b = [], Decimal(0), Decimal(base).ln()
+            for i, g in enumerate(gains, 1):
+                s += Decimal(g) if i < base else Decimal(g) * b / Decimal(i).ln()
+                out.append(s)
+            return out
+
+    def holds(self, interval, value):
+        """The interval holds the value: its ends, read exactly, on either side."""
+        lo, hi = F(interval.lo), F(interval.hi)
+        value = F(value) if isinstance(value, Decimal) else value
+        margin = F(1, 10 ** 50) if isinstance(value, F) and value.denominator > 10 ** 40 else 0
+        self.assertLessEqual(lo - margin, value, (interval, value))
+        self.assertLessEqual(value, hi + margin, (interval, value))
+
+    def test_precision_at_k_counts_the_places_past_the_ranking(self):
+        self.assertEqual([precision_at_k(self.G, k) for k in (1, 5, 10, 20)], [1, F(3, 5), F(7, 10), F(7, 20)])
+        self.assertIsInstance(precision_at_k(self.G, 5), F)
+        self.assertEqual(precision_at_k([], 3), 0)
+        self.assertEqual(precision_at_k([2 ** 64 - 1, 0, 1], 2 ** 64 - 1), F(2, 2 ** 64 - 1))
+        with self.assertRaises(OutsideDomain):
+            precision_at_k(self.G, 0)
+        for wrong in ([-1], [2 ** 64]):
+            with self.assertRaises((OutsideDomain, fastwsp.Overflow)):
+                precision_at_k(wrong, 1)
+
+    def test_average_precision_is_the_appendix_example_over_either_denominator(self):
+        g = [1, 1, 0, 1, 0, 0, 1]
+        ap = average_precision(g, 4)
+        self.assertIsInstance(ap, AveragePrecision)
+        self.assertEqual((ap.exact, ap.relevant_retrieved, ap.over), (F(93, 112), 4, 4))
+        self.holds(ap.bounds, F(93, 112))
+        self.assertEqual(average_precision(g), ap)
+        self.assertEqual(average_precision(g, 5).exact, F(93, 140))
+        self.assertEqual(average_precision([0, 0], 3).exact, 0)
+        thin = average_precision([1], 2 ** 64 - 1)
+        self.assertEqual(thin.exact, F(1, 2 ** 64 - 1))
+        self.holds(thin.bounds, F(1, 2 ** 64 - 1))
+        for gains, recall_base in (([0, 0], None), ([], None), ([1], 0), ([1, 1], 1)):
+            with self.subTest(gains=gains, recall_base=recall_base), self.assertRaises(OutsideDomain):
+                average_precision(gains, recall_base)
+
+    def test_average_precision_holds_the_fraction_past_128_bits(self):
+        rng = random.Random(20261222)
+        fits = past = 0
+        for n, density in [(10, 50), (100, 30), (1000, 2), (1000, 10), (5000, 5)] * 8:
+            g = [rng.randint(1, 3) if rng.randrange(100) < density else 0 for _ in range(n)]
+            if not any(g):
+                continue
+            r = sum(1 for x in g if x) + rng.randrange(3)
+            ap, want = average_precision(g, r), self.ap(g, r)
+            self.holds(ap.bounds, want)
+            self.assertLessEqual(ap.bounds.hi - ap.bounds.lo, 4 * math.ulp(ap.bounds.lo))
+            if ap.exact is None:
+                past += 1
+            else:
+                fits += 1
+                self.assertEqual(ap.exact, want)
+        self.assertTrue(fits > 10 and past > 10, (fits, past))
+
+    def test_a_small_average_precision_is_as_narrow_and_a_short_one_can_pass_128_bits(self):
+        # The second scoring's inputs (0.8.14).
+        ulps = lambda i: (i.hi - i.lo) / math.ulp(i.lo)
+        ap = average_precision([0] * 999_999 + [1])
+        self.assertEqual(ap.exact, F(1, 10 ** 6))
+        self.holds(ap.bounds, F(1, 10 ** 6))
+        self.assertLessEqual(ulps(ap.bounds), 2)
+        ranks = [11, 13, 17, 19, 23, 25, 29, 31, 37, 41, 43, 47, 49, 53, 59, 61, 64, 67, 71, 73, 79, 81, 83, 89]
+        g = [1 if i in ranks else 0 for i in range(1, 90)]
+        ap, want = average_precision(g), self.ap(g)
+        self.assertGreater(want.denominator, 2 ** 127)
+        self.assertIsNone(ap.exact)
+        self.holds(ap.bounds, want)
+        self.assertLessEqual(ulps(ap.bounds), 2)
+
+    def test_huge_late_gains_leave_the_early_dcg_narrow(self):
+        g = [1, 1, 1] + [2 ** 64 - 1] * (1 << 12)
+        d = discounted_cumulated_gain(g, 2)
+        self.assertEqual([(i.lo, i.hi) for i in d[:2]], [(1.0, 1.0), (2.0, 2.0)])
+        self.assertLessEqual(d[2].hi - d[2].lo, 2 ** -46 * d[2].hi)
+        for i, want in zip(d, self.dcg(g, 2)):
+            self.holds(i, want)
+            self.assertLessEqual(i.hi - i.lo, 2 ** -45 * i.hi)
+
+    def test_their_cumulated_gains(self):
+        self.assertEqual(cumulated_gain(self.G), [3, 5, 8, 8, 8, 9, 11, 13, 16, 16])
+        self.assertEqual(cumulated_gain([2 ** 64 - 1]), [2 ** 64 - 1])
+        with self.assertRaises(fastwsp.Overflow):
+            cumulated_gain([2 ** 64 - 1, 1])
+        printed = [3, 5, 6.89, 6.89, 6.89, 7.28, 7.99, 8.66, 9.61, 9.61]
+        dcg = discounted_cumulated_gain(self.G, 2)
+        self.assertEqual([round(i.lo, 2) for i in dcg], printed)
+        self.assertEqual([round(i.hi, 2) for i in dcg], printed)
+        self.assertEqual((dcg[0].lo, dcg[0].hi), (3.0, 3.0))
+        ideal = discounted_cumulated_gain(self.IDEAL, 2)
+        self.assertEqual([round(ideal[i].lo, 2) for i in (5, 7)], [10.53, 11.22])
+
+    def test_every_dcg_interval_holds_the_real_value(self):
+        rng = random.Random(7)
+        cases = [(self.G, b) for b in (2, 3, 10, 16)]
+        cases += [([rng.randint(0, 3) for _ in range(n)], b) for n in (300, 10000) for b in (2, 3, 7, 1000)]
+        cases += [([2 ** 64 - 1] * 5, 2), ([0, 0, 2 ** 64 - 1], 2), ([1] * 10, 2 ** 64 - 1)]
+        for gains, base in cases:
+            with self.subTest(n=len(gains), base=base):
+                for i, want in zip(discounted_cumulated_gain(gains, base), self.dcg(gains, base)):
+                    self.holds(i, want)
+                    # Widened only by the logarithms, about 2^-46 of the value, however long the ranking.
+                    self.assertLessEqual(i.hi - i.lo, 2 ** -45 * i.hi)
+        # A term at a power of the base is exact: G at rank 9 over log3 9 = 2.
+        nine = discounted_cumulated_gain([0] * 8 + [3], 3)
+        self.assertEqual((nine[8].lo, nine[8].hi), (1.5, 1.5))
+        self.assertEqual(discounted_cumulated_gain([], 2), [])
+        for base in (0, 1):
+            with self.assertRaises(OutsideDomain):
+                discounted_cumulated_gain(self.G, base)
+
+    def test_the_normalized_gains_are_over_the_ideal_from_the_recall_base(self):
+        recall_base = [1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 0]
+        n = normalized_cumulated_gain(self.G, recall_base)
+        self.assertEqual(n, [F(1), F(5, 6), F(8, 9), F(8, 11), F(8, 13), F(3, 5), F(11, 16), F(13, 17), F(8, 9),
+                             F(16, 19)])
+        self.assertTrue(all(isinstance(x, F) for x in n))
+        nd = normalized_discounted_cumulated_gain(self.G, recall_base, 2)
+        real, ideal = self.dcg(self.G, 2), self.dcg(self.IDEAL, 2)
+        self.assertEqual((nd[0].lo, nd[0].hi), (1.0, 1.0))
+        for i, a, b in zip(nd, real, ideal):
+            self.holds(i, a / b)
+        self.assertEqual(normalized_cumulated_gain([0, 0, 0, 2], [2]), [0, 0, 0, 1])
+        self.assertEqual(normalized_cumulated_gain([5], [1]), [5])
+        for empty in ([], [0, 0]):
+            with self.assertRaises(OutsideDomain):
+                normalized_cumulated_gain(self.G, empty)
+            with self.assertRaises(OutsideDomain):
+                normalized_discounted_cumulated_gain(self.G, empty, 2)
+        with self.assertRaises(fastwsp.Overflow):
+            normalized_cumulated_gain([2 ** 64 - 1, 1], [1])
+
+    def test_the_intervals_are_pinned_to_the_last_bit(self):
+        # The bits JavaScript pins, and Rust gives on every platform.
+        hexes = lambda i: (i.lo.hex(), i.hi.hex())
+        self.assertEqual(hexes(average_precision([1, 0, 1, 0, 0, 1, 0, 0, 0, 1], 6).bounds), PINNED["ap"])
+        self.assertEqual(hexes(discounted_cumulated_gain(self.G, 2)[9]), PINNED["dcg"])
+        self.assertEqual(hexes(discounted_cumulated_gain(self.G, 10)[9]), PINNED["dcg10"])
+        self.assertEqual(hexes(normalized_discounted_cumulated_gain(self.G, self.IDEAL, 2)[9]), PINNED["ndcg"])
 
 
 class InformationGains(unittest.TestCase):

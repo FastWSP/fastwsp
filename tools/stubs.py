@@ -190,6 +190,9 @@ BUILT = {
     "fastwsp.measure.stat.se_variance ->": FRACTION,
     "fastwsp.measure.stat.selection_gain ->": "tuple[Fraction, float]",
     "fastwsp.measure.stat.width ->": FRACTION,
+    "fastwsp.measure.rank.AveragePrecision.exact ->": "Fraction | None",
+    "fastwsp.measure.rank.normalized_cumulated_gain ->": "list[Fraction]",
+    "fastwsp.measure.rank.precision_at_k ->": FRACTION,
     # fastwsp.host
     "fastwsp.host.protocol.Record.judgements ->": "list[tuple[str, tuple[Any, ...]]]",  # a tally, members or a verdict
     "fastwsp.host.protocol.replay ->": "tuple[Literal[\"yes\"], int] | tuple[Literal[\"no\"], str]",

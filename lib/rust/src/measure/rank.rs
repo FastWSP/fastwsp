@@ -1,10 +1,14 @@
-//! `rank`: documents scored against a query by BM25, from the counts of a collection, and the nodes of
-//! weighted rows by personalised PageRank.
+//! `rank`: documents scored against a query by BM25, from the counts of a collection, the nodes of
+//! weighted rows by personalised PageRank, and a ranking measured by the gains of its documents.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - RANK-BM25 BM25 relevance in fixed point, from a collection folded by its counts: [`Collection`], implemented
 //! - RANK-PAGERANK personalised PageRank's top k, its order proved or given as groups: [`pagerank`], [`PageRank`], implemented
+//! - RANK-PRECISION-AT-K the share of a ranking's first k places that hold a relevant document: [`precision_at_k`], implemented
+//! - RANK-AVERAGE-PRECISION average precision, exact where it fits and always enclosed: [`average_precision`], [`AveragePrecision`], implemented
+//! - RANK-DCG cumulated gain, and discounted cumulated gain enclosed: [`cumulated_gain`], [`discounted_cumulated_gain`], implemented
+//! - RANK-NDCG cumulated gains over the ideal's, from a recall base: [`normalized_cumulated_gain`], [`normalized_discounted_cumulated_gain`], implemented
 //!
 //! **Documents arrive as term indices.** A document is the indices of its terms, in any order,
 //! each once for each time it occurs. Which words are terms, which are stop words left out, and
@@ -55,11 +59,22 @@
 //! only for their doubles. Two nodes are in order when their estimates differ by more than twice
 //! that radius; nodes that are not are given together as a group, and an exact tie, as twins in
 //! the rows give, is never broken by rounding.
+//!
+//! **A ranking is measured by its gains**: one whole number a document, in rank order, the
+//! caller's judgement of it (their levels 0 to 3 are an example); a document is relevant when its
+//! gain is above 0. Precision at a cut-off and average precision are as Harman (1994, §4.2) and
+//! the TREC appendix "Common Evaluation Measures" (NIST, 2007) give them, the earliest records of
+//! them read; neither names an origin. Cumulated gain and its discounted form are Järvelin &
+//! Kekäläinen's (2000), the discount as their 2002 paper changed it, and the normalized forms that
+//! paper's, over the ideal ranking of a recall base. Every value is exact or enclosed: a fraction,
+//! or an interval of doubles that holds the real value.
 
 use std::collections::BTreeMap;
 
 use crate::ground::graph::{distribution, groups, Rows};
-use crate::ground::num::{log2_fixed, next_down, next_up, Interval, Rational, LOG2_FRAC_BITS};
+use crate::ground::num::{
+    enclose_quotient, log2_fixed, next_down, next_up, Interval, Rational, LOG2_FRAC_BITS,
+};
 use crate::Error;
 
 const OP: &str = "BM25";
@@ -648,6 +663,474 @@ fn share_ends(weight: u64, total: u128, share: f64) -> (f64, f64) {
     }
 }
 
+const MEASURE: &str = "a ranking measure";
+
+fn refuse_measure(reason: impl Into<String>) -> Error {
+    Error::OutsideDomain {
+        operation: MEASURE,
+        reason: reason.into(),
+    }
+}
+
+/// The precision of a ranking after its first `k` documents (RANK-PRECISION-AT-K): the relevant
+/// among them, over `k`, exactly. `gains` are the ranked documents' gains, the caller's whole
+/// numbers in rank order, and a document is relevant when its gain is above 0. A ranking shorter
+/// than `k` counts its missing places as not relevant, so precision at `k` divides by `k` for
+/// every ranking.
+///
+/// It is the precision after a document cut-off that the TREC overviews average across topics:
+/// Harman (1994, §4.2) gives it after 100 documents, and the TREC appendix "Common Evaluation
+/// Measures" at several cut-offs; neither names an origin.
+///
+/// Refused with [`Error::OutsideDomain`] when `k` is 0.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::rank::precision_at_k;
+///
+/// // Järvelin & Kekäläinen's (2000) gain vector: 3 of the first 5 are relevant.
+/// let g = [3, 2, 3, 0, 0, 1, 2, 2, 3, 0];
+/// assert_eq!(precision_at_k(&g, 5)?, Rational::new(3, 5)?);
+/// assert_eq!(precision_at_k(&g, 20)?, Rational::new(7, 20)?); // the missing 10 are not relevant
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn precision_at_k(gains: &[u64], k: usize) -> Result<Rational, Error> {
+    if k == 0 {
+        return Err(refuse_measure(
+            "k is 0: there is no precision after no documents",
+        ));
+    }
+    let relevant = gains.iter().take(k).filter(|&&g| g > 0).count();
+    Rational::new(relevant as i128, k as i128)
+}
+
+/// The average precision of a ranking ([`average_precision`]): exact where its fraction fits in
+/// `i128`, and always an interval of doubles that holds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AveragePrecision {
+    exact: Option<Rational>,
+    bounds: Interval,
+    relevant_retrieved: u64,
+    over: u64,
+}
+
+impl AveragePrecision {
+    /// The average precision exactly, or `None` where its fraction, or a partial sum of it, does
+    /// not fit in `i128`. The denominators of the precisions multiply: 24 relevant documents at
+    /// ranks 11 to 89 already pass it, and on random rankings of 1,000 documents it mostly does
+    /// not fit.
+    pub fn exact(&self) -> Option<Rational> {
+        self.exact
+    }
+
+    /// An interval of doubles that holds the average precision, at any length: each precision
+    /// taken at `2^s` and floored, the floors counted, `s` as fine as the sum allows, at least 61.
+    /// On a ranking of fewer than `2^30` documents it is a few units in the last place wide,
+    /// however small the average precision.
+    pub fn bounds(&self) -> Interval {
+        self.bounds
+    }
+
+    /// The relevant documents in the ranking.
+    pub fn relevant_retrieved(&self) -> u64 {
+        self.relevant_retrieved
+    }
+
+    /// What the sum was divided by: the relevant documents retrieved, or the recall base given.
+    pub fn over(&self) -> u64 {
+        self.over
+    }
+}
+
+/// The average precision of a ranking (RANK-AVERAGE-PRECISION): the precision after each relevant
+/// document, summed, over the relevant documents retrieved when `recall_base` is `None`, or over
+/// `recall_base`, every relevant document of the topic, when it is given, a relevant document not
+/// retrieved counting precision 0. `gains` are as for [`precision_at_k`].
+///
+/// Harman (1994, §4.2) averages over the relevant documents retrieved; the TREC appendix "Common
+/// Evaluation Measures" over all the relevant documents. Neither names an origin.
+///
+/// **Exact and certified.** The sum of the precisions is a fraction whose denominator grows with
+/// the ranks of the relevant documents, past `i128` on rankings of a hundred documents already;
+/// [`AveragePrecision::exact`] gives it where it fits. Each precision `j/i`, the `j`-th relevant
+/// document at rank `i`, is also taken at `2^s` and floored, `S` the sum of the floors and `c`
+/// the number that were not exact, so the real sum at `2^s` lies in `[S, S + c]`; `s` is
+/// `125 − bits(m)` for `m` relevant documents, so the sum fits 126 bits. Its ends over `R` are
+/// floored and ceiled, and [`AveragePrecision::bounds`] encloses them over `2^s` outward in
+/// doubles: its width is below `(m + 2) · 2^-s / R`, at most `3n · 2^-s` of the value for a
+/// ranking of `n` documents.
+///
+/// Refused with [`Error::OutsideDomain`] when no recall base is given and no relevant document
+/// was retrieved, when the recall base is 0, or when it is below the relevant documents
+/// retrieved.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::rank::average_precision;
+///
+/// // The TREC appendix's example: relevant at ranks 1, 2, 4 and 7, four relevant in all.
+/// let g = [1, 1, 0, 1, 0, 0, 1];
+/// let ap = average_precision(&g, Some(4))?;
+/// assert_eq!(ap.exact(), Some(Rational::new(93, 112)?)); // (1 + 1 + 3/4 + 4/7) / 4
+/// assert!(ap.bounds().contains(&Rational::new(93, 112)?));
+/// // A fifth relevant document never retrieved.
+/// assert_eq!(average_precision(&g, Some(5))?.exact(), Some(Rational::new(93, 140)?));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn average_precision(
+    gains: &[u64],
+    recall_base: Option<u64>,
+) -> Result<AveragePrecision, Error> {
+    let over = || Error::Overflow { operation: MEASURE };
+    // Each precision j/i is at most 1, so with m relevant documents the floors at 2^s sum to at
+    // most m · 2^s ≤ 2^125 when s = 125 − bits(m): never below 61, and 124 for one document.
+    let m = gains.iter().filter(|&&g| g > 0).count() as u64;
+    let s = 125 - (64 - m.leading_zeros());
+    let (mut relevant, mut floors, mut inexact) = (0u64, 0u128, 0u128);
+    let mut exact = Some(Rational::ZERO);
+    for (rank, &g) in gains.iter().enumerate() {
+        if g == 0 {
+            continue;
+        }
+        relevant += 1;
+        let i = rank as u128 + 1;
+        let scaled = u128::from(relevant) << s;
+        floors += scaled / i;
+        inexact += u128::from(!scaled.is_multiple_of(i));
+        exact = exact.and_then(|sum| {
+            let p = Rational::new(i128::from(relevant), i as i128).ok()?;
+            sum.checked_add(&p).ok()
+        });
+    }
+    let r = match recall_base {
+        None if relevant == 0 => {
+            return Err(refuse_measure(
+                "no relevant document was retrieved, and no recall base was given",
+            ))
+        }
+        None => relevant,
+        Some(0) => return Err(refuse_measure("the recall base is 0")),
+        Some(r) if r < relevant => {
+            return Err(refuse_measure(format!(
+                "the recall base {r} is below the {relevant} relevant documents retrieved"
+            )))
+        }
+        Some(r) => r,
+    };
+    // The real sum at 2^s lies in [floors, floors + inexact], both below 2^126; over R, floored
+    // and ceiled, then over 2^s, each end enclosed outward.
+    let r128 = u128::from(r);
+    let lo = floors / r128;
+    let hi = (floors + inexact).div_ceil(r128);
+    let (lo, hi) = (
+        i128::try_from(lo).map_err(|_| over())?,
+        i128::try_from(hi).map_err(|_| over())?,
+    );
+    let den = 1i128 << s;
+    let bounds = Interval::new(enclose_quotient(lo, den)?.0, enclose_quotient(hi, den)?.1)?;
+    let exact = exact.and_then(|sum| sum.checked_div(&Rational::integer(i128::from(r))).ok());
+    Ok(AveragePrecision {
+        exact,
+        bounds,
+        relevant_retrieved: relevant,
+        over: r,
+    })
+}
+
+/// The cumulated gain of a ranking at every rank (RANK-DCG): `CG[i]` the sum of the first `i`
+/// gains, exactly. Järvelin & Kekäläinen's (2000; 2002, §2.1) CG.
+///
+/// Refused with [`Error::Overflow`] where a sum passes `u64`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::measure::rank::cumulated_gain;
+///
+/// // Their example G' and CG'.
+/// let g = [3, 2, 3, 0, 0, 1, 2, 2, 3, 0];
+/// assert_eq!(cumulated_gain(&g)?, [3, 5, 8, 8, 8, 9, 11, 13, 16, 16]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn cumulated_gain(gains: &[u64]) -> Result<Vec<u64>, Error> {
+    // Sized once: a fallible collect would grow the vector by doubling.
+    let mut out = Vec::with_capacity(gains.len());
+    let mut sum = 0u64;
+    for &g in gains {
+        sum = sum
+            .checked_add(g)
+            .ok_or(Error::Overflow { operation: MEASURE })?;
+        out.push(sum);
+    }
+    Ok(out)
+}
+
+/// `j` with `base^j = i`, if `i` is a whole power of `base`.
+fn whole_log(i: u64, base: u64) -> Option<u64> {
+    let (mut p, mut j) = (base, 1);
+    while p < i {
+        p = p.checked_mul(base)?;
+        j += 1;
+    }
+    (p == i).then_some(j)
+}
+
+/// `⌊x · 2^s / d⌋`, and whether it is exact, for `0 < d < 2^64` and `s ≤ 62`, without forming
+/// `x · 2^s`: the remainder of `x / d` is below `d`, so its product with `2^s` fits.
+fn scaled_floor(x: u128, s: u32, d: u128) -> Option<(u128, bool)> {
+    let low = (x % d).checked_mul(1 << s)?;
+    let v = (x / d).checked_mul(1 << s)?.checked_add(low / d)?;
+    Some((v, low % d == 0))
+}
+
+/// The ends of `G / log_b i`, for `i ≥ b ≥ 2`, in fixed point at `2^s`: `G / j` floored and
+/// ceiled where `i = b^j`, and otherwise `G · log₂ b / log₂ i` between `G · r_b / (r_i + 2)`
+/// floored and `G · (r_b + 2) / r_i` ceiled, the logarithms `r` from [`log2_fixed`] at 48 places.
+fn discounted(g: u64, i: u64, base: u64, rb: u128, s: u32) -> Option<(u128, u128)> {
+    let ends = |x: u128, lo_d: u128, hi_x: u128, hi_d: u128| {
+        let (lo, _) = scaled_floor(x, s, lo_d)?;
+        let (hi, exact) = scaled_floor(hi_x, s, hi_d)?;
+        Some((lo, hi + u128::from(!exact)))
+    };
+    let g = u128::from(g);
+    if let Some(j) = whole_log(i, base) {
+        return ends(g, u128::from(j), g, u128::from(j));
+    }
+    // log₂ x · 2^48 lies in [r, r + 2), and is r at a power of two.
+    let wide = |x: u64| if x.is_power_of_two() { 0 } else { 2 };
+    let ri =
+        u128::try_from(log2_fixed(&Rational::integer(i128::from(i)), LOG2_FRAC_BITS).ok()?).ok()?;
+    // g < 2^64 and rb + 2 < 2^55, so each product fits; ri ≥ 2^48 since i ≥ 2.
+    ends(g * rb, ri + wide(i), g * (rb + wide(base)), ri)
+}
+
+/// The discounted cumulated gain of a ranking at every rank (RANK-DCG), each in an interval of
+/// doubles that holds it: Järvelin & Kekäläinen's (2002, §2.2) DCG with a logarithm of base `b`,
+/// `DCG[i] = CG[i]` for `i < b`, and `DCG[i − 1] + G[i] / log_b i` from `i = b` on, so no rank is
+/// raised by its discount. Their 2000 paper discounts every rank after the first, which is the
+/// same at `b = 2`. A larger base discounts less, for a more patient reader.
+///
+/// A term at `i = b^j` is `G / j` exactly; any other is `G · log₂ b / log₂ i`, its two logarithms
+/// by [`log2_fixed`] at 48 places, so the term lies between `G · r_b / (r_i + 2)` and
+/// `G · (r_b + 2) / r_i` (a `+ 2` dropped at a power of two, where the logarithm is exact). The
+/// two ends are summed as whole numbers in fixed point at `2^s`, each term's floored and ceiled,
+/// and each value is the two sums over `2^s`, enclosed. `s` starts at 62 and falls only as far as
+/// the sum needs to stay below `2^126`, the sums rescaled outward when it does, so it falls only
+/// once the DCG passes about `2^60` or a gain needs it. A value is widened by its logarithms,
+/// about `2^-46` of it, and by at most one unit of `2^-s` for each discounted term, however long
+/// the ranking; it is the tightest interval around a whole number until a discounted gain above
+/// 0 enters, and the same on every platform.
+///
+/// Refused with [`Error::OutsideDomain`] when `base` is below 2.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::measure::rank::discounted_cumulated_gain;
+///
+/// // Their example G', base 2: they print DCG' = 3, 5, 6.89, 6.89, 6.89, 7.28, 7.99, 8.66, 9.61, 9.61.
+/// let g = [3, 2, 3, 0, 0, 1, 2, 2, 3, 0];
+/// let dcg = discounted_cumulated_gain(&g, 2)?;
+/// assert_eq!((dcg[0].lo(), dcg[0].hi()), (3.0, 3.0));
+/// assert!(dcg[2].lo() > 6.89 && dcg[2].hi() < 6.90); // 5 + 3 / log₂ 3 = 6.8928…
+/// assert!((dcg[9].lo() - 9.61).abs() < 0.005);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn discounted_cumulated_gain(gains: &[u64], base: u64) -> Result<Vec<Interval>, Error> {
+    let mut d = Discounted::new(base)?;
+    let mut out = Vec::with_capacity(gains.len());
+    for &g in gains {
+        out.push(d.add(g)?);
+    }
+    Ok(out)
+}
+
+/// DCG as a running sum, one gain at a time: its two ends as whole numbers in fixed point at
+/// `2^s`. `s` starts at 62 and falls only as far as the sum needs to stay below `2^126`, the ends
+/// rescaled outward when it does, so a sum below about `2^60` keeps every bit.
+struct Discounted {
+    base: u64,
+    rb: u128,
+    s: u32,
+    rank: u64,
+    lo: u128,
+    hi: u128,
+    last: Interval,
+}
+
+impl Discounted {
+    fn new(base: u64) -> Result<Self, Error> {
+        if base < 2 {
+            return Err(refuse_measure(format!(
+                "the base of the logarithm is {base}; it is at least 2"
+            )));
+        }
+        let rb = u128::try_from(log2_fixed(
+            &Rational::integer(i128::from(base)),
+            LOG2_FRAC_BITS,
+        )?)
+        .map_err(|_| Error::Overflow { operation: MEASURE })?;
+        Ok(Self {
+            base,
+            rb,
+            s: 62,
+            rank: 0,
+            lo: 0,
+            hi: 0,
+            last: Interval::of(&Rational::ZERO),
+        })
+    }
+
+    /// The DCG once the next rank's gain `g` is added.
+    fn add(&mut self, g: u64) -> Result<Interval, Error> {
+        let over = || Error::Overflow { operation: MEASURE };
+        self.rank += 1;
+        if g == 0 {
+            return Ok(self.last);
+        }
+        // A term's high end is below g · 2^s · (1 + 2^-47) + 1 < 2^(bits(g) + s + 1), so with
+        // s ≤ 124 − bits(g) and hi < 2^125 their sum stays below 2^126.
+        let bits = 64 - g.leading_zeros();
+        let mut k = self.s.saturating_sub(124 - bits);
+        while self.hi >> k >= 1 << 125 {
+            k += 1;
+        }
+        if k > 0 {
+            self.s = self.s.checked_sub(k).ok_or_else(over)?;
+            let up = u128::from(self.hi & ((1 << k) - 1) != 0);
+            (self.lo, self.hi) = (self.lo >> k, (self.hi >> k) + up);
+        }
+        let (a, b) = if self.rank < self.base {
+            let w = u128::from(g) << self.s;
+            (w, w)
+        } else {
+            discounted(g, self.rank, self.base, self.rb, self.s).ok_or_else(over)?
+        };
+        self.lo += a;
+        self.hi += b;
+        let den = 1i128 << self.s;
+        let (l, h) = (
+            i128::try_from(self.lo).map_err(|_| over())?,
+            i128::try_from(self.hi).map_err(|_| over())?,
+        );
+        self.last = if l == h {
+            let (x, y) = enclose_quotient(l, den)?;
+            Interval::new(x, y)?
+        } else {
+            Interval::new(enclose_quotient(l, den)?.0, enclose_quotient(h, den)?.1)?
+        };
+        Ok(self.last)
+    }
+}
+
+/// The ideal ranking's gains above 0: the recall base's, highest first (Järvelin & Kekäläinen
+/// 2002, eq. 4); zeros follow them. Refused when none is above 0, where every ideal cumulated gain
+/// is 0.
+fn ideal(recall_base: &[u64]) -> Result<Vec<u64>, Error> {
+    let mut best: Vec<u64> = recall_base.iter().copied().filter(|&g| g > 0).collect();
+    if best.is_empty() {
+        return Err(refuse_measure(
+            "the recall base holds no gain above 0, so every ideal gain is 0",
+        ));
+    }
+    best.sort_unstable_by(|a, b| b.cmp(a));
+    Ok(best)
+}
+
+/// The normalized cumulated gain of a ranking at every rank (RANK-NDCG): `CG[i]` over the ideal's
+/// `CG_I[i]`, exactly, component by component (Järvelin & Kekäläinen 2002, §2.3, eq. 5). The
+/// ideal is the recall base's gains, every relevant document of the topic with its gain, sorted
+/// highest first, then zeros. Where the ranking's relevant documents are documents of the recall
+/// base, each once with its gain there, every value is in `[0, 1]`; nothing here can check that,
+/// and a gain past the recall base's gives a value above 1.
+///
+/// Refused as [`cumulated_gain`] is, and with [`Error::OutsideDomain`] when the recall base holds
+/// no gain above 0.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::rank::normalized_cumulated_gain;
+///
+/// // Their G' against their ideal I' = 3, 3, 3, 2, 2, 2, 1, 1, 1, 1: nCG'[2] = 5/6.
+/// let g = [3, 2, 3, 0, 0, 1, 2, 2, 3, 0];
+/// let n = normalized_cumulated_gain(&g, &[1, 2, 3, 1, 2, 3, 1, 2, 3, 1])?;
+/// assert_eq!((n[0], n[1], n[9]), (Rational::ONE, Rational::new(5, 6)?, Rational::new(16, 19)?));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn normalized_cumulated_gain(
+    gains: &[u64],
+    recall_base: &[u64],
+) -> Result<Vec<Rational>, Error> {
+    let best = ideal(recall_base)?;
+    let over = || Error::Overflow { operation: MEASURE };
+    let (mut c, mut ci) = (0u64, 0u64);
+    let mut out = Vec::with_capacity(gains.len());
+    for (k, &g) in gains.iter().enumerate() {
+        c = c.checked_add(g).ok_or_else(over)?;
+        ci = ci
+            .checked_add(best.get(k).copied().unwrap_or(0))
+            .ok_or_else(over)?;
+        out.push(Rational::new(i128::from(c), i128::from(ci))?);
+    }
+    Ok(out)
+}
+
+/// The normalized discounted cumulated gain of a ranking at every rank (RANK-NDCG): `DCG[i]`
+/// over the ideal's `DCG_I[i]`, component by component (Järvelin & Kekäläinen 2002, §2.3, eq. 5),
+/// each as [`discounted_cumulated_gain`] gives it with the same `base`, and the quotient of the
+/// two intervals rounded outward, so it holds the real value. The ideal is as for
+/// [`normalized_cumulated_gain`]. nDCG at `k` is the `k`-th value.
+///
+/// Refused as [`discounted_cumulated_gain`] and [`normalized_cumulated_gain`] are.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{Interval, Rational};
+/// use fastwsp::measure::rank::normalized_discounted_cumulated_gain;
+///
+/// let g = [3, 2, 3, 0, 0, 1, 2, 2, 3, 0];
+/// let n = normalized_discounted_cumulated_gain(&g, &[3, 3, 3, 2, 2, 2, 1, 1, 1, 1], 2)?;
+/// assert_eq!((n[0].lo(), n[0].hi()), (1.0, 1.0));
+/// // (3 + 2) / (3 + 3), both sums exact at base 2: the tightest interval around 5/6.
+/// assert_eq!(n[1], Interval::of(&Rational::new(5, 6)?));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn normalized_discounted_cumulated_gain(
+    gains: &[u64],
+    recall_base: &[u64],
+    base: u64,
+) -> Result<Vec<Interval>, Error> {
+    let best = ideal(recall_base)?;
+    let ideal_gain = |k: usize| best.get(k).copied().unwrap_or(0);
+    // The ranking's DCG and the ideal's are walked together, one rank at a time.
+    let (mut dcg, mut dcg_ideal) = (Discounted::new(base)?, Discounted::new(base)?);
+    // a ≥ 0 and b > 0, the ideal's first gain being above 0: [a.lo / b.hi, a.hi / b.lo], each
+    // quotient enclosed exactly where its doubles read back, else stepped outward.
+    let quotient = |x: f64, y: f64| {
+        let q = Rational::from_f64(x)
+            .and_then(|x| x.checked_div(&Rational::from_f64(y)?))
+            .ok()?;
+        Some(q.enclose())
+    };
+    // The vector is sized once: a fallible collect would grow it by doubling.
+    let mut out = Vec::with_capacity(gains.len());
+    for (k, &g) in gains.iter().enumerate() {
+        let (a, b) = (dcg.add(g)?, dcg_ideal.add(ideal_gain(k))?);
+        let lo = a.lo().max(0.0);
+        let lo = quotient(lo, b.hi()).map_or_else(|| next_down(lo / b.hi()), |q| q.0);
+        let hi = quotient(a.hi(), b.lo()).map_or_else(|| next_up(a.hi() / b.lo()), |q| q.1);
+        out.push(Interval::new(lo.max(0.0), hi)?);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1159,5 +1642,347 @@ mod tests {
             );
         }
         assert!(top_separated(&x, 0, 1e9, &mut order));
+    }
+}
+
+#[cfg(test)]
+mod ranking_measure_tests {
+    use super::*;
+    use crate::ground::seed::Seed;
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    /// Järvelin & Kekäläinen's example: a ranking's gains G', and the ideal I' of its topic.
+    const G: [u64; 10] = [3, 2, 3, 0, 0, 1, 2, 2, 3, 0];
+    const IDEAL: [u64; 10] = [3, 3, 3, 2, 2, 2, 1, 1, 1, 1];
+
+    fn outside<T: std::fmt::Debug>(r: Result<T, Error>) -> bool {
+        matches!(r, Err(Error::OutsideDomain { .. }))
+    }
+
+    /// An interval's two ends, rounded to two places, are both `printed`.
+    fn prints(i: Interval, printed: f64) -> bool {
+        let two = |x: f64| (x * 100.0).round();
+        two(i.lo()) == two(printed) && two(i.hi()) == two(printed)
+    }
+
+    #[test]
+    fn precision_at_k_is_the_relevant_among_the_first_k_over_k() {
+        assert_eq!(precision_at_k(&G, 1).unwrap(), Rational::ONE);
+        assert_eq!(precision_at_k(&G, 5).unwrap(), q(3, 5));
+        assert_eq!(precision_at_k(&G, 10).unwrap(), q(7, 10));
+        // Past the ranking, the missing places are not relevant.
+        assert_eq!(precision_at_k(&G, 20).unwrap(), q(7, 20));
+        assert_eq!(precision_at_k(&[], 3).unwrap(), Rational::ZERO);
+        let top = usize::MAX;
+        assert_eq!(
+            precision_at_k(&[u64::MAX, 0, 1], top).unwrap(),
+            q(2, top as i128)
+        );
+        assert!(outside(precision_at_k(&G, 0)));
+    }
+
+    #[test]
+    fn average_precision_is_the_appendix_example_over_either_denominator() {
+        // Relevant at ranks 1, 2, 4 and 7: (1 + 1 + 3/4 + 4/7) = 93/28.
+        let g = [1, 1, 0, 1, 0, 0, 1];
+        let ap = average_precision(&g, Some(4)).unwrap();
+        assert_eq!(
+            (ap.exact(), ap.relevant_retrieved(), ap.over()),
+            (Some(q(93, 112)), 4, 4)
+        );
+        assert!(ap.bounds().contains(&q(93, 112)));
+        // Harman's form, over the relevant retrieved, is the same here; a fifth never retrieved
+        // counts 0.
+        assert_eq!(average_precision(&g, None).unwrap(), ap);
+        let five = average_precision(&g, Some(5)).unwrap();
+        assert_eq!((five.exact(), five.over()), (Some(q(93, 140)), 5));
+        // Gains are levels: any gain above 0 is relevant.
+        assert_eq!(
+            average_precision(&[7, u64::MAX, 0, 2, 0, 0, 1], Some(4)).unwrap(),
+            ap
+        );
+        // Every precision exact at 2^s: the bounds are the tightest interval around 11/12.
+        let exact = average_precision(&[1, 1, 0, 1], None).unwrap();
+        assert_eq!(exact.bounds(), Interval::of(&q(11, 12)));
+        // Nothing relevant retrieved: 0 over a recall base, refused without one.
+        let none = average_precision(&[0, 0], Some(3)).unwrap();
+        assert_eq!(
+            (none.exact(), none.bounds(), none.relevant_retrieved()),
+            (Some(Rational::ZERO), Interval::of(&Rational::ZERO), 0)
+        );
+        assert!(outside(average_precision(&[0, 0], None)));
+        assert!(outside(average_precision(&[], None)));
+        assert!(outside(average_precision(&[1], Some(0))));
+        assert!(outside(average_precision(&[1, 1], Some(1))));
+        // The largest recall base: the sum over u64::MAX · 2^62 still fits.
+        let thin = average_precision(&[1], Some(u64::MAX)).unwrap();
+        assert_eq!(thin.exact(), Some(q(1, i128::from(u64::MAX))));
+        assert!(thin.bounds().contains(&q(1, i128::from(u64::MAX))));
+    }
+
+    /// Seeded rankings: where the fraction fits, the bounds hold it and are a few units wide;
+    /// past it, the exact value is `None` and the bounds still hold the sum's own enclosure.
+    #[test]
+    fn the_bounds_hold_the_exact_average_and_are_a_few_units_wide() {
+        let mut s = Seed(20_261_222).stream("test.average_precision");
+        let (mut fits, mut past) = (0, 0);
+        for round in 0..400 {
+            let n = if round % 4 == 0 {
+                1000
+            } else {
+                1 + s.below(120).unwrap() as usize
+            };
+            let density = 1 + s.below(40).unwrap();
+            let g: Vec<u64> = (0..n)
+                .map(|_| u64::from(s.below(100).unwrap() < density) * (1 + s.below(3).unwrap()))
+                .collect();
+            let relevant = g.iter().filter(|&&x| x > 0).count() as u64;
+            if relevant == 0 {
+                continue;
+            }
+            let ap = average_precision(&g, Some(relevant + round % 3)).unwrap();
+            let b = ap.bounds();
+            let mut wide = b.lo();
+            for _ in 0..4 {
+                wide = next_up(wide);
+            }
+            assert!(b.hi() <= wide, "{n}: {b:?}");
+            // In doubles, the same sum, which the bounds hold to well inside a part in 10^12.
+            let mut k = 0.0;
+            let f: f64 = g
+                .iter()
+                .enumerate()
+                .filter(|(_, &x)| x > 0)
+                .map(|(i, _)| {
+                    k += 1.0;
+                    k / (i as f64 + 1.0)
+                })
+                .sum::<f64>()
+                / ap.over() as f64;
+            assert!(b.lo() - 1e-12 <= f && f <= b.hi() + 1e-12, "{n}: {f} {b:?}");
+            match ap.exact() {
+                Some(x) => {
+                    fits += 1;
+                    assert!(b.contains(&x), "{n}: {x} {b:?}");
+                }
+                None => past += 1,
+            }
+        }
+        assert!(fits > 100 && past > 20, "{fits} fit, {past} past");
+    }
+
+    /// The second scoring's inputs (0.8.14): a small average precision is held as tightly as a
+    /// large one, and 24 relevant documents at ranks 11 to 89, whose precisions' denominators are
+    /// coprime, pass `i128`.
+    #[test]
+    fn a_small_average_precision_is_as_narrow_and_a_short_one_can_pass_i128() {
+        let ulps = |i: Interval| (i.hi() - i.lo()) / (i.lo().next_up() - i.lo());
+        let mut g = vec![0; 1_000_000];
+        g[999_999] = 1;
+        let ap = average_precision(&g, None).unwrap();
+        assert_eq!(ap.exact(), Some(q(1, 1_000_000)));
+        assert!(ap.bounds().contains(&q(1, 1_000_000)) && ulps(ap.bounds()) <= 2.0);
+        let ranks = [
+            11, 13, 17, 19, 23, 25, 29, 31, 37, 41, 43, 47, 49, 53, 59, 61, 64, 67, 71, 73, 79, 81,
+            83, 89,
+        ];
+        let mut g = vec![0; 89];
+        for r in ranks {
+            g[r - 1] = 1;
+        }
+        let ap = average_precision(&g, None).unwrap();
+        assert_eq!(ap.exact(), None);
+        assert!(ulps(ap.bounds()) <= 2.0, "{:?}", ap.bounds());
+        let f: f64 = ranks
+            .iter()
+            .enumerate()
+            .map(|(j, &i)| (j + 1) as f64 / i as f64)
+            .sum::<f64>()
+            / 24.0;
+        assert!((ap.bounds().lo() - f).abs() < 1e-15 && (ap.bounds().hi() - f).abs() < 1e-15);
+    }
+
+    /// The second scoring's input (0.8.14): huge gains after small ones lower the scale only from
+    /// where they enter, so the values before them keep every bit.
+    #[test]
+    fn huge_late_gains_leave_the_early_values_narrow() {
+        let mut g = vec![1, 1, 1];
+        g.extend(std::iter::repeat_n(u64::MAX, 1 << 20));
+        let d = discounted_cumulated_gain(&g, 2).unwrap();
+        let narrow = |i: &Interval| i.hi() - i.lo() <= i.hi() * 2f64.powi(-45);
+        assert_eq!(
+            (d[0], d[1]),
+            (Interval::of(&q(1, 1)), Interval::of(&q(2, 1)))
+        );
+        // 2 + 1/log₂ 3, its one discounted term widened by its logarithms alone.
+        assert!(
+            d[2].hi() - d[2].lo() <= d[2].hi() * 2f64.powi(-46),
+            "{:?}",
+            d[2]
+        );
+        assert!(d[2].lo() > 2.6309 && d[2].hi() < 2.6310, "{:?}", d[2]);
+        for (k, i) in d.iter().enumerate() {
+            assert!(narrow(i), "{k}: {i:?}");
+            assert!(k == 0 || d[k - 1].lo() <= i.lo(), "{k}");
+        }
+        assert!(d.last().unwrap().hi() < 2f64.powi(64 + 20));
+    }
+
+    #[test]
+    fn cumulated_gain_is_their_cg_and_refuses_past_u64() {
+        assert_eq!(
+            cumulated_gain(&G).unwrap(),
+            [3, 5, 8, 8, 8, 9, 11, 13, 16, 16]
+        );
+        assert_eq!(cumulated_gain(&[]).unwrap(), Vec::<u64>::new());
+        assert_eq!(cumulated_gain(&[u64::MAX]).unwrap(), [u64::MAX]);
+        assert!(matches!(
+            cumulated_gain(&[u64::MAX, 1]),
+            Err(Error::Overflow { .. })
+        ));
+    }
+
+    #[test]
+    fn discounted_cumulated_gain_is_their_dcg_at_every_base() {
+        // Their DCG' at base 2, printed to two places.
+        let dcg = discounted_cumulated_gain(&G, 2).unwrap();
+        let printed = [3.0, 5.0, 6.89, 6.89, 6.89, 7.28, 7.99, 8.66, 9.61, 9.61];
+        for (i, (&d, &p)) in dcg.iter().zip(&printed).enumerate() {
+            assert!(prints(d, p), "rank {}: {d:?} against {p}", i + 1);
+        }
+        // The first two ranks and the fourth's discount are exact: 3, 3 + 2, and log₂ 4 = 2.
+        assert_eq!(dcg[0], Interval::of(&q(3, 1)));
+        assert!(dcg[1].contains(&q(5, 1)));
+        let exact = discounted_cumulated_gain(&[1, 1, 0, 1, 0, 0, 0, 1], 2).unwrap();
+        assert!(exact[3].contains(&q(5, 2)) && exact[7].contains(&q(17, 6)));
+        // Base 3, by the 2002 rule: ranks 1 and 2 are not discounted, log₃ 3 = 1, log₃ 9 = 2.
+        let three = discounted_cumulated_gain(&G, 3).unwrap();
+        assert!(three[1].contains(&q(5, 1)) && three[2].contains(&q(8, 1)));
+        let nine = discounted_cumulated_gain(&[0, 0, 0, 0, 0, 0, 0, 0, 3], 3).unwrap();
+        assert_eq!(nine[8], Interval::of(&q(3, 2)));
+        // Every interval narrow, and each irrational term against the doubles' logarithm.
+        for base in [2u64, 3, 10, 16] {
+            let d = discounted_cumulated_gain(&G, base).unwrap();
+            let mut f = 0.0;
+            for (rank, (&g, i)) in G.iter().zip(&d).enumerate() {
+                let r = rank as f64 + 1.0;
+                f += if r < base as f64 {
+                    g as f64
+                } else {
+                    g as f64 / r.log(base as f64)
+                };
+                assert!(i.lo() - 1e-9 <= f && f <= i.hi() + 1e-9, "{base} {rank}");
+                assert!(i.hi() - i.lo() < 1e-12, "{base} {rank}: {i:?}");
+            }
+        }
+        // Until a discounted gain above 0 enters, DCG is CG exactly, the tightest interval: a base
+        // past the ranking discounts nothing, and at base 10 the tenth gain is 0.
+        let cg = cumulated_gain(&G).unwrap();
+        for base in [10, 11, u64::MAX] {
+            let d = discounted_cumulated_gain(&G, base).unwrap();
+            for (i, &c) in d.iter().zip(&cg) {
+                assert_eq!(*i, Interval::of(&q(i128::from(c), 1)), "{base}");
+            }
+        }
+        let big = [u64::MAX; 3];
+        let d = discounted_cumulated_gain(&big, 4).unwrap();
+        assert_eq!(d[2], Interval::of(&q(3 * i128::from(u64::MAX), 1)));
+        // Zeros first stay exactly 0; the largest gain stays finite.
+        let late = discounted_cumulated_gain(&[0, 0, u64::MAX], 2).unwrap();
+        assert_eq!(late[1], Interval::of(&Rational::ZERO));
+        assert!(late[2].hi().is_finite() && late[2].lo() > 1.1e19);
+        assert_eq!(
+            discounted_cumulated_gain(&[], 2).unwrap(),
+            Vec::<Interval>::new()
+        );
+        assert!(outside(discounted_cumulated_gain(&G, 1)));
+        assert!(outside(discounted_cumulated_gain(&G, 0)));
+    }
+
+    /// Summed in fixed point, a value is widened by its logarithms, about 2^-46 of it, and by its
+    /// additions far less, at every rank of a long ranking; it never falls, and never passes the
+    /// cumulated gain.
+    #[test]
+    fn a_long_ranking_keeps_every_interval_narrow() {
+        let mut s = Seed(7).stream("test.dcg");
+        for base in [2, 3, 7, 1000] {
+            let g: Vec<u64> = (0..10_000).map(|_| s.below(4).unwrap()).collect();
+            let (d, cg) = (
+                discounted_cumulated_gain(&g, base).unwrap(),
+                cumulated_gain(&g).unwrap(),
+            );
+            for (k, (i, &c)) in d.iter().zip(&cg).enumerate() {
+                assert!(
+                    i.hi() - i.lo() <= i.hi() * 2f64.powi(-45),
+                    "{base} {k}: {i:?}"
+                );
+                assert!(i.lo() <= c as f64, "{base} {k}");
+                if k > 0 {
+                    assert!(
+                        d[k - 1].lo() <= i.lo() && d[k - 1].hi() <= i.hi(),
+                        "{base} {k}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_normalized_gains_are_theirs_over_the_ideal_from_the_recall_base() {
+        // nCG' exactly, the recall base given in any order and with zeros.
+        let base = [1, 2, 3, 0, 1, 2, 3, 1, 2, 3, 1, 0];
+        let n = normalized_cumulated_gain(&G, &base).unwrap();
+        let want = [
+            q(1, 1),
+            q(5, 6),
+            q(8, 9),
+            q(8, 11),
+            q(8, 13),
+            q(3, 5),
+            q(11, 16),
+            q(13, 17),
+            q(8, 9),
+            q(16, 19),
+        ];
+        assert_eq!(n, want);
+        // nDCG at base 2: their ideal DCG'_I at rank 6 is 10.528 (they print 10.52), and each
+        // value is the quotient of the two DCGs, enclosed.
+        let ideal = discounted_cumulated_gain(&IDEAL, 2).unwrap();
+        assert!(prints(ideal[5], 10.53) && prints(ideal[7], 11.22));
+        let nd = normalized_discounted_cumulated_gain(&G, &base, 2).unwrap();
+        let dcg = discounted_cumulated_gain(&G, 2).unwrap();
+        assert_eq!(nd[0], Interval::of(&Rational::ONE));
+        assert_eq!(nd[1], Interval::of(&q(5, 6)));
+        for ((n, d), i) in nd.iter().zip(&dcg).zip(&ideal) {
+            assert!(n.lo() <= d.lo() / i.hi() && d.hi() / i.lo() <= n.hi());
+            assert!(n.hi() - n.lo() < 1e-12);
+        }
+        // A ranking longer than the recall base: the ideal runs on with zeros.
+        let long = normalized_cumulated_gain(&[0, 0, 0, 2], &[2]).unwrap();
+        assert_eq!(
+            long,
+            [
+                Rational::ZERO,
+                Rational::ZERO,
+                Rational::ZERO,
+                Rational::ONE
+            ]
+        );
+        let zero = normalized_discounted_cumulated_gain(&[0, 1], &[1], 2).unwrap();
+        assert_eq!(zero[0], Interval::of(&Rational::ZERO));
+        // A gain past the recall base's: above 1.
+        assert_eq!(normalized_cumulated_gain(&[5], &[1]).unwrap(), [q(5, 1)]);
+        for empty in [&[][..], &[0, 0][..]] {
+            assert!(outside(normalized_cumulated_gain(&G, empty)));
+            assert!(outside(normalized_discounted_cumulated_gain(&G, empty, 2)));
+        }
+        assert!(outside(normalized_discounted_cumulated_gain(&G, &base, 1)));
+        assert!(matches!(
+            normalized_cumulated_gain(&[u64::MAX, 1], &[1]),
+            Err(Error::Overflow { .. })
+        ));
     }
 }

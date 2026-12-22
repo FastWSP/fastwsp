@@ -225,22 +225,22 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 128);
+    assert_eq!(CAPABILITIES.len(), 132);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [94, 15, 7, 6, 6],
+        [95, 18, 7, 6, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 52);
+    assert_eq!(count(Capability::is_extension), 56);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 44, 74], "as published, extended, own");
+    assert_eq!(by_relation, [10, 48, 74], "as published, extended, own");
     assert_eq!(mean_cds(CAPABILITIES.iter()), "87.3");
     let by_band: Vec<usize> = Band::ALL
         .iter()
@@ -248,7 +248,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_band,
-        [73, 31, 12, 6, 6],
+        [74, 34, 12, 6, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -260,7 +260,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         (15, "92.2"),
         (25, "91.6"),
         (15, "87.3"),
-        (25, "91.2"),
+        (29, "90.9"),
         (12, "74.6"),
         (8, "48.8"),
     ];
@@ -386,6 +386,10 @@ fn exactly_these_capabilities_are_implemented() {
             "STAT-INFORMATION-GAIN",
             "RANK-BM25",
             "RANK-PAGERANK",
+            "RANK-PRECISION-AT-K",
+            "RANK-AVERAGE-PRECISION",
+            "RANK-DCG",
+            "RANK-NDCG",
             "LEDGER-HASH-CHAIN",
             "LEDGER-REPLAY",
             "ARM-NO-EDIT",
@@ -626,6 +630,16 @@ const GUARANTEE_HELD_BY: &[(&str, &str, &str)] = &[
         "NUM-LOG2-FIXED",
         "its stated error is enclosed, and an order is read only where the ends are apart",
     ),
+    (
+        "RANK-DCG",
+        "NUM-LOG2-FIXED",
+        "its stated error is enclosed: each term lies between the ends it gives",
+    ),
+    (
+        "RANK-NDCG",
+        "NUM-LOG2-FIXED",
+        "its stated error is enclosed: each quotient is of two intervals that hold the DCGs",
+    ),
 ];
 const COST_HELD_BY: &[(&str, &str, &str)] = &[
     (
@@ -730,7 +744,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [307, 113, 48]
+        [316, 113, 48]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));
