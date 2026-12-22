@@ -361,6 +361,27 @@ def graph_rows_and_propagate():
             run(lambda: propagate(rows, [(5, 1)], 1, 1)), run(lambda: propagate(rows, [(0, F(1, 1 << 65))], 0, 1)))
 
 
+@case("ground.bits.Bits")
+def bits_set():
+    from fastwsp.ground.bits import Bits
+    out = []
+    for n in (0, 1, 63, 64, 65, 130):
+        a = Bits(n, [m for m in range(n) if m % 3 == 0])
+        b = Bits(n, [m for m in range(n) if m % 5 < 2])
+        i, u, d = a.copy(), a.copy(), a.copy()
+        i.intersect_with(b)
+        u.union_with(b)
+        d.difference_with(b)
+        out.append((show(a), (a & b).members, (a | b).members, (a - b).members, a.intersection_count(b), i == a & b,
+                    u == a | b, d == a - b, Bits.full(n).words, Bits.from_words(n, a.words) == a))
+    s = Bits(70)
+    steps = [s.insert(69), s.insert(69), s.insert(0), s.remove(69), s.remove(69), s.remove(70), s.members]
+    return (out, steps, run(lambda: Bits(10, [10])), run(lambda: Bits(70).insert(70)),
+            run(lambda: Bits(70) & Bits(71)), run(lambda: Bits(70).intersect_with(Bits(71))),
+            run(lambda: Bits.from_words(70, [0, 1 << 6])), run(lambda: Bits.from_words(70, [0])),
+            run(lambda: Bits(1 << 32)))
+
+
 @case("ground.edit.Edit")
 def edit_text():
     from fastwsp.ground.edit import Edit
@@ -997,6 +1018,34 @@ def stat_segment_probes():
             show(segment_probes(23, [1, 2, 11, 14], [1, 3, 8, 10, 13, 15, 17, 20, 21], 10)),
             show(segment_probes(2 ** 60, [10, 2 ** 60 - 2], [], 7)), run(lambda: segment_probes(10, [], [], 0)),
             run(lambda: segment_probes(10, [9], [], 2)), run(lambda: segment_probes(10, [3, 3], [], 2)))
+
+
+@case("measure.stat.information_gain", "measure.stat.split_gain", "measure.stat.InformationGain",
+      "measure.stat.choose", "measure.stat.Choice", "measure.stat.ChoiceFold")
+def stat_information_gain():
+    from fastwsp.measure.stat import ChoiceFold, choose, information_gain, split_gain
+    tables = [[[2, 3], [4, 0], [3, 2]], [[2, 2], [4, 2], [3, 1]], [[3, 4], [6, 1]], [[6, 2], [3, 3]],
+              [[2, 4], [1, 2]], [[3, 1], [1, 3]], [[6, 2], [2, 6]], [[7]], [[0, 0], [3, 5]]]
+    gains = [information_gain(t) for t in tables]
+    splits = [split_gain(c) for c in ([4, 3, 1, 1, 1, 1], [3, 2, 2, 2, 2], [5, 6], [11], [0, 9, 0], [1, 1])]
+    every = gains + splits
+    top, half = (1 << 64) - 1, 1 << 63
+    fold = ChoiceFold()
+    for g in every:
+        fold.add(g)
+    edge = ChoiceFold()
+    edge.add(split_gain([top - 1, 1]))
+    return ([show(g) for g in every], [[g.order(h) for h in every] for g in every],
+            show(choose(gains)), show(choose(splits)), show(choose(every)), show(choose([])),
+            show(choose([split_gain([4]), split_gain([0, 9])])), show(fold.choice), fold.seen,
+            show(information_gain([[half, 0], [0, half - 1]])), show(split_gain([top - 1, 1])),
+            split_gain([(1 << 40) - 1, 1]).order(split_gain([(1 << 40) - 2, 2])),
+            run(lambda: split_gain([top - 1, 1]).order(split_gain([top - 2, 2]))),
+            run(lambda: edge.add(split_gain([top - 2, 2]))), edge.seen,
+            run(lambda: information_gain([])), run(lambda: information_gain([[]])),
+            run(lambda: information_gain([[1, 2], [3]])), run(lambda: information_gain([[0, 0], [0, 0]])),
+            run(lambda: information_gain([[top, 1]])), run(lambda: split_gain([0, 0])),
+            run(lambda: split_gain([top, 1])))
 
 
 @case("measure.stat.SelectiveFold", "measure.stat.SelectivePairedFold", "measure.stat.SelectiveLeanFold",

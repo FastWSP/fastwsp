@@ -2,7 +2,8 @@
 a seed's stream, an edit as a difference and as a projection, the validity gates and the spot check, a block of exact
 numbers in its canonical form, read in place, a binary logarithm and a cosine in fixed point checked exactly against
 their definitions with Fractions, int8 codes of vectors with their scales, similarity and bound checked the same way,
-linear programs answered with certificates that Fractions check apart from verify, and a network scaled to whole
+linear programs answered with certificates that Fractions check apart from verify, sets held as bitsets against
+Python's sets, and a network scaled to whole
 weights, exact in floats under its bound: at every point of D1 to D8 under seeds 0 to 99, and of the timing run's five
 networks (tools/timing.py).
 
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import fastwsp
 from fastwsp import GrammarError, OutsideDomain, Overflow
+from fastwsp.ground.bits import Bits
 from fastwsp.ground.block import Block
 from fastwsp.ground.edit import Edit, apply, diff, project_out
 from fastwsp.ground.gate import check, spot_check
@@ -659,6 +661,65 @@ class Graphs(unittest.TestCase):
                 propagate(rows, start, d, 1)
         with self.assertRaises(Overflow):
             propagate(rows, [(0, 1)], F(1, (1 << 66) + 1), 1)
+
+
+class BitSets(unittest.TestCase):
+    """Sets of members below n as bitsets, held to Python's sets on every size around the word boundaries."""
+
+    def test_sets_meet_join_and_differ_as_python_sets_do(self):
+        rng = random.Random(64)
+        for n in [0, 1, 2, 63, 64, 65, 127, 128, 129, 200, 1000]:
+            for _ in range(30):
+                xa = [rng.randrange(n) for _ in range(rng.randrange(n + 1))] if n else []
+                xb = [rng.randrange(n) for _ in range(rng.randrange(n + 1))] if n else []
+                a, b = Bits(n, xa), Bits(n, xb)
+                sa, sb = set(xa), set(xb)
+                self.assertEqual(a.members, sorted(sa))
+                self.assertEqual((a.count, len(a), a.is_empty, a.capacity), (len(sa), len(sa), not sa, n))
+                self.assertEqual((a & b).members, sorted(sa & sb))
+                self.assertEqual((a | b).members, sorted(sa | sb))
+                self.assertEqual((a - b).members, sorted(sa - sb))
+                self.assertEqual(a.intersection(b), a & b)
+                self.assertEqual(a.intersection_count(b), len(sa & sb))
+                for op, want in [("intersect_with", sa & sb), ("union_with", sa | sb), ("difference_with", sa - sb)]:
+                    c = a.copy()
+                    self.assertIsNone(getattr(c, op)(b))
+                    self.assertEqual(c.members, sorted(want))
+                self.assertEqual(a.members, sorted(sa))  # the copies changed, not a
+                self.assertEqual(Bits.from_words(n, a.words), a)
+                self.assertEqual(a.words, [sum(1 << (m % 64) for m in sa if m // 64 == w) for w in range(-(-n // 64))])
+                for m in range(n + 2):
+                    self.assertEqual((m in a, a.contains(m)), (m in sa, m in sa))
+            full = Bits.full(n)
+            self.assertEqual(full.members, list(range(n)))
+            self.assertEqual(full.bytes - 8 * len(full.words), Bits(0).bytes)
+
+    def test_insert_remove_and_refusals(self):
+        s = Bits(70)
+        self.assertTrue(s.insert(69))
+        self.assertFalse(s.insert(69))
+        self.assertTrue(s.remove(69))
+        self.assertFalse(s.remove(69))
+        self.assertFalse(s.remove(70))
+        self.assertEqual(s.members, [])
+        with self.assertRaises(OutsideDomain):
+            s.insert(70)
+        with self.assertRaises(OutsideDomain):
+            Bits(10, [10])
+        other = Bits(71)
+        for op in ["intersection", "union", "difference", "intersect_with", "union_with", "difference_with", "intersection_count"]:
+            with self.assertRaises(OutsideDomain):
+                getattr(s, op)(other)
+        with self.assertRaises(OutsideDomain):
+            s & other
+        with self.assertRaises(OutsideDomain):
+            Bits.from_words(70, [0, 1 << 6])  # a bit past the 70 members
+        with self.assertRaises(OutsideDomain):
+            Bits.from_words(70, [0])
+        with self.assertRaises(OutsideDomain):
+            Bits(1 << 32)  # past 2^32 - 1 members, refused before anything is held
+        with self.assertRaises(OutsideDomain):
+            Bits(-1)
 
 
 class ScaledNetwork(unittest.TestCase):

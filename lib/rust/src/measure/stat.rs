@@ -16,6 +16,7 @@
 //! - STAT-SCOTT-PI two coders' agreement beyond chance, one distribution for both: [`inter_coder`], [`InterCoder`], [`InterCoderFold`], implemented
 //! - STAT-PK Pk: a segmentation against a reference, by a probe of k units: [`segment_probes`], [`SegmentProbes`], implemented
 //! - STAT-WINDOWDIFF WindowDiff: boundaries counted against a reference's in a probe of k units: [`segment_probes`], [`SegmentProbes`], implemented
+//! - STAT-INFORMATION-GAIN information gain, chosen exactly, a tie given whole: [`information_gain`], [`split_gain`], [`InformationGain`], [`choose`], [`Choice`], [`ChoiceFold`], [`GAIN_WHOLE_BITS`], implemented
 //!
 //! The laws of NB §8, in exact arithmetic wherever the law is rational. The probabilities of
 //! offer, choice, width and depth are exact, and so are the squares of the standard errors; a
@@ -33,15 +34,21 @@
 //! Two more compare two readings of the same items. Cohen's kappa and Scott's pi say how far two coders agree
 //! beyond chance, and Pk and WindowDiff how far a segmentation of a text agrees with a reference one, by a probe
 //! of `k` units; every one is exact.
+//!
+//! One more chooses among attributes by what their values tell of a class: Quinlan's (1986) gain in Shannon's
+//! (1948) entropy, over any number of classes. The gain is held as a sum of `k · log₂ k` terms of whole counts, so
+//! two gains compare exactly and a tie is given whole; its values in bits are enclosures.
 
 use crate::error::amount;
 use crate::ground::net::{self, Mode, Network, Outputs};
-use crate::ground::num::{euclid, Rational};
+use crate::ground::num::{self, euclid, log2_fixed, Rational, LOG2_FRAC_BITS};
 use crate::ground::seed::Seed;
 use crate::ground::text::{field, hex, sha256, truth, Fields};
 use crate::law::table::{one_more, read_keep, reason, sum, Carried, Form, Keep, Outcome, Takes};
 use crate::measure::oracle::Run;
 use crate::Error;
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
     Error::OutsideDomain {
@@ -2994,6 +3001,552 @@ pub fn segment_probes(
     })
 }
 
+const GAIN: &str = "information gain";
+
+/// The most bits either whole number may be counted to take when two gains are compared by
+/// multiplying out (see [`InformationGain::order`]): `2^20` bits, 128 KiB. A number `Π q^e` is
+/// counted as `Σ e · b(q)` bits, `b(q)` the bits of `q`: never fewer than it takes, and up to
+/// twice as many (`3^600,000` takes 950,978 bits and is counted as 1,200,000), so a number a
+/// little under the limit may be refused.
+pub const GAIN_WHOLE_BITS: u64 = 1 << 20;
+
+/// `Σ a_k · log₂ k` over whole `k ≥ 2`, every coefficient `a_k` exact and none 0.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Logs(BTreeMap<u64, i128>);
+
+impl Logs {
+    /// Adds `a · log₂ k`; nothing for `k ≤ 1`, whose logarithm is 0 (and `0 · log₂ 0` is 0).
+    fn add(&mut self, k: u64, a: i128) -> Result<(), Error> {
+        if k <= 1 || a == 0 {
+            return Ok(());
+        }
+        let v = self
+            .0
+            .get(&k)
+            .copied()
+            .unwrap_or(0)
+            .checked_add(a)
+            .ok_or(Error::Overflow { operation: GAIN })?;
+        if v == 0 {
+            self.0.remove(&k);
+        } else {
+            self.0.insert(k, v);
+        }
+        Ok(())
+    }
+
+    /// `sign · k · log₂ k`: a count's term of `N` times an entropy.
+    fn count(&mut self, k: u64, sign: i128) -> Result<(), Error> {
+        self.add(k, sign * i128::from(k))
+    }
+
+    /// `s · self + t · other`.
+    fn combine(&self, s: i128, other: &Self, t: i128) -> Result<Self, Error> {
+        let over = || Error::Overflow { operation: GAIN };
+        let mut out = Self::default();
+        for (&k, &a) in &self.0 {
+            out.add(k, a.checked_mul(s).ok_or_else(over)?)?;
+        }
+        for (&k, &a) in &other.0 {
+            out.add(k, a.checked_mul(t).ok_or_else(over)?)?;
+        }
+        Ok(out)
+    }
+}
+
+/// The ends `[lo, hi]` of `Σ a_q · log₂(q) · 2^f`. [`log2_fixed`] gives `r ≤ ⌊t⌋ ≤ r + 1` for
+/// `t = log₂(q) · 2^f`, so `t` lies in `[r, r + 2)`, and is `r` itself at a power of two. `None`
+/// when a sum leaves `i128`.
+fn fixed_ends(terms: impl Iterator<Item = (u64, i128)>, f: u32) -> Option<(i128, i128)> {
+    let (mut lo, mut hi) = (0i128, 0i128);
+    for (q, a) in terms {
+        let r = log2_fixed(&Rational::integer(i128::from(q)), f).ok()?;
+        let top = if q.is_power_of_two() { r } else { r + 2 };
+        let (x, y) = (a.checked_mul(r)?, a.checked_mul(top)?);
+        let (l, h) = if a > 0 { (x, y) } else { (y, x) };
+        lo = lo.checked_add(l)?;
+        hi = hi.checked_add(h)?;
+    }
+    Some((lo, hi))
+}
+
+/// The sign of a sum whose ends are `[lo, hi]`, where the ends settle it.
+fn settled(ends: Option<(i128, i128)>) -> Option<Ordering> {
+    match ends {
+        Some((lo, _)) if lo > 0 => Some(Ordering::Greater),
+        Some((_, hi)) if hi < 0 => Some(Ordering::Less),
+        _ => None,
+    }
+}
+
+fn gcd64(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+/// A coprime base of `values`: numbers above 1, no two sharing a factor, over which every value
+/// is a product of powers. Any two that share a factor `g` are split into `a/g`, `g` and `b/g`
+/// until none do; each split lowers the product of all the numbers held, so it ends. Numbers
+/// above 1 and pairwise coprime are multiplicatively independent: `Π q^e_q = 1` only when every
+/// `e_q` is 0.
+fn coprime_base(values: impl Iterator<Item = u64>) -> Vec<u64> {
+    let mut base: Vec<u64> = Vec::new();
+    let mut pending: Vec<u64> = values.collect();
+    while let Some(x) = pending.pop() {
+        if x <= 1 {
+            continue;
+        }
+        match base.iter().position(|&b| gcd64(x, b) > 1) {
+            None => base.push(x),
+            Some(i) => {
+                let b = base.swap_remove(i);
+                let g = gcd64(x, b);
+                pending.extend([b / g, g, x / g]);
+            }
+        }
+    }
+    base.sort_unstable();
+    base
+}
+
+/// The exponents of `terms` over `base`: `Σ a_k · log₂ k = Σ e_q · log₂ q`.
+fn over_base(terms: &Logs, base: &[u64]) -> Result<Vec<i128>, Error> {
+    let mut e = vec![0i128; base.len()];
+    for (&k, &a) in &terms.0 {
+        let mut rest = k;
+        for (j, &q) in base.iter().enumerate() {
+            while rest % q == 0 {
+                rest /= q;
+                e[j] = e[j]
+                    .checked_add(a)
+                    .ok_or(Error::Overflow { operation: GAIN })?;
+            }
+            if rest == 1 {
+                break;
+            }
+        }
+    }
+    Ok(e)
+}
+
+/// `words · m`, the words little-endian.
+fn times(words: &mut Vec<u64>, m: u64) {
+    let mut carry = 0u128;
+    for w in words.iter_mut() {
+        let p = u128::from(*w) * u128::from(m) + carry;
+        *w = p as u64;
+        carry = p >> 64;
+    }
+    if carry > 0 {
+        words.push(carry as u64);
+    }
+}
+
+/// `Π q^e` as little-endian words, each `q ≥ 2`: a power of `q` below `2^64` at a time.
+fn multiply_out(factors: impl Iterator<Item = (u64, u128)>) -> Vec<u64> {
+    let mut words = vec![1u64];
+    for (q, mut e) in factors {
+        let (mut most, mut j) = (q, 1u128);
+        while let Some(next) = most.checked_mul(q) {
+            most = next;
+            j += 1;
+        }
+        while e > 0 {
+            let take = e.min(j);
+            times(
+                &mut words,
+                if take == j { most } else { q.pow(take as u32) },
+            );
+            e -= take;
+        }
+    }
+    words
+}
+
+/// Two whole numbers as little-endian words, neither with a top word of 0.
+fn cmp_words(a: &[u64], b: &[u64]) -> Ordering {
+    a.len()
+        .cmp(&b.len())
+        .then_with(|| a.iter().rev().cmp(b.iter().rev()))
+}
+
+/// The sign of `Σ a_k · log₂ k`, exactly, and whether whole numbers settled it. First in fixed
+/// point with `f` binary places; then over a coprime base, where every exponent 0 is exactly 0;
+/// then in fixed point over the base; then `Π q^e` for the positive exponents against the same
+/// for the negative ones, multiplied out. Refused with [`Error::Overflow`] when either is
+/// counted past [`GAIN_WHOLE_BITS`].
+fn sign(terms: &Logs, f: u32) -> Result<(Ordering, bool), Error> {
+    if terms.0.is_empty() {
+        return Ok((Ordering::Equal, false));
+    }
+    if let Some(o) = settled(fixed_ends(terms.0.iter().map(|(&k, &a)| (k, a)), f)) {
+        return Ok((o, false));
+    }
+    let base = coprime_base(terms.0.keys().copied());
+    let e = over_base(terms, &base)?;
+    let pairs = || {
+        base.iter()
+            .copied()
+            .zip(e.iter().copied())
+            .filter(|&(_, a)| a != 0)
+    };
+    if pairs().next().is_none() {
+        return Ok((Ordering::Equal, false));
+    }
+    if let Some(o) = settled(fixed_ends(pairs(), f)) {
+        return Ok((o, false));
+    }
+    let side = |positive: bool| {
+        pairs()
+            .filter(move |&(_, a)| (a > 0) == positive)
+            .map(|(q, a)| (q, a.unsigned_abs()))
+    };
+    let over = Error::Overflow { operation: GAIN };
+    for positive in [true, false] {
+        let mut bits = 0u128;
+        for (q, a) in side(positive) {
+            bits = a
+                .checked_mul(u128::from(64 - q.leading_zeros()))
+                .and_then(|b| bits.checked_add(b))
+                .ok_or(over.clone())?;
+        }
+        if bits > u128::from(GAIN_WHOLE_BITS) {
+            return Err(over);
+        }
+    }
+    let (p, n) = (multiply_out(side(true)), multiply_out(side(false)));
+    Ok((cmp_words(&p, &n), true))
+}
+
+/// What knowing an attribute's value tells of the classes of `N` items (STAT-INFORMATION-GAIN),
+/// in bits: the classes' entropy before ([`prior`](Self::prior)), its expectation once the value
+/// is known ([`posterior`](Self::posterior)), and the gain between them ([`gain`](Self::gain)).
+///
+/// Shannon's (1948, §6) entropy, `H = −Σ p·log₂ p`, of the classes' shares, and of each value's
+/// row; Quinlan's (1986, §4) gain, `gain(A) = I − E(A)`, over any number of classes. With `N`
+/// items, `c_j` a class's count, `n_i` a value's and `c_ij` a cell's (each `0^0` taken as 1):
+///
+/// ```text
+/// N · gain = log₂( N^N · Π c_ij^c_ij / (Π c_j^c_j · Π n_i^n_i) )
+/// ```
+///
+/// The gain is held as that sum of `k · log₂ k` terms, exactly, so two gains compare exactly
+/// ([`order`](Self::order)) and a gain of 0, the value and the class independent, is known as 0
+/// ([`is_zero`](Self::is_zero)). The three values in bits are intervals of doubles that hold the
+/// true value: each term from [`log2_fixed`] at [`LOG2_FRAC_BITS`] places, within two units
+/// of its own, and the ends enclosed outward.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InformationGain {
+    items: u64,
+    terms: Logs,
+    zero: bool,
+    prior: num::Interval,
+    posterior: num::Interval,
+    gain: num::Interval,
+}
+
+impl InformationGain {
+    fn new(items: u64, prior: Logs, posterior: Logs, zero: bool) -> Result<Self, Error> {
+        let f = LOG2_FRAC_BITS;
+        let den = i128::from(items) << f;
+        let bits = |terms: &Logs| -> Result<num::Interval, Error> {
+            let (lo, hi) = fixed_ends(terms.0.iter().map(|(&k, &a)| (k, a)), f)
+                .ok_or(Error::Overflow { operation: GAIN })?;
+            let lo = Rational::new(lo, den)?.enclose().0.max(0.0);
+            num::Interval::new(lo, Rational::new(hi, den)?.enclose().1.max(lo))
+        };
+        let terms = prior.combine(1, &posterior, -1)?;
+        let gain = if zero {
+            num::Interval::new(0.0, 0.0)?
+        } else {
+            bits(&terms)?
+        };
+        Ok(Self {
+            items,
+            prior: bits(&prior)?,
+            posterior: bits(&posterior)?,
+            gain,
+            zero,
+            terms,
+        })
+    }
+
+    /// `N`, the items counted.
+    pub fn items(&self) -> u64 {
+        self.items
+    }
+
+    /// The classes' entropy before the value is known, in bits.
+    pub fn prior(&self) -> num::Interval {
+        self.prior
+    }
+
+    /// The classes' entropy expected once the value is known, each value's weighted by its share
+    /// of the items, in bits.
+    pub fn posterior(&self) -> num::Interval {
+        self.posterior
+    }
+
+    /// The gain, prior less posterior, in bits: never below 0, and `[0, 0]` exactly when
+    /// [`is_zero`](Self::is_zero).
+    pub fn gain(&self) -> num::Interval {
+        self.gain
+    }
+
+    /// True when the gain is 0 exactly: every cell's count times `N` is its row's count times
+    /// its column's, so the value and the class are independent.
+    pub fn is_zero(&self) -> bool {
+        self.zero
+    }
+
+    /// The two gains in bits compared, exactly, over the same or different numbers of items.
+    ///
+    /// Two gains whose intervals in bits ([`gain`](Self::gain)) are apart are in that order.
+    /// Otherwise: `gain_a · N_a` and `gain_b · N_b` are sums of `k · log₂ k`, so the sign of
+    /// `N_b · (N_a · gain_a) − N_a · (N_b · gain_b)` is the order, each count first divided by
+    /// their greatest common divisor. It is read in fixed point when the ends there are apart;
+    /// they are `2 · Σ |a_k|` units of `2^-48` apart at most, `a_k` the sum's coefficients, so the
+    /// width grows with the counts. Otherwise it is read over a coprime base of the `k`, where a
+    /// tie is every exponent 0, and otherwise by multiplying out the two whole numbers whose ratio
+    /// the sum is the logarithm of.
+    ///
+    /// Refused with [`Error::Overflow`] when either number is counted past [`GAIN_WHOLE_BITS`],
+    /// or a coefficient passes `i128`. Only gains whose intervals meet reach either: near `2^64`
+    /// items, two splits a few items apart are refused (about `2^70` bits), and so are two gains
+    /// within about `2^-44` bits over counts that differ, when both are above about `2^62`.
+    pub fn order(&self, other: &Self) -> Result<Ordering, Error> {
+        Ok(self.settle(other)?.0)
+    }
+
+    /// [`compare`](Self::compare) at [`LOG2_FRAC_BITS`] places, after the intervals in bits: they
+    /// hold the true gains, so two apart are in their order whatever the counts.
+    fn settle(&self, other: &Self) -> Result<(Ordering, bool), Error> {
+        if self.gain.lo() > other.gain.hi() {
+            return Ok((Ordering::Greater, false));
+        }
+        if self.gain.hi() < other.gain.lo() {
+            return Ok((Ordering::Less, false));
+        }
+        self.compare(other, LOG2_FRAC_BITS)
+    }
+
+    /// [`order`](Self::order) at `f` places, and whether whole numbers settled it.
+    fn compare(&self, other: &Self, f: u32) -> Result<(Ordering, bool), Error> {
+        match (self.zero, other.zero) {
+            (true, true) => return Ok((Ordering::Equal, false)),
+            (true, false) => return Ok((Ordering::Less, false)),
+            (false, true) => return Ok((Ordering::Greater, false)),
+            (false, false) => {}
+        }
+        let g = gcd64(self.items, other.items);
+        let s = i128::from(other.items / g);
+        let t = i128::from(self.items / g);
+        sign(&self.terms.combine(s, &other.terms, -t)?, f)
+    }
+}
+
+/// The gain of an attribute whose values split `N` items among classes (STAT-INFORMATION-GAIN):
+/// `table[i][j]` the items with value `i` and class `j`, whole counts. See [`InformationGain`].
+///
+/// Refused: no rows, no classes, rows of different lengths, or no items; [`Error::Overflow`]
+/// where a count's sum passes `u64`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::measure::stat::{choose, information_gain};
+///
+/// // Quinlan (1986), Table 1: 14 Saturday mornings, 9 of class P and 5 of class N, by
+/// // outlook, temperature, humidity and windy, each value's row its (P, N) counts.
+/// let outlook = information_gain(&[vec![2, 3], vec![4, 0], vec![3, 2]])?;
+/// let temperature = information_gain(&[vec![2, 2], vec![4, 2], vec![3, 1]])?;
+/// let humidity = information_gain(&[vec![3, 4], vec![6, 1]])?;
+/// let windy = information_gain(&[vec![6, 2], vec![3, 3]])?;
+/// // He gives I = 0.940 bits, and gains 0.246, 0.029, 0.151 and 0.048.
+/// assert!((outlook.prior().lo() - 0.940).abs() < 0.001);
+/// assert!((outlook.gain().lo() - 0.2467).abs() < 0.0001);
+/// let gains = [outlook, temperature, humidity, windy];
+/// assert_eq!(choose(&gains)?.unwrap().best(), &[0]); // outlook
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn information_gain(table: &[Vec<u64>]) -> Result<InformationGain, Error> {
+    let over = || Error::Overflow { operation: GAIN };
+    let classes = table.first().map_or(0, Vec::len);
+    if classes == 0 {
+        return Err(refuse(GAIN, "a table needs a row and a class"));
+    }
+    if let Some(i) = table.iter().position(|row| row.len() != classes) {
+        return Err(refuse(
+            GAIN,
+            format!(
+                "row {i} has {} counts and row 0 has {classes}",
+                table[i].len()
+            ),
+        ));
+    }
+    let mut column = vec![0u64; classes];
+    let mut rows = Vec::with_capacity(table.len());
+    let (mut items, mut prior, mut posterior) = (0u64, Logs::default(), Logs::default());
+    for row in table {
+        let mut n = 0u64;
+        for (j, &c) in row.iter().enumerate() {
+            n = n.checked_add(c).ok_or_else(over)?;
+            column[j] = column[j].checked_add(c).ok_or_else(over)?;
+            posterior.count(c, -1)?;
+        }
+        posterior.count(n, 1)?;
+        items = items.checked_add(n).ok_or_else(over)?;
+        rows.push(n);
+    }
+    if items == 0 {
+        return Err(refuse(GAIN, "no items: every count is 0"));
+    }
+    prior.count(items, 1)?;
+    for &c in &column {
+        prior.count(c, -1)?;
+    }
+    let wide = u128::from;
+    let zero = table.iter().zip(&rows).all(|(row, &n)| {
+        row.iter()
+            .zip(&column)
+            .all(|(&c, &cj)| wide(c) * wide(items) == wide(n) * wide(cj))
+    });
+    InformationGain::new(items, prior, posterior, zero)
+}
+
+/// The gain of a split of `N` items into parts of `counts`, each item its own class
+/// (STAT-INFORMATION-GAIN): `gain = log₂ N − Σ (n_i/N) · log₂ n_i`, the entropy of the split
+/// itself. It is [`information_gain`] of a table with a class for each item, and Quinlan's
+/// (1986, §7) split information `IV(A)`. Its prior is `log₂ N`; it is 0 exactly when one part
+/// holds every item.
+///
+/// Refused: no items; [`Error::Overflow`] where the counts' sum passes `u64`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::measure::stat::{choose, split_gain};
+///
+/// // Eleven items split two ways: 4^4 · 3^3 and 3^3 · 2^2 · 2^2 · 2^2 · 2^2 are both 6,912, so
+/// // the two gains are equal exactly, and both are chosen.
+/// let a = split_gain(&[4, 3, 1, 1, 1, 1])?;
+/// let b = split_gain(&[3, 2, 2, 2, 2])?;
+/// assert_eq!(a.order(&b)?, std::cmp::Ordering::Equal);
+/// assert_eq!(choose(&[a, b])?.unwrap().best(), &[0, 1]);
+/// assert!(split_gain(&[11])?.is_zero());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn split_gain(counts: &[u64]) -> Result<InformationGain, Error> {
+    let mut items = 0u64;
+    let mut posterior = Logs::default();
+    for &n in counts {
+        items = items
+            .checked_add(n)
+            .ok_or(Error::Overflow { operation: GAIN })?;
+        posterior.count(n, 1)?;
+    }
+    if items == 0 {
+        return Err(refuse(GAIN, "no items: every count is 0"));
+    }
+    let mut prior = Logs::default();
+    prior.count(items, 1)?;
+    let zero = counts.contains(&items);
+    InformationGain::new(items, prior, posterior, zero)
+}
+
+/// The largest of some gains, found exactly ([`choose`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    best: Vec<usize>,
+    multiplied: usize,
+}
+
+impl Choice {
+    /// Every index whose gain is the largest, exactly, in increasing order: a tie is given whole,
+    /// so the caller's rule settles it (the first index, for one).
+    pub fn best(&self) -> &[usize] {
+        &self.best
+    }
+
+    /// The comparisons the fixed point could not settle, and whole numbers multiplied out did.
+    pub fn multiplied(&self) -> usize {
+        self.multiplied
+    }
+}
+
+/// The largest gain so far, given one gain at a time ([`choose`] as a fold): a gain's index is the
+/// number added before it. Only the best gain seen is held, its ties by index alone, so a choice
+/// among any number of attributes holds one gain's terms, and a caller may compute each gain, add
+/// it and let it go.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChoiceFold {
+    best: Vec<usize>,
+    held: Option<InformationGain>,
+    seen: usize,
+    multiplied: usize,
+}
+
+impl ChoiceFold {
+    /// No gain yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds the next gain, compared with the best so far by [`InformationGain::order`]. Refused as
+    /// that is, the fold unchanged.
+    pub fn add(&mut self, gain: &InformationGain) -> Result<(), Error> {
+        let i = self.seen;
+        if !gain.zero {
+            match &self.held {
+                None => {
+                    self.best = vec![i];
+                    self.held = Some(gain.clone());
+                }
+                Some(held) => {
+                    let (order, whole) = gain.settle(held)?;
+                    self.multiplied += usize::from(whole);
+                    match order {
+                        Ordering::Greater => {
+                            self.best = vec![i];
+                            self.held = Some(gain.clone());
+                        }
+                        Ordering::Equal => self.best.push(i),
+                        Ordering::Less => {}
+                    }
+                }
+            }
+        }
+        self.seen += 1;
+        Ok(())
+    }
+
+    /// The gains added.
+    pub fn seen(&self) -> usize {
+        self.seen
+    }
+
+    /// The choice so far: `None` while no gain added is above 0.
+    pub fn choice(&self) -> Option<Choice> {
+        (!self.best.is_empty()).then(|| Choice {
+            best: self.best.clone(),
+            multiplied: self.multiplied,
+        })
+    }
+}
+
+/// The largest gain among `gains`, exactly (STAT-INFORMATION-GAIN): `None` when no gain is above
+/// 0, and for no gains, since a split that tells nothing is not chosen. A [`ChoiceFold`] over the
+/// gains in order, refused as it is.
+pub fn choose(gains: &[InformationGain]) -> Result<Option<Choice>, Error> {
+    let mut fold = ChoiceFold::new();
+    for g in gains {
+        fold.add(g)?;
+    }
+    Ok(fold.choice())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5262,5 +5815,354 @@ mod segment_probes_tests {
             reason,
             "a boundary at gap 9 of the reference; 10 units have gaps 0 to 8"
         );
+    }
+}
+
+#[cfg(test)]
+mod information_gain_tests {
+    use super::*;
+    use crate::ground::seed::{Seed, Stream};
+
+    /// Shannon's entropy of counts in doubles, the reading a caller would make.
+    fn entropy(c: &[u64]) -> f64 {
+        let n: u64 = c.iter().sum();
+        -c.iter()
+            .filter(|&&x| x > 0)
+            .map(|&x| x as f64 / n as f64 * (x as f64 / n as f64).log2())
+            .sum::<f64>()
+    }
+
+    fn near(i: num::Interval, x: f64, width: f64) -> bool {
+        i.lo() <= x + 1e-12 && x - 1e-12 <= i.hi() && i.hi() - i.lo() < width
+    }
+
+    /// Quinlan (1986), §4 on his Table 1: I = 0.940 bits; the gains of outlook, temperature,
+    /// humidity and windy 0.246, 0.029, 0.151 and 0.048, each printed to three places by
+    /// truncation; outlook chosen.
+    #[test]
+    fn quinlan_table_1() {
+        let tables = [
+            vec![vec![2, 3], vec![4, 0], vec![3, 2]],
+            vec![vec![2, 2], vec![4, 2], vec![3, 1]],
+            vec![vec![3, 4], vec![6, 1]],
+            vec![vec![6, 2], vec![3, 3]],
+        ];
+        let printed = [0.246, 0.029, 0.151, 0.048];
+        let gains: Vec<_> = tables
+            .iter()
+            .map(|t| information_gain(t).unwrap())
+            .collect();
+        for ((t, g), p) in tables.iter().zip(&gains).zip(printed) {
+            let rows: f64 = t
+                .iter()
+                .map(|r| r.iter().sum::<u64>() as f64 / 14.0 * entropy(r))
+                .sum();
+            assert_eq!(g.items(), 14);
+            assert!(near(g.prior(), entropy(&[9, 5]), 1e-9));
+            assert!(near(g.posterior(), rows, 1e-9));
+            assert!(near(g.gain(), entropy(&[9, 5]) - rows, 1e-9));
+            assert!((g.gain().lo() - p) >= 0.0 && (g.gain().lo() - p) < 0.001);
+            assert!(!g.is_zero());
+        }
+        assert!((gains[0].prior().lo() - 0.940).abs() < 0.001);
+        let c = choose(&gains).unwrap().unwrap();
+        assert_eq!((c.best(), c.multiplied()), (&[0][..], 0));
+        // The order is the gains' order: outlook, humidity, windy, temperature.
+        assert_eq!(gains[2].order(&gains[3]).unwrap(), Ordering::Greater);
+        assert_eq!(gains[3].order(&gains[1]).unwrap(), Ordering::Greater);
+        assert_eq!(gains[1].order(&gains[0]).unwrap(), Ordering::Less);
+    }
+
+    /// 4^4 · 3^3 = 3^3 · 2^2 · 2^2 · 2^2 · 2^2 = 6,912: a tie no fixed point can settle, given
+    /// whole, and a tie of an attribute table with itself by rows reordered.
+    #[test]
+    fn exact_ties_are_given_whole() {
+        let a = split_gain(&[4, 3, 1, 1, 1, 1]).unwrap();
+        let b = split_gain(&[3, 2, 2, 2, 2]).unwrap();
+        assert_eq!(a.order(&b).unwrap(), Ordering::Equal);
+        assert_eq!(b.order(&a).unwrap(), Ordering::Equal);
+        let c = choose(&[split_gain(&[5, 6]).unwrap(), a.clone(), b.clone()]).unwrap();
+        assert_eq!(c.unwrap().best(), &[1, 2]);
+        for f in [0, 1, 8, LOG2_FRAC_BITS] {
+            assert_eq!(a.compare(&b, f).unwrap(), (Ordering::Equal, false));
+        }
+        // The same shares over twice the items are the same gain exactly, and so is the table
+        // with its rows in the other order.
+        let x = information_gain(&[vec![3, 1], vec![1, 3]]).unwrap();
+        let y = information_gain(&[vec![6, 2], vec![2, 6]]).unwrap();
+        assert_eq!(x.order(&y).unwrap(), Ordering::Equal);
+        let z = information_gain(&[vec![1, 3], vec![3, 1]]).unwrap();
+        assert_eq!(z.order(&x).unwrap(), Ordering::Equal);
+    }
+
+    /// The gain is 0 exactly when the value and the class are independent, and is then never
+    /// chosen.
+    #[test]
+    fn zero_exactly_when_independent() {
+        for t in [
+            vec![vec![2, 4], vec![1, 2]],
+            vec![vec![0, 0], vec![3, 5]],
+            vec![vec![7]],
+            vec![vec![3, 6, 9], vec![1, 2, 3], vec![0, 0, 0]],
+        ] {
+            let g = information_gain(&t).unwrap();
+            assert!(g.is_zero(), "{t:?}");
+            assert_eq!((g.gain().lo(), g.gain().hi()), (0.0, 0.0));
+        }
+        assert!(!information_gain(&[vec![2, 4], vec![1, 3]])
+            .unwrap()
+            .is_zero());
+        assert!(split_gain(&[0, 9, 0]).unwrap().is_zero());
+        assert!(!split_gain(&[1, 9]).unwrap().is_zero());
+        let zero = split_gain(&[4]).unwrap();
+        let some = split_gain(&[3, 1]).unwrap();
+        assert_eq!(zero.order(&some).unwrap(), Ordering::Less);
+        assert_eq!(some.order(&zero).unwrap(), Ordering::Greater);
+        assert_eq!(zero.order(&zero.clone()).unwrap(), Ordering::Equal);
+        assert_eq!(choose(&[zero.clone(), zero.clone()]).unwrap(), None);
+        assert_eq!(choose(&[]).unwrap(), None);
+        assert_eq!(choose(&[zero, some]).unwrap().unwrap().best(), &[1]);
+        // A split of each item its own class is the table with a class for each item.
+        let parts = [3u64, 1, 2];
+        let mut table = vec![vec![0u64; 6]; 3];
+        let mut item = 0;
+        for (i, &n) in parts.iter().enumerate() {
+            for _ in 0..n {
+                table[i][item] = 1;
+                item += 1;
+            }
+        }
+        let (s, t) = (
+            split_gain(&parts).unwrap(),
+            information_gain(&table).unwrap(),
+        );
+        assert_eq!(s.order(&t).unwrap(), Ordering::Equal);
+        assert_eq!(
+            (s.prior(), s.posterior(), s.gain()),
+            (t.prior(), t.posterior(), t.gain())
+        );
+    }
+
+    /// `N · gain = log₂ R` with `R = N^N · Π c_ij^c_ij / (Π c_j^c_j · Π n_i^n_i)`, as a fraction
+    /// of whole numbers, for tables small enough for `u128`.
+    fn ratio(t: &[Vec<u64>]) -> (u128, u128) {
+        let pw = |k: u64| (k as u128).pow(k as u32);
+        let n: u64 = t.iter().flatten().sum();
+        let (mut num, mut den) = (pw(n), 1u128);
+        for row in t {
+            den *= pw(row.iter().sum());
+            for &c in row {
+                num *= pw(c);
+            }
+        }
+        for j in 0..t[0].len() {
+            den *= pw(t.iter().map(|r| r[j]).sum());
+        }
+        (num, den)
+    }
+
+    fn table(rng: &mut Stream, n: u64) -> Vec<Vec<u64>> {
+        let rows = 1 + rng.below(3).unwrap() as usize;
+        let classes = 1 + rng.below(3).unwrap() as usize;
+        let mut t = vec![vec![0u64; classes]; rows];
+        for _ in 0..n {
+            let (i, j) = (
+                rng.below(rows as u64).unwrap(),
+                rng.below(classes as u64).unwrap(),
+            );
+            t[i as usize][j as usize] += 1;
+        }
+        t
+    }
+
+    /// Every order against whole numbers multiplied out by hand, at every precision down to no
+    /// binary places at all, where nearly every comparison falls through to the coprime base and
+    /// the whole numbers; and choose against the orders.
+    #[test]
+    fn orders_agree_with_whole_numbers_at_every_precision() {
+        let mut rng = Seed(65).stream("gain");
+        let mut multiplied = 0;
+        for round in 0..3000 {
+            let same = round % 2 == 0;
+            let n = 1 + rng.below(if same { 8 } else { 3 }).unwrap();
+            let m = if same { n } else { 1 + rng.below(3).unwrap() };
+            let (ta, tb) = (table(&mut rng, n), table(&mut rng, m));
+            let (a, b) = (
+                information_gain(&ta).unwrap(),
+                information_gain(&tb).unwrap(),
+            );
+            // gain_a ? gain_b ⟺ R_a^m ? R_b^n, and R_a ? R_b when n = m.
+            let ((na, da), (nb, db)) = (ratio(&ta), ratio(&tb));
+            let (ra, rb) = if same {
+                (na * db, nb * da)
+            } else {
+                (
+                    na.pow(m as u32) * db.pow(n as u32),
+                    nb.pow(n as u32) * da.pow(m as u32),
+                )
+            };
+            let want = ra.cmp(&rb);
+            assert_eq!(a.is_zero(), na == da, "{ta:?}");
+            for f in [0, 1, 2, 5, LOG2_FRAC_BITS] {
+                let (order, whole) = a.compare(&b, f).unwrap();
+                assert_eq!(order, want, "{ta:?} {tb:?} at {f}");
+                multiplied += usize::from(whole);
+            }
+            assert_eq!(a.order(&b).unwrap(), want);
+            let c = choose(&[a.clone(), b.clone()]).unwrap();
+            let expect: Option<Vec<usize>> = match (a.is_zero(), b.is_zero(), want) {
+                (true, true, _) => None,
+                (false, true, _) | (false, false, Ordering::Greater) => Some(vec![0]),
+                (true, false, _) | (false, false, Ordering::Less) => Some(vec![1]),
+                (false, false, Ordering::Equal) => Some(vec![0, 1]),
+            };
+            assert_eq!(c.clone().map(|c| c.best().to_vec()), expect);
+            // The fold over the same gains, one at a time, is the same choice.
+            let mut fold = ChoiceFold::new();
+            for g in [&a, &b] {
+                fold.add(g).unwrap();
+            }
+            assert_eq!((fold.choice(), fold.seen()), (c, 2));
+            // The intervals hold the double reading.
+            let x = (na as f64).log2() - (da as f64).log2();
+            assert!(a.gain().lo() <= x / n as f64 + 1e-9 && x / n as f64 - 1e-9 <= a.gain().hi());
+        }
+        assert!(multiplied > 100, "{multiplied}");
+    }
+
+    #[test]
+    fn a_coprime_base_factors_every_value() {
+        let mut rng = Seed(66).stream("base");
+        for _ in 0..300 {
+            let k = 1 + rng.below(12).unwrap() as usize;
+            let mut values: Vec<u64> = (0..k)
+                .map(|_| {
+                    let bits = 1 + rng.below(40).unwrap();
+                    2 + rng.below(1 << bits).unwrap()
+                })
+                .collect();
+            values.push(u64::MAX); // 3 · 5 · 17 · 257 · 641 · 65537 · 6700417
+            values.push(1 << 63);
+            let base = coprime_base(values.iter().copied());
+            for (i, &p) in base.iter().enumerate() {
+                assert!(p > 1);
+                for &q in &base[i + 1..] {
+                    assert_eq!(gcd64(p, q), 1, "{base:?}");
+                }
+            }
+            for &v in &values {
+                let mut terms = Logs::default();
+                terms.add(v, 1).unwrap();
+                let e = over_base(&terms, &base).unwrap();
+                let mut back = 1u128;
+                for (&q, &x) in base.iter().zip(&e) {
+                    back *= (q as u128).pow(x as u32);
+                }
+                assert_eq!(back, v as u128);
+            }
+        }
+    }
+
+    #[test]
+    fn whole_numbers_multiplied_out() {
+        // 3^41 · 7^3 in words, against u128.
+        let w = multiply_out([(3u64, 41u128), (7, 3)].into_iter());
+        let want = 3u128.pow(41) * 343;
+        assert_eq!(w, vec![want as u64, (want >> 64) as u64]);
+        assert_eq!(multiply_out(std::iter::empty()), vec![1]);
+        assert_eq!(cmp_words(&[0, 1], &[u64::MAX]), Ordering::Greater);
+        assert_eq!(cmp_words(&[5, 2], &[6, 2]), Ordering::Less);
+        assert_eq!(cmp_words(&[5, 2], &[5, 2]), Ordering::Equal);
+        // The top word decides, whatever the lower ones say.
+        assert_eq!(cmp_words(&[9, 1], &[0, 2]), Ordering::Less);
+        // 3^(10^6) against 2^1,584,963: log₂ of the ratio is −0.5; no places settle nothing, and
+        // the whole numbers would pass the limit.
+        let mut t = Logs::default();
+        t.add(3, 1_000_000).unwrap();
+        t.add(2, -1_584_963).unwrap();
+        assert!(matches!(sign(&t, 0), Err(Error::Overflow { .. })));
+        assert_eq!(sign(&t, LOG2_FRAC_BITS).unwrap(), (Ordering::Less, false));
+        // Below the limit, the same question is settled by multiplying out.
+        let mut t = Logs::default();
+        t.add(3, 12).unwrap();
+        t.add(2, -19).unwrap(); // 531,441 against 524,288
+        assert_eq!(sign(&t, 0).unwrap(), (Ordering::Greater, true));
+        assert_eq!(sign(&t, 16).unwrap(), (Ordering::Greater, false));
+    }
+
+    #[test]
+    fn refusals_and_extreme_counts() {
+        let out = |r: Result<InformationGain, Error>| matches!(r, Err(Error::OutsideDomain { .. }));
+        assert!(out(information_gain(&[])));
+        assert!(out(information_gain(&[vec![]])));
+        assert!(out(information_gain(&[vec![1, 2], vec![3]])));
+        assert!(out(information_gain(&[vec![0, 0], vec![0, 0]])));
+        assert!(out(split_gain(&[])));
+        assert!(out(split_gain(&[0, 0])));
+        let over = |r: Result<InformationGain, Error>| matches!(r, Err(Error::Overflow { .. }));
+        assert!(over(information_gain(&[vec![u64::MAX, 1]])));
+        assert!(over(information_gain(&[vec![u64::MAX], vec![1]])));
+        assert!(over(information_gain(&[vec![u64::MAX, 0], vec![1, 0]])));
+        assert!(over(split_gain(&[u64::MAX, 1])));
+        // 2^64 − 1 items: a perfect split of two near-equal classes is one bit, less 2^-127.
+        let half = 1u64 << 63;
+        let g = information_gain(&[vec![half, 0], vec![0, half - 1]]).unwrap();
+        assert_eq!(g.items(), u64::MAX);
+        assert_eq!((g.posterior().lo(), g.posterior().hi()), (0.0, 0.0));
+        assert!(g.gain().lo() <= 1.0 && g.gain().hi() >= 1.0 - 1e-12);
+        assert!(g.gain().hi() - g.gain().lo() < 1e-9);
+        assert!(g.prior() == g.gain());
+        let s = split_gain(&[u64::MAX - 1, 1]).unwrap();
+        assert!(!s.is_zero() && s.gain().lo() >= 0.0 && s.gain().hi() < 1e-13);
+        assert!(split_gain(&[u64::MAX]).unwrap().is_zero());
+        // Two items apart near 2^64: N · gain differs by about 65, but the fixed point's error
+        // there is about 2^17, and the whole numbers would take about 2^70 bits: refused. At
+        // 2^40 items the error is about 2^-6, and it is settled.
+        let s2 = split_gain(&[u64::MAX - 2, 2]).unwrap();
+        assert!(matches!(s.order(&s2), Err(Error::Overflow { .. })));
+        assert!(matches!(
+            choose(&[s.clone(), s2.clone()]),
+            Err(Error::Overflow { .. })
+        ));
+        let mut fold = ChoiceFold::new();
+        fold.add(&s).unwrap();
+        let before = fold.clone();
+        assert!(matches!(fold.add(&s2), Err(Error::Overflow { .. })));
+        assert_eq!(fold, before);
+        let near = |k: u64| split_gain(&[(1 << 40) - k, k]).unwrap();
+        assert_eq!(near(1).order(&near(2)).unwrap(), Ordering::Less);
+        // One bit exactly against one bit less about 2^-128: only whole numbers of about 2^70
+        // bits could settle it, past the limit, so it is refused.
+        let one = split_gain(&[1, 1]).unwrap();
+        assert!(matches!(one.order(&g), Err(Error::Overflow { .. })));
+        assert_eq!(
+            one.order(&split_gain(&[1, 2]).unwrap()).unwrap(),
+            Ordering::Greater
+        );
+    }
+
+    #[test]
+    fn gains_apart_in_bits_are_ordered_whatever_their_counts() {
+        // About one bit over 2^64 − 1 items against about 2^-59 bits over 2^64 − 2: scaled to
+        // a common count, a coefficient passes i128, but the intervals in bits are apart.
+        let half = 1u64 << 63;
+        let one = split_gain(&[half, half - 1]).unwrap();
+        let none = split_gain(&[1, u64::MAX - 2]).unwrap();
+        assert!(one.gain().lo() > none.gain().hi());
+        assert_eq!(one.order(&none).unwrap(), Ordering::Greater);
+        assert_eq!(none.order(&one).unwrap(), Ordering::Less);
+        let chosen = choose(&[none.clone(), one.clone()]).unwrap().unwrap();
+        assert_eq!((chosen.best(), chosen.multiplied()), (&[1][..], 0));
+        // One bit exactly, twice: intervals that only touch are no order, and the tie is given.
+        let (a, b) = (split_gain(&[1, 1]).unwrap(), split_gain(&[2, 2]).unwrap());
+        assert_eq!((a.gain().lo(), a.gain().hi()), (1.0, 1.0));
+        assert_eq!(a.gain(), b.gain());
+        assert_eq!(a.order(&b).unwrap(), Ordering::Equal);
+        assert_eq!(choose(&[a, b]).unwrap().unwrap().best(), &[0, 1]);
+        // Near in bits over counts that differ near 2^64: the intervals meet, and the common
+        // count's coefficients pass i128, so it is refused.
+        let near = split_gain(&[half, half - 2]).unwrap();
+        assert!(one.gain().lo() <= near.gain().hi() && near.gain().lo() <= one.gain().hi());
+        assert!(matches!(one.order(&near), Err(Error::Overflow { .. })));
     }
 }

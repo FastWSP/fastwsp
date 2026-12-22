@@ -23,6 +23,8 @@ rust learning 270336
 rust averaged 325632
 rust rows 2244608
 rust pagerank 89088
+rust bits 708608
+rust gain 4096
 js load 1376256
 js forward 655360
 js stream 327680
@@ -42,3 +44,5 @@ js learning 2686976
 js averaged 2621440
 js rows 4718592
 js pagerank 65536
+js bits 720896
+js gain 65536

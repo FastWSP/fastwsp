@@ -79,6 +79,11 @@ In order of publication. The notebook cites each one in the section that uses it
   activity](https://doi.org/10.1007/BF02478259). Bulletin of Mathematical Biophysics, 5(4), 115–133. Threshold units
   for conjunction, disjunction and conjoined negation. `BUILD-MCCULLOCH-PITTS` is named after them; its stand-alone
   NOT, with a negative weight and a bias, is the later relative form of their absolute inhibition.
+- Shannon, C. E. (1948). [A Mathematical Theory of
+  Communication](https://doi.org/10.1002/j.1538-7305.1948.tb01338.x). Bell System Technical Journal, 27(3), 379–423.
+  Entropy, H = −K Σ pᵢ log pᵢ, the one measure meeting his three requirements (§6, Theorem 2), in bits when the base
+  is 2 (§1, a word he credits to J. W. Tukey); the conditional entropy, never above the entropy (§6, properties 5 and
+  6). Credited in `STAT-INFORMATION-GAIN`.
 - Dantzig, G. B. (1951). Maximization of a linear function of variables subject to linear inequalities. Chapter XXI
   of Koopmans (ed.), Activity Analysis of Production and Allocation, Cowles Commission Monograph 13, John Wiley &
   Sons, 339–347. The simplex method. Credited in `LP-SIMPLEX`, extended: solved on the dual in exact rationals, every
@@ -149,6 +154,11 @@ In order of publication. The notebook cites each one in the section that uses it
 - Rumelhart, D. E., Hinton, G. E., & Williams, R. J. (1986). Learning internal representations by error propagation.
   In D. E. Rumelhart & J. L. McClelland (Eds.), Parallel Distributed Processing, Vol. 1 (pp. 318–362). MIT Press.
   Reports the staircase solution for parity (pp. 334–335), as one found by learning. Credited in `BUILD-PARITY`.
+- Quinlan, J. R. (1986). [Induction of decision trees](https://doi.org/10.1007/BF00116251). Machine Learning, 1(1),
+  81–106. ID3's choice of an attribute by the information it gains, gain(A) = I(p, n) − E(A), for two classes (§4),
+  its worked example on Table 1 (gains 0.246, 0.029, 0.151 and 0.048 bits), and the split information IV(A) (§7).
+  Credited in `STAT-INFORMATION-GAIN`, extended: any number of classes, the gain held exactly as a sum of k·log₂k
+  terms, so two gains compare exactly and a tie is given whole.
 - Rivest, R. L. (1987). [Learning decision lists](https://doi.org/10.1007/BF00058680). Machine Learning, 2(3),
   229–246. The decision list, the form of a rule list and of a reading. Credited in `BUILD-DECISION-LIST` and
   `READ-DECISION-LIST`, named after the method.

@@ -7,6 +7,36 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::bits::Bits` (BITS-SET): a set of members below `n` held as `⌈n/64⌉` words, 8 bytes for every 64 members
+  it may hold, its size the words' population counts. `intersection`, `union` and `difference` give new sets;
+  `intersect_with`, `union_with` and `difference_with` change one in place and allocate nothing;
+  `intersection_count` counts two sets' meeting without building it. `n` is at most `2^32 − 1`, so every member fits
+  32 bits, WebAssembly's too.
+- `measure::stat::information_gain`, `split_gain` and `InformationGain` (STAT-INFORMATION-GAIN): what an attribute's
+  values tell of `N` items' classes, in bits, Quinlan's (1986) gain over any number of classes in Shannon's (1948)
+  entropy; `split_gain` is the entropy of a split itself, each item its own class. The gain is held as a sum of
+  `k · log₂ k` terms of whole counts, so `is_zero` is exact and `order` compares two gains exactly: by their
+  intervals in bits where those are apart, else in fixed point where that settles it, else over a coprime base of
+  the counts, where a tie is every exponent 0, else by multiplying out whole numbers of at most 2^20 bits. The values
+  in bits are intervals that hold the true values
+  ([§6.35 of the design](FASTWSP-SPEC-LLD.md#635-sets-as-bitsets-and-the-attribute-of-the-most-information-chosen-exactly-bits-set-stat-information-gain)).
+- `measure::stat::choose`, `Choice` and `ChoiceFold`: the largest gain, exactly, every index of a tie given so the
+  caller's rule settles it; a gain of 0 is never chosen. `ChoiceFold` takes one gain at a time and holds only the best,
+  so a caller may compute each gain and let it go: three questions over 50 attributes of 10 values on 10,000 items
+  peak at 2,880 bytes in Rust.
+- Python `fastwsp.ground.bits.Bits` (with `&`, `|` and `-`) and `fastwsp.measure.stat` `information_gain`,
+  `split_gain`, `InformationGain`, `choose`, `Choice` and `ChoiceFold`; JavaScript `ground.bits.Bits` (members as a
+  `Uint32Array`, words as a `BigUint64Array`) and `measure.stat` `informationGain`, `splitGain`, `InformationGain`,
+  `choose` (each gain read through a copy, so the caller keeps its own), `Choice` and `ChoiceFold`.
+- A limit: two gains whose intervals in bits meet and whose `N · gain` the fixed point cannot separate are compared by
+  multiplying out whole numbers, each counted as at most 2^20 bits, and refused with `Overflow` past that, so near 2^64
+  items two splits a few items apart are refused; at 2^40 items they settle. Over counts that differ, both above
+  about 2^62, two gains within about 2^-44 bits are refused too, a coefficient at their common count passing `i128`.
+
 ## 0.8.11
 
 ### Added

@@ -18,6 +18,10 @@ export declare namespace registry {
 }
 
 export declare namespace ground {
+  namespace bits {
+    const Bits: typeof m.Bits;
+    type Bits = m.Bits;
+  }
   namespace block {
     const Block: typeof m.Block;
     type Block = m.Block;
@@ -248,10 +252,16 @@ export declare namespace measure {
     const pagerank: typeof m.rank_pagerank;
   }
   namespace stat {
+    const Choice: typeof m.Choice;
+    type Choice = m.Choice;
+    const ChoiceFold: typeof m.ChoiceFold;
+    type ChoiceFold = m.ChoiceFold;
     const Evidence: typeof m.Evidence;
     type Evidence = m.Evidence;
     const Gains: typeof m.Gains;
     type Gains = m.Gains;
+    const InformationGain: typeof m.InformationGain;
+    type InformationGain = m.InformationGain;
     const InterCoder: typeof m.InterCoder;
     type InterCoder = m.InterCoder;
     const InterCoderFold: typeof m.InterCoderFold;
@@ -283,8 +293,10 @@ export declare namespace measure {
     const TwoWayFold: typeof m.TwoWayFold;
     type TwoWayFold = m.TwoWayFold;
     const above: typeof m.stat_above;
+    const choose: typeof m.stat_choose;
     const depth: typeof m.stat_depth;
     const gains: typeof m.stat_gains;
+    const informationGain: typeof m.stat_information_gain;
     const interCoder: typeof m.stat_inter_coder;
     const segmentProbes: typeof m.stat_segment_probes;
     const judge: typeof m.stat_judge;
@@ -301,6 +313,7 @@ export declare namespace measure {
     const selectiveLean: typeof m.stat_selective_lean;
     const selectiveLeanPaired: typeof m.stat_selective_lean_paired;
     const selectivePaired: typeof m.stat_selective_paired;
+    const splitGain: typeof m.stat_split_gain;
     const twoWay: typeof m.stat_two_way;
     const width: typeof m.stat_width;
   }

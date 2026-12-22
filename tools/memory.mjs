@@ -16,7 +16,7 @@ import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
-  "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank"];
+  "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -228,9 +228,45 @@ if (isMainThread) {
     } else {
       line = false; // a release from before the graph
     }
+  } else if (name === "bits" || name === "gain") {
+    if (ground.bits?.Bits) {
+      const { Bits } = ground.bits;
+      const lists = Array.from({ length: 500 }, (_, s) => {
+        const a = Math.floor(s / 10);
+        const members = [];
+        for (let m = 0; m < 10000; m++) if ((m * 7919 + a * 104729 + m * a) % 10007 % 10 === s % 10) members.push(m);
+        return Uint32Array.from(members);
+      });
+      if (name === "bits") {
+        before = memory();
+        held = { sets: lists.map((l) => new Bits(10000, l)) };
+      } else {
+        const sets = lists.map((l) => new Bits(10000, l));
+        const { ChoiceFold, splitGain } = fastwsp.measure.stat;
+        before = memory();
+        const alive = Bits.full(10000);
+        for (let q = 0; q < 3; q++) {
+          const fold = new ChoiceFold();
+          for (let a = 0; a < 50; a++) {
+            const gain = splitGain(Array.from({ length: 10 }, (_, v) => alive.intersectionCount(sets[10 * a + v])));
+            fold.add(gain);
+            gain.free();
+          }
+          const choice = fold.choice;
+          alive.intersectWith(sets[10 * choice.best[0]]);
+          choice.free();
+          fold.free();
+        }
+        held = { sets, alive };
+      }
+    } else {
+      line = false; // a release from before bit sets
+    }
   }
   parentPort.postMessage(line ? `memory js ${version} ${name} peak ${memory() - before}` : "");
   held?.net?.free();
   held?.rows?.free();
+  held?.sets?.forEach((s) => s.free());
+  held?.alive?.free();
   held?.free();
 }

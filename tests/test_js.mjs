@@ -1762,6 +1762,115 @@ test("personalised PageRank's top k is Python's, its order proved or given as gr
   assert.throws(() => pagerank(rows, [[0, 1]], 0.85, 1, 10), refusal("InexactRefused"));
 });
 
+test("sets as bitsets meet, join and differ as Sets do, in place too, and their words are Python's", () => {
+  const { Bits } = ground.bits;
+  let seed = 64;
+  const rand = (k) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % k);
+  for (const n of [0, 1, 63, 64, 65, 129, 1000]) {
+    for (let round = 0; round < 20; round++) {
+      const draw = () => (n ? Array.from({ length: rand(n + 1) }, () => rand(n)) : []);
+      const [xa, xb] = [draw(), draw()];
+      const [a, b] = [new Bits(n, xa), new Bits(n, Uint32Array.from(xb))];
+      const [sa, sb] = [new Set(xa), new Set(xb)];
+      const sorted = (s) => [...s].sort((x, y) => x - y);
+      assert.deepEqual([...a.members], sorted(sa));
+      assert.equal(a.count, sa.size);
+      assert.equal(a.isEmpty, sa.size === 0);
+      assert.deepEqual([...a.intersection(b).members], sorted([...sa].filter((m) => sb.has(m))));
+      assert.deepEqual([...a.union(b).members], sorted(new Set([...sa, ...sb])));
+      assert.deepEqual([...a.difference(b).members], sorted([...sa].filter((m) => !sb.has(m))));
+      assert.equal(a.intersectionCount(b), [...sa].filter((m) => sb.has(m)).length);
+      const [i, u, d] = [a.copy(), a.copy(), a.copy()];
+      i.intersectWith(b);
+      u.unionWith(b);
+      d.differenceWith(b);
+      assert.ok(i.equals(a.intersection(b)) && u.equals(a.union(b)) && d.equals(a.difference(b)));
+      assert.ok(Bits.fromWords(n, a.words).equals(a));
+      for (let m = 0; m < n + 2; m++) assert.equal(a.contains(m), sa.has(m));
+    }
+    const full = Bits.full(n);
+    assert.equal(full.count, n);
+    assert.equal(full.bytes - 8 * full.words.length, new Bits(0).bytes);
+  }
+  const b = new Bits(130, [0, 64, 129]);
+  assert.ok(b.members instanceof Uint32Array && b.words instanceof BigUint64Array);
+  assert.deepEqual([...b.words], [1n, 1n, 2n]); // Python's words
+  assert.equal(b.capacity, 130);
+  assert.equal(b.insert(5), true);
+  assert.equal(b.insert(5), false);
+  assert.equal(b.remove(5), true);
+  assert.equal(b.remove(5), false);
+  assert.deepEqual([...b.members], [0, 64, 129]);
+  assert.throws(() => b.insert(130), { name: "OutsideDomain" });
+  assert.throws(() => b.intersection(new Bits(131)), { name: "OutsideDomain" });
+  assert.throws(() => b.intersectWith(new Bits(131)), { name: "OutsideDomain" });
+  assert.deepEqual([...b.members], [0, 64, 129]); // unchanged by the refusal
+  assert.throws(() => Bits.fromWords(70, [0n, 1n << 6n]), { name: "OutsideDomain" });
+  // 2^32 does not fit a count in WebAssembly's 32 bits, so the module refuses it before Bits does (Python: OutsideDomain).
+  assert.throws(() => new Bits(2 ** 32), { name: "Overflow" });
+});
+
+test("information gain is Python's: Quinlan's Table 1, an exact tie given whole, and the choice as a fold", () => {
+  const { Choice, ChoiceFold, InformationGain, choose, informationGain, splitGain } = measure.stat;
+  const { Interval } = ground.num;
+  const tables = [[[2, 3], [4, 0], [3, 2]], [[2, 2], [4, 2], [3, 1]], [[3, 4], [6, 1]], [[6, 2], [3, 3]]];
+  // Python's ends, double for double.
+  const ends = [[0.24674981977442478, 0.24674981977444715], [0.029222565658943163, 0.029222565658961943],
+    [0.15183550136232654, 0.15183550136235244], [0.048127030408259684, 0.04812703040827695]];
+  const gains = tables.map((t) => informationGain(t));
+  const fold = new ChoiceFold();
+  assert.equal(fold.choice, undefined);
+  gains.forEach((g, k) => {
+    assert.ok(g instanceof InformationGain && g.gain instanceof Interval);
+    assert.deepEqual([g.gain.lo, g.gain.hi], ends[k]);
+    assert.deepEqual([g.prior.lo, g.prior.hi], [0.940285958670622, 0.9402859586706364]);
+    assert.equal(g.items, 14);
+    assert.equal(g.isZero, false);
+    fold.add(g);
+  });
+  assert.ok(fold.choice instanceof Choice);
+  assert.deepEqual([[...fold.choice.best], fold.choice.multiplied, fold.seen], [[0], 0, 4]); // outlook
+  assert.deepEqual([gains[2].order(gains[3]), gains[3].order(gains[1]), gains[1].order(gains[0])], [1, 1, -1]);
+  assert.ok(informationGain([Uint32Array.from([2, 3]), new BigUint64Array([4n, 0n]), [3, 2]]).equals(gains[0]));
+  // 4^4 · 3^3 = 3^3 · 2^2 · 2^2 · 2^2 · 2^2 = 6,912: a tie no fixed point settles, given whole.
+  const [a, b] = [splitGain([4, 3, 1, 1, 1, 1]), splitGain([3, 2, 2, 2, 2])];
+  assert.equal(a.order(b), 0);
+  const tie = new ChoiceFold();
+  for (const g of [splitGain([5, 6]), a, b]) tie.add(g);
+  assert.deepEqual([...tie.choice.best], [1, 2]);
+  assert.equal(a.order(b), 0); // the gains were lent, not taken
+  const chosen = choose([splitGain([5, 6]), a, b]);
+  assert.ok(chosen instanceof Choice && chosen.equals(tie.choice));
+  assert.ok(choose(gains).equals(fold.choice));
+  assert.ok(a.copy().equals(a) && a.order(b) === 0 && gains[0].isZero === false); // read, not taken
+  assert.equal(choose([]), undefined);
+  assert.equal(choose([splitGain([4]), informationGain([[2, 4], [1, 2]])]), undefined);
+  assert.throws(() => choose([a, new ground.bits.Bits(3)]), { name: "OutsideDomain" });
+  assert.throws(() => choose([a, { copy: () => 1 }]), { name: "OutsideDomain" });
+  assert.throws(() => choose(a), { name: "OutsideDomain" });
+  assert.equal(informationGain([[2, 4], [1, 2]]).isZero, true);
+  const none = new ChoiceFold();
+  none.add(splitGain([4]));
+  assert.equal(none.choice, undefined);
+  assert.throws(() => informationGain([[0, 0], [0, 0]]), { name: "OutsideDomain" });
+  assert.throws(() => informationGain([[1, 2], [3]]), { name: "OutsideDomain" });
+  assert.throws(() => informationGain([[2n ** 64n - 1n, 1n]]), { name: "Overflow" });
+  const top = 2n ** 64n - 1n;
+  assert.equal(splitGain([top - 1n, 1n]).items, top);
+  const near = new ChoiceFold();
+  near.add(splitGain([top - 1n, 1n]));
+  assert.throws(() => near.add(splitGain([top - 2n, 2n])), { name: "Overflow" });
+  assert.equal(near.seen, 1); // unchanged by the refusal
+  assert.throws(() => choose([splitGain([top - 1n, 1n]), splitGain([top - 2n, 2n])]), { name: "Overflow" });
+  // Apart in bits over counts whose common count would pass i128: ordered by the intervals; near, refused.
+  const half = 2n ** 63n;
+  const [one, little] = [splitGain([half, half - 1n]), splitGain([1n, top - 2n])];
+  assert.deepEqual([one.order(little), little.order(one), [...choose([little, one]).best]], [1, -1, [1]]);
+  assert.deepEqual([splitGain([1, 1]).order(splitGain([2, 2])), [...choose([splitGain([1, 1]), splitGain([2, 2])]).best]],
+    [0, [0, 1]]);
+  assert.throws(() => one.order(splitGain([half, half - 2n])), { name: "Overflow" });
+});
+
 test("the perceptron and its average repair naive Bayes's network, and Winnow learns a disjunction, as Python does", () => {
   const { Learned, averagedPerceptron, perceptron, winnow } = search.repair;
   const docs = [[[3, 5, 4], 0], [[3, 0, 5, 2], 0], [[1, 0, 5, 0, 1], 1], [[1, 4, 3, 0], 2], [[4, 2], 2],
@@ -2057,8 +2166,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 126);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 10994);
+  assert.equal(caps.length, 128);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11171);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -2071,7 +2180,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 304);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 307);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);
@@ -2093,7 +2202,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
   const strata = registry.strata();
   assert.deepEqual(strata.map((s) => [s.name, s.rank]),
     [["ground", 1], ["law", 2], ["make", 3], ["know", 4], ["measure", 5], ["search", 6], ["host", 7]]);
-  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex", "vec", "lp", "graph"],
+  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex", "vec", "lp", "graph", "bits"],
     question: "What is a number, a network, a text and an edit, and is a given value admissible?" });
   for (const c of caps) assert.ok(strata.find((s) => s.name === c.stratum).modules.includes(c.module), c.code);
   assert.deepEqual(registry.bands(), [{ name: "Law", low: 95 }, { name: "Proof", low: 80 }, { name: "Bound", low: 60 },

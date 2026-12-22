@@ -29,14 +29,14 @@
 
   **ground → law → make → know → measure → search → host**
 
-  The 31 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
-- **126 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
-  - By guarantee: 93 are exact, 14 certified, 7 bounded, 6 seeded and 6 open.
-  - By origin: 76 trace to a section of the notebook, and 50 are extensions derived from one (§7.2).
-  - By method: 10 compute a published method as published, 43 extend one with the departure named, and 73 are fastwsp's own (§7.4).
+  The 32 modules have unique one-word names. A Rust path such as `fastwsp::make::build::compile_rules` has the Python twin `fastwsp.make.build.compile_rules`.
+- **128 capabilities.** Each has a stable code of the form MODULE-NAME, and a credit to the work it rests on (§3.2).
+  - By guarantee: 94 are exact, 15 certified, 7 bounded, 6 seeded and 6 open.
+  - By origin: 76 trace to a section of the notebook, and 52 are extensions derived from one (§7.2).
+  - By method: 10 compute a published method as published, 44 extend one with the departure named, and 74 are fastwsp's own (§7.4).
 - **CDS (Core Determinism Score).** It scores each capability from 0 to 100 (§4).
   - The mean is **87.3**.
-  - The bands are **Law 72 · Proof 30 · Bound 12 · Trial 6 · Frontier 6**.
+  - The bands are **Law 73 · Proof 31 · Bound 12 · Trial 6 · Frontier 6**.
   - The undetermined part of fastwsp is small and sits where it belongs: the search stratum averages 74.6 and the host stratum 48.8. Every other stratum averages 87 or more.
 - **A second scoring.** Every capability was scored a second time, independently of the first, and each disagreement is published with how it was settled (§4.5).
 - **Conformance.** The notebook's **165 checks** are cells that run through fastwsp: 165 of 165 are green. Each is ported one for one as a Rust test, and every seeded claim is swept under seeds 0 … 99 (§9.1).
@@ -132,11 +132,11 @@ Each stratum answers one question, and **may use only the strata above it in thi
 
 | # | Stratum | The question it answers | Modules | Caps | Mean CDS |
 |--:|---|---|---|--:|--:|
-| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` `lp` `graph` | 27 | 93.7 |
+| 1 | **ground** | What is a number, a network, a text and an edit, and is a given value admissible? | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` `lp` `graph` `bits` | 28 | 93.8 |
 | 2 | **law** | What holds for every network: its size, its symmetries, its values on a domain? | `count` `sym` `table` | 15 | 92.2 |
 | 3 | **make** | How is a network, a table or a broken network produced from a specification? | `build` `grow` `data` `fault` | 25 | 91.6 |
 | 4 | **know** | What does a given network compute, provably, and how small can it be made? | `bound` `read` `shrink` | 15 | 87.3 |
-| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 24 | 91.5 |
+| 5 | **measure** | What does a score say under a budget, and how is it recorded? | `oracle` `stat` `rank` `ledger` | 25 | 91.2 |
 | 6 | **search** | What can be done to a network with nobody reasoning? | `arm` `repair` `choose` | 12 | 74.6 |
 | 7 | **host** | How is a problem posed to a programmer, and how is the answer judged? | `task` `protocol` `socket` | 8 | 48.8 |
 
@@ -311,8 +311,8 @@ $$\text{CDS} = G + K + C + S \qquad (0 \ldots 100)$$
 
 | Band | CDS | What it means for fastwsp | Count |
 |---|---|---|--:|
-| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 72 |
-| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 30 |
+| **Law** | ≥ 95 | Ships as a law: exact, cheap and general. A failure is a bug. | 73 |
+| **Proof** | 80–94 | Exact or certified, but costlier or narrower. A failure is a bug in its domain. | 31 |
 | **Bound** | 60–79 | Guaranteed within a declared error or class. The declaration is part of the API. | 12 |
 | **Trial** | 40–59 | Judged across seeds and repeats. Its result is a distribution with a spread. | 6 |
 | **Frontier** | < 40 | An interface. The content belongs to whoever plugs in. | 6 |
@@ -370,23 +370,23 @@ Every capability was scored a second time, independently of the first, before 1.
 
 It was not given this document, the notebook, the index, the READMEs or the bindings, and it was told to run nothing. It gave each component one value and a reason citing the code; the data file carries each reason.
 
-**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8, DATA-NAIVE-BAYES in 0.6.9, REPAIR-PERCEPTRON and REPAIR-WINNOW in 0.6.10, STAT-TWO-WAY-ANOVA and STAT-PERMUTATION-TEST in 0.6.11, LP-SIMPLEX in 0.8.4) was scored so by an agent of its own. GRAPH-ROWS, GRAPH-PROPAGATE and RANK-PAGERANK, added in 0.8.11, were scored so by one agent for the three, which agreed with the first scores on every component. It found five places where the new code did not keep its promise, each fixed before the release: a row's least common multiple in `Rows::from_weights` could pass 128 bits unchecked; `pagerank` with `k = usize::MAX` overflowed `k + 1`; the docs said the last group takes the nodes not separated from the `k`-th, where it takes a run of neighbours, which is what proves the nodes left out below; they said the residual is computed once, where it can be twice; and the build's memory left out repeated edges. It also found that `Rational::to_f64`, released, can be 2.19 units in the last place away, where its documentation said two; the documentation now says three, and `enclose`, which widens by two only where the numerator or the denominator is exact, holds.
+**A capability added later** is scored a second time when it is added, the same way: by one agent of the same model, given the same three things for that capability alone, with the readings of §4.4 as they stand. It is also asked for any place where the code does not keep its own promise. BLOCK-VALUE, added in 0.6.3, was scored so, and every capability added since (LEX-SPLIT, LEX-PORTER and LEX-HASHING in 0.6.4, NUM-LOG2-FIXED and NUM-COS-FIXED in 0.6.5, VEC-INT8 in 0.6.6, LEX-TEXTTILING and LEX-TEXTTILING-DEPTH in 0.6.7, RANK-BM25 in 0.6.8, DATA-NAIVE-BAYES in 0.6.9, REPAIR-PERCEPTRON and REPAIR-WINNOW in 0.6.10, STAT-TWO-WAY-ANOVA and STAT-PERMUTATION-TEST in 0.6.11, LP-SIMPLEX in 0.8.4) was scored so by an agent of its own. GRAPH-ROWS, GRAPH-PROPAGATE and RANK-PAGERANK, added in 0.8.11, were scored so by one agent for the three, which agreed with the first scores on every component. It found five places where the new code did not keep its promise, each fixed before the release: a row's least common multiple in `Rows::from_weights` could pass 128 bits unchecked; `pagerank` with `k = usize::MAX` overflowed `k + 1`; the docs said the last group takes the nodes not separated from the `k`-th, where it takes a run of neighbours, which is what proves the nodes left out below; they said the residual is computed once, where it can be twice; and the build's memory left out repeated edges. It also found that `Rational::to_f64`, released, can be 2.19 units in the last place away, where its documentation said two; the documentation now says three, and `enclose`, which widens by two only where the numerator or the denominator is exact, holds. BITS-SET and STAT-INFORMATION-GAIN, added in 0.8.12, were scored so by one agent for the two. It agreed with the first scores on every component of BITS-SET, and on K, C and S of STAT-INFORMATION-GAIN; it gave the gain's G exact where the first gave certified, and the first stands, since the values in bits are enclosures and `order` refuses what it cannot separate within its limit rather than answer. It found no place in the bitset where the code did not keep its promise, and two in the gain, neither giving a wrong answer, each put right before the release: the 2²⁰-bit limit was said to bound each whole number's size, where the code bounds a count of it that can be twice as large, and the documentation now says what is counted; and two gains over counts that differ near 2⁶⁴ were refused however far apart, a coefficient at their common count passing `i128`, so `order` and `ChoiceFold` now compare the intervals in bits first.
 
 **What it could see besides.** Each agent's context held the five most recent commit subjects of the repository. One of them, the subject of the 0.5.0 change that re-scored fourteen capabilities, says in words how that change read them. Those fourteen are marked `exposed` in the data file, and the agreement below is given with and without them.
 
 | | G | K | C | S | All four |
 |---|--:|--:|--:|--:|--:|
-| The second agrees with the first | 114 | 102 | 95 | 92 | 64 |
-| The final score agrees with the first | 120 | 109 | 100 | 88 | 70 |
-| The final score agrees with the second | 120 | 117 | 113 | 112 | 89 |
+| The second agrees with the first | 115 | 104 | 97 | 94 | 65 |
+| The final score agrees with the first | 122 | 111 | 102 | 90 | 72 |
+| The final score agrees with the second | 121 | 119 | 115 | 114 | 90 |
 
-The mean CDS is 89.2 by the first scoring, 85.9 by the second and 87.3 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 112, for 56.
+The mean CDS is 89.2 by the first scoring, 86.0 by the second and 87.3 as settled. Of the 14 capabilities marked exposed, the second scoring agrees with the first on all four components for 8; of the other 114, for 57.
 
 **How a disagreement was settled.** Each component on which the first, the second and the final score do not all agree carries one ruling, with the fact in the code that decides it and the readings of §4.4 it applies. A reading settled for one disagreement applies wherever it fits, so a score both scorers gave can move too. The rulings were made on the first scorer's side, after re-reading the code each disagreement names; the second scorer took no part in them.
 
 | Ruling | What it means | Components |
 |---|---|--:|
-| **first** | The first score stands against the second, for the reason given. | 25 |
+| **first** | The first score stands against the second, for the reason given. | 26 |
 | **second** | The second score is taken: the code, read by the reading cited, decides it. | 72 |
 | **reading** | A reading gives a score that neither scorer gave. | 14 |
 | **code** | The code changed: the second scoring found a defect, and the changed code decides. | 3 |
@@ -444,6 +444,7 @@ The mean CDS is 89.2 by the first scoring, 85.9 by the second and 87.3 as settle
 | STAT-PREREGISTERED | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: six problem rules, a closed set (finite) |
 | STAT-SELECTIVE-LEAN | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: its reply takes a tanh layer only in float mode (mode) |
 | STAT-PERMUTATION-TEST | S/25/15/15 = 67 | S/10/20/15 = 57 | S/10/15/15 = 52 | **K** second: a second party deals each drawn arrangement again from its seed and recounts, but what that confirms is one sample of the arrangements, not the exact p-value; ARM-RANDOM-SEARCH is scored so (sample) · **C** first: the test is the caller's loop over m arrangements, each dealt in a pass over the units and its statistic computed by the caller, so its cost is m passes, m a declared count (repeat) |
+| STAT-INFORMATION-GAIN | C/25/15/10 = 82 | E/25/15/10 = 90 | C/25/15/10 = 82 | **G** first: its values in bits are enclosures, and order refuses two gains it cannot separate within its whole-number limit rather than answer (proved, entry) |
 | LEDGER-REPLAY | E/25/20/15 = 100 | E/25/20/10 = 95 | E/25/20/10 = 95 | **S** second: sessions run only on the eight catalogue tables (finite) |
 | ARM-NO-EDIT | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: it takes a tanh layer only in float mode, and a curve only in exact mode (mode) |
 | ARM-REFERENCE | E/25/20/15 = 100 | E/25/20/15 = 100 | E/25/20/10 = 95 | **S** reading: it takes a tanh layer only in float mode, and a curve only in exact mode (mode) |
@@ -494,7 +495,7 @@ the network over a domain. Each measured edge is declared, as one the capability
 
 The same index, with every column, is [CAPABILITIES.csv](CAPABILITIES.csv).
 
-### 5.1 ground: 27 capabilities, mean CDS 93.7
+### 5.1 ground: 28 capabilities, mean CDS 93.8
 
 | Code | Capability | Rust entry (`fastwsp::ground::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -525,6 +526,7 @@ The same index, with every column, is [CAPABILITIES.csv](CAPABILITIES.csv).
 | LP-SIMPLEX | linear programs, exact and certified | `lp::maximize`, `lp::verify` | E | 40·25·8·15 | **88** | ext of §9.4 | Dantzig 1951; Dantzig 1963; Bland 1977 |
 | GRAPH-ROWS | weighted rows, held exactly and compactly | `graph::Rows` | E | 40·25·20·10 | **95** | ext of §1.1 |  |
 | GRAPH-PROPAGATE | a fixed number of propagation steps in integers, every floor counted | `graph::propagate`, `graph::Propagated` | C | 32·25·15·10 | **82** | ext of §9.4 | Page, Brin, Motwani & Winograd 1998; Haveliwala 2002 |
+| BITS-SET | sets as bitsets, counted exactly | `bits::Bits` | E | 40·25·20·10 | **95** | ext of §4.3 |  |
 
 ### 5.2 law: 15 capabilities, mean CDS 92.2
 
@@ -601,7 +603,7 @@ The same index, with every column, is [CAPABILITIES.csv](CAPABILITIES.csv).
 | SHRINK-UNHEARD-INPUT | remove an input nobody listens to | `shrink::drop_unheard_input` | E | 40·25·20·15 | **100** | ext of §6.1 |  |
 
 === §5.5 measure
-### 5.5 measure: 24 capabilities, mean CDS 91.5
+### 5.5 measure: 25 capabilities, mean CDS 91.2
 
 | Code | Capability | Rust entry (`fastwsp::measure::`…) | Class | G·K·C·S | CDS | NB | Credit |
 |---|---|---|:-:|:-:|--:|---|---|
@@ -625,6 +627,7 @@ The same index, with every column, is [CAPABILITIES.csv](CAPABILITIES.csv).
 | STAT-SCOTT-PI | two coders' agreement beyond chance, one distribution for both | `stat::inter_coder`, `stat::InterCoder`, `stat::InterCoderFold` | E | 40·25·20·15 | **100** | ext of §8.1 | Scott 1955; Artstein & Poesio 2008 |
 | STAT-PK | Pk: a segmentation against a reference, by a probe of k units | `stat::segment_probes`, `stat::SegmentProbes` | E | 40·25·20·15 | **100** | ext of §8.1 | Pevzner & Hearst 2002 |
 | STAT-WINDOWDIFF | WindowDiff: boundaries counted against a reference's in a probe of k units | `stat::segment_probes`, `stat::SegmentProbes` | E | 40·25·20·15 | **100** | ext of §8.1 | Pevzner & Hearst 2002 |
+| STAT-INFORMATION-GAIN | information gain, chosen exactly, a tie given whole | `stat::information_gain`, `stat::split_gain`, `stat::InformationGain`, `stat::choose`, `stat::Choice`, `stat::ChoiceFold` | C | 32·25·15·10 | **82** | ext of §8.1 | Shannon 1948; Quinlan 1986 |
 | RANK-BM25 | BM25 relevance in fixed point, from a collection folded by its counts | `rank::Collection` | B | 24·25·20·10 | **79** | ext of §4.1 | Robertson & Zaragoza 2009 |
 | RANK-PAGERANK | personalised PageRank's top k, its order proved or given as groups | `rank::pagerank`, `rank::PageRank` | C | 32·25·15·10 | **82** | ext of §9.4 | Page, Brin, Motwani & Winograd 1998; Brin & Page 1998; Haveliwala 2002 |
 | LEDGER-HASH-CHAIN | append-only chained record | `ledger::Ledger::append`, `ledger::Chain`, `ledger::Record`, `ledger::sha256`, `ledger::first_break` | E | 40·25·20·15 | **100** | §15.2 | Haber & Stornetta 1991 |
@@ -664,12 +667,12 @@ The same index, with every column, is [CAPABILITIES.csv](CAPABILITIES.csv).
 
 ### 5.8 From deterministic to open
 
-These are the same 126 capabilities, ordered by CDS.
+These are the same 128 capabilities, ordered by CDS.
 
-- **Law (72)**
+- **Law (73)**
   - **100:** SEED-STREAMS, NET-VALUE, TEXT-GRAMMAR, TEXT-LENGTH, EDIT-PROGRAM, EDIT-DIFF, EDIT-PROJECT, GATE-VALIDITY, LEX-SPLIT, LEX-HASHING, COUNT-PARAMS, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-SILENT-INPUT, FAULT-VARAM, FAULT-INVISIBLE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, ORACLE-BUDGET, ORACLE-FREE-GATES, ORACLE-RUN-BYTES, STAT-STANDARD-ERROR, STAT-OFFER, STAT-WIDTH-DEPTH, STAT-GAINS, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-COHEN-KAPPA, STAT-SCOTT-PI, STAT-PK, STAT-WINDOWDIFF, LEDGER-HASH-CHAIN
-  - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, GRAPH-ROWS, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS
-- **Proof (30)**
+  - **95:** NUM-RATIONAL, NUM-COS-FIXED, NET-FORWARD, NET-REJECT-OPTION, NET-SCALED, GATE-SPOT-CHECK, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, GRAPH-ROWS, BITS-SET, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, SYM-COPY, TABLE-AGREEMENT, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SYMMETRIC, DATA-TWINS, DATA-SPLIT, READ-DECISION-LIST, SHRINK-MERGE, ORACLE-HOST, ORACLE-RESCORE, STAT-PREREGISTERED, STAT-SELECTIVE-LEAN, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-MAJORITY, CHOOSE-BEST-OF-K, TASK-PROBLEMS
+- **Proof (31)**
   - **92:** COUNT-ROUNDING
   - **90:** LEX-PORTER, COUNT-COMPILED, BUILD-DECISION-LIST, BUILD-RECIPE, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-TABLE-BYTES, REPAIR-PERCEPTRON, REPAIR-WINNOW, PROTOCOL-RUN
   - **88:** LP-SIMPLEX
@@ -677,7 +680,7 @@ These are the same 126 capabilities, ordered by CDS.
   - **85:** READ-POSITION
   - **84:** TABLE-KEEP, GROW-DEEPER-TANH
   - **83:** TABLE-EXHAUSTIVE, TABLE-SUPPORT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, BOUND-BRANCH-AND-BOUND, READ-GRADE
-  - **82:** GRAPH-PROPAGATE, BOUND-LINEAR-RELAXATION, RANK-PAGERANK
+  - **82:** GRAPH-PROPAGATE, BOUND-LINEAR-RELAXATION, STAT-INFORMATION-GAIN, RANK-PAGERANK
 - **Bound (12)**
   - **79:** NUM-LOG2-FIXED, BUILD-SOFT-STEP, DATA-NAIVE-BAYES, RANK-BM25
   - **78:** READ-STRUCTURE
@@ -720,7 +723,9 @@ and `checkedBy`. The CSV has them as columns, with the level. They keep these la
   none.
 - **T3, guarantees compose.** A guarantee is no stronger than one it rests on, except along edges the test names,
   each with the reason it holds: five folds rest only on TABLE-KEEP's exact keeps; the host's score on ORACLE-BATCH's
-  batch is exact, though the seed picks the batch; and replay needs the batches reproducible from the seed, not exact.
+  batch is exact, though the seed picks the batch; replay needs the batches reproducible from the seed, not exact;
+  and the information gain's order is certified on NUM-LOG2-FIXED's logarithms, whose stated error it encloses, an
+  order read only where the ends are apart.
 - **T4, costs compose.** A cost law is no cheaper than one it rests on, except along edges the test names, each with
   its reason: most call the costlier capability on a table, domain or recipe they already hold, at one pass a point.
 - **T5, scope composes.** A scope is no wider than one it rests on, except over NUM-RATIONAL, whose refusal of tanh
@@ -751,11 +756,11 @@ breaks it:
 
 Each law names the test that holds it in the gate, and `tests/test_notebook.py` holds that each named test exists.
 
-The 126 capabilities declare 304 edges they rest on, 177 of them in the tree; 113 they carry; and 48 to a capability that checks them. They fall into 8 levels.
+The 128 capabilities declare 307 edges they rest on, 179 of them in the tree; 113 they carry; and 48 to a capability that checks them. They fall into 8 levels.
 
-- **Level 0 (15):** NUM-RATIONAL, NUM-LOG2-FIXED, NUM-COS-FIXED, SEED-STREAMS, LEX-SPLIT, LEX-PORTER, LEX-HASHING, COUNT-PARAMS, TABLE-KEEP, ORACLE-BUDGET, LEDGER-HASH-CHAIN, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-HEALTHY
+- **Level 0 (16):** NUM-RATIONAL, NUM-LOG2-FIXED, NUM-COS-FIXED, SEED-STREAMS, LEX-SPLIT, LEX-PORTER, LEX-HASHING, BITS-SET, COUNT-PARAMS, TABLE-KEEP, ORACLE-BUDGET, LEDGER-HASH-CHAIN, SOCKET-ZERO-FEEDBACK, SOCKET-BUDGETED, SOCKET-RECIPE, SOCKET-HEALTHY
 - **Level 1 (25):** NUM-INTERVAL, NET-VALUE, BLOCK-VALUE, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, VEC-INT8, LP-SIMPLEX, GRAPH-ROWS, COUNT-COMPILED, COUNT-ROUNDING, DATA-SPLIT, READ-DECISION-LIST, ORACLE-BATCH, STAT-STANDARD-ERROR, STAT-OFFER, STAT-GAINS, STAT-PREREGISTERED, STAT-SELECTIVE, STAT-TWO-WAY-ANOVA, STAT-PERMUTATION-TEST, STAT-COHEN-KAPPA, STAT-SCOTT-PI, STAT-PK, STAT-WINDOWDIFF, RANK-BM25
-- **Level 2 (37):** NET-FORWARD, TEXT-GRAMMAR, GRAPH-PROPAGATE, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SOFT-STEP, BUILD-SYMMETRIC, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-DEEPER-TANH, GROW-SILENT-INPUT, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-NAIVE-BAYES, FAULT-VARAM, FAULT-INVISIBLE, BOUND-INTERVAL, BOUND-LINEAR-RELAXATION, READ-STRUCTURE, READ-POSITION, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, STAT-OPTIMIZERS-CURSE, STAT-WIDTH-DEPTH, RANK-PAGERANK
+- **Level 2 (38):** NET-FORWARD, TEXT-GRAMMAR, GRAPH-PROPAGATE, COUNT-EDIT, COUNT-SIGNATURE, SYM-PERMUTE, SYM-RESCALE, SYM-SIGN-FLIP, SYM-CANONICAL, BUILD-STEP, BUILD-MCCULLOCH-PITTS, BUILD-PARITY, BUILD-PRIORITY, BUILD-PIECEWISE, BUILD-SOFT-STEP, BUILD-SYMMETRIC, GROW-SILENT-UNIT, GROW-NET2WIDER, GROW-NET2DEEPER, GROW-DEEPER-TANH, GROW-SILENT-INPUT, DATA-OBSERVED-TABLE, DATA-COUNT-THEN-COMPILE, DATA-NAIVE-BAYES, FAULT-VARAM, FAULT-INVISIBLE, BOUND-INTERVAL, BOUND-LINEAR-RELAXATION, READ-STRUCTURE, READ-POSITION, SHRINK-MERGE, SHRINK-SILENT, SHRINK-IDENTITY, SHRINK-UNHEARD-INPUT, STAT-OPTIMIZERS-CURSE, STAT-WIDTH-DEPTH, STAT-INFORMATION-GAIN, RANK-PAGERANK
 - **Level 3 (19):** NUM-FLOAT, NET-REJECT-OPTION, NET-SCALED, TEXT-LENGTH, EDIT-PROGRAM, GATE-VALIDITY, GATE-SPOT-CHECK, SYM-COPY, TABLE-EXHAUSTIVE, TABLE-SAME-FUNCTION, TABLE-AGREEMENT, TABLE-SUPPORT, BUILD-DECISION-LIST, DATA-TABLE-BYTES, BOUND-BRANCH-AND-BOUND, BOUND-SAFE-DECISION, BOUND-UNIT-STATUS, READ-GRADE, ORACLE-RUN-BYTES
 - **Level 4 (13):** EDIT-DIFF, EDIT-PROJECT, BUILD-TRUTH-TABLE, DATA-RULE-TABLE, DATA-EVERY-DRAW, SHRINK-DEAD, ORACLE-FREE-GATES, ORACLE-HOST, ORACLE-RESCORE, STAT-SELECTIVE-LEAN, REPAIR-VISIBLE, REPAIR-INVISIBLE, TASK-PROBLEMS
 - **Level 5 (14):** BUILD-RECIPE, DATA-TWINS, READ-GENERAL, LEDGER-REPLAY, ARM-NO-EDIT, ARM-REFERENCE, ARM-PLACEBO, ARM-RANDOM-SEARCH, ARM-MAJORITY, ARM-TRAINED, REPAIR-BY-READING, REPAIR-PERCEPTRON, REPAIR-WINNOW, CHOOSE-BEST-OF-K
@@ -791,6 +796,7 @@ The 126 capabilities declare 304 edges they rest on, 177 of them in the tree; 11
 | LP-SIMPLEX | 1 | NUM-RATIONAL |  |  |  |
 | GRAPH-ROWS | 1 | NUM-RATIONAL |  |  |  |
 | GRAPH-PROPAGATE | 2 | GRAPH-ROWS | NUM-RATIONAL |  |  |
+| BITS-SET | 0 |  |  |  |  |
 | COUNT-PARAMS | 0 |  |  |  |  |
 | COUNT-EDIT | 2 | NET-VALUE | NUM-RATIONAL |  |  |
 | COUNT-COMPILED | 1 | COUNT-PARAMS |  |  |  |
@@ -866,6 +872,7 @@ The 126 capabilities declare 304 edges they rest on, 177 of them in the tree; 11
 | STAT-SCOTT-PI | 1 | NUM-RATIONAL |  |  |  |
 | STAT-PK | 1 | NUM-RATIONAL |  |  |  |
 | STAT-WINDOWDIFF | 1 | NUM-RATIONAL |  |  |  |
+| STAT-INFORMATION-GAIN | 2 | NUM-INTERVAL, NUM-LOG2-FIXED | NUM-RATIONAL |  |  |
 | RANK-BM25 | 1 | NUM-RATIONAL, NUM-LOG2-FIXED |  |  |  |
 | RANK-PAGERANK | 2 | NUM-INTERVAL, GRAPH-ROWS | NUM-RATIONAL |  |  |
 | LEDGER-HASH-CHAIN | 0 |  |  |  |  |
@@ -1732,11 +1739,11 @@ What it carries, stratum by stratum, counted against the Python package's names:
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
-| **ground** | 40 of 40 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` `lp` `graph` |
+| **ground** | 41 of 41 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` `lp` `graph` `bits` |
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 37 of 37 | `build` `grow` `data` `fault` |
 | **know** | 18 of 18 | `bound` `read` `shrink` |
-| **measure** | 54 of 54 | `oracle` `stat` `rank` `ledger` |
+| **measure** | 60 of 60 | `oracle` `stat` `rank` `ledger` |
 | **search** | 15 of 15 | `arm` `repair` `choose` |
 | **host** | 11 of 11 | `task` `protocol` `socket` |
 
@@ -2898,6 +2905,36 @@ the share of its time a walk spends at each node when at each step it follows an
 
 **Across the bindings.** Python's `fastwsp.ground.graph` gives `Rows(n, edges)`, `Rows.from_weights`, `propagate` and `Propagated`, every exact number a `Fraction`; `fastwsp.measure.rank` gives `pagerank` and `PageRank`. JavaScript's `ground.graph` gives `Rows(n, from, to, counts)`, the edges as three arrays of one length, typed (`Uint32Array`, and `BigUint64Array` for weights past 2³²) or plain; `Rows.fromWeights`, `propagate` and `Propagated`, every exact number as text; `measure.rank` gives `pagerank` and `PageRank`, the estimates as a `Float64Array`. `tests/test_ground.py`, `tests/test_measure.py` and `tests/test_js.mjs` pin the crate's cases, the same in all three.
 
+### 6.35 Sets as bitsets, and the attribute of the most information chosen exactly (BITS-SET, STAT-INFORMATION-GAIN)
+
+To choose a question about `N` items, each attribute's values split the items still in play, and the attribute whose split tells the most about the items' classes is asked. Two pieces do it: a set of items held so that its size and its meeting with another set are counted in a pass over machine words, and the gain of a split, held so that two gains compare exactly.
+
+- `bits::Bits` is a set of members below `n`, held as `⌈n/64⌉` words, member `m` the bit `m mod 64` of word `⌊m/64⌋`: 8 bytes for every 64 members it may hold, whatever it holds. The bits past `n` are always 0, so its size is the sum of its words' population counts. `intersection`, `union` and `difference` give new sets; `intersect_with`, `union_with` and `difference_with` change a set in place and allocate nothing; `intersection_count` counts the members of two sets' meeting without building it. The names are those of sets, since `and` and `or` are Python's keywords (§3.2). Two sets of different `n` are refused, and so is `n` past `2³² − 1`, so every member fits 32 bits, WebAssembly's too.
+- `stat::information_gain(table)` takes a table of whole counts, a row for each value of the attribute and a column for each class, and gives an `InformationGain`: the classes' entropy before (`prior`), its expectation once the value is known (`posterior`), and the gain between them, in bits. With `N` items, `c_j` a class's count, `n_i` a value's and `c_ij` a cell's, each `0⁰` taken as 1:
+
+  ```text
+  N · gain = log₂( N^N · Π c_ij^c_ij / (Π c_j^c_j · Π n_i^n_i) )
+  ```
+
+  It is [Quinlan's (1986)](https://doi.org/10.1007/BF00116251) `gain(A) = I(p, n) − E(A)` (§4) over any number of classes, the entropy [Shannon's (1948)](https://doi.org/10.1002/j.1538-7305.1948.tb01338.x) `H = −Σ p log p` (§6, Theorem 2). ID3 took up the information-based choice, Quinlan writes, following a suggestion of Peter Gacs.
+- `stat::split_gain(counts)` is the gain of a split when each item is its own class: `log₂ N − Σ (n_i/N) · log₂ n_i`, the entropy of the split itself and Quinlan's split information `IV(A)` (§7). It is the gain of a table with a class for each item, exactly.
+- **Held exactly.** The gain is held as its sum of `k · log₂ k` terms, so a gain of 0 is known as 0: `is_zero()` is true exactly when every cell's count times `N` is its row's count times its column's, the value and the class independent. The three values in bits are `Interval`s of doubles that hold the true value: each `log₂ k` from `log2_fixed` at 48 places (NUM-LOG2-FIXED), within two units of its own, and the ends enclosed outward.
+- **Compared exactly.** `order(other)` compares two gains, over the same or different numbers of items. Two whose intervals in bits are apart are in that order, since the intervals hold the true gains. Otherwise it is the sign of `N_b · (N_a · gain_a) − N_a · (N_b · gain_b)`, each count divided first by their greatest common divisor, a sum `Σ a_k · log₂ k` with whole coefficients. It is read in fixed point when the ends are apart. Otherwise it is read over a coprime base of the `k`, numbers above 1 that share no factor, made by splitting any two that share a factor `g` into `a/g`, `g` and `b/g`; such numbers are multiplicatively independent, so the sum is 0 exactly when every exponent over them is 0. Otherwise the two whole numbers whose ratio the sum is the logarithm of are multiplied out in 64-bit words and compared, each at most `GAIN_WHOLE_BITS`, 2²⁰ bits, a number `Π q^e` counted as `Σ e · b(q)` bits, `b(q)` the bits of `q`: never fewer than it takes, so one a little under the limit may be refused. The fixed point's width is `2 · Σ |a_k|` units of 2⁻⁴⁸, growing with the counts: near 2⁶⁴ items, two splits a few items apart are refused with `Overflow`, where at 2⁴⁰ items they are settled. Over counts that differ, both above about 2⁶², a coefficient scaled to the common count can pass `i128`, so two gains within about 2⁻⁴⁴ bits of each other are refused too; gains apart in bits are ordered whatever their counts.
+- **Chosen exactly.** `stat::choose(gains)` gives a `Choice`: `best()`, every index whose gain is the largest, in increasing order, so that the caller's rule settles a tie (the first index, for one), and `multiplied()`, the comparisons whole numbers settled. A gain of 0 is never chosen: `None` when no gain is above 0. `stat::ChoiceFold` is the same choice given one gain at a time, holding only the best gain seen, so a caller may compute each attribute's gain, add it and let it go.
+- **One question, in memory.** The memory run (§9.6) holds 500 sets of 10,000 members, the values of 50 attributes of 10 values, in 644,000 bytes, 1,288 a set, and that is also the build's peak. Three questions over them, each attribute's split of the candidates counted against its 10 sets, its gain added to a `ChoiceFold`, and the candidates narrowed in place to one value of the chosen attribute, peak at 2,880 bytes above what was held before in Rust, and grow JavaScript's module memory by nothing.
+- **Laws tested.**
+  - Quinlan's Table 1 (§4): the prior is his 0.940 bits and the gains of outlook, temperature, humidity and windy his 0.246, 0.029, 0.151 and 0.048 bits, each printed to three places by truncation, inside the intervals; outlook is chosen.
+  - `4⁴ · 3³ = 3³ · 2² · 2² · 2² · 2² = 6,912`: the splits `(4, 3, 1, 1, 1, 1)` and `(3, 2, 2, 2, 2)` of 11 items tie exactly, at every precision, and both are chosen.
+  - Every order against the whole numbers multiplied out by hand: 3,000 pairs of seeded tables at every precision from no binary places, where nearly every comparison falls through to the coprime base and the whole numbers, to 48; Python checks 300 pairs of up to 40 items with its own integers, and each value against its definition to 60 digits.
+  - A coprime base factors every value given, `u64::MAX` and `2⁶³` among them, and its numbers share no factor.
+  - About one bit over `2⁶⁴ − 1` items against about 2⁻⁵⁹ bits over `2⁶⁴ − 2` are ordered by their intervals; two gains of exactly one bit, whose intervals only touch, tie; two splits within about 2⁻¹²⁰ bits over those counts are refused, in Rust, Python and JavaScript.
+  - The sets meet, join and differ as sets do, in place and not, on every size around the word boundaries, against `BTreeSet`, Python's `set` and JavaScript's `Set`.
+  - Mutations of each comparison step, the intervals' order, the ends' two units, the independence test and the tie are caught; so are the bitset's mask, its counts and its in-place steps.
+
+**Refusals.** `OutsideDomain` for a member not below `n`, `n` past `2³² − 1`, sets of different `n`, words that are not `⌈n/64⌉` or set a bit past `n`, a table with no row or no class, rows of different lengths, or no items. `Overflow` where a count's sum passes `u64`, where a comparison the fixed point cannot settle would need a whole number counted past 2²⁰ bits, and where gains over counts that differ, near in bits, have a coefficient past `i128` at their common count.
+
+**Across the bindings.** Python's `fastwsp.ground.bits` gives `Bits(n, members)`, with `&`, `|` and `-` beside `intersection`, `union` and `difference`; `fastwsp.measure.stat` gives `information_gain`, `split_gain`, `InformationGain`, `choose`, `Choice` and `ChoiceFold`, `order` as -1, 0 or 1. JavaScript's `ground.bits` gives `Bits(n, members)`, members a `Uint32Array` or an array, `words` a `BigUint64Array`; `measure.stat` gives `informationGain`, `splitGain`, `InformationGain`, `choose`, `Choice` and `ChoiceFold`. The module can take an object of its own from JavaScript only by taking it whole, so `choose` takes a copy of each gain in turn and adds it to a fold: the caller keeps its gains, and one copy at a time is held beside them. `tests/test_ground.py`, `tests/test_measure.py` and `tests/test_js.mjs` pin the crate's cases, the same in all three.
+
 ## 7. Coverage
 
 ### 7.1 From the notebook to fastwsp
@@ -2975,6 +3012,8 @@ Each extension has no notebook section of its own. Each is derived from a stated
 | GRAPH-ROWS | Weighted rows, held exactly and compactly | NB §1.1's layers are rows of weights; here any graph's rows are whole weights, each edge's share of its row exact |
 | GRAPH-PROPAGATE | A fixed number of propagation steps, every floor counted | NB §9.4 bounds the effect of rounding at one point; an iteration in integers counts every floor it takes, so each value is enclosed exactly |
 | RANK-PAGERANK | Personalised PageRank's top k, its order proved | NB §9.4, as NUM-INTERVAL: the rounding of an iteration in doubles is bounded once in outward-rounded intervals, and the bound says which order is proved |
+| BITS-SET | Sets as bitsets, counted exactly | NB §4.3 splits a table's points into parts by role; here any set of items below `n` is held as words, and the size of two sets' meeting is counted without building it |
+| STAT-INFORMATION-GAIN | Information gain, chosen exactly, a tie given whole | NB §8.1 measures what a score says of items; here what an attribute's values say of the items' classes, in bits, held as a sum of `k · log₂ k` terms so that the largest is chosen exactly |
 
 ### 7.3 What fastwsp deliberately leaves out
 
@@ -3045,6 +3084,7 @@ The method's name is the one its source gives it, or, where the source names non
 | STAT-SCOTT-PI | the index pi | extended | the coefficient alone, exact, with the shares it rests on, folded an item at a time over each coder's count of each category; no standard error or test; where both coders put every item in one category it is 0/0, and refused | Scott 1955; Artstein & Poesio 2008 |
 | STAT-PK | the error metric Pk | extended | exact, as shares of whole counts; the probe's length k is the caller's, where Pevzner & Hearst take half the mean reference segment and give no rounding; counted from change to change, so the cost is in the boundaries, not the units; the same counts either way round | Pevzner & Hearst 2002 |
 | STAT-WINDOWDIFF | WindowDiff | extended | exact, as shares of whole counts; the probe's length k is the caller's, where Pevzner & Hearst take half the mean reference segment and give no rounding; counted from change to change, so the cost is in the boundaries, not the units; the same counts either way round | Pevzner & Hearst 2002 |
+| STAT-INFORMATION-GAIN | ID3's information gain | extended | over any number of classes by Shannon's entropy, where Quinlan's §4 takes two; N · gain held exactly as a sum of k · log₂ k terms, so two gains compare exactly, in fixed point where that settles it, else over a coprime base of the counts, else by multiplying out whole numbers of at most 2^20 bits, and refused beyond; a gain of 0 is known as 0 and never chosen; a tie is given whole; the choice is also a fold that holds only the best gain; the values in bits are enclosures; the split of each item its own class is his §7 split information IV(A) | Shannon 1948; Quinlan 1986 |
 | RANK-BM25 | BM25 with the weight of no relevance information | extended | eq. 3.15 as printed, without (k1 + 1), summed over the query's terms, a repeated one again; the logarithm is in base 2 by log2_fixed and each term's weight floored at 2^f, so a score lies within 3 units a query term below the real one and a lead of that much orders the real scores in any base; a term the document lacks adds 0; a collection of no terms is refused where k1·b > 0; the collection is a fold of its counts; rank orders documents by their scores, highest first, a tie to the lower index, and keeps as many as asked | Robertson & Zaragoza 2009 |
 | RANK-PAGERANK | personalized PageRank | extended | an edge's share is its weight over its row's total, not one over the row's length; a row of no weight passes nothing on, with no self-link and nothing re-injected, so the ranks sum to at most 1; iterated in doubles from v until the order of the top k is proved, a step no longer falls, or max_steps are taken, the bound ‖r‖₁/(1 − d) then computed in outward-rounded intervals for the exact shares and d; neighbours not apart by twice that radius are given as one group, so an exact tie is never broken | Page, Brin, Motwani & Winograd 1998; Brin & Page 1998; Haveliwala 2002 |
 | LEDGER-HASH-CHAIN | the linking scheme | extended | no time-stamping service and no signature: each record of an append-only ledger carries the hash of the one before | Haber & Stornetta 1991 |
@@ -3098,7 +3138,7 @@ Every capability in the index is implemented, every notebook check is green, and
 | `lib/rust/tests/scaled.rs` | **The scaled network held** (NET-SCALED, §6.2): at every point of D1 to D8 under seeds 0 … 99, 1,049 points a seed, and of the timing run's five networks, 1,000 points each, the network scaled to whole weights has a bound below $2^{53}$, gives $C$ times the outputs, and its `f64` path gives the exact outputs. |
 | each module | Unit tests: each capability's law, its refusals, and a round trip where one exists (L8). |
 
-**Examples.** Each capability's first entry item carries a runnable example, which shows the capability at work and asserts what it returns. **Each of the 126 capabilities carries a runnable example** on its first entry item, a doctest that `cargo test` runs. None is declared without one. `tests/test_rustdoc.py` counts them from the source. A capability without one must be named in `tools/cds.py`'s `NO_EXAMPLE`, with its reason, and the test refuses one named there that has gained an example, so the list only shrinks.
+**Examples.** Each capability's first entry item carries a runnable example, which shows the capability at work and asserts what it returns. **Each of the 128 capabilities carries a runnable example** on its first entry item, a doctest that `cargo test` runs. None is declared without one. `tests/test_rustdoc.py` counts them from the source. A capability without one must be named in `tools/cds.py`'s `NO_EXAMPLE`, with its reason, and the test refuses one named there that has gained an example, so the list only shrinks.
 
 **Group sizes.** Group nbNN ports the checks of NB chapter NN: count 13, symmetry 9, vocabulary 18, datasets 17 + 9 = 26, faults 7, growth 12, gates 10, measurement 9, cost 8, text 9, oracle 8, arms 13, reading 14, protocol 7, ledger 2. That makes 165, the number the notebook's last cell prints.
 

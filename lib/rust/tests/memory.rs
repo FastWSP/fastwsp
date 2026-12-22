@@ -32,7 +32,12 @@
 //! classes from a zero network, and Winnow's demotion for five passes over 1,000 points of 64 bits;
 //! `averaged`, the averaged perceptron for the same five passes over the same 1,000 points; `rows`,
 //! weighted rows of 2,000 nodes built from 100,000 edges, 50 from each node; `pagerank`, the
-//! personalised PageRank of node 0 over those rows, its top 10, at d = 17/20.
+//! personalised PageRank of node 0 over those rows, its top 10, at d = 17/20; `bits`, 500 sets of
+//! 10,000 members, the values of 50 attributes of 10 values each, member `m` in value
+//! `(7919m + 104,729a + am) mod 10,007 mod 10` of attribute `a`; `gain`, three questions over those
+//! sets from every member: each attribute's split of the candidates counted against its 10 sets,
+//! its gain added to a choice fold, and the candidates narrowed in place to value 0 of the chosen
+//! attribute.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -47,6 +52,7 @@
 
 mod workload;
 
+use fastwsp::ground::bits::Bits;
 use fastwsp::ground::block::Block;
 use fastwsp::ground::graph::Rows;
 use fastwsp::ground::lex::{block_scores, hashed_counts, tile, Cutoff, Splitter, SuffixRules};
@@ -58,7 +64,7 @@ use fastwsp::ground::vec::Int8Vectors;
 use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::data::{from_points, from_rule, NaiveBayesFold, ObservedFold, Points};
 use fastwsp::measure::rank::{pagerank, Collection};
-use fastwsp::measure::stat::{Permutations, TwoWayFold};
+use fastwsp::measure::stat::{split_gain, ChoiceFold, Permutations, TwoWayFold};
 use fastwsp::search::repair::{averaged_perceptron, perceptron, winnow, Winnow};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -375,6 +381,45 @@ fn main() {
         measure(|| pagerank(&rows, &[(0, Rational::ONE)], &d, 10, 1_000).expect("the ranking"));
     print("pagerank", (peak, held));
     drop((rows, ranked));
+
+    let value = |m: usize, a: usize| (m * 7919 + a * 104_729 + m * a) % 10_007 % 10;
+    let lists: Vec<Vec<usize>> = (0..500_usize)
+        .map(|s| {
+            (0..10_000_usize)
+                .filter(|&m| value(m, s / 10) == s % 10)
+                .collect()
+        })
+        .collect();
+    let (peak, held, sets) = measure(|| {
+        lists
+            .iter()
+            .map(|l| Bits::from_members(10_000, l).expect("a set"))
+            .collect::<Vec<_>>()
+    });
+    print("bits", (peak, held));
+    drop(lists);
+    let (peak, held, alive) = measure(|| {
+        let mut alive = Bits::full(10_000).expect("the candidates");
+        for _ in 0..3 {
+            let mut fold = ChoiceFold::new();
+            for a in 0..50 {
+                let counts: Vec<u64> = (0..10)
+                    .map(|v| {
+                        alive
+                            .intersection_count(&sets[10 * a + v])
+                            .expect("a count") as u64
+                    })
+                    .collect();
+                fold.add(&split_gain(&counts).expect("a gain"))
+                    .expect("the fold");
+            }
+            let a = fold.choice().expect("a choice").best()[0];
+            alive.intersect_with(&sets[10 * a]).expect("the answer");
+        }
+        alive
+    });
+    print("gain", (peak, held));
+    drop((sets, alive));
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

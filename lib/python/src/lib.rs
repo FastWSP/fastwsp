@@ -6,7 +6,7 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
-use fastwsp::ground::{block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
+use fastwsp::ground::{bits, block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -2982,6 +2982,176 @@ fn graph_propagate(
     graph::propagate(&rows.0, &start, &d.0, steps.0)
         .map(PyPropagated)
         .map_err(refused)
+}
+
+/// A set of members below `n`, held as bitsets and counted exactly (BITS-SET): `Bits(n,
+/// members=())`, `Bits.full(n)`, `Bits.from_words(n, words)`. `insert(m)`, `remove(m)`,
+/// `contains(m)` (and `in`), `count` (and `len`), `is_empty`; `intersection`, `union` and
+/// `difference` (and `&`, `|`, `-`) give new sets; `intersect_with`, `union_with` and
+/// `difference_with` change this one in place, allocating nothing; `intersection_count(other)`
+/// counts the members in both without building the set. Sets of different `n` are refused.
+#[pyclass(module = "fastwsp.ground.bits", name = "Bits")]
+struct PyBits(bits::Bits);
+
+#[pymethods]
+impl PyBits {
+    #[new]
+    #[pyo3(signature = (n, members = Vec::new()))]
+    fn new(n: Count<usize>, members: Vec<Count<usize>>) -> PyResult<Self> {
+        let members: Vec<usize> = members.into_iter().map(|m| m.0).collect();
+        bits::Bits::from_members(n.0, &members)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// Every member below `n`.
+    #[staticmethod]
+    fn full(n: Count<usize>) -> PyResult<Self> {
+        bits::Bits::full(n.0).map(Self).map_err(refused)
+    }
+
+    /// The set read from `words`, member `m` the bit `m mod 64` of word `m // 64`.
+    #[staticmethod]
+    fn from_words(n: Count<usize>, words: Vec<Count<u64>>) -> PyResult<Self> {
+        let words: Vec<u64> = words.into_iter().map(|w| w.0).collect();
+        bits::Bits::from_words(n.0, &words)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// `n`: every member is below it.
+    #[getter]
+    fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+
+    /// Adds member `m`: True when it was not in the set.
+    fn insert(&mut self, m: Count<usize>) -> PyResult<bool> {
+        self.0.insert(m.0).map_err(refused)
+    }
+
+    /// Takes member `m` out: True when it was in the set.
+    fn remove(&mut self, m: Count<usize>) -> bool {
+        self.0.remove(m.0)
+    }
+
+    /// True when `m` is in the set.
+    fn contains(&self, m: Count<usize>) -> bool {
+        self.0.contains(m.0)
+    }
+
+    fn __contains__(&self, m: Count<usize>) -> bool {
+        self.0.contains(m.0)
+    }
+
+    /// The number of members.
+    #[getter]
+    fn count(&self) -> usize {
+        self.0.count()
+    }
+
+    fn __len__(&self) -> usize {
+        self.0.count()
+    }
+
+    /// True when the set has no member.
+    #[getter]
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The members in both, a new set.
+    fn intersection(&self, other: &PyBits) -> PyResult<Self> {
+        self.0.intersection(&other.0).map(Self).map_err(refused)
+    }
+
+    /// The members in either, a new set.
+    fn union(&self, other: &PyBits) -> PyResult<Self> {
+        self.0.union(&other.0).map(Self).map_err(refused)
+    }
+
+    /// The members in this set and not in `other`, a new set.
+    fn difference(&self, other: &PyBits) -> PyResult<Self> {
+        self.0.difference(&other.0).map(Self).map_err(refused)
+    }
+
+    fn __and__(&self, other: &PyBits) -> PyResult<Self> {
+        self.intersection(other)
+    }
+
+    fn __or__(&self, other: &PyBits) -> PyResult<Self> {
+        self.union(other)
+    }
+
+    fn __sub__(&self, other: &PyBits) -> PyResult<Self> {
+        self.difference(other)
+    }
+
+    fn __rand__(&self, other: &PyBits) -> PyResult<Self> {
+        other.intersection(self)
+    }
+
+    fn __ror__(&self, other: &PyBits) -> PyResult<Self> {
+        other.union(self)
+    }
+
+    fn __rsub__(&self, other: &PyBits) -> PyResult<Self> {
+        other.difference(self)
+    }
+
+    /// Keeps only the members also in `other`, in place.
+    fn intersect_with(&mut self, other: &PyBits) -> PyResult<()> {
+        self.0.intersect_with(&other.0).map_err(refused)
+    }
+
+    /// Adds the members of `other`, in place.
+    fn union_with(&mut self, other: &PyBits) -> PyResult<()> {
+        self.0.union_with(&other.0).map_err(refused)
+    }
+
+    /// Takes out the members of `other`, in place.
+    fn difference_with(&mut self, other: &PyBits) -> PyResult<()> {
+        self.0.difference_with(&other.0).map_err(refused)
+    }
+
+    /// The number of members in both, counted without building the set.
+    fn intersection_count(&self, other: &PyBits) -> PyResult<usize> {
+        self.0.intersection_count(&other.0).map_err(refused)
+    }
+
+    /// The members, in increasing order.
+    #[getter]
+    fn members(&self) -> Vec<usize> {
+        self.0.members().collect()
+    }
+
+    /// The words, member `m` the bit `m mod 64` of word `m // 64`.
+    #[getter]
+    fn words(&self) -> Vec<u64> {
+        self.0.words().to_vec()
+    }
+
+    /// The bytes the set holds.
+    #[getter]
+    fn bytes(&self) -> usize {
+        self.0.bytes()
+    }
+
+    fn copy(&self) -> Self {
+        Self(self.0.clone())
+    }
+
+    fn __eq__(&self, other: &PyBits) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Bits(capacity={}, count={})",
+            self.0.capacity(),
+            self.0.count()
+        )
+    }
 }
 
 /// An interval `[lo, hi]` of doubles holding a true value. Interval mode rounds every `+` and `×`
@@ -6073,6 +6243,165 @@ fn stat_segment_probes(
         .map_err(refused)
 }
 
+/// What knowing an attribute's value tells of the classes of `N` items (STAT-INFORMATION-GAIN), in
+/// bits: `prior`, `posterior` and `gain` as `Interval`s holding the true values; `items`, `N`;
+/// `is_zero`, true exactly when the value and the class are independent; `order(other)`, -1, 0 or
+/// 1 as this gain is below, equal to or above `other`'s, exactly.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "InformationGain")]
+struct PyInformationGain(stat::InformationGain);
+
+#[pymethods]
+impl PyInformationGain {
+    /// `N`, the items counted.
+    #[getter]
+    fn items(&self) -> u64 {
+        self.0.items()
+    }
+
+    /// The classes' entropy before the value is known, in bits.
+    #[getter]
+    fn prior(&self) -> PyInterval {
+        PyInterval(self.0.prior())
+    }
+
+    /// The classes' entropy expected once the value is known, in bits.
+    #[getter]
+    fn posterior(&self) -> PyInterval {
+        PyInterval(self.0.posterior())
+    }
+
+    /// The gain, prior less posterior, in bits.
+    #[getter]
+    fn gain(&self) -> PyInterval {
+        PyInterval(self.0.gain())
+    }
+
+    /// True when the gain is 0 exactly.
+    #[getter]
+    fn is_zero(&self) -> bool {
+        self.0.is_zero()
+    }
+
+    /// -1, 0 or 1 as this gain is below, equal to or above `other`'s, exactly.
+    fn order(&self, other: &PyInformationGain) -> PyResult<i8> {
+        Ok(self.0.order(&other.0).map_err(refused)? as i8)
+    }
+
+    fn __eq__(&self, other: &PyInformationGain) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        let g = self.0.gain();
+        format!(
+            "InformationGain(items={}, gain=[{:?}, {:?}])",
+            self.0.items(),
+            g.lo(),
+            g.hi()
+        )
+    }
+}
+
+/// The largest of some gains, found exactly: `best`, every index whose gain is the largest, in
+/// increasing order; `multiplied`, the comparisons whole numbers settled.
+#[pyclass(frozen, module = "fastwsp.measure.stat", name = "Choice")]
+struct PyChoice(stat::Choice);
+
+#[pymethods]
+impl PyChoice {
+    /// Every index whose gain is the largest, in increasing order.
+    #[getter]
+    fn best(&self) -> Vec<usize> {
+        self.0.best().to_vec()
+    }
+
+    /// The comparisons the fixed point could not settle, and whole numbers did.
+    #[getter]
+    fn multiplied(&self) -> usize {
+        self.0.multiplied()
+    }
+
+    fn __eq__(&self, other: &PyChoice) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Choice(best={:?}, multiplied={})",
+            self.0.best(),
+            self.0.multiplied()
+        )
+    }
+}
+
+/// The largest gain so far, given one gain at a time: `add(gain)`, its index the number added
+/// before it; `seen`; `choice`, a `Choice` or `None` while no gain added is above 0. Only the best
+/// gain seen is held.
+#[pyclass(module = "fastwsp.measure.stat", name = "ChoiceFold")]
+struct PyChoiceFold(stat::ChoiceFold);
+
+#[pymethods]
+impl PyChoiceFold {
+    #[new]
+    fn new() -> Self {
+        Self(stat::ChoiceFold::new())
+    }
+
+    /// Adds the next gain; refused, the fold unchanged, as `InformationGain.order` is.
+    fn add(&mut self, gain: &PyInformationGain) -> PyResult<()> {
+        self.0.add(&gain.0).map_err(refused)
+    }
+
+    /// The gains added.
+    #[getter]
+    fn seen(&self) -> usize {
+        self.0.seen()
+    }
+
+    /// The choice so far.
+    #[getter]
+    fn choice(&self) -> Option<PyChoice> {
+        self.0.choice().map(PyChoice)
+    }
+
+    fn __repr__(&self) -> String {
+        format!("ChoiceFold(seen={})", self.0.seen())
+    }
+}
+
+/// The gain of an attribute whose values split `N` items among classes: `table[i][j]` the items
+/// with value `i` and class `j`, whole counts.
+#[pyfunction]
+fn stat_information_gain(table: Vec<Vec<Count<u64>>>) -> PyResult<PyInformationGain> {
+    let table: Vec<Vec<u64>> = table
+        .into_iter()
+        .map(|row| row.into_iter().map(|c| c.0).collect())
+        .collect();
+    stat::information_gain(&table)
+        .map(PyInformationGain)
+        .map_err(refused)
+}
+
+/// The gain of a split of `N` items into parts of `counts`, each item its own class: the entropy
+/// of the split.
+#[pyfunction]
+fn stat_split_gain(counts: Vec<Count<u64>>) -> PyResult<PyInformationGain> {
+    let counts: Vec<u64> = counts.into_iter().map(|c| c.0).collect();
+    stat::split_gain(&counts)
+        .map(PyInformationGain)
+        .map_err(refused)
+}
+
+/// The largest gain among `gains`, exactly: `None` when no gain is above 0.
+#[pyfunction]
+fn stat_choose(gains: Vec<PyRef<'_, PyInformationGain>>) -> PyResult<Option<PyChoice>> {
+    let mut fold = stat::ChoiceFold::new();
+    for g in &gains {
+        fold.add(&g.0).map_err(refused)?;
+    }
+    Ok(fold.choice().map(PyChoice))
+}
+
 /// The arrangements of a permutation test within blocks (STAT-PERMUTATION-TEST): `blocks` gives
 /// each block's number of units; every arrangement but the identity where they number at most
 /// `draws`, else `draws` drawn from `seed` on the stream `name`. `arrangement(k)` is a list of the
@@ -7699,6 +8028,12 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(stat_inter_coder, m)?)?;
     m.add("stat_SegmentProbes", py.get_type::<PySegmentProbes>())?;
     m.add_function(wrap_pyfunction!(stat_segment_probes, m)?)?;
+    m.add("stat_InformationGain", py.get_type::<PyInformationGain>())?;
+    m.add("stat_Choice", py.get_type::<PyChoice>())?;
+    m.add("stat_ChoiceFold", py.get_type::<PyChoiceFold>())?;
+    m.add_function(wrap_pyfunction!(stat_information_gain, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_split_gain, m)?)?;
+    m.add_function(wrap_pyfunction!(stat_choose, m)?)?;
     m.add("stat_Permutations", py.get_type::<PyPermutations>())?;
     m.add("stat_PValue", py.get_type::<PyPValue>())?;
     m.add("stat_SuccessRule", py.get_type::<PySuccessRule>())?;
@@ -7759,6 +8094,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("graph_Rows", py.get_type::<PyRows>())?;
     m.add("graph_Propagated", py.get_type::<PyPropagated>())?;
     m.add_function(wrap_pyfunction!(graph_propagate, m)?)?;
+    m.add("bits_Bits", py.get_type::<PyBits>())?;
     m.add("rank_Collection", py.get_type::<PyCollection>())?;
     m.add_function(wrap_pyfunction!(rank_pagerank, m)?)?;
     m.add("rank_PageRank", py.get_type::<PyPageRank>())?;

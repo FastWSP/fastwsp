@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 126 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 128 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -37,6 +37,7 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`LP-SIMPLEX`](crate::ground::lp::maximize) | linear programs, exact and certified | exact | 88 |
 | [`GRAPH-ROWS`](crate::ground::graph::Rows) | weighted rows, held exactly and compactly | exact | 95 |
 | [`GRAPH-PROPAGATE`](crate::ground::graph::propagate) | a fixed number of propagation steps in integers, every floor counted | certified | 82 |
+| [`BITS-SET`](crate::ground::bits::Bits) | sets as bitsets, counted exactly | exact | 95 |
 
 ## [`law`]
 
@@ -140,6 +141,7 @@ What does a score say under a budget, and how is it recorded?
 | [`STAT-SCOTT-PI`](crate::measure::stat::inter_coder) | two coders' agreement beyond chance, one distribution for both | exact | 100 |
 | [`STAT-PK`](crate::measure::stat::segment_probes) | Pk: a segmentation against a reference, by a probe of k units | exact | 100 |
 | [`STAT-WINDOWDIFF`](crate::measure::stat::segment_probes) | WindowDiff: boundaries counted against a reference's in a probe of k units | exact | 100 |
+| [`STAT-INFORMATION-GAIN`](crate::measure::stat::information_gain) | information gain, chosen exactly, a tie given whole | certified | 82 |
 | [`RANK-BM25`](crate::measure::rank::Collection) | BM25 relevance in fixed point, from a collection folded by its counts | bounded | 79 |
 | [`RANK-PAGERANK`](crate::measure::rank::pagerank) | personalised PageRank's top k, its order proved or given as groups | certified | 82 |
 | [`LEDGER-HASH-CHAIN`](crate::measure::ledger::Ledger::append) | append-only chained record | exact | 100 |

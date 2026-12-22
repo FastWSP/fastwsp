@@ -14,7 +14,7 @@
 //! as a `BigInt`, a `u128` or an `i128` as its decimal text, which a `u128` going in may also be;
 //! counts and indices as numbers.
 
-use fastwsp::ground::{block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
+use fastwsp::ground::{bits, block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
 use fastwsp::law::{count, sym, table};
@@ -2054,6 +2054,153 @@ pub fn lp_verify(rows: JsValue, g: JsValue, solution: JsValue) -> Out<Vec<String
         Err(reason) => return Ok(vec![format!("the answer does not read: {reason}")]),
     };
     lp::verify(&rows, &g, &solution).map_err(refused)
+}
+
+// ground.bits
+
+/// A set of members below `n`, held as bitsets and counted exactly (BITS-SET): `new Bits(n,
+/// members)`, the members a `Uint32Array` or an array of counts (none when left out);
+/// `Bits.full(n)`; `Bits.fromWords(n, words)`, a `BigUint64Array` or an array of whole numbers,
+/// member `m` the bit `m mod 64` of word `⌊m/64⌋`. `intersection`, `union` and `difference`
+/// give new sets; `intersectWith`, `unionWith` and `differenceWith` change this one in place,
+/// allocating nothing; `intersectionCount(other)` counts the members in both without building the
+/// set; `members` is a `Uint32Array`, `words` a `BigUint64Array`. Sets of different `n` are
+/// refused.
+#[wasm_bindgen(js_name = Bits)]
+pub struct JsBits(bits::Bits);
+
+#[wasm_bindgen(js_class = Bits)]
+impl JsBits {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        n: JsValue,
+        #[wasm_bindgen(
+            unchecked_param_type = "Uint32Array | readonly (number | bigint)[] | undefined"
+        )]
+        members: JsValue,
+    ) -> Out<JsBits> {
+        let members = if members.is_undefined() {
+            Vec::new()
+        } else {
+            nodes_of(&members, "the members")?
+        };
+        bits::Bits::from_members(count(&n)?, &members)
+            .map(JsBits)
+            .map_err(refused)
+    }
+
+    /// Every member below `n`.
+    pub fn full(n: JsValue) -> Out<JsBits> {
+        bits::Bits::full(count(&n)?).map(JsBits).map_err(refused)
+    }
+
+    /// The set read from its words.
+    #[wasm_bindgen(js_name = fromWords)]
+    pub fn from_words(n: JsValue, words: JsValue) -> Out<JsBits> {
+        bits::Bits::from_words(count(&n)?, &weights_of(&words)?)
+            .map(JsBits)
+            .map_err(refused)
+    }
+
+    /// `n`: every member is below it.
+    #[wasm_bindgen(getter)]
+    pub fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+
+    /// Adds member `m`: true when it was not in the set.
+    pub fn insert(&mut self, m: JsValue) -> Out<bool> {
+        self.0.insert(count(&m)?).map_err(refused)
+    }
+
+    /// Takes member `m` out: true when it was in the set.
+    pub fn remove(&mut self, m: JsValue) -> Out<bool> {
+        Ok(self.0.remove(count(&m)?))
+    }
+
+    /// True when `m` is in the set.
+    pub fn contains(&self, m: JsValue) -> Out<bool> {
+        Ok(self.0.contains(count(&m)?))
+    }
+
+    /// The number of members.
+    #[wasm_bindgen(getter)]
+    pub fn count(&self) -> usize {
+        self.0.count()
+    }
+
+    /// True when the set has no member.
+    #[wasm_bindgen(getter = isEmpty)]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The members in both, a new set.
+    pub fn intersection(&self, other: &JsBits) -> Out<JsBits> {
+        self.0.intersection(&other.0).map(JsBits).map_err(refused)
+    }
+
+    /// The members in either, a new set.
+    pub fn union(&self, other: &JsBits) -> Out<JsBits> {
+        self.0.union(&other.0).map(JsBits).map_err(refused)
+    }
+
+    /// The members in this set and not in `other`, a new set.
+    pub fn difference(&self, other: &JsBits) -> Out<JsBits> {
+        self.0.difference(&other.0).map(JsBits).map_err(refused)
+    }
+
+    /// Keeps only the members also in `other`, in place.
+    #[wasm_bindgen(js_name = intersectWith)]
+    pub fn intersect_with(&mut self, other: &JsBits) -> Out<()> {
+        self.0.intersect_with(&other.0).map_err(refused)
+    }
+
+    /// Adds the members of `other`, in place.
+    #[wasm_bindgen(js_name = unionWith)]
+    pub fn union_with(&mut self, other: &JsBits) -> Out<()> {
+        self.0.union_with(&other.0).map_err(refused)
+    }
+
+    /// Takes out the members of `other`, in place.
+    #[wasm_bindgen(js_name = differenceWith)]
+    pub fn difference_with(&mut self, other: &JsBits) -> Out<()> {
+        self.0.difference_with(&other.0).map_err(refused)
+    }
+
+    /// The number of members in both, counted without building the set.
+    #[wasm_bindgen(js_name = intersectionCount)]
+    pub fn intersection_count(&self, other: &JsBits) -> Out<usize> {
+        self.0.intersection_count(&other.0).map_err(refused)
+    }
+
+    /// The members, in increasing order.
+    #[wasm_bindgen(getter)]
+    pub fn members(&self) -> js_sys::Uint32Array {
+        let members: Vec<u32> = self.0.members().map(|m| m as u32).collect();
+        js_sys::Uint32Array::from(&members[..])
+    }
+
+    /// The words, member `m` the bit `m mod 64` of word `⌊m/64⌋`.
+    #[wasm_bindgen(getter)]
+    pub fn words(&self) -> js_sys::BigUint64Array {
+        js_sys::BigUint64Array::from(self.0.words())
+    }
+
+    /// The bytes the set holds.
+    #[wasm_bindgen(getter)]
+    pub fn bytes(&self) -> usize {
+        self.0.bytes()
+    }
+
+    /// A copy of the set.
+    pub fn copy(&self) -> JsBits {
+        JsBits(self.0.clone())
+    }
+
+    pub fn equals(&self, other: &JsBits) -> bool {
+        self.0 == other.0
+    }
 }
 
 // ground.graph
@@ -6388,6 +6535,162 @@ pub fn stat_segment_probes(
     )
     .map(JsSegmentProbes)
     .map_err(refused)
+}
+
+/// What knowing an attribute's value tells of the classes of `N` items (STAT-INFORMATION-GAIN), in
+/// bits: `prior`, `posterior` and `gain` as `Interval`s holding the true values; `items`, `N`, a
+/// number or a `BigInt` past 2⁵³ − 1; `isZero`, true exactly when the value and the class are
+/// independent; `order(other)`, -1, 0 or 1 as this gain is below, equal to or above `other`'s,
+/// exactly.
+#[wasm_bindgen(js_name = InformationGain)]
+pub struct JsInformationGain(stat::InformationGain);
+
+#[wasm_bindgen(js_class = InformationGain)]
+impl JsInformationGain {
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn items(&self) -> JsValue {
+        tally(self.0.items())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn prior(&self) -> JsInterval {
+        JsInterval(self.0.prior())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn posterior(&self) -> JsInterval {
+        JsInterval(self.0.posterior())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn gain(&self) -> JsInterval {
+        JsInterval(self.0.gain())
+    }
+
+    #[wasm_bindgen(getter = isZero)]
+    pub fn is_zero(&self) -> bool {
+        self.0.is_zero()
+    }
+
+    /// -1, 0 or 1 as this gain is below, equal to or above `other`'s, exactly.
+    pub fn order(&self, other: &JsInformationGain) -> Out<i8> {
+        Ok(self.0.order(&other.0).map_err(refused)? as i8)
+    }
+
+    /// A copy of the gain.
+    pub fn copy(&self) -> JsInformationGain {
+        JsInformationGain(self.0.clone())
+    }
+
+    pub fn equals(&self, other: &JsInformationGain) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// A gain of an array, taken as a copy of its own: wasm-bindgen gives Rust an object only by
+/// taking it from JavaScript, and the caller keeps its gains.
+fn gain_of(v: &JsValue) -> Out<stat::InformationGain> {
+    const WHAT: &str = "a gain";
+    let wrong = || outside(WHAT, format!("{} is not an InformationGain", show(v)));
+    if !v.is_object() {
+        return Err(wrong());
+    }
+    let copy = Reflect::get(v, &s("copy"))?
+        .dyn_into::<js_sys::Function>()
+        .map_err(|_| wrong())?
+        .call0(v)?;
+    <JsInformationGain as wasm_bindgen::convert::TryFromJsValue>::try_from_js_value(copy)
+        .map(|g| g.0)
+        .map_err(|_| wrong())
+}
+
+/// The largest of `gains`, an array of `InformationGain`, exactly, as `ChoiceFold` finds it:
+/// `undefined` when every gain is 0 or there is none. The gains are read, not taken.
+#[wasm_bindgen]
+pub fn stat_choose(
+    #[wasm_bindgen(unchecked_param_type = "readonly InformationGain[]")] gains: JsValue,
+) -> Out<Option<JsChoice>> {
+    let mut fold = stat::ChoiceFold::new();
+    for g in list(&gains, "a list of gains")? {
+        fold.add(&gain_of(&g)?).map_err(refused)?;
+    }
+    Ok(fold.choice().map(JsChoice))
+}
+
+/// The largest of some gains, found exactly: `best`, every index whose gain is the largest, in
+/// increasing order; `multiplied`, the comparisons whole numbers settled.
+#[wasm_bindgen(js_name = Choice)]
+pub struct JsChoice(stat::Choice);
+
+#[wasm_bindgen(js_class = Choice)]
+impl JsChoice {
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly number[]")]
+    pub fn best(&self) -> JsValue {
+        frozen(self.0.best().iter().map(|i| n(*i)))
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn multiplied(&self) -> usize {
+        self.0.multiplied()
+    }
+
+    pub fn equals(&self, other: &JsChoice) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The largest gain so far, given one gain at a time (STAT-INFORMATION-GAIN): `add(gain)`, its
+/// index the number added before it, the gain lent and not taken; `seen`; `choice`, a `Choice`,
+/// or `undefined` while no gain added is above 0. Only the best gain seen is held. It stands for
+/// `choose`, which an array of gains cannot be lent to.
+#[wasm_bindgen(js_name = ChoiceFold)]
+pub struct JsChoiceFold(stat::ChoiceFold);
+
+#[wasm_bindgen(js_class = ChoiceFold)]
+impl JsChoiceFold {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> JsChoiceFold {
+        JsChoiceFold(stat::ChoiceFold::new())
+    }
+
+    /// Adds the next gain; refused, the fold unchanged, as `order` is.
+    pub fn add(&mut self, gain: &JsInformationGain) -> Out<()> {
+        self.0.add(&gain.0).map_err(refused)
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn seen(&self) -> usize {
+        self.0.seen()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn choice(&self) -> Option<JsChoice> {
+        self.0.choice().map(JsChoice)
+    }
+}
+
+/// The gain of an attribute whose values split `N` items among classes: `table[i][j]` the items
+/// with value `i` and class `j`, each row a `Uint32Array`, a `BigUint64Array` or an array of whole
+/// numbers.
+#[wasm_bindgen]
+pub fn stat_information_gain(table: JsValue) -> Out<JsInformationGain> {
+    let rows = list(&table, "a table")?
+        .iter()
+        .map(weights_of)
+        .collect::<Out<Vec<Vec<u64>>>>()?;
+    stat::information_gain(&rows)
+        .map(JsInformationGain)
+        .map_err(refused)
+}
+
+/// The gain of a split of `N` items into parts of `counts`, each item its own class: the entropy
+/// of the split. `counts` a `Uint32Array`, a `BigUint64Array` or an array of whole numbers.
+#[wasm_bindgen]
+pub fn stat_split_gain(counts: JsValue) -> Out<JsInformationGain> {
+    stat::split_gain(&weights_of(&counts)?)
+        .map(JsInformationGain)
+        .map_err(refused)
 }
 
 /// The arrangements of a permutation test within blocks (STAT-PERMUTATION-TEST): `blocks` gives

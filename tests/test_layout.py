@@ -117,6 +117,7 @@ SPELLED = {
     "measure.oracle.Budget.calls": "the tuple field, `budget.0`",
     "host.socket.Outcome.form": "`Answer::form` of its `answer`",
     "host.task.Task.problem": "`Kind::problem` of its `kind()`",
+    "ground.bits.Bits.copy": "`Clone`, as `bits.clone()`",
 }
 
 

@@ -1,6 +1,6 @@
 """The measure stratum from Python: the aim a programmer is handed, the exact re-score, and the statistics of a
 comparison: standard errors, the false gain of choosing the best, width against depth, the gains of a run, BM25,
-Fisher's two-way analysis of variance, the permutation test, and Cohen's kappa and Scott's pi.
+Fisher's two-way analysis of variance, the permutation test, Cohen's kappa and Scott's pi, and information gain.
 
 Each closed form is checked against its formula computed here with `Fraction`, and each value is the one the npm
 package's tests pin, so the three languages are held to the same answers. The vectors are D5's reference, its hot unit
@@ -23,6 +23,7 @@ from fastwsp.make.fault import plant
 from fastwsp.measure.oracle import Aim, Budget, Host, rescore_exact
 from fastwsp.ground.graph import Rows
 from fastwsp.measure.rank import Collection, PageRank, pagerank
+from fastwsp.measure.stat import Choice, ChoiceFold, InformationGain, choose, information_gain, split_gain
 from fastwsp.measure.stat import (Gains, InterCoder, InterCoderFold, Permutations, PValue, SegmentProbes, TwoWay,
                                   TwoWayFold, depth, gains, inter_coder, offer, random_pick, random_pick_cases, se,
                                   se_paired, se_paired_variance, se_variance, segment_probes, selection_gain, two_way,
@@ -640,6 +641,146 @@ class PersonalisedPageRank(unittest.TestCase):
                 pagerank(rows, restart, F(1, 2), 1, 10)
         with self.assertRaises(InexactRefused):
             pagerank(rows, [(0, 1)], 0.85, 1, 10)
+
+
+class InformationGains(unittest.TestCase):
+    """Quinlan's (1986) gain over any number of classes: each value held to its definition computed here to 60
+    digits, each order to Python's whole numbers, and each choice to the orders."""
+
+    @staticmethod
+    def ratio(table):
+        """N * gain = log2 R, R = N^N * prod c_ij^c_ij / (prod c_j^c_j * prod n_i^n_i), as a Fraction."""
+        pw = lambda k: k ** k
+        n = sum(map(sum, table))
+        num, den = pw(n), 1
+        for row in table:
+            den *= pw(sum(row))
+            for c in row:
+                num *= pw(c)
+        for j in range(len(table[0])):
+            den *= pw(sum(r[j] for r in table))
+        return F(num, den), n
+
+    def exact_gain(self, table):
+        r, n = self.ratio(table)
+        with localcontext() as ctx:
+            ctx.prec = 60
+            if r == 1:
+                return Decimal(0)
+            return (Decimal(r.numerator).ln() - Decimal(r.denominator).ln()) / Decimal(2).ln() / n
+
+    def holds(self, interval, value):
+        self.assertLessEqual(Decimal(interval.lo), value)
+        self.assertLessEqual(value, Decimal(interval.hi))
+
+    def test_quinlan_table_1(self):
+        tables = [[[2, 3], [4, 0], [3, 2]], [[2, 2], [4, 2], [3, 1]], [[3, 4], [6, 1]], [[6, 2], [3, 3]]]
+        gains = [information_gain(t) for t in tables]
+        for t, g, printed in zip(tables, gains, [0.246, 0.029, 0.151, 0.048]):
+            self.assertIsInstance(g, InformationGain)
+            self.assertEqual((g.items, g.is_zero), (14, False))
+            self.holds(g.gain, self.exact_gain(t))
+            self.assertTrue(0 <= g.gain.lo - printed < 0.001)  # his three places, truncated
+            self.assertLess(abs(g.prior.lo - 0.940), 0.001)
+        c = choose(gains)
+        self.assertIsInstance(c, Choice)
+        self.assertEqual((c.best, c.multiplied), ([0], 0))
+        self.assertEqual([gains[2].order(gains[3]), gains[3].order(gains[1]), gains[1].order(gains[0])], [1, 1, -1])
+
+    def test_orders_against_whole_numbers(self):
+        rng = random.Random(20261222)
+        for _ in range(300):
+            def table():
+                rows, classes = rng.randint(1, 4), rng.randint(1, 4)
+                t = [[0] * classes for _ in range(rows)]
+                for _ in range(rng.randint(1, 40)):
+                    t[rng.randrange(rows)][rng.randrange(classes)] += 1
+                return t
+            ta, tb = table(), table()
+            (ra, na), (rb, nb) = self.ratio(ta), self.ratio(tb)
+            a, b = information_gain(ta), information_gain(tb)
+            # gain_a ? gain_b  iff  R_a^n_b ? R_b^n_a
+            x, y = ra ** nb, rb ** na
+            want = (x > y) - (x < y)
+            self.assertEqual(a.order(b), want, (ta, tb))
+            self.assertEqual(b.order(a), -want)
+            self.assertEqual(a.is_zero, ra == 1)
+            self.holds(a.gain, self.exact_gain(ta))
+            c = choose([a, b])
+            if a.is_zero and b.is_zero:
+                self.assertIsNone(c)
+            else:
+                best = [i for i, g in enumerate([a, b]) if not g.is_zero and all(g.order(h) >= 0 for h in [a, b])]
+                self.assertEqual(c.best, best)
+            fold = ChoiceFold()
+            for g in [a, b]:
+                fold.add(g)
+            self.assertEqual((fold.choice, fold.seen), (c, 2))
+
+    def test_ties_zero_and_splits(self):
+        # 4^4 * 3^3 = 3^3 * 2^2 * 2^2 * 2^2 * 2^2 = 6,912: an exact tie, given whole.
+        a, b = split_gain([4, 3, 1, 1, 1, 1]), split_gain([3, 2, 2, 2, 2])
+        self.assertEqual(4 ** 4 * 3 ** 3, 3 ** 3 * (2 ** 2) ** 4)
+        self.assertEqual((a.order(b), choose([split_gain([5, 6]), a, b]).best), (0, [1, 2]))
+        self.assertTrue(information_gain([[2, 4], [1, 2]]).is_zero)
+        self.assertEqual((information_gain([[2, 4], [1, 2]]).gain.lo, information_gain([[2, 4], [1, 2]]).gain.hi), (0, 0))
+        self.assertIsNone(choose([split_gain([4]), split_gain([0, 9])]))
+        self.assertIsNone(choose([]))
+        # A split is the table with a class for each item.
+        parts = [3, 1, 2]
+        table = [[0] * 6 for _ in parts]
+        item = 0
+        for i, n in enumerate(parts):
+            for _ in range(n):
+                table[i][item] = 1
+                item += 1
+        self.assertEqual(split_gain(parts).order(information_gain(table)), 0)
+        self.assertEqual(split_gain(parts).gain, information_gain(table).gain)
+
+    def test_refusals_and_extreme_counts(self):
+        for bad in [[], [[]], [[1, 2], [3]], [[0, 0], [0, 0]]]:
+            with self.assertRaises(OutsideDomain):
+                information_gain(bad)
+        with self.assertRaises(OutsideDomain):
+            split_gain([0, 0])
+        top = (1 << 64) - 1
+        with self.assertRaises(fastwsp.Overflow):
+            information_gain([[top, 1]])
+        with self.assertRaises(fastwsp.Overflow):
+            split_gain([1 << 64])
+        with self.assertRaises(OutsideDomain):
+            split_gain([-1])
+        half = 1 << 63
+        g = information_gain([[half, 0], [0, half - 1]])
+        self.assertEqual((g.items, g.posterior.lo, g.posterior.hi), (top, 0, 0))
+        # One bit less about 2^-128: the whole numbers are past any arithmetic, so the ends are checked against 1.
+        self.assertTrue(g.gain.lo <= 1.0 and g.gain.hi >= 1.0 - 1e-12 and g.gain.hi - g.gain.lo < 1e-9)
+        self.assertEqual(g.prior, g.gain)
+        # Two items apart near 2^64 the fixed point cannot settle it and the whole numbers pass 2^20 bits: refused.
+        with self.assertRaises(fastwsp.Overflow):
+            split_gain([top - 1, 1]).order(split_gain([top - 2, 2]))
+        fold = ChoiceFold()
+        fold.add(split_gain([top - 1, 1]))
+        with self.assertRaises(fastwsp.Overflow):
+            fold.add(split_gain([top - 2, 2]))
+        self.assertEqual((fold.seen, fold.choice.best), (1, [0]))  # unchanged by the refusal
+        self.assertEqual(split_gain([(1 << 40) - 1, 1]).order(split_gain([(1 << 40) - 2, 2])), -1)
+
+    def test_gains_apart_in_bits_are_ordered_whatever_their_counts(self):
+        # About one bit over 2^64 - 1 items against about 2^-59 bits over 2^64 - 2: their common count would pass i128,
+        # but the intervals in bits are apart.
+        half, top = 1 << 63, (1 << 64) - 1
+        one, none = split_gain([half, half - 1]), split_gain([1, top - 2])
+        self.assertGreater(one.gain.lo, none.gain.hi)
+        self.assertEqual((one.order(none), none.order(one)), (1, -1))
+        self.assertEqual((choose([none, one]).best, choose([none, one]).multiplied), ([1], 0))
+        # One bit exactly, twice: intervals that only touch are no order, and the tie is given whole.
+        a, b = split_gain([1, 1]), split_gain([2, 2])
+        self.assertEqual((a.gain.lo, a.gain.hi, b.gain.lo, b.gain.hi), (1, 1, 1, 1))
+        self.assertEqual((a.order(b), choose([a, b]).best), (0, [0, 1]))
+        # Near in bits over those counts: the intervals meet and the common count's coefficients pass i128.
+        with self.assertRaises(fastwsp.Overflow):
+            one.order(split_gain([half, half - 2]))
 
 
 class PermutationTest(unittest.TestCase):
