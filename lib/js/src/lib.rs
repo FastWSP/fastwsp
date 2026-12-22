@@ -1186,6 +1186,178 @@ impl JsSplitter {
     pub fn words(&self, text: &str) -> Vec<String> {
         self.0.words(text)
     }
+
+    /// This splitter with more abbreviations: its own list, then each of `more` it does not hold
+    /// yet, in the order given, as a `PunktTypes`' `abbreviations` gives a learnt list. Each is
+    /// lower-cased and without its final full stop, or refused with `GrammarError`; one that is
+    /// empty or holds a space is refused with `OutsideDomain`.
+    #[wasm_bindgen(js_name = withAbbreviations)]
+    pub fn with_abbreviations(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "readonly string[]")] more: JsValue,
+    ) -> Out<JsSplitter> {
+        self.0
+            .with_abbreviations(&strings(&more, "the abbreviations")?)
+            .map(JsSplitter)
+            .map_err(refused)
+    }
+}
+
+#[wasm_bindgen(typescript_custom_section)]
+const PUNKT: &str = r#"
+/** One candidate of Punkt's type stage (LEX-PUNKT), a type that occurs with a final full stop:
+ * `word`, the type, lower-cased and without that full stop; `withPeriod` and `withoutPeriod`, its
+ * tokens ending in one full stop and in none, each a number, or a `BigInt` past 2⁵³ − 1; `length`,
+ * its characters less its `internal` full stops; `logLambda` and `score`, the two ends of intervals
+ * of doubles that hold the revised log-likelihood ratio and the ratio times its three factors; and
+ * `verdict`, `undecided` where the score's interval holds the threshold. A record, as Rust's
+ * `PunktType` is a struct. */
+export type PunktType = {
+  word: string; withPeriod: number | bigint; withoutPeriod: number | bigint; length: number; internal: number;
+  logLambda: readonly [number, number]; score: readonly [number, number];
+  verdict: "abbreviation" | "ordinary" | "undecided";
+};
+/** What Punkt's type stage found (LEX-PUNKT): `tokens` and `periods`, the tokens counted and those
+ * ending in one full stop; `alternative` and `threshold`, the two values the fold was made with,
+ * as exact texts; `types`, every candidate in the order of the types' code points;
+ * `abbreviations`, the learnt list, as a `Splitter` lists abbreviations; and `undecided`, how many
+ * candidates neither verdict is proved for. A record: it holds no memory of the module's. */
+export type PunktTypes = {
+  tokens: number | bigint; periods: number | bigint; alternative: string; threshold: string;
+  types: readonly PunktType[]; abbreviations: readonly string[]; undecided: number;
+};
+"#;
+
+/// A `PunktTypes` record of what the type stage found.
+fn punkt_out(found: &lex::PunktTypes) -> Out<JsValue> {
+    let ends = |i: num::Interval| frozen([JsValue::from_f64(i.lo()), JsValue::from_f64(i.hi())]);
+    let types = found
+        .types()
+        .iter()
+        .map(|t| {
+            record(&[
+                ("word", s(t.word())),
+                ("withPeriod", tally(t.with_period())),
+                ("withoutPeriod", tally(t.without_period())),
+                ("length", JsValue::from_f64(t.length() as f64)),
+                ("internal", JsValue::from_f64(t.internal() as f64)),
+                ("logLambda", ends(t.log_lambda())),
+                ("score", ends(t.score())),
+                ("verdict", s(t.verdict().name())),
+            ])
+        })
+        .collect::<Out<Vec<JsValue>>>()?;
+    record(&[
+        ("tokens", tally(found.tokens())),
+        ("periods", tally(found.periods())),
+        ("alternative", exact_out(&found.alternative())),
+        ("threshold", exact_out(&found.threshold())),
+        ("types", frozen(types)),
+        (
+            "abbreviations",
+            frozen(found.abbreviations().iter().map(|w| s(w))),
+        ),
+        ("undecided", n(found.undecided())),
+    ])
+}
+
+/// Punkt's type stage (LEX-PUNKT; Kiss & Strunk 2006, §2.1 and §3), a fold: which word types of
+/// the texts counted are abbreviations, from the texts' own counts. `new PunktFold(splitter)`
+/// takes the splitter's first terminator as the full stop and the paper's values, 99/100 and
+/// 3/10; `alternative` and `threshold`, exact values, give others. `add(text)` counts a text: a
+/// token's core runs from its first alphanumeric character to its last, with the full stops
+/// directly after; one full stop makes it a candidate of its lower-cased type, none a token of
+/// that type without one, and two or more an ellipsis. `addCounts(word, withPeriod, withoutPeriod)` and
+/// `addTokens(tokens)` take the counts of a caller's own tokens, each a safe integer or a
+/// `BigInt`. `merge(other)` adds another fold's counts. `result()` gives the `PunktTypes`. The
+/// fold holds two counts for every type it has seen: `free()` it when done.
+#[wasm_bindgen(js_name = PunktFold)]
+pub struct JsPunktFold(lex::PunktFold);
+
+#[wasm_bindgen(js_class = PunktFold)]
+impl JsPunktFold {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        splitter: &JsSplitter,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint | string | undefined")]
+        alternative: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint | string | undefined")]
+        threshold: JsValue,
+    ) -> Out<JsPunktFold> {
+        let paper = lex::PunktFold::new(&splitter.0);
+        if given(&alternative).is_none() && given(&threshold).is_none() {
+            return Ok(JsPunktFold(paper));
+        }
+        let or = |v: &JsValue, paper: Rational| given(v).map_or(Ok(paper), exact);
+        lex::PunktFold::with(
+            &splitter.0,
+            or(&alternative, paper.alternative())?,
+            or(&threshold, paper.threshold())?,
+        )
+        .map(JsPunktFold)
+        .map_err(refused)
+    }
+
+    /// Counts a text's tokens.
+    pub fn add(&mut self, text: &str) -> Out<()> {
+        self.0.add(text).map_err(refused)
+    }
+
+    /// Counts a type by the numbers a caller's own tokens gave.
+    #[wasm_bindgen(js_name = addCounts)]
+    pub fn add_counts(
+        &mut self,
+        word: &str,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] with_period: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] without_period: JsValue,
+    ) -> Out<()> {
+        self.0
+            .add_counts(word, count(&with_period)?, count(&without_period)?)
+            .map_err(refused)
+    }
+
+    /// Counts tokens that are no type's, such as ellipses.
+    #[wasm_bindgen(js_name = addTokens)]
+    pub fn add_tokens(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint")] tokens: JsValue,
+    ) -> Out<()> {
+        self.0.add_tokens(count(&tokens)?).map_err(refused)
+    }
+
+    /// Adds every count of `other`, a fold of the same full stop, alternative and threshold.
+    pub fn merge(&mut self, other: &JsPunktFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// The tokens counted so far.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn tokens(&self) -> JsValue {
+        tally(self.0.tokens())
+    }
+
+    /// The distinct types held so far: what the fold's memory grows with.
+    #[wasm_bindgen(getter)]
+    pub fn distinct(&self) -> usize {
+        self.0.distinct()
+    }
+
+    /// Every candidate with its score and verdict.
+    #[wasm_bindgen(unchecked_return_type = "PunktTypes")]
+    pub fn result(&self) -> Out<JsValue> {
+        punkt_out(&self.0.result().map_err(refused)?)
+    }
+
+    pub fn equals(&self, other: &JsPunktFold) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// Punkt's type stage over one text (LEX-PUNKT): `new PunktFold(splitter)`, `add(text)` and
+/// `result()` in one call, with nothing left to free.
+#[wasm_bindgen(unchecked_return_type = "PunktTypes")]
+pub fn lex_punkt_types(splitter: &JsSplitter, text: &str) -> Out<JsValue> {
+    punkt_out(&lex::punkt_types(&splitter.0, text).map_err(refused)?)
 }
 
 /// A text already cut into paragraphs of sentences (LEX-SPLIT). `new Pieces(paragraphs)` takes an

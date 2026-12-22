@@ -1,13 +1,19 @@
-"""fastwsp.ground.lex: sentences, words and terms by lists and rules the caller hands in, and the hashing trick.
+"""fastwsp.ground.lex: sentences, words and terms by lists and rules the caller hands in, the hashing trick, and the
+abbreviations a text's own counts give.
 
 Implemented: LEX-SPLIT, as Splitter and Pieces; LEX-PORTER, as SuffixRules and TermMap; LEX-HASHING, as hashed_counts,
-fnv1a64 and Vocabulary; LEX-TEXTTILING, as block_scores; LEX-TEXTTILING-DEPTH, as tile and Tiling.
+fnv1a64 and Vocabulary; LEX-TEXTTILING, as block_scores; LEX-TEXTTILING-DEPTH, as tile and Tiling; LEX-PUNKT, as
+PunktFold, PunktTypes, PunktType and punkt_types.
 """
 
 from fastwsp._fastwsp import lex_block_scores as block_scores
 from fastwsp._fastwsp import lex_fnv1a64 as fnv1a64
 from fastwsp._fastwsp import lex_hashed_counts as hashed_counts
 from fastwsp._fastwsp import lex_Pieces as Pieces
+from fastwsp._fastwsp import lex_punkt_types as punkt_types
+from fastwsp._fastwsp import lex_PunktFold as PunktFold
+from fastwsp._fastwsp import lex_PunktType as PunktType
+from fastwsp._fastwsp import lex_PunktTypes as PunktTypes
 from fastwsp._fastwsp import lex_Splitter as Splitter
 from fastwsp._fastwsp import lex_SuffixRules as SuffixRules
 from fastwsp._fastwsp import lex_TermMap as TermMap
@@ -17,6 +23,9 @@ from fastwsp._fastwsp import lex_Vocabulary as Vocabulary
 
 __all__ = [
     "Pieces",
+    "PunktFold",
+    "PunktType",
+    "PunktTypes",
     "Splitter",
     "SuffixRules",
     "TermMap",
@@ -25,5 +34,6 @@ __all__ = [
     "block_scores",
     "fnv1a64",
     "hashed_counts",
+    "punkt_types",
     "tile",
 ]

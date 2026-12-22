@@ -992,6 +992,133 @@ test("a splitter, suffix rules, a term map and a vocabulary are values with the 
   assert.throws(() => hashedCounts(tokens, 0), refusal("OutsideDomain"));
 });
 
+test("Punkt's type stage is Python's: the paper's table, a text counted, the learnt list in a splitter, u64 counts", () => {
+  const { PunktFold, Splitter, punktTypes } = ground.lex;
+  const here = dirname(fileURLToPath(import.meta.url));
+  const splitter = Splitter.read(readFileSync(join(here, "lex-splitter.txt"), "utf8"));
+  // Kiss & Strunk 2006, Table 2, in a fold of the sample's 351,529 tokens, 20,994 of them with a full stop.
+  const rows = [["n.h", 5, 0], ["u.s.a", 5, 0], ["alex", 8, 2], ["ounces", 4, 0], ["a.g", 4, 0], ["ga", 4, 0], ["vt", 4, 0],
+    ["ore", 5, 1], ["1990s", 5, 1], ["mo", 8, 3], ["m.j", 3, 0], ["depositor", 3, 0], ["reps", 3, 0], ["u.n", 3, 0]];
+  const table = (...values) => {
+    const fold = new PunktFold(splitter, ...values);
+    for (const [word, k, c] of rows) fold.addCounts(word, k, c);
+    fold.addCounts("a".repeat(40), 20_994 - rows.reduce((n, r) => n + r[1], 0), 0n);
+    fold.addTokens(351_529 - fold.tokens);
+    const found = fold.result();
+    fold.free();
+    return found;
+  };
+  const found = table();
+  assert.deepEqual([found.tokens, found.periods, found.alternative, found.threshold, found.undecided, found.types.length],
+    [351_529, 20_994, "99/100", "3/10", 0, 15]);
+  assert.deepEqual(found.abbreviations, ["a.g", "ga", "m.j", "n.h", "ore", "reps", "u.n", "u.s.a", "vt"]);
+  assert.ok(Object.isFrozen(found) && Object.isFrozen(found.types) && Object.isFrozen(found.types[0]));
+  const of = (types, word) => types.find((t) => t.word === word);
+  // The ends Python's binding gives, the same doubles: the crate computes them without the platform's logarithm.
+  assert.deepEqual(of(found.types, "n.h"), { word: "n.h", withPeriod: 5, withoutPeriod: 0, length: 2, internal: 1,
+    logLambda: [28.08005192936564, 28.080051929365702], score: [7.600443562318977, 7.600443562319004], verdict: "abbreviation" });
+  assert.deepEqual(of(found.types, "ore").score, [0.3151997868774676, 0.3151997868774694]);
+  // `mo`, printed 0.30 and above the table's line, is below 3/10 by the equations; `1990s`, printed 0.26, is 0.0256.
+  assert.deepEqual([of(found.types, "mo").score, of(found.types, "mo").verdict], [[0.29886327292567166, 0.29886327292567466], "ordinary"]);
+  assert.deepEqual(of(found.types, "1990s").score, [0.025594591459909204, 0.025594591459909378]);
+  // A threshold inside a score's interval proves neither verdict; exact values go in as texts, numbers or BigInts.
+  const verdict = (threshold) => of(table("99/100", threshold).types, "ore").verdict;
+  assert.deepEqual(["315199786877467/1000000000000000", "3151997868774685/10000000000000000", "31519978687747/100000000000000"].map(verdict),
+    ["abbreviation", "undecided", "ordinary"]);
+  assert.deepEqual([table(undefined, -1000000n).abbreviations.length, table("1/2").alternative, table("1/2").threshold], [15, "1/2", "3/10"]);
+  // A text, counted by the rule: Python's test holds the same text to a recount.
+  const text = "Mr. Lee met Dr. Kay at 5 p.m. (see fig. 2, p. 14). \"Wait...\" she said. The U.S.A. sent Dr. Kay, " +
+    "Prof. Lee etc. to St. Ives; Dr. Kay was late. Was it 6 p.m.? It was... The end. No fig. was left, " +
+    "no p. unread, and Mr. Lee said: \"Dr. Kay, at 7 p.m. we go.\" They went — at 7 p.m. sharp.";
+  const learnt = punktTypes(splitter, text);
+  assert.deepEqual([learnt.tokens, learnt.periods, learnt.types.length, learnt.abbreviations], [63, 23, 14, ["dr", "mr", "p", "p.m"]]);
+  assert.deepEqual([of(learnt.types, "p.m").logLambda, of(learnt.types, "p.m").score],
+    [[7.980721396871023, 7.980721396871066], [2.160146381356068, 2.1601463813560833]]);
+  assert.deepEqual([of(learnt.types, "said").withPeriod, of(learnt.types, "said").withoutPeriod], [1, 1]);
+  // The fold of two texts is the fold of both, added in turn or merged.
+  const half = text.indexOf("The U.S.A.");
+  const [fold, left, right] = [new PunktFold(splitter), new PunktFold(splitter), new PunktFold(splitter)];
+  fold.add(text.slice(0, half));
+  fold.add(text.slice(half));
+  left.add(text.slice(0, half));
+  right.add(text.slice(half));
+  assert.ok(!left.equals(fold));
+  left.merge(right);
+  assert.ok(left.equals(fold));
+  assert.deepEqual([fold.result(), fold.tokens, fold.distinct], [learnt, 63, 38]);
+  // The learnt list joins the delivered one, which held `dr` and `mr` already.
+  const more = splitter.withAbbreviations(learnt.abbreviations);
+  assert.ok(more.text().includes(" dept est p p.m\n"));
+  assert.equal(more.digest(), "0bf97c9b910abdcda87671befac7ac52d747ad36ee8ed930def6caf4585226fc");
+  const cut = "We met at 6 p.m. Monday came. Fine.";
+  const [before, after] = [splitter.split(cut), more.split(cut)];
+  assert.deepEqual([before.sentences().length, after.sentences()], [3, ["We met at 6 p.m. Monday came.", "Fine."]]);
+  assert.throws(() => splitter.withAbbreviations(["Dr"]), (e) => e.name === "GrammarError" && e.errors[0][0] === 5);
+  for (const bad of [[""], ["a b"], "dr", [7]]) assert.throws(() => splitter.withAbbreviations(bad), refusal("OutsideDomain"));
+  // Refusals, and counts at the end of u64.
+  for (const bad of [0, 1, -1, "3/2"]) assert.throws(() => new PunktFold(splitter, bad), refusal("OutsideDomain"));
+  assert.throws(() => new PunktFold(splitter, 0.99), refusal("InexactRefused"));
+  // Every exact threshold is taken, of either sign and however small, and is the one the result gives back.
+  for (const held of ["1/3", -7, `1/${1n << 100n}`, `1/${3n << 100n}`, 0]) {
+    const taken = new PunktFold(splitter, "1/2", held);
+    taken.addCounts("x", 1, 0);
+    taken.addTokens(1);
+    assert.equal(taken.result().threshold, String(held));
+  }
+  const top = (1n << 64n) - 1n;
+  const full = new PunktFold(splitter);
+  for (const word of ["", "a b", "Dr", "dr.", "."]) assert.throws(() => full.addCounts(word, 1, 0), refusal("OutsideDomain"));
+  for (const bad of [-1, 1.5, "7"]) assert.throws(() => full.addTokens(bad), refusal("OutsideDomain"));
+  assert.throws(() => full.addTokens(top + 1n), refusal("Overflow"));
+  assert.throws(() => full.merge(new PunktFold(splitter, "1/2")), refusal("OutsideDomain"));
+  assert.throws(() => full.addCounts("x", top, 1), refusal("Overflow"));
+  full.addCounts("x", top, 0);
+  for (const more of [() => full.addCounts("y", 1, 0), () => full.addTokens(1), () => full.add("one more."), () => full.merge(fold)]) {
+    assert.throws(more, refusal("Overflow", { operation: "Punkt's type stage" }));
+  }
+  full.add(" — ");
+  const [x] = full.result().types;
+  assert.deepEqual([full.tokens, full.distinct, x.withPeriod, x.verdict, x.score[1] < 0], [top, 1, top, "ordinary", true]);
+  const long = new PunktFold(splitter);
+  long.addCounts("a".repeat(5000), 2 ** 30, 0);
+  long.addTokens(2n ** 40n);
+  const [far] = long.result().types;
+  assert.deepEqual([far.length, far.verdict, far.score[0], far.score[1] > 0], [5000, "ordinary", 0, true]);
+  for (const held of [fold, left, right, full, long, more, before, after, splitter]) held.free();
+});
+
+test("PunktTypes and PunktType are the types of the record a fold and punktTypes give, field for field", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const types = readFileSync(join(here, "node_modules/@fastwsp/fastwsp/pkg/fastwsp.d.ts"), "utf8");
+  const fields = (name) => {
+    const declared = types.match(new RegExp(`export type ${name} = \\{([^}]*)\\}`));
+    assert.ok(declared, `pkg/fastwsp.d.ts declares the type ${name}`);
+    return [...declared[1].matchAll(/(\w+):/g)].map((f) => f[1]);
+  };
+  const [whole, one] = [fields("PunktTypes"), fields("PunktType")];
+  assert.deepEqual(whole, ["tokens", "periods", "alternative", "threshold", "types", "abbreviations", "undecided"]);
+  assert.deepEqual(one, ["word", "withPeriod", "withoutPeriod", "length", "internal", "logLambda", "score", "verdict"]);
+  const { PunktFold, Splitter, punktTypes } = ground.lex;
+  const splitter = Splitter.read(readFileSync(join(here, "lex-splitter.txt"), "utf8"));
+  const text = "The dept. met. The dept. agreed. No dept. left.";
+  const fold = new PunktFold(splitter);
+  fold.add(text);
+  const [folded, found] = [fold.result(), punktTypes(splitter, text)];
+  fold.free();
+  assert.deepEqual(folded, found);
+  assert.deepEqual([Object.keys(found), Object.keys(folded)], [whole, whole]);
+  assert.ok(found.types.length > 0);
+  for (const t of found.types) {
+    assert.deepEqual(Object.keys(t), one);
+    assert.ok(["abbreviation", "ordinary", "undecided"].includes(t.verdict));
+    assert.ok(t.logLambda.length === 2 && t.score.length === 2 && t.score[0] <= t.score[1]);
+  }
+  assert.match(types, /export function lex_punkt_types\(splitter: Splitter, text: string\): PunktTypes;/);
+  assert.match(types, /result\(\): PunktTypes;/);
+  const index = readFileSync(join(here, "node_modules/@fastwsp/fastwsp/js/index.d.ts"), "utf8");
+  assert.match(index, /namespace lex \{[^}]*type PunktType = m\.PunktType;[^}]*type PunktTypes = m\.PunktTypes;/);
+});
+
 test("TextTiling's block scores and depth stage are Python's, a text of two subjects cut where it changes", () => {
   const { Splitter, Tiling, Vocabulary, blockScores, tile } = ground.lex;
   assert.deepEqual(blockScores([0, null, 0, 1, 1, 1], 2, 2, 16), ["20724", "29308"]);
@@ -1124,7 +1251,10 @@ test("a gain's intervals, an enclosure and a logarithm are pinned to the bit, as
   for (const [n, d, ends] of [
     [1n, 3n, "3fd5555555555555 3fd5555555555556"],
     [(1n << 60n) - 1n, 1n, "43afffffffffffff 43b0000000000000"],
-    [1n, m, "37fffffffffffffe 3800000000000002"],
+    [1n, m, "3800000000000000 3800000000000001"],
+    [m, 1n, "47dfffffffffffff 47e0000000000000"],
+    [-m - 1n, 1n, "c7e0000000000000 c7e0000000000000"],
+    [1n, ((1n << 53n) + 3n) << 22n, "3b3ffffffffffffd 3b3ffffffffffffe"],
     [-7n, 1n << 70n, "bbbc000000000000 bbbc000000000000"],
     [5n, (1n << 61n) + 1n, "3c43ffffffffffff 3c44000000000000"],
   ]) {
@@ -2292,8 +2422,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 134);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11701);
+  assert.equal(caps.length, 135);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11788);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -2306,7 +2436,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 320);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 324);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);

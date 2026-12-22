@@ -7,6 +7,59 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::lex::PunktFold`, `PunktTypes`, `PunktType`, `PunktVerdict` and `punkt_types` (LEX-PUNKT): the first stage
+  of Kiss & Strunk's Punkt (2006), which learns a text's abbreviations from the text's own counts, with no list and
+  no language. A type that occurs with a final full stop is a candidate. Its score is the paper's revised
+  log-likelihood ratio, of "a full stop follows it as often as it follows any token" against "it almost always
+  does", times three factors: `e^(−length)`, its internal full stops plus 1, and `length^(−c)` for its `c` tokens
+  without a full stop. It is an abbreviation where the score reaches `3/10`. The counts and the two probabilities are
+  exact. The ratio and the score are intervals of doubles that hold the real values, the same on every platform,
+  the ratio's about `(k + c)·10^-14` wide. The verdict is read only where the interval's ends clear the threshold:
+  `abbreviation`, `ordinary`, or `undecided` where the interval holds it. `PunktFold::with` takes another alternative
+  probability and threshold, `add_counts` and `add_tokens` take counts made by any other token rule, and `merge`
+  joins two folds. The fold keeps two counts a distinct type, however long the text
+  ([§6.38 of the design](FASTWSP-SPEC-LLD.md#638-abbreviations-learnt-from-a-texts-counts-lex-punkt)).
+- `Splitter::with_abbreviations`: a splitter with more abbreviations beside its own, each checked as `Splitter::read`
+  checks one. A learnt list goes in beside a delivered one, and the new splitter's text and digest record it.
+- Python `fastwsp.ground.lex.PunktFold`, `PunktTypes`, `PunktType`, `punkt_types` and
+  `Splitter.with_abbreviations`, the alternative and the threshold as `Fraction`s; JavaScript `ground.lex`
+  `PunktFold`, `punktTypes` and `Splitter.withAbbreviations`, each result a plain frozen record that holds no
+  WebAssembly memory.
+
+### Changed
+
+- For a value outside `[2^-60, 2^60)` whose neighbouring doubles could not be read back, `Rational::enclose` and
+  `Interval::of` gave a pair four units in the last place wide. They now give the tightest pair there too: the two
+  doubles next to each other either side of the value, or one double twice where the value is that double. So
+  `2^127 − 1` lies between the double below `2^127` and `2^127`, and `−2^127` is itself. Values inside that range
+  are enclosed as before, bit for bit.
+
+### Fixed
+
+- `Rational::enclose`, and `Interval::of` with it, did not hold every value. Below about `2^-73` in size, where a
+  neighbouring double can have no exact reading in 128 bits, the value could lie just outside the two doubles
+  given: `1/((2^53 + 3)·2^22)` was given a pair it lies above. Found by the second scoring of LEX-PUNKT
+  ([§4.5 of the design](FASTWSP-SPEC-LLD.md#45-the-second-scoring)). The two doubles are now found by long division
+  in whole numbers at every size, and no double is read back on the way.
+
+### Tests
+
+- Kiss & Strunk's Table 2 by its equations in Rust, Python and JavaScript, each ratio and score inside its interval,
+  against 60-digit decimals in Python, and the same doubles in all three; `ln 2` and `1/e` proved between their
+  doubles by integers; the token rule case by case, and written again in Python for a text; the fold's law, texts
+  added in parts or merged, over 300 seeded texts too, each learnt list one a splitter takes; the three verdicts,
+  by thresholds set at, inside and above an enclosure; a ratio that is exactly 0 given as `[0, 0]`; 300 seeded
+  counts enclosed; counts at the ends of `u64`, every refusal, and thresholds of every size taken; the learnt list
+  in a splitter; a regression case; and the memory run's `punkt` case in all three.
+- An enclosure against a long division written apart from the code, in Rust: 40,000 seeded fractions down to
+  `2^-127`, the smallest rational and doubles near `2^-126`, of both signs. In Python, 16,000 seeded values from
+  `2^-127` to `2^127` against the fraction itself. The ends of `i128` and the value 0.8.16 left outside are pinned
+  to the bit in Python, JavaScript and the regression suite.
+
 ## 0.8.16
 
 ### Added

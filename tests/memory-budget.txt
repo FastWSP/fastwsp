@@ -27,6 +27,7 @@ rust bits 708608
 rust gain 4096
 rust ranking 388096
 rust mcnemar 1024
+rust punkt 949248
 js load 1376256
 js forward 655360
 js stream 327680
@@ -50,3 +51,4 @@ js bits 720896
 js gain 65536
 js ranking 589824
 js mcnemar 65536
+js punkt 983040

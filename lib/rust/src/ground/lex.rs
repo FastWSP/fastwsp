@@ -1,5 +1,5 @@
-//! `lex`: sentences, words and terms, by lists and rules the caller hands in, and the hashing
-//! trick.
+//! `lex`: sentences, words and terms, by lists and rules the caller hands in, the hashing trick,
+//! and the abbreviations a text's own counts give.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -8,6 +8,7 @@
 //! - LEX-HASHING the hashing trick, on FNV-1a: [`hashed_counts`], [`fnv1a64`], [`Vocabulary`], implemented
 //! - LEX-TEXTTILING TextTiling's block comparison, gap scores in fixed point: [`block_scores`], implemented
 //! - LEX-TEXTTILING-DEPTH TextTiling's depths and boundaries, on any exact gap scores: [`tile`], [`Tiling`], [`Cutoff`], implemented
+//! - LEX-PUNKT Punkt's type stage, abbreviation types learnt from a text's counts: [`PunktFold`], [`PunktTypes`], [`PunktType`], [`PunktVerdict`], [`punkt_types`], implemented
 //!
 //! **Nothing here knows a language.** The terminators, abbreviations and list markers of a
 //! [`Splitter`], the alphabet and suffix rules of [`SuffixRules`], a [`TermMap`] and a
@@ -20,6 +21,8 @@
 //! other until it is checked and named.
 //! Lower case is taken character by character, so it never depends on a character's neighbours:
 //! `Σ` becomes `σ` at the end of a word too, and `ς` stays `ς`.
+//! [`PunktFold`] learns a list instead of being handed one, and from counts alone: which types
+//! take a full stop, how often, and how long they are. The full stop is the splitter's.
 //!
 //! A text value's lines are separated by line breaks; a final line break is optional on reading
 //! and always written. Items on a line are separated by spaces, and extra spaces are allowed on
@@ -28,7 +31,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ground::num::Rational;
+use crate::ground::num::{
+    log2_fixed, next_down, next_up, Interval, Rational, Scalar, LOG2_FRAC_BITS,
+};
 use crate::ground::seed::fnv1a;
 use crate::ground::text::{hex, sha256};
 use crate::Error;
@@ -37,6 +42,8 @@ const OP_HASH: &str = "the hashing trick";
 const OP_PIECES: &str = "pieces";
 const OP_VOCABULARY: &str = "a vocabulary";
 const OP_TILING: &str = "text tiling";
+const OP_SPLITTER: &str = "a splitter's abbreviations";
+const OP_PUNKT: &str = "Punkt's type stage";
 
 fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
     Error::OutsideDomain {
@@ -359,6 +366,46 @@ impl Splitter {
     /// The SHA-256 digest of its bytes, in lower-case hex.
     pub fn digest(&self) -> String {
         hex(&sha256(&self.bytes()))
+    }
+
+    /// This splitter with more abbreviations: its own list, then each of `more` it does not hold
+    /// yet, in the order given. That is the union the paper of [`PunktFold`] makes of a delivered
+    /// list and a learnt one (Kiss & Strunk 2006, §6.4.4). Each is checked as
+    /// [`read`](Self::read) checks it, lower-cased and without its final full stop, and refused
+    /// with [`Error::GrammarError`] where it is not; one that is empty or holds a space is
+    /// refused with [`Error::OutsideDomain`]. The new splitter's text and digest hold the list it
+    /// uses.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::lex::Splitter;
+    ///
+    /// let splitter = Splitter::read(
+    ///     "splitter\nterminators . ! ?\nclosers\nopeners\nabbreviations dr\ninitials no\n\
+    ///      list-markers\napostrophes\njoiners",
+    /// )?;
+    /// let more = splitter.with_abbreviations(&["prof", "dr"])?;
+    /// assert!(more.text().contains("abbreviations dr prof\n"));
+    /// assert_eq!(more.split("Prof. Lee came. It rained.").sentences().len(), 2);
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn with_abbreviations<S: AsRef<str>>(&self, more: &[S]) -> Result<Self, Error> {
+        let mut out = self.clone();
+        let mut held: BTreeSet<&str> = self.abbreviations.iter().map(String::as_str).collect();
+        for word in more {
+            let word = word.as_ref();
+            if word.is_empty() || word.chars().any(char::is_whitespace) {
+                return Err(refuse(
+                    OP_SPLITTER,
+                    format!("`{word}` is empty or holds a space"),
+                ));
+            }
+            if held.insert(word) {
+                out.abbreviations.push(word.to_string());
+            }
+        }
+        Self::read(&out.text())
     }
 
     /// A text cut into paragraphs of sentences. A text with nothing but spaces gives no
@@ -1884,6 +1931,603 @@ pub fn tile(
     })
 }
 
+// ---------------------------------------------------------------------------------------------
+// LEX-PUNKT
+// ---------------------------------------------------------------------------------------------
+
+/// `ln 2` lies strictly between this double, the standard library's, and the next one up. A
+/// test holds its bits and proves it with whole numbers.
+const LN_2_BELOW: f64 = std::f64::consts::LN_2;
+
+/// `1/e` lies strictly between this double and the next one up. A test proves it with whole
+/// numbers.
+const INV_E_BELOW: f64 = 0.367_879_441_171_442_3;
+
+fn punkt_overflow() -> Error {
+    Error::Overflow {
+        operation: OP_PUNKT,
+    }
+}
+
+/// A whole number between two doubles: itself where it is one, else the doubles either side of
+/// the nearest.
+fn whole(n: u128) -> (f64, f64) {
+    let f = n as f64;
+    if n < 1 << 53 {
+        (f, f)
+    } else {
+        (next_down(f), next_up(f))
+    }
+}
+
+/// The product of two enclosures of values that are not negative, stepped outward, the low end
+/// never below 0. A factor that is exactly 1 changes nothing.
+fn times((a_lo, a_hi): (f64, f64), (b_lo, b_hi): (f64, f64)) -> (f64, f64) {
+    if (b_lo, b_hi) == (1.0, 1.0) {
+        (a_lo, a_hi)
+    } else if (a_lo, a_hi) == (1.0, 1.0) {
+        (b_lo, b_hi)
+    } else {
+        (next_down(a_lo * b_lo).max(0.0), next_up(a_hi * b_hi))
+    }
+}
+
+/// An enclosure of a value in `(0, 1]` raised to a whole power, by squaring: past the doubles'
+/// range it is `[0, the least double above 0]`.
+fn power(base: (f64, f64), mut n: u64) -> (f64, f64) {
+    let (mut out, mut square) = ((1.0, 1.0), base);
+    while n > 0 && base != (1.0, 1.0) {
+        if n & 1 == 1 {
+            out = times(out, square);
+        }
+        n >>= 1;
+        if n > 0 {
+            square = times(square, square);
+        }
+    }
+    out
+}
+
+/// What Punkt's type stage says of a type (LEX-PUNKT).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PunktVerdict {
+    /// Its score is at least the threshold: an abbreviation.
+    Abbreviation,
+    /// Its score is below the threshold: an ordinary word.
+    Ordinary,
+    /// The enclosure of its score holds the threshold, so neither is proved. It is not in the
+    /// learnt list.
+    Undecided,
+}
+
+impl PunktVerdict {
+    /// Its name in lower case: `abbreviation`, `ordinary` or `undecided`.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Abbreviation => "abbreviation",
+            Self::Ordinary => "ordinary",
+            Self::Undecided => "undecided",
+        }
+    }
+}
+
+/// One candidate of Punkt's type stage (LEX-PUNKT): a type that occurs with a final full stop,
+/// its counts, its score and what the score says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PunktType {
+    word: String,
+    with_period: u64,
+    without_period: u64,
+    length: u64,
+    internal: u64,
+    log_lambda: Interval,
+    score: Interval,
+    verdict: PunktVerdict,
+}
+
+impl PunktType {
+    /// The type: lower-cased, without its final full stop.
+    pub fn word(&self) -> &str {
+        &self.word
+    }
+
+    /// How many of its tokens end in one full stop: `C(w, •)`.
+    pub const fn with_period(&self) -> u64 {
+        self.with_period
+    }
+
+    /// How many of its tokens end in none: `C(w, ¬•)`.
+    pub const fn without_period(&self) -> u64 {
+        self.without_period
+    }
+
+    /// Its characters, less its internal full stops (the paper's eq. 8).
+    pub const fn length(&self) -> u64 {
+        self.length
+    }
+
+    /// Its internal full stops.
+    pub const fn internal(&self) -> u64 {
+        self.internal
+    }
+
+    /// The revised log-likelihood ratio (the paper's eq. 3 to 5), enclosed.
+    pub const fn log_lambda(&self) -> Interval {
+        self.log_lambda
+    }
+
+    /// The ratio times the three factors (eq. 9 to 11), enclosed: what eq. 12 compares with the
+    /// threshold.
+    pub const fn score(&self) -> Interval {
+        self.score
+    }
+
+    /// What the score says against the threshold.
+    pub const fn verdict(&self) -> PunktVerdict {
+        self.verdict
+    }
+}
+
+/// What Punkt's type stage found in the texts counted (LEX-PUNKT): the counts, and every
+/// candidate with its score and verdict.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PunktTypes {
+    tokens: u64,
+    periods: u64,
+    alternative: Rational,
+    threshold: Rational,
+    types: Vec<PunktType>,
+}
+
+impl PunktTypes {
+    /// The tokens counted: `N`.
+    pub const fn tokens(&self) -> u64 {
+        self.tokens
+    }
+
+    /// The tokens that end in one full stop: `C(•)`.
+    pub const fn periods(&self) -> u64 {
+        self.periods
+    }
+
+    /// The alternative hypothesis's probability that a full stop follows an abbreviation.
+    pub const fn alternative(&self) -> Rational {
+        self.alternative
+    }
+
+    /// The threshold a score must reach.
+    pub const fn threshold(&self) -> Rational {
+        self.threshold
+    }
+
+    /// Every candidate, a type that occurs with a final full stop, in the order of the types'
+    /// code points.
+    pub fn types(&self) -> &[PunktType] {
+        &self.types
+    }
+
+    /// The learnt list: the types whose verdict is [`PunktVerdict::Abbreviation`], in the same
+    /// order, written as a [`Splitter`] lists abbreviations.
+    pub fn abbreviations(&self) -> Vec<String> {
+        self.types
+            .iter()
+            .filter(|t| t.verdict == PunktVerdict::Abbreviation)
+            .map(|t| t.word.clone())
+            .collect()
+    }
+
+    /// How many candidates are [`PunktVerdict::Undecided`].
+    pub fn undecided(&self) -> usize {
+        self.types
+            .iter()
+            .filter(|t| t.verdict == PunktVerdict::Undecided)
+            .count()
+    }
+}
+
+/// Punkt's type stage (LEX-PUNKT; Kiss & Strunk 2006, §2.1 and §3): which word types of a text
+/// are abbreviations, learnt from the text's own counts, with no list and no language.
+///
+/// **The counts.** A token is a run of characters that are not spaces. Its core runs from its
+/// first alphanumeric character to its last (a letter or a numeral of any script, as Unicode
+/// classes them), with the full stops that follow that last one directly; what lies outside
+/// (quotation marks, brackets, commas, a question mark) is not part of it, and a token with no
+/// such character is not counted. The full stop is the first terminator of the
+/// [`Splitter`] the fold was made with. A core that ends in exactly one full stop is a
+/// **candidate**: its type is the rest, lower-cased. A core that ends in none is a token of its
+/// type without a full stop. A core that ends in two or more is an ellipsis, counted among the
+/// tokens and nowhere else. The paper takes its corpora already cut into tokens and gives no
+/// rule, so this one is the crate's reading; [`add_counts`](Self::add_counts) takes the counts of
+/// any other.
+///
+/// **The score.** With `N` the tokens, `C(•)` those that end in one full stop, and for a type
+/// `w`, `k` its tokens with a full stop and `c` those without:
+///
+/// - the revised log-likelihood ratio (eq. 3 to 5) compares "a full stop follows `w` as often as
+///   it follows any token", `p0 = C(•)/N`, with "it almost always does", `pA = 99/100`:
+///   `log λ = −2·(k·ln(p0/pA) + c·ln((1 − p0)/(1 − pA)))`;
+/// - it is scaled by three factors: `e^(−length)`, the length being the type's characters less
+///   its internal full stops (eq. 8, 9); the internal full stops plus 1 (eq. 10); and
+///   `length^(−c)` (eq. 11);
+/// - `w` is an abbreviation where the product is at least `3/10` (eq. 12).
+///
+/// **Exact where it can be, enclosed where it cannot.** The counts and the two probabilities are
+/// exact. Each logarithm is [`log2_fixed`] at 48 binary places times `ln 2`; `ln 2` and `1/e` are
+/// each held between two adjacent doubles; the powers are taken by squaring; and every product is
+/// stepped outward. So [`PunktType::log_lambda`] and [`PunktType::score`] are intervals that hold
+/// the real values, the same on every platform. Each logarithm is held to `2^-47`, so the ratio's
+/// interval is about `(k + c)·10^-14` wide whatever the ratio's size, and widest relative to a
+/// ratio near 0; a logarithm of a power of two is exact and adds nothing, so a ratio that is 0
+/// because `p0` is the alternative itself is given as 0. The verdict compares the score's ends with the threshold exactly: an abbreviation when the low end
+/// reaches it, ordinary when the high end is below it, and [`PunktVerdict::Undecided`] when the
+/// interval holds it. Whether a score can equal the threshold is not known, so that third answer
+/// is kept, and never guessed.
+///
+/// **What it is for.** [`PunktTypes::abbreviations`] is a list a [`Splitter`] takes
+/// ([`Splitter::with_abbreviations`]), beside any list delivered, as the paper's §6.4.4 adds one
+/// to the other. The splitter's own rules then apply; they are not the paper's second stage,
+/// which decides each full stop from the token after it.
+///
+/// The fold keeps two counts for every type it has seen, since a type may take its first full
+/// stop late: its memory grows with the distinct types, not with the text.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::{PunktFold, PunktVerdict, Splitter};
+///
+/// let splitter = Splitter::read(
+///     "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\ninitials no\n\
+///      list-markers\napostrophes '\njoiners . ,",
+/// )?;
+/// let mut fold = PunktFold::new(&splitter);
+/// for _ in 0..4 {
+///     fold.add("We met Dr. Lee and Dr. Kay at noon. The talk ran late, the room was full.")?;
+/// }
+/// let types = fold.result()?;
+/// // `dr` always takes a full stop and is short: an abbreviation. `noon` and `full` take one
+/// // too, but they are long, so their scores stay under 3/10.
+/// assert_eq!(types.abbreviations(), ["dr"]);
+/// let noon = types.types().iter().find(|t| t.word() == "noon").expect("a candidate");
+/// assert_eq!(noon.verdict(), PunktVerdict::Ordinary);
+/// // The learnt list goes into the splitter, and "Dr." no longer ends a sentence.
+/// let learnt = splitter.with_abbreviations(&types.abbreviations())?;
+/// assert_eq!(learnt.split("Dr. Lee came. It rained.").sentences().len(), 2);
+/// assert_eq!(splitter.split("Dr. Lee came. It rained.").sentences().len(), 3);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PunktFold {
+    stop: char,
+    alternative: Rational,
+    threshold: Rational,
+    tokens: u64,
+    periods: u64,
+    /// Each type's tokens with one final full stop, and without one.
+    types: BTreeMap<String, (u64, u64)>,
+}
+
+impl PunktFold {
+    /// A fold with nothing counted, the paper's values (`pA = 99/100`, the threshold `3/10`), and
+    /// the splitter's first terminator as the full stop.
+    pub fn new(splitter: &Splitter) -> Self {
+        Self {
+            stop: splitter.terminators[0],
+            alternative: Rational::new(99, 100).expect("99/100"),
+            threshold: Rational::new(3, 10).expect("3/10"),
+            tokens: 0,
+            periods: 0,
+            types: BTreeMap::new(),
+        }
+    }
+
+    /// A fold with another alternative probability and threshold. Refused with
+    /// [`Error::OutsideDomain`] unless `0 < alternative < 1`. The threshold is any exact number,
+    /// of either sign.
+    pub fn with(
+        splitter: &Splitter,
+        alternative: Rational,
+        threshold: Rational,
+    ) -> Result<Self, Error> {
+        if alternative <= Rational::ZERO || alternative >= Rational::ONE {
+            return Err(refuse(
+                OP_PUNKT,
+                format!("the alternative probability {alternative} is not between 0 and 1"),
+            ));
+        }
+        Ok(Self {
+            alternative,
+            threshold,
+            ..Self::new(splitter)
+        })
+    }
+
+    /// Count a text's tokens, by the rule above. Refused with [`Error::Overflow`] where a count
+    /// would leave `u64`, and then nothing is counted.
+    pub fn add(&mut self, text: &str) -> Result<(), Error> {
+        let stop = self.stop;
+        let cores = || {
+            text.split(char::is_whitespace)
+                .filter_map(move |t| punkt_core(t, stop))
+        };
+        // No count passes the tokens', so only that one can overflow. A text has no more tokens
+        // than bytes, so only a fold that close to the end counts the text twice.
+        let bytes = u64::try_from(text.len()).unwrap_or(u64::MAX);
+        if self.tokens.checked_add(bytes).is_none() {
+            let n = u64::try_from(cores().count()).map_err(|_| punkt_overflow())?;
+            self.tokens.checked_add(n).ok_or_else(punkt_overflow)?;
+        }
+        for (word, stops) in cores() {
+            self.tokens += 1;
+            match stops {
+                0 => self.types.entry(word).or_insert((0, 0)).1 += 1,
+                1 => {
+                    self.types.entry(word).or_insert((0, 0)).0 += 1;
+                    self.periods += 1;
+                }
+                // An ellipsis: among the tokens, and nowhere else.
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Count a type by numbers a caller's own tokens gave: `with_period` of its tokens ending in
+    /// one full stop and `without_period` ending in none. The type is written lower-cased and
+    /// without its final full stop, and holds at least one character that is not a full stop.
+    /// Refused with [`Error::OutsideDomain`] where it is not, and with [`Error::Overflow`] where
+    /// a count would leave `u64`; then nothing is counted.
+    pub fn add_counts(
+        &mut self,
+        word: &str,
+        with_period: u64,
+        without_period: u64,
+    ) -> Result<(), Error> {
+        let bad = |reason: &str| refuse(OP_PUNKT, format!("the type `{word}` {reason}"));
+        if word.is_empty() || word.chars().any(char::is_whitespace) {
+            return Err(bad("is empty or holds a space"));
+        }
+        if lower(word) != word {
+            return Err(bad("is not lower-cased"));
+        }
+        if word.ends_with(self.stop) {
+            return Err(bad("is written without its final full stop"));
+        }
+        let both = with_period
+            .checked_add(without_period)
+            .ok_or_else(punkt_overflow)?;
+        let tokens = self.tokens.checked_add(both).ok_or_else(punkt_overflow)?;
+        // No count passes the tokens', which did not overflow.
+        let counts = self.types.entry(word.to_string()).or_insert((0, 0));
+        counts.0 += with_period;
+        counts.1 += without_period;
+        self.periods += with_period;
+        self.tokens = tokens;
+        Ok(())
+    }
+
+    /// Count tokens that are no type's: ellipses, and any other token a caller's own rule counts
+    /// among `N` alone. Refused with [`Error::Overflow`] where the count would leave `u64`.
+    pub fn add_tokens(&mut self, tokens: u64) -> Result<(), Error> {
+        self.tokens = self.tokens.checked_add(tokens).ok_or_else(punkt_overflow)?;
+        Ok(())
+    }
+
+    /// Merge another fold into this one: the fold of both's texts. Refused with
+    /// [`Error::OutsideDomain`] where the two differ in their full stop, alternative or
+    /// threshold, and with [`Error::Overflow`] where a count would leave `u64`; then this one is
+    /// unchanged.
+    pub fn merge(&mut self, other: &PunktFold) -> Result<(), Error> {
+        if (self.stop, self.alternative, self.threshold)
+            != (other.stop, other.alternative, other.threshold)
+        {
+            return Err(refuse(
+                OP_PUNKT,
+                "the two folds differ in their full stop, alternative or threshold",
+            ));
+        }
+        let tokens = self
+            .tokens
+            .checked_add(other.tokens)
+            .ok_or_else(punkt_overflow)?;
+        // No count passes the tokens', which did not overflow.
+        for (word, (with, without)) in &other.types {
+            let counts = self.types.entry(word.clone()).or_insert((0, 0));
+            counts.0 += with;
+            counts.1 += without;
+        }
+        self.periods += other.periods;
+        self.tokens = tokens;
+        Ok(())
+    }
+
+    /// The alternative hypothesis's probability that a full stop follows an abbreviation.
+    pub const fn alternative(&self) -> Rational {
+        self.alternative
+    }
+
+    /// The threshold a score must reach.
+    pub const fn threshold(&self) -> Rational {
+        self.threshold
+    }
+
+    /// The tokens counted so far: `N`.
+    pub const fn tokens(&self) -> u64 {
+        self.tokens
+    }
+
+    /// The distinct types held so far, candidates or not: what the fold's memory grows with.
+    pub fn distinct(&self) -> usize {
+        self.types.len()
+    }
+
+    /// Every candidate with its score and verdict. Refused with [`Error::Overflow`] where the
+    /// alternative's fraction, divided into the counts', leaves the rationals of `i128`; the
+    /// paper's `99/100` never does.
+    pub fn result(&self) -> Result<PunktTypes, Error> {
+        // Sized once: a list grown as it fills would hold up to twice the candidates.
+        let candidates = self.types.values().filter(|counts| counts.0 > 0).count();
+        let mut types = Vec::with_capacity(candidates);
+        for (word, &(with_period, without_period)) in &self.types {
+            if with_period == 0 {
+                continue;
+            }
+            let internal = word.chars().filter(|c| *c == self.stop).count();
+            let length = word.chars().count() - internal;
+            let (internal, length) = (
+                u64::try_from(internal).map_err(|_| punkt_overflow())?,
+                u64::try_from(length).map_err(|_| punkt_overflow())?,
+            );
+            let log_lambda = self.log_lambda(with_period, without_period)?;
+            let score = punkt_scaled(log_lambda, length, internal, without_period)?;
+            types.push(PunktType {
+                word: word.clone(),
+                with_period,
+                without_period,
+                length,
+                internal,
+                log_lambda,
+                score,
+                verdict: self.verdict(score),
+            });
+        }
+        Ok(PunktTypes {
+            tokens: self.tokens,
+            periods: self.periods,
+            alternative: self.alternative,
+            threshold: self.threshold,
+            types,
+        })
+    }
+
+    /// `−2·(k·ln(p0/pA) + c·ln((1 − p0)/(1 − pA)))`, enclosed, for a candidate: `k ≥ 1`, so
+    /// `p0 > 0`; and where `c ≥ 1` those tokens are among `N` and not among `C(•)`, so `p0 < 1`.
+    fn log_lambda(&self, k: u64, c: u64) -> Result<Interval, Error> {
+        let p0 = Rational::new(i128::from(self.periods), i128::from(self.tokens))?;
+        // In units of 2^-48, a logarithm lies in `[r, r + 2)`, and is `r` exactly where its
+        // number is a power of two: `count` of them add `count · r` and twice `count` of slack,
+        // or none.
+        let term = |count: u64, q: Rational| -> Result<(i128, i128), Error> {
+            let r = log2_fixed(&q, LOG2_FRAC_BITS)?;
+            let exact = q.numerator().unsigned_abs().is_power_of_two()
+                && q.denominator().unsigned_abs().is_power_of_two();
+            let count = i128::from(count);
+            let sum = count.checked_mul(r).ok_or_else(punkt_overflow)?;
+            Ok((sum, if exact { 0 } else { 2 * count }))
+        };
+        let (mut sum, mut slack) = term(k, p0.checked_div(&self.alternative)?)?;
+        if c > 0 {
+            let rest = Rational::ONE.checked_sub(&p0)?;
+            let against = Rational::ONE.checked_sub(&self.alternative)?;
+            let (more, loose) = term(c, rest.checked_div(&against)?)?;
+            sum = sum.checked_add(more).ok_or_else(punkt_overflow)?;
+            slack += loose;
+        }
+        if (sum, slack) == (0, 0) {
+            // Every logarithm is of 1: the ratio is 0, and is given as 0.
+            return Interval::new(0.0, 0.0);
+        }
+        let top = sum.checked_add(slack).ok_or_else(punkt_overflow)?;
+        // −2·ln 2·[sum, top]/2^48 is −ln 2·[sum, top]/2^47.
+        let unit = 1i128 << (LOG2_FRAC_BITS - 1);
+        let sum_in_bits = Interval::new(
+            Rational::new(sum, unit)?.enclose().0,
+            Rational::new(top, unit)?.enclose().1,
+        )?;
+        let minus_ln_2 = Interval::new(-next_up(LN_2_BELOW), -LN_2_BELOW)?;
+        sum_in_bits.mul(&minus_ln_2)
+    }
+
+    /// What a score says against the threshold, exactly: the threshold lies between two adjacent
+    /// doubles or is one ([`Rational::enclose`]), so a double reaches it exactly when it reaches
+    /// the upper of the two.
+    fn verdict(&self, score: Interval) -> PunktVerdict {
+        let reached = self.threshold.enclose().1;
+        if score.lo() >= reached {
+            PunktVerdict::Abbreviation
+        } else if score.hi() < reached {
+            PunktVerdict::Ordinary
+        } else {
+            PunktVerdict::Undecided
+        }
+    }
+}
+
+/// A ratio times the three factors: `e^(−length)`, the internal full stops plus 1, and
+/// `length^(−c)`. The three are enclosed and multiplied first, none of them negative, and the
+/// signs of the ratio's ends then pick the score's: where the ratio's low end is not below 0
+/// neither is the score's, and a ratio of exactly 0 gives a score of exactly 0.
+fn punkt_scaled(
+    log_lambda: Interval,
+    length: u64,
+    internal: u64,
+    without_period: u64,
+) -> Result<Interval, Error> {
+    let by_length = power((INV_E_BELOW, next_up(INV_E_BELOW)), length);
+    let by_periods = whole(u128::from(internal) + 1);
+    let (lo, hi) = whole(u128::from(length));
+    let one_over = if length == 1 {
+        (1.0, 1.0)
+    } else {
+        (next_down(1.0 / hi), next_up(1.0 / lo))
+    };
+    let (f_lo, f_hi) = times(
+        times(by_length, by_periods),
+        power(one_over, without_period),
+    );
+    let (l_lo, l_hi) = (log_lambda.lo(), log_lambda.hi());
+    let lo = if l_lo >= 0.0 {
+        next_down(l_lo * f_lo).max(0.0)
+    } else {
+        next_down(l_lo * f_hi)
+    };
+    let hi = if l_hi <= 0.0 {
+        next_up(l_hi * f_lo).min(0.0)
+    } else {
+        next_up(l_hi * f_hi)
+    };
+    Interval::new(lo, hi)
+}
+
+/// A token's core by the rule of [`PunktFold`]: its type, lower-cased, and how many full stops
+/// follow its last alphanumeric character directly. `None` when it holds none.
+fn punkt_core(token: &str, stop: char) -> Option<(String, usize)> {
+    let first = token.char_indices().find(|(_, c)| c.is_alphanumeric())?.0;
+    let (last, c) = token
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_alphanumeric())?;
+    let end = last + c.len_utf8();
+    let stops = token[end..].chars().take_while(|c| *c == stop).count();
+    Some((lower(&token[first..end]), stops))
+}
+
+/// Punkt's type stage over one text (LEX-PUNKT): [`PunktFold::new`], [`PunktFold::add`] and
+/// [`PunktFold::result`] in one call.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::{punkt_types, Splitter};
+///
+/// let splitter = Splitter::read(
+///     "splitter\nterminators .\nclosers\nopeners\nabbreviations\ninitials no\nlist-markers\n\
+///      apostrophes\njoiners",
+/// )?;
+/// let text = "It was 5 p.m. there. At 6 p.m. we left. By 7 p.m. it was dark there";
+/// let types = punkt_types(&splitter, text)?;
+/// assert_eq!((types.tokens(), types.periods()), (17, 5));
+/// // `p.m` has an internal full stop and never lacks its final one; `there` once does.
+/// assert_eq!(types.abbreviations(), ["p.m"]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn punkt_types(splitter: &Splitter, text: &str) -> Result<PunktTypes, Error> {
+    let mut fold = PunktFold::new(splitter);
+    fold.add(text)?;
+    fold.result()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2783,5 +3427,484 @@ step 5b
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod punkt_tests {
+    use super::*;
+
+    fn splitter() -> Splitter {
+        Splitter::read(
+            "splitter\nterminators . ! ?\nclosers \" ' ) ]\nopeners \" ' ( [\nabbreviations etc\n\
+             initials no\nlist-markers\napostrophes '\njoiners . ,",
+        )
+        .expect("a splitter")
+    }
+
+    /// Kiss & Strunk 2006, Table 2: the type, its tokens with and without a final full stop, the
+    /// revised log λ and the scaled one, as printed.
+    const TABLE_2: [(&str, u64, u64, f64, f64); 14] = [
+        ("n.h", 5, 0, 28.08, 7.60),
+        ("u.s.a", 5, 0, 28.08, 4.19),
+        ("alex", 8, 2, 26.75, 0.03),
+        ("ounces", 4, 0, 22.46, 0.06),
+        ("a.g", 4, 0, 22.46, 6.08),
+        ("ga", 4, 0, 22.46, 3.04),
+        ("vt", 4, 0, 22.46, 3.04),
+        ("ore", 5, 1, 18.99, 0.32),
+        ("1990s", 5, 1, 18.99, 0.26),
+        ("mo", 8, 3, 17.67, 0.30),
+        ("m.j", 3, 0, 16.85, 4.56),
+        ("depositor", 3, 0, 16.85, 0.00),
+        ("reps", 3, 0, 16.85, 0.31),
+        ("u.n", 3, 0, 16.85, 4.56),
+    ];
+
+    /// The table's rows in a fold of the sample's 351,529 tokens (their §3). The table does not
+    /// give the tokens with a full stop: 20,993 to 20,996 fit its printed values, and no other
+    /// count does.
+    fn table_2(fold: &mut PunktFold) {
+        let (mut with, mut both) = (0, 0);
+        for (w, k, c, _, _) in TABLE_2 {
+            fold.add_counts(w, k, c).expect("a row");
+            with += k;
+            both += k + c;
+        }
+        let rest = 20_994 - with;
+        fold.add_counts(&"a".repeat(40), rest, 0).expect("the rest");
+        fold.add_tokens(351_529 - both - rest).expect("the rest");
+    }
+
+    #[test]
+    fn the_two_constants_lie_between_their_doubles() {
+        assert_eq!(LN_2_BELOW.to_bits(), 0x3FE6_2E42_FEFA_39EF);
+        assert_eq!(INV_E_BELOW.to_bits(), 0x3FD7_8B56_362C_EF37);
+        let mantissa = |x: f64| u128::from((x.to_bits() & ((1 << 52) - 1)) | (1 << 52));
+        // In units of 2^-100. ln 2 = Σ 1/(k·2^k): each of 100 terms floored, so their sum is
+        // less than 100 units low, and the terms left out come to less than one.
+        let one = 1u128 << 100;
+        let low: u128 = (1..=100u32).map(|k| (one >> k) / u128::from(k)).sum();
+        // 1/2 ≤ ln 2 < 1, so the double is its mantissa over 2^53.
+        let m = mantissa(LN_2_BELOW);
+        assert!(m << 47 < low && low + 101 < (m + 1) << 47);
+        // 1/e = Σ (−1)^k/k!: the terms to k = 30, each floored, the 16 even ones and the 15 odd
+        // ones summed apart; the terms left out come to less than 1/31!, far below one unit.
+        let (mut even, mut odd, mut term) = (0u128, 0u128, one);
+        for k in 0..=30u32 {
+            if k > 0 {
+                term /= u128::from(k);
+            }
+            if k.is_multiple_of(2) {
+                even += term;
+            } else {
+                odd += term;
+            }
+        }
+        // 1/4 ≤ 1/e < 1/2, so the double is its mantissa over 2^54.
+        let m = mantissa(INV_E_BELOW);
+        assert!(m << 46 < even - odd - 16 && even - odd + 17 < (m + 1) << 46);
+    }
+
+    #[test]
+    fn the_papers_table_by_its_equations() {
+        let mut fold = PunktFold::new(&splitter());
+        table_2(&mut fold);
+        let types = fold.result().expect("the types");
+        assert_eq!((types.tokens(), types.periods()), (351_529, 20_994));
+        assert_eq!(types.types().len(), 15);
+        let near = |i: Interval, v: f64| v - 0.005 < i.lo() && i.hi() < v + 0.005;
+        for (w, k, c, lambda, scaled) in TABLE_2 {
+            let t = types.types().iter().find(|t| t.word() == w);
+            let t = t.expect("the row");
+            assert_eq!((t.with_period(), t.without_period()), (k, c));
+            assert_eq!(t.length() + t.internal(), w.chars().count() as u64);
+            assert!(near(t.log_lambda(), lambda), "{w}: {}", t.log_lambda());
+            // `1990s` is printed 0.26. Its printed counts give 0.0256 by eq. 9 to 11.
+            let scaled = if w == "1990s" { 0.0256 } else { scaled };
+            assert!(near(t.score(), scaled), "{w}: {}", t.score());
+            for i in [t.log_lambda(), t.score()] {
+                assert!(i.lo() > 0.0 && i.hi() - i.lo() < 1e-12 * i.hi(), "{w}: {i}");
+            }
+        }
+        // Eq. 12 as printed. `mo` is printed 0.30 and drawn above the table's line; its counts
+        // give 0.2989, which is below 3/10.
+        assert_eq!(
+            types.abbreviations(),
+            ["a.g", "ga", "m.j", "n.h", "ore", "reps", "u.n", "u.s.a", "vt"]
+        );
+        assert_eq!(types.undecided(), 0);
+        let mo = types.types().iter().find(|t| t.word() == "mo");
+        let mo = mo.expect("the row");
+        assert_eq!(mo.verdict(), PunktVerdict::Ordinary);
+        assert!(0.2988 < mo.score().lo() && mo.score().hi() < 0.2989);
+    }
+
+    #[test]
+    fn a_tokens_core_case_by_case() {
+        let core = |t: &str| punkt_core(t, '.');
+        let is = |t: &str, stops: usize| Some((t.to_string(), stops));
+        assert_eq!(core("Dr."), is("dr", 1));
+        assert_eq!(core("\"(e.g.,"), is("e.g", 1));
+        assert_eq!(core("U.S.A.)"), is("u.s.a", 1));
+        assert_eq!(core("Inc.,"), is("inc", 1));
+        assert_eq!(core("end.\"."), is("end", 1));
+        assert_eq!(core("end?"), is("end", 0));
+        assert_eq!(core("3.5"), is("3.5", 0));
+        assert_eq!(core("o'clock"), is("o'clock", 0));
+        assert_eq!(core("wait..."), is("wait", 3));
+        assert_eq!(core("ΣΟΦΟΣ."), is("σοφοσ", 1));
+        // Any character Unicode calls alphanumeric bounds a core: a fraction, a superscript.
+        assert_eq!(core("(½)"), is("½", 0));
+        assert_eq!(core("x²."), is("x²", 1));
+        assert_eq!(core("..."), None);
+        assert_eq!(core("—"), None);
+        assert_eq!(core(""), None);
+        // Another full stop: the splitter's first terminator, here the ideographic one.
+        assert_eq!(punkt_core("第一。", '。'), is("第一", 1));
+        assert_eq!(punkt_core("第一。", '.'), is("第一", 0));
+    }
+
+    #[test]
+    fn a_text_counted_and_the_folds_law() {
+        let s = splitter();
+        let a = "He said: \"Wait... no.\" (See p. 5, etc.) — Yes!";
+        let b = "No. 5 was etc. and so on.\n\nP. 7.";
+        let mut fold = PunktFold::new(&s);
+        fold.add(a).expect("counted");
+        // he said wait… no. see p. 5 etc. yes: the dash is no token, the ellipsis no type's.
+        assert_eq!((fold.tokens(), fold.distinct()), (9, 8));
+        let paper = (Rational::new(99, 100), Rational::new(3, 10));
+        assert_eq!((Ok(fold.alternative()), Ok(fold.threshold())), paper);
+        let types = fold.result().expect("the types");
+        assert_eq!(types.periods(), 3);
+        let words: Vec<&str> = types.types().iter().map(PunktType::word).collect();
+        assert_eq!(words, ["etc", "no", "p"]);
+        // The fold of two texts is the fold of both, however they are joined or merged.
+        fold.add(b).expect("counted");
+        let whole = punkt_types(&s, &format!("{a}\n\n{b}")).expect("the types");
+        assert_eq!(fold.result().expect("the types"), whole);
+        let (mut left, mut right) = (PunktFold::new(&s), PunktFold::new(&s));
+        left.add(a).expect("counted");
+        right.add(b).expect("counted");
+        left.merge(&right).expect("merged");
+        assert_eq!(left, fold);
+        // `no` and `No.`, `p.` and `P.` are one type each.
+        let no = whole.types().iter().find(|t| t.word() == "no");
+        let no = no.expect("a candidate");
+        assert_eq!((no.with_period(), no.without_period()), (2, 0));
+        assert_eq!((whole.tokens(), whole.periods()), (18, 8));
+        // A text of no tokens counts nothing.
+        let mut empty = PunktFold::new(&s);
+        empty.add(" \n\t — ... ").expect("counted");
+        assert_eq!((empty.tokens(), empty.distinct()), (0, 0));
+        assert!(empty.result().expect("the types").types().is_empty());
+    }
+
+    #[test]
+    fn the_three_verdicts_exactly() {
+        let s = splitter();
+        let alt = Rational::new(99, 100).expect("99/100");
+        let mut paper = PunktFold::new(&s);
+        table_2(&mut paper);
+        let types = paper.result().expect("the types");
+        let ore = types.types().iter().find(|t| t.word() == "ore");
+        let score = ore.expect("the row").score();
+        assert!(score.lo() < score.hi());
+        let verdict = |threshold: f64| {
+            let threshold = Rational::from_f64(threshold).expect("a double");
+            let mut fold = PunktFold::with(&s, alt, threshold).expect("a fold");
+            table_2(&mut fold);
+            let types = fold.result().expect("the types");
+            assert_eq!(types.threshold(), threshold);
+            let ore = types.types().iter().find(|t| t.word() == "ore");
+            (ore.expect("the row").verdict(), types.undecided())
+        };
+        // At the low end the score is proved to reach the threshold; above the high end it is
+        // proved below; and from just above the low end to the high end neither is proved.
+        assert_eq!(verdict(score.lo()), (PunktVerdict::Abbreviation, 0));
+        assert_eq!(verdict(next_up(score.lo())), (PunktVerdict::Undecided, 1));
+        assert_eq!(verdict(score.hi()), (PunktVerdict::Undecided, 1));
+        assert_eq!(verdict(next_up(score.hi())), (PunktVerdict::Ordinary, 0));
+        assert_eq!(PunktVerdict::Undecided.name(), "undecided");
+        // A threshold of any sign: every candidate reaches one far below 0.
+        let mut all = PunktFold::with(&s, alt, Rational::integer(-1_000_000)).expect("a fold");
+        table_2(&mut all);
+        let all = all.result().expect("the types");
+        assert_eq!(all.abbreviations().len(), all.types().len());
+        // Another alternative moves the ratio: at 1/2, `n.h` is 10·ln((1/2)/p0), not 10·ln(0.99/p0).
+        let half = Rational::new(1, 2).expect("1/2");
+        let mut fold = PunktFold::with(&s, half, types.threshold()).expect("a fold");
+        table_2(&mut fold);
+        let other = fold.result().expect("the types");
+        assert_eq!(other.alternative(), half);
+        let nh = other.types().iter().find(|t| t.word() == "n.h");
+        let lambda = nh.expect("the row").log_lambda();
+        assert!(21.24 < lambda.lo() && lambda.hi() < 21.26, "{lambda}");
+    }
+
+    #[test]
+    fn a_logarithm_that_is_exact_adds_no_width() {
+        let s = splitter();
+        // 99 of 100 tokens end in a full stop: p0 is the alternative itself, both logarithms
+        // are of 1, and the ratio and the score are 0, exactly.
+        let mut fold = PunktFold::new(&s);
+        fold.add_counts("ab", 50, 1).expect("counted");
+        fold.add_counts("cd", 49, 0).expect("counted");
+        let types = fold.result().expect("the types");
+        assert_eq!((types.tokens(), types.periods()), (100, 99));
+        for t in types.types() {
+            let (ratio, score) = (t.log_lambda(), t.score());
+            assert_eq!((ratio.lo(), ratio.hi()), (0.0, 0.0), "{}", t.word());
+            assert_eq!((score.lo(), score.hi()), (0.0, 0.0), "{}", t.word());
+            assert_eq!(t.verdict(), PunktVerdict::Ordinary);
+        }
+        // An alternative of 1/2 and one token in four with a full stop: the logarithm is of 1/2,
+        // which is exact, so the ratio is 2·ln 2 and only ln 2's two doubles widen it.
+        let half = Rational::new(1, 2).expect("1/2");
+        let mut fold = PunktFold::with(&s, half, half).expect("a fold");
+        fold.add_counts("x", 1, 0).expect("counted");
+        fold.add_tokens(3).expect("counted");
+        let types = fold.result().expect("the types");
+        let ratio = types.types()[0].log_lambda();
+        assert!(ratio.lo() <= 2.0 * LN_2_BELOW && 2.0 * next_up(LN_2_BELOW) <= ratio.hi());
+        assert!(ratio.hi() - ratio.lo() < 2e-15, "{ratio}");
+        // One in three: the logarithm of 2/3 is not exact, and its two units show.
+        let mut fold = PunktFold::with(&s, half, half).expect("a fold");
+        fold.add_counts("x", 1, 0).expect("counted");
+        fold.add_tokens(2).expect("counted");
+        let types = fold.result().expect("the types");
+        let ratio = types.types()[0].log_lambda();
+        assert!(ratio.hi() - ratio.lo() > 5e-15, "{ratio}");
+    }
+
+    #[test]
+    fn what_a_fold_refuses() {
+        let s = splitter();
+        let third = Rational::new(1, 3).expect("1/3");
+        for alt in [
+            Rational::ZERO,
+            Rational::ONE,
+            Rational::integer(-1),
+            Rational::integer(2),
+        ] {
+            let r = PunktFold::with(&s, alt, third);
+            assert!(matches!(r, Err(Error::OutsideDomain { .. })), "{alt}");
+        }
+        // Every threshold is taken: each lies between two adjacent doubles or is one, however
+        // small, so a score is compared with it exactly. The doubles around the last one here
+        // are no exact numbers of this crate, and it is taken as the others are.
+        let half = Rational::new(1, 2).expect("1/2");
+        let fine = Rational::new(1, 3 << 100).expect("a small third");
+        for held in [
+            third,
+            Rational::integer(-7),
+            Rational::new(1, 1 << 100).expect("2^-100"),
+            fine,
+        ] {
+            let mut fold = PunktFold::with(&s, half, held).expect("a fold");
+            assert_eq!(fold.threshold(), held);
+            // One token in four ends in a full stop: the ratio is 2·ln 2, above every one of
+            // them but the first, since the score is 2·ln 2 / e, about 0.51.
+            fold.add_counts("x", 1, 0).expect("counted");
+            fold.add_tokens(3).expect("counted");
+            let types = fold.result().expect("the types");
+            assert_eq!(types.types()[0].verdict(), PunktVerdict::Abbreviation);
+        }
+        let mut fold =
+            PunktFold::with(&s, half, Rational::new(52, 100).expect("0.52")).expect("a fold");
+        fold.add_counts("x", 1, 0).expect("counted");
+        fold.add_tokens(3).expect("counted");
+        let types = fold.result().expect("the types");
+        assert_eq!(types.types()[0].verdict(), PunktVerdict::Ordinary);
+        let mut fold = PunktFold::new(&s);
+        for word in ["", "a b", "Dr", "dr.", ".", "a\tb"] {
+            let r = fold.add_counts(word, 1, 0);
+            assert!(matches!(r, Err(Error::OutsideDomain { .. })), "{word}");
+        }
+        assert_eq!((fold.tokens(), fold.distinct()), (0, 0));
+        // Folds that differ do not merge.
+        let other = PunktFold::with(&s, third, third).expect("a fold");
+        assert!(matches!(
+            fold.merge(&other),
+            Err(Error::OutsideDomain { .. })
+        ));
+        let ideographic = Splitter::read(
+            "splitter\nterminators 。\nclosers\nopeners\nabbreviations\ninitials no\n\
+             list-markers\napostrophes\njoiners",
+        )
+        .expect("a splitter");
+        assert!(fold.merge(&PunktFold::new(&ideographic)).is_err());
+    }
+
+    #[test]
+    fn counts_at_the_ends_of_u64() {
+        let s = splitter();
+        let overflow = |r: Result<(), Error>| matches!(r, Err(Error::Overflow { .. }));
+        let mut fold = PunktFold::new(&s);
+        assert!(overflow(fold.add_counts("x", u64::MAX, 1)));
+        fold.add_counts("x", u64::MAX, 0).expect("counted");
+        let full = fold.clone();
+        // Every count is at its end: nothing more is counted, and nothing changes.
+        assert!(overflow(fold.add_counts("y", 1, 0)));
+        assert!(overflow(fold.add_counts("y", 0, 1)));
+        assert!(overflow(fold.add_tokens(1)));
+        assert!(overflow(fold.add("one more.")));
+        assert!(overflow(fold.merge(&full)));
+        assert_eq!(fold, full);
+        // What counts no token is still taken.
+        fold.add(" — ").expect("no token");
+        fold.add_tokens(0).expect("no token");
+        assert_eq!(fold, full);
+        // Every token ends in a full stop, so p0 = 1 and the ratio is below 0: ordinary.
+        let types = fold.result().expect("the types");
+        let x = &types.types()[0];
+        assert_eq!(
+            (x.with_period(), x.verdict()),
+            (u64::MAX, PunktVerdict::Ordinary)
+        );
+        assert!(x.log_lambda().hi() < -1e17 && x.score().hi() < 0.0);
+        // One token with a full stop among 2^64 − 2 without: the penalty takes the score to 0.
+        let mut fold = PunktFold::new(&s);
+        fold.add_counts("ab", 1, u64::MAX - 1).expect("counted");
+        let types = fold.result().expect("the types");
+        let ab = &types.types()[0];
+        assert!(ab.log_lambda().hi() < -1e20);
+        assert!(ab.score().lo() < 0.0 && ab.score().hi() == 0.0);
+        assert_eq!(ab.verdict(), PunktVerdict::Ordinary);
+        // A type of length 1 is never penalised, whatever lacks its full stop.
+        let mut fold = PunktFold::new(&s);
+        fold.add_counts("a", 1 << 40, 1 << 20).expect("counted");
+        fold.add_tokens(1 << 60).expect("counted");
+        let types = fold.result().expect("the types");
+        assert_eq!(types.abbreviations(), ["a"]);
+        // A long type: e^(−length) leaves the doubles past 745, and the score is enclosed still.
+        for length in [700, 745, 746, 5000] {
+            let mut fold = PunktFold::new(&s);
+            fold.add_counts(&"a".repeat(length), 1 << 30, 0)
+                .expect("counted");
+            fold.add_tokens(1 << 40).expect("counted");
+            let types = fold.result().expect("the types");
+            let t = &types.types()[0];
+            assert_eq!(
+                (t.length(), t.verdict()),
+                (length as u64, PunktVerdict::Ordinary)
+            );
+            assert!(t.log_lambda().lo() > 1e9);
+            assert!(
+                t.score().lo() >= 0.0 && t.score().hi() > 0.0,
+                "{}",
+                t.score()
+            );
+            assert_eq!(
+                t.score().lo() == 0.0,
+                length > 730,
+                "{length}: {}",
+                t.score()
+            );
+        }
+        // Many internal full stops.
+        let mut fold = PunktFold::new(&s);
+        let dotted = "a.".repeat(40) + "a";
+        fold.add_counts(&dotted, 3, 0).expect("counted");
+        fold.add_tokens(1000).expect("counted");
+        let types = fold.result().expect("the types");
+        let t = &types.types()[0];
+        assert_eq!((t.length(), t.internal()), (41, 40));
+    }
+
+    #[test]
+    fn a_learnt_list_goes_into_a_splitter() {
+        let s = splitter();
+        let text = "It cost 5 p.m. rates. At 6 p.m. we left. By 7 p.m. it was dark there";
+        let types = punkt_types(&s, text).expect("the types");
+        assert_eq!(types.abbreviations(), ["p.m"]);
+        // The delivered list, then the learnt ones it lacks, in their order: the union.
+        let learnt = s
+            .with_abbreviations(&types.abbreviations())
+            .expect("a splitter");
+        assert!(learnt.text().contains("\nabbreviations etc p.m\n"));
+        assert_ne!(learnt.digest(), s.digest());
+        assert_eq!(Splitter::read(&learnt.text()).expect("read"), learnt);
+        let again = learnt
+            .with_abbreviations(&["etc", "p.m", "p.m"])
+            .expect("a splitter");
+        assert_eq!(again, learnt);
+        assert_eq!(s.with_abbreviations::<&str>(&[]).expect("a splitter"), s);
+        // What the list changes: "p.m." before a capital no longer ends a sentence.
+        let cut = "We met at 6 p.m. Monday came. Fine.";
+        assert_eq!(s.split(cut).sentences().len(), 3);
+        assert_eq!(
+            learnt.split(cut).sentences(),
+            ["We met at 6 p.m. Monday came.", "Fine."]
+        );
+        // Each one is checked as a splitter's text is.
+        for bad in ["Dr", "dr."] {
+            let r = s.with_abbreviations(&[bad]);
+            assert!(matches!(r, Err(Error::GrammarError { .. })), "{bad}");
+        }
+        for bad in ["", "a b", "a\nb"] {
+            let r = s.with_abbreviations(&[bad]);
+            assert!(matches!(r, Err(Error::OutsideDomain { .. })), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn seeded_texts_keep_the_folds_law_and_give_lists_a_splitter_takes() {
+        use crate::ground::seed::Seed;
+        let s = splitter();
+        // Letters of two cases and three scripts, digits, both kinds of space, and the marks a
+        // core holds or sheds; the full stop often, so that candidates are many.
+        let alphabet: Vec<char> = "aB.c .d\n. \"()[],?!1é.Σ-'…。—\u{a0}. x".chars().collect();
+        let n = alphabet.len() as u64;
+        let mut seed = Seed(73).stream("punkt");
+        // A threshold far below 0: every candidate is learnt, whatever its score.
+        let alt = Rational::new(99, 100).expect("99/100");
+        let low = Rational::integer(-1_000_000);
+        let mut learnt_in_all = 0;
+        for _ in 0..300 {
+            let length = seed.below(120).expect("a length");
+            let text: String = (0..length)
+                .map(|_| alphabet[seed.below(n).expect("a draw") as usize])
+                .collect();
+            let whole = PunktFold::with(&s, alt, low).and_then(|mut fold| {
+                fold.add(&text)?;
+                Ok(fold)
+            });
+            let whole = whole.expect("counted");
+            // Line by line, and merged from two halves cut at a space: the same fold.
+            let mut lines = PunktFold::with(&s, alt, low).expect("a fold");
+            for line in text.split('\n') {
+                lines.add(line).expect("counted");
+            }
+            assert_eq!(lines, whole, "{text:?}");
+            if let Some(cut) = text.find(' ') {
+                let mut left = PunktFold::with(&s, alt, low).expect("a fold");
+                let mut right = left.clone();
+                left.add(&text[..cut]).expect("counted");
+                right.add(&text[cut..]).expect("counted");
+                left.merge(&right).expect("merged");
+                assert_eq!(left, whole, "{text:?}");
+            }
+            // The counts add up, every score is enclosed in order, and the list goes in.
+            let types = whole.result().expect("the types");
+            let with: u64 = types.types().iter().map(PunktType::with_period).sum();
+            assert_eq!(with, types.periods());
+            assert!(types.periods() <= types.tokens());
+            for t in types.types() {
+                assert!(t.with_period() >= 1 && t.length() >= 1, "{text:?}");
+                assert!(t.score().lo() <= t.score().hi());
+                assert_eq!(t.verdict(), PunktVerdict::Abbreviation);
+            }
+            let list = types.abbreviations();
+            assert_eq!(list.len(), types.types().len());
+            let learnt = s
+                .with_abbreviations(&list)
+                .expect("a splitter takes the list");
+            assert_eq!(Splitter::read(&learnt.text()).expect("read"), learnt);
+            learnt_in_all += list.len();
+        }
+        // The seed fixes the texts, so the count is the same everywhere.
+        assert_eq!(learnt_in_all, 236);
     }
 }

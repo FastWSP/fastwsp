@@ -269,19 +269,20 @@ class FixedPoint(unittest.TestCase):
                 self.assertEqual(log2_fixed(F(2) ** e, f), e << f)
 
     def test_an_enclosure_and_a_logarithm_are_pinned_to_the_bit(self):
-        """The doubles either side of a rational, each written in hex, found in integers or by the walk where a value
-        is too large or too small to read back; and the logarithm at 48 places at the extremes of i128."""
+        """The doubles either side of a rational, each written in hex, found by division in whole numbers however
+        large or small the value; and the logarithm at 48 places at the extremes of i128."""
         m = (1 << 127) - 1
         for x, lo, hi in [
             (F(1, 3), "0x1.5555555555555p-2", "0x1.5555555555556p-2"),
             (F(-1, 10), "-0x1.999999999999ap-4", "-0x1.9999999999999p-4"),
             (F((1 << 60) - 1), "0x1.fffffffffffffp+59", "0x1.0000000000000p+60"),
-            (F(1, m), "0x1.ffffffffffffep-128", "0x1.0000000000002p-127"),
+            (F(1, m), "0x1.0000000000000p-127", "0x1.0000000000001p-127"),
             (F(m, 3), "0x1.5555555555555p+125", "0x1.5555555555556p+125"),
             (F(1 << 100, (1 << 99) + 1), "0x1.fffffffffffffp+0", "0x1.0000000000000p+1"),
             (F(-7, 1 << 70), "-0x1.c000000000000p-68", "-0x1.c000000000000p-68"),
-            (F(m), "0x1.ffffffffffffep+126", "0x1.0000000000002p+127"),
-            (F(-m - 1), "-0x1.0000000000002p+127", "-0x1.ffffffffffffep+126"),
+            (F(m), "0x1.fffffffffffffp+126", "0x1.0000000000000p+127"),
+            (F(-m - 1), "-0x1.0000000000000p+127", "-0x1.0000000000000p+127"),
+            (F(1, ((1 << 53) + 3) << 22), "0x1.ffffffffffffdp-76", "0x1.ffffffffffffep-76"),
             (F(5, (1 << 61) + 1), "0x1.3ffffffffffffp-59", "0x1.4000000000000p-59"),
         ]:
             i = Interval.of(x)
@@ -296,6 +297,23 @@ class FixedPoint(unittest.TestCase):
             (F(12345678901234567890123, 98765), 15986290239400439),
         ]:
             self.assertEqual(log2_fixed(x, 48), r, x)
+
+    def test_a_value_of_any_size_lies_between_two_adjacent_doubles(self):
+        """Every rational is enclosed, and as tightly as doubles allow: both ends the value where it is a double,
+        otherwise the doubles next to each other either side of it. Seeded, over values down to 2^-127 and up to
+        2^127, of both signs, each checked against the fraction itself."""
+        r = random.Random(817)
+        for _ in range(4000):
+            small, large = r.randrange(1, 1 << r.randrange(1, 64)), r.randrange(1 << 64, 1 << 127)
+            for x in (F(small, large), F(large, small), F(large - 1, large), F(small, 1 << r.randrange(64, 127))):
+                x *= r.choice((1, -1))
+                i = Interval.of(x)
+                self.assertLessEqual(F(i.lo), x)
+                self.assertLessEqual(x, F(i.hi))
+                if F(i.lo) == x or F(i.hi) == x:
+                    self.assertEqual(i.lo, i.hi, x)
+                else:
+                    self.assertEqual(i.hi, math.nextafter(i.lo, math.inf), x)
 
     def test_the_logarithm_refuses_what_has_none(self):
         for x, f in ((0, 16), (-1, 16), (F(-1, 3), 0), (1, 49)):

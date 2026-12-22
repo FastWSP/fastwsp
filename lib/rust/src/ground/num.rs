@@ -331,44 +331,54 @@ impl Rational {
     }
 
     /// The two adjacent doubles that enclose this value, `lo ≤ self ≤ hi`, or one double twice
-    /// when it is exactly a double. Where a double near it cannot be read exactly (its exact value
-    /// would need more than 127 bits), the numerator is below `2^53` or the denominator is 1, so
-    /// one of them is exact and [`to_f64`](Self::to_f64) is within one and a half units; the
-    /// enclosure then widens by two units in the last place each side of it.
+    /// when it is exactly a double: the tightest pair, for every value. It is found by division
+    /// in whole numbers, so no double is rounded to or read back on the way; a value that is not
+    /// 0 lies between `2^-127` and `2^127` in size, where every double is normal.
     pub fn enclose(&self) -> (f64, f64) {
-        adjacent(self.num, self.den).unwrap_or_else(|| self.walk())
+        adjacent(self.num, self.den).unwrap_or_else(|| self.divided())
     }
 
-    /// [`enclose`](Self::enclose) by a walk from [`to_f64`](Self::to_f64), each double read back
-    /// exactly and compared.
-    fn walk(&self) -> (f64, f64) {
-        let f = self.to_f64();
-        let exact = |g: f64| Self::from_f64(g).ok();
-        match exact(f).map(|g| g.cmp(self)) {
-            Some(Ordering::Equal) => (f, f),
-            Some(Ordering::Less) => {
-                let mut hi = next_up(f);
-                while exact(hi).is_some_and(|g| g < *self) {
-                    hi = next_up(hi);
-                }
-                if exact(hi) == Some(*self) {
-                    (hi, hi)
-                } else {
-                    (next_down(hi), hi)
-                }
+    /// [`enclose`](Self::enclose) by long division a bit at a time, for every value: nothing is
+    /// formed larger than the denominator but the quotient's 54 bits.
+    fn divided(&self) -> (f64, f64) {
+        if self.num == 0 {
+            return (0.0, 0.0);
+        }
+        let (a, b) = (self.num.unsigned_abs(), self.den.unsigned_abs());
+        let bits = |v: u128| (128 - v.leading_zeros()) as i32;
+        // a / b lies in (2^(bits(a) − bits(b) − 1), 2^(bits(a) − bits(b) + 1)), so a · 2^s / b lies
+        // in (2^52, 2^54).
+        let s = 53 - bits(a) + bits(b);
+        let (mut q, mut exact) = if s >= 0 {
+            let (mut q, mut rem) = (a / b, a % b);
+            for _ in 0..s {
+                // 2·rem ≥ b, asked without forming 2·rem, which may not fit.
+                let bit = rem >= b - rem;
+                q = 2 * q + u128::from(bit);
+                rem = if bit { rem - (b - rem) } else { rem * 2 };
             }
-            Some(Ordering::Greater) => {
-                let mut lo = next_down(f);
-                while exact(lo).is_some_and(|g| g > *self) {
-                    lo = next_down(lo);
-                }
-                if exact(lo) == Some(*self) {
-                    (lo, lo)
-                } else {
-                    (lo, next_up(lo))
-                }
-            }
-            None => (next_down(next_down(f)), next_up(next_up(f))),
+            (q, rem == 0)
+        } else {
+            let k = s.unsigned_abs();
+            let high = a >> k;
+            (high / b, a & ((1 << k) - 1) == 0 && high.is_multiple_of(b))
+        };
+        // The value is in [q · 2^e, (q + 1) · 2^e).
+        let mut e = -s;
+        if q >> 53 != 0 {
+            exact &= q & 1 == 0;
+            q >>= 1;
+            e += 1;
+        }
+        // 2^52 ≤ q < 2^53, and e runs from −180 to 75, so 2^e is a normal double: q · 2^e and
+        // (q + 1) · 2^e are doubles, exactly, and no double lies between them.
+        let scale = f64::from_bits(((e + 1023) as u64) << 52);
+        let lo = q as f64 * scale;
+        let hi = if exact { lo } else { (q + 1) as f64 * scale };
+        if self.num < 0 {
+            (-hi, -lo)
+        } else {
+            (lo, hi)
         }
     }
 }
@@ -1011,8 +1021,8 @@ pub const COS_FRAC_BITS: u32 = 62;
 /// integers: `None` for `den ≤ 0`, for a value outside `[2^-60, 2^60)` in magnitude other than 0,
 /// and where `num · 2^s` passes `u128`, `s` the shift that puts 53 bits above the point once the
 /// denominator's factors of two are taken out. Where it answers, it is [`Rational::enclose`]'s
-/// answer for the value in lowest terms: in that range every double near the value reads back
-/// exactly, so the walk ends at the same two doubles.
+/// answer for the value in lowest terms, by one division where the long division takes one for
+/// each bit of the shift.
 fn adjacent(num: i128, den: i128) -> Option<(f64, f64)> {
     if den <= 0 {
         return None;
@@ -2036,20 +2046,23 @@ mod tests {
     }
 
     #[test]
-    fn a_value_too_small_to_read_back_is_enclosed_two_places_wide() {
+    fn a_value_too_small_to_read_back_is_enclosed_as_tightly() {
         // 1/(2^127 − 1) rounds to the double 2^-127, which no rational over i128 equals.
         let tiny = q(1, i128::MAX);
         let f = tiny.to_f64();
+        assert_eq!(f.to_bits(), 0x3800_0000_0000_0000);
         assert!(matches!(Rational::from_f64(f), Err(Error::Overflow { .. })));
         // A subnormal double is refused the same way, never rounded to a value it is not.
         assert!(matches!(
             Rational::from_f64(5e-324),
             Err(Error::Overflow { .. })
         ));
-        assert_eq!(
-            tiny.enclose(),
-            (next_down(next_down(f)), next_up(next_up(f)))
-        );
+        // It is just above 2^-127: that double and the next, found without reading either back.
+        assert_eq!(tiny.enclose(), (f, next_up(f)));
+        // And the largest: 2^127 − 1 lies between the last double below 2^127 and 2^127.
+        let top = (1u128 << 127) as f64;
+        assert_eq!(q(i128::MAX, 1).enclose(), (next_down(top), top));
+        assert_eq!(q(-i128::MAX, 1).enclose(), (-top, -next_down(top)));
     }
 
     #[test]
@@ -2111,12 +2124,12 @@ mod tests {
         assert_eq!(compare(2 * b + 1, b, 2 * d + 1, d), Ordering::Greater);
     }
 
-    /// Where the doubles either side are found in integers they are the walk's, for the value
-    /// in lowest terms or not: whole numbers and their reciprocals, powers of two, doubles exactly,
-    /// the extremes of `i128`, values just inside and outside the range, and random quotients of
-    /// every size, either sign.
+    /// Where one division finds the doubles either side they are the long division's, for the
+    /// value in lowest terms or not: whole numbers and their reciprocals, powers of two, doubles
+    /// exactly, the extremes of `i128`, values just inside and outside the range, and random
+    /// quotients of every size, either sign.
     #[test]
-    fn the_doubles_found_in_integers_are_the_walks() {
+    fn the_doubles_found_by_one_division_are_the_long_divisions() {
         let mut pairs: Vec<(i128, i128)> = Vec::new();
         for k in 1..=2000i128 {
             pairs.extend([(k, 1), (1, k), (-k, 3), (k, 1 << 48), (k * 7 + 1, k + 11)]);
@@ -2169,10 +2182,10 @@ mod tests {
             let r = Rational::new(n, d).unwrap();
             if let Some(ends) = adjacent(n, d) {
                 found += 1;
-                let walked = r.walk();
+                let divided = r.divided();
                 assert_eq!(
                     (ends.0.to_bits(), ends.1.to_bits()),
-                    (walked.0.to_bits(), walked.1.to_bits()),
+                    (divided.0.to_bits(), divided.1.to_bits()),
                     "{n}/{d}"
                 );
                 // The same in lowest terms, and scaled by a common factor where it fits.
@@ -2181,17 +2194,94 @@ mod tests {
                     assert!(adjacent(n3, d3).is_none_or(|e| e == ends), "{n}/{d} by 3");
                 }
             }
-            assert_eq!(r.enclose(), adjacent(n, d).unwrap_or_else(|| r.walk()));
+            assert_eq!(r.enclose(), adjacent(n, d).unwrap_or_else(|| r.divided()));
+            // Either way the two are one double or neighbours.
+            let (lo, hi) = r.enclose();
+            assert!(lo == hi || next_up(lo) == hi, "{r}");
             assert_eq!(enclose_quotient(n, d), Ok(r.enclose()));
         }
         assert!(found > pairs.len() / 2, "{found} of {}", pairs.len());
         assert!(adjacent(1, 0).is_none() && adjacent(1, -2).is_none());
         assert!(enclose_quotient(1, 0).is_err());
-        // Outside [2^-60, 2^60) the walk answers.
+        // Outside [2^-60, 2^60) the long division answers.
         assert!(adjacent(1 << 60, 1).is_none() && adjacent(1, (1 << 60) + 1).is_none());
         // 2^60 − 1 needs 60 bits: the doubles there are 128 apart.
         let top = (1u64 << 60) as f64;
         assert_eq!(adjacent((1 << 60) - 1, 1), Some((top - 128.0, top)));
+    }
+
+    /// `(floor(a · 2^k / b), whether nothing is left over)`, by the long division of school: a
+    /// check written apart from the code it checks. `b < 2^127`, so twice a remainder fits.
+    fn divided_by_hand(a: u128, b: u128, k: u32) -> (u128, bool) {
+        let (mut q, mut rem) = (a / b, a % b);
+        for _ in 0..k {
+            rem *= 2;
+            q = q.checked_mul(2).expect("a quotient near 2^53");
+            if rem >= b {
+                rem -= b;
+                q += 1;
+            }
+        }
+        (q, rem == 0)
+    }
+
+    /// How a positive rational below 1 stands to a positive normal double `m · 2^-k`, with no
+    /// double read back as a rational: the doubles near a value under `2^-73` need more than 127
+    /// bits.
+    fn against(r: &Rational, x: f64) -> Ordering {
+        let bits = x.to_bits();
+        let exponent = ((bits >> 52) & 0x7ff) as i32;
+        assert!(x > 0.0 && exponent > 0 && exponent < 1075, "{x}");
+        let m = u128::from(bits & ((1 << 52) - 1) | (1 << 52));
+        let k = (1075 - exponent).unsigned_abs();
+        let (q, whole) = divided_by_hand(r.num.unsigned_abs(), r.den.unsigned_abs(), k);
+        match q.cmp(&m) {
+            Ordering::Equal if whole => Ordering::Equal,
+            Ordering::Equal => Ordering::Greater,
+            other => other,
+        }
+    }
+
+    #[test]
+    fn every_small_rational_is_enclosed_by_two_adjacent_doubles() {
+        let holds = |r: Rational| {
+            let (lo, hi) = r.enclose();
+            assert_ne!(against(&r, lo), Ordering::Less, "{r}: below {lo:e}");
+            assert_ne!(against(&r, hi), Ordering::Greater, "{r}: above {hi:e}");
+            assert!(lo == hi || next_up(lo) == hi, "{r}: {lo:e} {hi:e}");
+            assert_eq!(lo == hi, against(&r, lo) == Ordering::Equal, "{r}");
+            // The same on the other side of 0.
+            let minus = Rational::new(-r.num, r.den).unwrap();
+            assert_eq!(minus.enclose(), (-hi, -lo), "{minus}");
+        };
+        // The double below this one reads back, the one above it does not, and it lies above both:
+        // through 0.8.16 a walk from the rounded quotient stopped at the first double it could not
+        // read back, and left this value outside.
+        holds(q(1, ((1 << 53) + 3) << 22));
+        // The smallest and the largest that are not 0, and doubles themselves down there.
+        holds(q(1, i128::MAX));
+        holds(q(1, 1 << 126));
+        holds(q(3, 1 << 126));
+        holds(q((1 << 53) - 1, 1 << 126));
+        holds(q((1 << 53) + 1, 1 << 126));
+        let mut s = crate::ground::seed::Seed(20_261_222).stream("test.enclose.small");
+        let mut unread = 0;
+        for _ in 0..40_000 {
+            // A denominator of 75 to 127 bits under a numerator of 1 to 53: from 2^-127 to 2^-21.
+            let bits = 75 + s.below(53).unwrap();
+            let x = (u128::from(s.next_u64()) << 64) | u128::from(s.next_u64());
+            let den = i128::try_from(x >> (128 - bits)).unwrap() | (1 << (bits - 1));
+            let num = match s.below(4).unwrap() {
+                0 => 1,
+                1 => 1 + i128::from(s.below(1000).unwrap()),
+                _ => 1 + i128::from(s.next_u64() >> (11 + s.below(53).unwrap())),
+            };
+            let r = q(num, den);
+            unread += usize::from(Rational::from_f64(r.to_f64()).is_err());
+            holds(r);
+        }
+        // Many of them have no double near them that a rational can hold.
+        assert!(unread > 1000, "{unread}");
     }
 
     #[test]
@@ -2214,7 +2304,7 @@ mod tests {
             below += usize::from(r.to_f64() < lo);
             above += usize::from(r.to_f64() > hi);
         }
-        // It misses on both sides, so the walk to the enclosure is taken up and down.
+        // It misses on both sides, so the enclosure cannot be read off that quotient.
         assert!(below > 0 && above > 0, "{below} below, {above} above");
     }
 }

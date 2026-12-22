@@ -1,6 +1,6 @@
-"""The lex module from Python (LEX-SPLIT, LEX-PORTER, LEX-HASHING, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH): a splitter,
-suffix rules, a term map and a vocabulary handed in as values, read strictly and named by their digests, the hashing
-trick, and Hearst's TextTiling.
+"""The lex module from Python (LEX-SPLIT, LEX-PORTER, LEX-HASHING, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, LEX-PUNKT): a
+splitter, suffix rules, a term map and a vocabulary handed in as values, read strictly and named by their digests, the
+hashing trick, Hearst's TextTiling, and the type stage of Kiss & Strunk's Punkt.
 
 The splitter and Porter's rules of 1980 are the files beside this one, tests/lex-splitter.txt and
 tests/lex-porter-1980.txt, the same texts the crate's own tests hold and the npm package's tests read, so the three
@@ -8,8 +8,11 @@ languages are held to the same answers. The stems checked are those of the crate
 published, from NLTK's original-algorithm mode and Porter's own examples. The hashing trick is checked against
 FNV-1a written again here, from its definition. TextTiling's block scores are checked against the floor of the
 cosine's definition, by squares of integers, and its depth stage against Hearst's procedure written again here, its
-standard deviation taken to fifty digits; a text of two subjects is cut where its subject changes.
+standard deviation taken to fifty digits; a text of two subjects is cut where its subject changes. Punkt's scores are
+checked against its equations computed here to sixty digits, each inside the interval the binding gives, and its
+counts against the token rule written again here.
 """
+import math
 import random
 import re
 import unittest
@@ -20,6 +23,9 @@ from pathlib import Path
 from fastwsp import GrammarError, InexactRefused, OutsideDomain, Overflow
 from fastwsp.ground.lex import (
     Pieces,
+    PunktFold,
+    PunktType,
+    PunktTypes,
     Splitter,
     SuffixRules,
     TermMap,
@@ -28,6 +34,7 @@ from fastwsp.ground.lex import (
     block_scores,
     fnv1a64,
     hashed_counts,
+    punkt_types,
     tile,
 )
 
@@ -336,6 +343,238 @@ class TextTiling(unittest.TestCase):
         # Gap 4 lies after the first (4 + 1) · 6 = 30 tokens, the last of them `The`, the second subject's first
         # word. Gap 0 is an edge, where the first block holds one token-sequence.
         self.assertEqual(tiling.boundaries, [0, 4])
+
+
+class Punkt(unittest.TestCase):
+    """Punkt's type stage (Kiss & Strunk 2006, eq. 3 to 5 and 8 to 12): each ratio and each scaled ratio against the
+    equations computed here to sixty digits, inside the interval the binding gives; the counts against the token rule
+    written again here; and the learnt list in a splitter."""
+
+    # Their Table 2: the type, its tokens with and without a final full stop, the revised log λ and the scaled one.
+    TABLE_2 = (("n.h", 5, 0, "28.08", "7.60"), ("u.s.a", 5, 0, "28.08", "4.19"), ("alex", 8, 2, "26.75", "0.03"),
+               ("ounces", 4, 0, "22.46", "0.06"), ("a.g", 4, 0, "22.46", "6.08"), ("ga", 4, 0, "22.46", "3.04"),
+               ("vt", 4, 0, "22.46", "3.04"), ("ore", 5, 1, "18.99", "0.32"), ("1990s", 5, 1, "18.99", "0.26"),
+               ("mo", 8, 3, "17.67", "0.30"), ("m.j", 3, 0, "16.85", "4.56"), ("depositor", 3, 0, "16.85", "0.00"),
+               ("reps", 3, 0, "16.85", "0.31"), ("u.n", 3, 0, "16.85", "4.56"))
+    # The sample's tokens (their §3), and a count of those with a full stop that fits the table: 20,993 to 20,996 do.
+    TOKENS, PERIODS = 351_529, 20_994
+    TEXT = ("Mr. Lee met Dr. Kay at 5 p.m. (see fig. 2, p. 14). \"Wait...\" she said. The U.S.A. sent Dr. Kay, "
+            "Prof. Lee etc. to St. Ives; Dr. Kay was late. Was it 6 p.m.? It was... The end. No fig. was left, "
+            "no p. unread, and Mr. Lee said: \"Dr. Kay, at 7 p.m. we go.\" They went — at 7 p.m. sharp.")
+
+    def setUp(self):
+        self.splitter = Splitter.read(SPLITTER)
+
+    @staticmethod
+    def definition(word, k, c, periods, tokens, alternative=F(99, 100)):
+        """The revised log λ and the scaled one, to sixty digits, from the equations as printed."""
+        with localcontext() as context:
+            context.prec = 60
+            ln = lambda q: (Decimal(q.numerator) / Decimal(q.denominator)).ln()
+            p0 = F(periods, tokens)
+            ratio = -2 * k * ln(p0 / alternative)
+            if c:
+                ratio -= 2 * c * ln((1 - p0) / (1 - alternative))
+            internal = word.count(".")
+            length = len(word) - internal
+            return ratio, ratio * Decimal(-length).exp() * (internal + 1) / Decimal(length) ** c
+
+    @staticmethod
+    def cores(text):
+        """The token rule again: a core from the first letter or digit to the last, and the full stops after it."""
+        for token in text.split():
+            at = [i for i, ch in enumerate(token) if ch.isalnum()]
+            if at:
+                rest = token[at[-1] + 1:]
+                yield token[at[0]:at[-1] + 1].lower(), len(rest) - len(rest.lstrip("."))
+
+    def holds(self, interval, value):
+        self.assertLessEqual(Decimal(interval.lo), value, (interval, value))
+        self.assertLessEqual(value, Decimal(interval.hi), (interval, value))
+
+    def table(self, *values):
+        fold = PunktFold(self.splitter, *values)
+        for word, k, c, _, _ in self.TABLE_2:
+            fold.add_counts(word, k, c)
+        counted = sum(k for _, k, _, _, _ in self.TABLE_2)
+        fold.add_counts("a" * 40, self.PERIODS - counted, 0)
+        fold.add_tokens(self.TOKENS - fold.tokens)
+        return fold
+
+    def test_the_papers_table_by_its_equations(self):
+        found = self.table().result()
+        self.assertIsInstance(found, PunktTypes)
+        self.assertEqual((found.tokens, found.periods, found.alternative, found.threshold, found.undecided),
+                         (self.TOKENS, self.PERIODS, F(99, 100), F(3, 10), 0))
+        by_word = {t.word: t for t in found.types}
+        self.assertEqual(list(by_word), sorted(by_word))
+        for word, k, c, ratio, scaled in self.TABLE_2:
+            t = by_word[word]
+            self.assertIsInstance(t, PunktType)
+            self.assertEqual((t.with_period, t.without_period, t.length + t.internal, t.internal),
+                             (k, c, len(word), word.count(".")))
+            want_ratio, want_scaled = self.definition(word, k, c, self.PERIODS, self.TOKENS)
+            self.holds(t.log_lambda, want_ratio)
+            self.holds(t.score, want_scaled)
+            self.assertEqual(t.verdict, "abbreviation" if want_scaled >= Decimal("0.3") else "ordinary")
+            # The equations give the table's printed values, to its two places, but for one: `1990s`, printed 0.26,
+            # is 0.0256 by its printed counts.
+            self.assertLess(abs(want_ratio - Decimal(ratio)), Decimal("0.005"), word)
+            self.assertLess(abs(want_scaled - Decimal("0.0256" if word == "1990s" else scaled)), Decimal("0.005"), word)
+        # `mo`, printed 0.30 and drawn above the table's line, is 0.2989 by eq. 12 as printed: below 3/10.
+        self.assertEqual(found.abbreviations(), ["a.g", "ga", "m.j", "n.h", "ore", "reps", "u.n", "u.s.a", "vt"])
+        self.assertEqual(by_word["mo"].verdict, "ordinary")
+        self.assertIn("verdict=\"ordinary\"", repr(by_word["mo"]))
+        self.assertEqual(found, self.table().result())
+        self.assertNotEqual(found, self.table(F(1, 2)).result())
+
+    def test_random_counts_lie_inside_their_intervals(self):
+        rng = random.Random(20261222)
+        verdicts = {"abbreviation": 0, "ordinary": 0}
+        for _ in range(300):
+            word = ".".join("x" * rng.randrange(1, 4) for _ in range(rng.randrange(1, 4)))
+            k = rng.choice([1, rng.randrange(1, 50), rng.randrange(1, 10**6), 2**40 + rng.randrange(2**40)])
+            c = rng.choice([0, 0, rng.randrange(4), rng.randrange(40)])
+            alternative = rng.choice([F(99, 100), F(rng.randrange(1, 1000), 1000)])
+            threshold = rng.choice([F(3, 10), F(rng.randrange(-50, 500), 100)])
+            fold = PunktFold(self.splitter, alternative, threshold)
+            fold.add_counts(word, k, c)
+            fold.add_counts("y" * 30, rng.randrange(1, 10**6), 0)
+            fold.add_tokens(rng.randrange(10**7))
+            found = fold.result()
+            self.assertEqual((found.alternative, found.threshold), (alternative, threshold))
+            t = next(t for t in found.types if t.word == word)
+            ratio, scaled = self.definition(word, k, c, found.periods, found.tokens, alternative)
+            self.holds(t.log_lambda, ratio)
+            self.holds(t.score, scaled)
+            # Each logarithm is within 2^-47 of the real one, in bits: the ratio's interval is that narrow a token.
+            self.assertLessEqual(t.log_lambda.hi - t.log_lambda.lo, 1e-13 * (k + c))
+            want = "abbreviation" if scaled >= Decimal(threshold.numerator) / Decimal(threshold.denominator) else "ordinary"
+            self.assertEqual(t.verdict, want, (word, k, c, alternative, threshold))
+            verdicts[want] += 1
+        self.assertTrue(min(verdicts.values()) > 50, verdicts)
+
+    def test_the_three_verdicts(self):
+        ore = next(t for t in self.table().result().types if t.word == "ore")
+        lo, hi = ore.score.lo, ore.score.hi
+        self.assertLess(lo, hi)
+        verdict = lambda at: next(t for t in self.table(F(99, 100), F(at)).result().types if t.word == "ore").verdict
+        # At the low end the score is proved to reach the threshold, above the high end it is proved below, and
+        # between them neither is proved.
+        self.assertEqual([verdict(at) for at in (lo, math.nextafter(lo, math.inf), hi, math.nextafter(hi, math.inf))],
+                         ["abbreviation", "undecided", "undecided", "ordinary"])
+        self.assertEqual(self.table(F(99, 100), F(hi)).result().undecided, 1)
+        self.assertEqual(len(self.table(F(99, 100), -10**6).result().abbreviations()), 15)
+
+    def test_a_text_is_counted_by_the_rule(self):
+        counts, tokens, periods = {}, 0, 0
+        for word, stops in self.cores(self.TEXT):
+            tokens += 1
+            if stops < 2:
+                with_period, without = counts.get(word, (0, 0))
+                counts[word] = (with_period + (stops == 1), without + (stops == 0))
+                periods += stops
+        found = punkt_types(self.splitter, self.TEXT)
+        self.assertEqual((found.tokens, found.periods), (tokens, periods))
+        self.assertEqual((tokens, periods), (63, 23))
+        self.assertEqual({t.word: (t.with_period, t.without_period) for t in found.types},
+                         {w: n for w, n in counts.items() if n[0]})
+        for t in found.types:
+            ratio, scaled = self.definition(t.word, t.with_period, t.without_period, periods, tokens)
+            self.holds(t.log_lambda, ratio)
+            self.holds(t.score, scaled)
+        # What so short a text teaches: the types that take their full stop more than once and are short. More than
+        # a third of its tokens end in a full stop, so one occurrence proves little: `st` and `u.s.a` stay under 3/10.
+        self.assertEqual(found.abbreviations(), ["dr", "mr", "p", "p.m"])
+        self.assertEqual({t.word for t in found.types if t.verdict == "ordinary"},
+                         {"end", "etc", "fig", "go", "late", "prof", "said", "sharp", "st", "u.s.a"})
+        # The fold of two texts is the fold of both, added in turn or merged.
+        half = self.TEXT.index("The U.S.A.")
+        fold, left, right = (PunktFold(self.splitter) for _ in range(3))
+        fold.add(self.TEXT[:half])
+        fold.add(self.TEXT[half:])
+        left.add(self.TEXT[:half])
+        right.add(self.TEXT[half:])
+        left.merge(right)
+        self.assertEqual((fold.result(), left.result()), (found, found))
+        self.assertEqual((fold.tokens, fold.distinct), (tokens, len(counts)))
+        self.assertEqual(repr(fold), f"PunktFold(tokens={tokens}, distinct={len(counts)})")
+        self.assertEqual(punkt_types(self.splitter, " \n — ... ").types, [])
+
+    def test_a_learnt_list_goes_into_a_splitter(self):
+        learnt = punkt_types(self.splitter, self.TEXT).abbreviations()
+        more = self.splitter.with_abbreviations(learnt)
+        # The delivered list, then the learnt ones it lacks, in their order: it held `dr` and `mr` already.
+        delivered = self.splitter.text().splitlines()[4].split()[1:]
+        self.assertEqual(learnt, ["dr", "mr", "p", "p.m"])
+        self.assertEqual(more.text().splitlines()[4].split()[1:], delivered + ["p", "p.m"])
+        self.assertNotEqual(more.digest(), self.splitter.digest())
+        self.assertEqual(Splitter.read(more.text()), more)
+        self.assertEqual(more.with_abbreviations(learnt + ["etc"]), more)
+        self.assertEqual(self.splitter.with_abbreviations([]), self.splitter)
+        cut = "We met at 6 p.m. Monday came. Fine."
+        self.assertEqual(len(self.splitter.split(cut).sentences()), 3)
+        self.assertEqual(more.split(cut).sentences(), ["We met at 6 p.m. Monday came.", "Fine."])
+        for bad in ("Dr", "dr."):
+            with self.assertRaises(GrammarError):
+                self.splitter.with_abbreviations([bad])
+        for bad in ("", "a b", "a\nb"):
+            with self.assertRaises(OutsideDomain):
+                self.splitter.with_abbreviations([bad])
+
+    def test_what_a_fold_refuses_and_the_ends_of_u64(self):
+        for alternative in (0, 1, -1, 2, F(3, 2)):
+            with self.assertRaises(OutsideDomain):
+                PunktFold(self.splitter, alternative)
+        with self.assertRaises(InexactRefused):
+            PunktFold(self.splitter, 0.99)
+        # Every exact threshold is taken, of either sign and however small, and is the one the result gives back.
+        for held in (F(1, 3), -7, F(1, 1 << 100), F(1, 3 << 100), 0):
+            taken = PunktFold(self.splitter, F(1, 2), held)
+            taken.add_counts("x", 1, 0)
+            taken.add_tokens(1)
+            self.assertEqual(taken.result().threshold, held)
+        fold = PunktFold(self.splitter)
+        for word in ("", "a b", "Dr", "dr.", "."):
+            with self.assertRaises(OutsideDomain):
+                fold.add_counts(word, 1, 0)
+        with self.assertRaises(OutsideDomain):
+            fold.add_counts("x", -1, 0)
+        for count in (2**64, 2**200):
+            with self.assertRaises(Overflow):
+                fold.add_tokens(count)
+        with self.assertRaises(OutsideDomain):
+            fold.merge(PunktFold(self.splitter, F(1, 2)))
+        self.assertEqual((fold.tokens, fold.distinct), (0, 0))
+        top = 2**64 - 1
+        with self.assertRaises(Overflow):
+            fold.add_counts("x", top, 1)
+        fold.add_counts("x", top, 0)
+        for more in (lambda: fold.add_counts("y", 1, 0), lambda: fold.add_tokens(1), lambda: fold.add("one more."),
+                     lambda: fold.merge(fold)):
+            with self.assertRaises(Overflow):
+                more()
+        fold.add(" — ")
+        self.assertEqual((fold.tokens, fold.distinct), (top, 1))
+        # Every token ends in a full stop: p0 is 1, the ratio is below 0, and the type is ordinary.
+        x, = fold.result().types
+        self.assertEqual((x.with_period, x.verdict), (top, "ordinary"))
+        ratio, scaled = self.definition("x", top, 0, top, top)
+        self.holds(x.log_lambda, ratio)
+        self.holds(x.score, scaled)
+        # One full stop among 2^64 − 2 tokens without: the penalty takes the score to nothing.
+        fold = PunktFold(self.splitter)
+        fold.add_counts("ab", 1, top - 1)
+        ab, = fold.result().types
+        self.assertEqual((ab.verdict, ab.score.hi), ("ordinary", 0.0))
+        self.assertLess(ab.log_lambda.hi, -1e20)
+        # A long type: e^(−length) leaves the doubles, and the score is enclosed still.
+        fold = PunktFold(self.splitter)
+        fold.add_counts("a" * 5000, 2**30, 0)
+        fold.add_tokens(2**40)
+        long, = fold.result().types
+        self.assertEqual((long.length, long.verdict, long.score.lo), (5000, "ordinary", 0.0))
+        self.assertGreater(long.score.hi, 0.0)
 
 
 if __name__ == "__main__":

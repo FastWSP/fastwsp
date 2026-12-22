@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking", "mcnemar"];
+  "ranking", "mcnemar", "punkt"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -284,6 +284,18 @@ if (isMainThread) {
       held = mcnemar(2 ** 20, 2 ** 20 + 1024);
     } else {
       line = false; // a release from before the McNemar test
+    }
+  } else if (name === "punkt") {
+    if (ground.lex?.PunktFold) {
+      const splitter = ground.lex.Splitter.read(readFileSync(new URL("lex-splitter.txt", import.meta.url), "utf8"));
+      const text = Array.from({ length: 100000 }, (_, i) => `t${(i * 7919) % 5000}${i % 7 === 0 ? "." : ""}`).join(" ");
+      before = memory();
+      held = new ground.lex.PunktFold(splitter);
+      held.add(text);
+      const types = held.result();
+      if (types.tokens !== 100000 || types.types.length !== 5000) throw new Error("memory: punkt counted another text");
+    } else {
+      line = false; // a release from before Punkt's type stage
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

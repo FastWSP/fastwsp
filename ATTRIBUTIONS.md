@@ -278,6 +278,20 @@ In order of publication. The notebook cites each one in the section that uses it
 - Smith, J. E., & Winkler, R. L. (2006). [The optimizer's curse: Skepticism and postdecision surprise in decision
   analysis](https://doi.org/10.1287/mnsc.1050.0451). Management Science, 52(3), 311–322. The best-looking of several
   equally good options looks better than it is. Credited in `STAT-OPTIMIZERS-CURSE`, named after the effect.
+- Kiss, T., & Strunk, J. (2006). [Unsupervised Multilingual Sentence Boundary
+  Detection](https://aclanthology.org/J06-4003/). Computational Linguistics, 32(4), 485–525. Punkt. Its first stage
+  decides which word types are abbreviations from a text's own counts: a log-likelihood ratio of "a full stop follows
+  the type as often as it follows any token" against "it follows it with probability 0.99" (§2.1, eq. 3 to 5),
+  scaled by e^(−length), by the internal full stops plus 1, and by length^(−c) for the c tokens without a full stop
+  (§3, eq. 8 to 11), an abbreviation where the product is at least 0.3 (eq. 12); and a list delivered is added to the
+  one learnt (§6.4.4). Credited in `LEX-PUNKT`, extended: the counts and the probabilities exact, the ratio and the
+  score enclosed, the same on every platform, and a type whose enclosure holds the threshold given as undecided. The
+  paper takes corpora already cut into tokens, so the rule that cuts a text into them is the crate's own reading. Two
+  rows of their Table 2 differ from their equations, which the crate follows: `1990s` prints 0.26 where its counts
+  give 0.03, and `mo`, printed 0.30 and set above the table's line, comes to 0.2989, below it. The two hypotheses
+  compared are theirs; for the likelihood ratio they revise they cite Dunning, T. (1993), [Accurate Methods for the
+  Statistics of Surprise and Coincidence](https://aclanthology.org/J93-1003/), Computational Linguistics, 19(1),
+  61–74, which has been read here; it is their second stage's, which the crate does not hold.
 - Weinberger, K., Dasgupta, A., Langford, J., Smola, A., & Attenberg, J. (2009). [Feature hashing for large scale
   multitask learning](https://doi.org/10.1145/1553374.1553516). ICML 2009, 1113–1120. Each feature is added, with a
   sign from a second hash, to the slot one hash gives. Credited in `LEX-HASHING`, extended: one 64-bit FNV-1a hash

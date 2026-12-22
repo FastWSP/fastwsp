@@ -41,7 +41,9 @@
 //! mod 10` of 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, measured against a recall base of its gains and 1,000
 //! more of 1: its average precision over that base, its DCG at base 2, and its nDCG; `mcnemar`,
 //! the exact McNemar test of 2^20 wins against 2^20 + 1,024 losses, a walk of 2^20 steps, and of
-//! 6 against 16.
+//! 6 against 16; `punkt`, Punkt's type stage over a text of 100,000 tokens of 5,000 types, token
+//! `i` the type `t` followed by `7919i mod 5,000`, with a full stop where `i mod 7` is 0: the fold
+//! of the text, then its result.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -59,7 +61,9 @@ mod workload;
 use fastwsp::ground::bits::Bits;
 use fastwsp::ground::block::Block;
 use fastwsp::ground::graph::Rows;
-use fastwsp::ground::lex::{block_scores, hashed_counts, tile, Cutoff, Splitter, SuffixRules};
+use fastwsp::ground::lex::{
+    block_scores, hashed_counts, tile, Cutoff, PunktFold, Splitter, SuffixRules,
+};
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
@@ -452,6 +456,19 @@ fn main() {
         )
     });
     print("mcnemar", (peak, held));
+
+    let splitter = Splitter::read(&read("lex-splitter.txt")).expect("the splitter");
+    let text = (0..100_000_usize)
+        .map(|i| format!("t{}{}", i * 7919 % 5000, if i % 7 == 0 { "." } else { "" }))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (peak, held, types) = measure(|| {
+        let mut fold = PunktFold::new(&splitter);
+        fold.add(&text).expect("the text counted");
+        fold.result().expect("the types")
+    });
+    assert_eq!((types.tokens(), types.types().len()), (100_000, 5000));
+    print("punkt", (peak, held));
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

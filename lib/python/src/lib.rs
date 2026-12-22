@@ -1879,9 +1879,262 @@ impl PySplitter {
         self.0.words(text)
     }
 
+    /// This splitter with more abbreviations: its own list, then each of `more` it does not hold
+    /// yet, in the order given, as `PunktTypes.abbreviations()` gives a learnt list. Each is
+    /// lower-cased and without its final full stop, or refused with `GrammarError`; one that is
+    /// empty or holds a space is refused with `OutsideDomain`.
+    fn with_abbreviations(&self, more: Vec<String>) -> PyResult<Self> {
+        self.0.with_abbreviations(&more).map(Self).map_err(refused)
+    }
+
     fn __repr__(&self) -> String {
         format!("Splitter(digest={:?})", self.0.digest())
     }
+}
+
+/// One candidate of Punkt's type stage (LEX-PUNKT): a type that occurs with a final full stop.
+/// `word` is the type, lower-cased and without that full stop; `with_period` and `without_period`
+/// count its tokens; `length` is its characters less its `internal` full stops; `log_lambda` and
+/// `score` are intervals of doubles that hold the revised log-likelihood ratio and the ratio
+/// times its three factors; `verdict` is `"abbreviation"`, `"ordinary"` or `"undecided"`.
+#[pyclass(frozen, module = "fastwsp.ground.lex", name = "PunktType")]
+struct PyPunktType(lex::PunktType);
+
+#[pymethods]
+impl PyPunktType {
+    /// The type: lower-cased, without its final full stop.
+    #[getter]
+    fn word(&self) -> &str {
+        self.0.word()
+    }
+
+    /// How many of its tokens end in one full stop.
+    #[getter]
+    fn with_period(&self) -> u64 {
+        self.0.with_period()
+    }
+
+    /// How many of its tokens end in none.
+    #[getter]
+    fn without_period(&self) -> u64 {
+        self.0.without_period()
+    }
+
+    /// Its characters, less its internal full stops.
+    #[getter]
+    fn length(&self) -> u64 {
+        self.0.length()
+    }
+
+    /// Its internal full stops.
+    #[getter]
+    fn internal(&self) -> u64 {
+        self.0.internal()
+    }
+
+    /// An interval of doubles holding the revised log-likelihood ratio.
+    #[getter]
+    fn log_lambda(&self) -> PyInterval {
+        PyInterval(self.0.log_lambda())
+    }
+
+    /// An interval of doubles holding the ratio times its three factors.
+    #[getter]
+    fn score(&self) -> PyInterval {
+        PyInterval(self.0.score())
+    }
+
+    /// `"abbreviation"`, `"ordinary"`, or `"undecided"` where the score's interval holds the
+    /// threshold.
+    #[getter]
+    fn verdict(&self) -> &'static str {
+        self.0.verdict().name()
+    }
+
+    fn __eq__(&self, other: &PyPunktType) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        let s = self.0.score();
+        format!(
+            "PunktType(word={:?}, with_period={}, without_period={}, score=[{:?}, {:?}], verdict={:?})",
+            self.0.word(),
+            self.0.with_period(),
+            self.0.without_period(),
+            s.lo(),
+            s.hi(),
+            self.0.verdict().name()
+        )
+    }
+}
+
+/// What Punkt's type stage found (LEX-PUNKT): `tokens` and `periods` are the tokens counted and
+/// those ending in one full stop; `alternative` and `threshold` the two values the fold was made
+/// with, as `Fraction`s; `types` every candidate, in the order of the types' code points;
+/// `abbreviations()` the learnt list, as a `Splitter` lists abbreviations; `undecided` how many
+/// candidates neither verdict is proved for.
+#[pyclass(frozen, module = "fastwsp.ground.lex", name = "PunktTypes")]
+struct PyPunktTypes(lex::PunktTypes);
+
+#[pymethods]
+impl PyPunktTypes {
+    /// The tokens counted.
+    #[getter]
+    fn tokens(&self) -> u64 {
+        self.0.tokens()
+    }
+
+    /// The tokens that end in one full stop.
+    #[getter]
+    fn periods(&self) -> u64 {
+        self.0.periods()
+    }
+
+    /// The alternative hypothesis's probability, a `Fraction`.
+    #[getter]
+    fn alternative<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.alternative())
+    }
+
+    /// The threshold a score must reach, a `Fraction`.
+    #[getter]
+    fn threshold<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        fraction(py, &self.0.threshold())
+    }
+
+    /// Every candidate, in the order of the types' code points.
+    #[getter]
+    fn types(&self) -> Vec<PyPunktType> {
+        self.0.types().iter().cloned().map(PyPunktType).collect()
+    }
+
+    /// The learnt list: the types whose verdict is `"abbreviation"`.
+    fn abbreviations(&self) -> Vec<String> {
+        self.0.abbreviations()
+    }
+
+    /// How many candidates are `"undecided"`.
+    #[getter]
+    fn undecided(&self) -> usize {
+        self.0.undecided()
+    }
+
+    fn __eq__(&self, other: &PyPunktTypes) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "PunktTypes(tokens={}, periods={}, types={}, abbreviations={}, undecided={})",
+            self.0.tokens(),
+            self.0.periods(),
+            self.0.types().len(),
+            self.0.abbreviations().len(),
+            self.0.undecided()
+        )
+    }
+}
+
+/// Punkt's type stage (LEX-PUNKT; Kiss & Strunk 2006, §2.1 and §3), a fold: which word types of
+/// the texts counted are abbreviations, from the texts' own counts. `PunktFold(splitter)` takes
+/// the splitter's first terminator as the full stop and the paper's values; `alternative` and
+/// `threshold` (ints or Fractions) give others. `add(text)` counts a text: a token's core runs
+/// from its first alphanumeric character to its last, with the full stops directly after; one
+/// full stop makes it a candidate of its lower-cased type, none a token of that type without
+/// one, and two or more an ellipsis. `add_counts(word, with_period, without_period)` and `add_tokens(tokens)`
+/// take the counts of a caller's own tokens. `merge(other)` adds another fold's counts.
+/// `result()` gives the `PunktTypes`.
+#[pyclass(frozen, module = "fastwsp.ground.lex", name = "PunktFold")]
+struct PyPunktFold(std::sync::Mutex<lex::PunktFold>);
+
+#[pymethods]
+impl PyPunktFold {
+    #[new]
+    #[pyo3(signature = (splitter, alternative=None, threshold=None))]
+    fn new(
+        splitter: &PySplitter,
+        alternative: Option<Exact>,
+        threshold: Option<Exact>,
+    ) -> PyResult<Self> {
+        let paper = lex::PunktFold::new(&splitter.0);
+        let fold = match (alternative, threshold) {
+            (None, None) => paper,
+            (a, t) => lex::PunktFold::with(
+                &splitter.0,
+                a.map_or(paper.alternative(), |a| a.0),
+                t.map_or(paper.threshold(), |t| t.0),
+            )
+            .map_err(refused)?,
+        };
+        Ok(Self(std::sync::Mutex::new(fold)))
+    }
+
+    /// Counts a text's tokens.
+    fn add(&self, text: &str) -> PyResult<()> {
+        let added = locked(&self.0).add(text);
+        added.map_err(refused)
+    }
+
+    /// Counts a type by the numbers a caller's own tokens gave.
+    fn add_counts(
+        &self,
+        word: &str,
+        with_period: Count<u64>,
+        without_period: Count<u64>,
+    ) -> PyResult<()> {
+        let added = locked(&self.0).add_counts(word, with_period.0, without_period.0);
+        added.map_err(refused)
+    }
+
+    /// Counts tokens that are no type's, such as ellipses.
+    fn add_tokens(&self, tokens: Count<u64>) -> PyResult<()> {
+        let added = locked(&self.0).add_tokens(tokens.0);
+        added.map_err(refused)
+    }
+
+    /// Adds every count of `other`, a fold of the same full stop, alternative and threshold.
+    fn merge(&self, other: &PyPunktFold) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// The tokens counted so far.
+    #[getter]
+    fn tokens(&self) -> u64 {
+        locked(&self.0).tokens()
+    }
+
+    /// The distinct types held so far: what the fold's memory grows with.
+    #[getter]
+    fn distinct(&self) -> usize {
+        locked(&self.0).distinct()
+    }
+
+    /// Every candidate with its score and verdict.
+    fn result(&self) -> PyResult<PyPunktTypes> {
+        let result = locked(&self.0).result();
+        result.map(PyPunktTypes).map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        let fold = locked(&self.0);
+        format!(
+            "PunktFold(tokens={}, distinct={})",
+            fold.tokens(),
+            fold.distinct()
+        )
+    }
+}
+
+/// Punkt's type stage over one text (LEX-PUNKT): `PunktFold(splitter)`, `add(text)` and
+/// `result()` in one call.
+#[pyfunction]
+fn lex_punkt_types(splitter: &PySplitter, text: &str) -> PyResult<PyPunktTypes> {
+    lex::punkt_types(&splitter.0, text)
+        .map(PyPunktTypes)
+        .map_err(refused)
 }
 
 /// A text already cut into paragraphs of sentences (LEX-SPLIT): what `Splitter.split` gives, or
@@ -8284,6 +8537,10 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(lex_block_scores, m)?)?;
     m.add_function(wrap_pyfunction!(lex_tile, m)?)?;
     m.add("lex_Tiling", py.get_type::<PyTiling>())?;
+    m.add("lex_PunktFold", py.get_type::<PyPunktFold>())?;
+    m.add("lex_PunktTypes", py.get_type::<PyPunktTypes>())?;
+    m.add("lex_PunktType", py.get_type::<PyPunktType>())?;
+    m.add_function(wrap_pyfunction!(lex_punkt_types, m)?)?;
     m.add("vec_Int8Vectors", py.get_type::<PyInt8Vectors>())?;
     m.add_function(wrap_pyfunction!(lp_maximize, m)?)?;
     m.add_function(wrap_pyfunction!(lp_verify, m)?)?;

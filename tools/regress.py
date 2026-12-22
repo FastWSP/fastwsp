@@ -288,6 +288,39 @@ def lex_texttiling():
             run(lambda: tile([1, 2], 1, 1, "liberal", 1)), run(lambda: tile([2**126, 0, 2**126], 0, 0, "liberal", 1))]
 
 
+@case("ground.lex.PunktFold", "ground.lex.PunktTypes", "ground.lex.PunktType", "ground.lex.punkt_types",
+      needs=("ground.lex.Splitter.with_abbreviations",))
+def lex_punkt():
+    from fastwsp.ground.lex import PunktFold, Splitter, punkt_types
+    s = Splitter.read(SPLITTER)
+    text = ("Mr. Lee met Dr. Kay at 5 p.m. (see fig. 2, p. 14). \"Wait...\" she said. The U.S.A. sent Dr. Kay, "
+            "Prof. Lee etc. to St. Ives; Dr. Kay was late. Was it 6 p.m.? It was... The end. No fig. was left, "
+            "no p. unread, and Mr. Lee said: \"Dr. Kay, at 7 p.m. we go.\" They went — at 7 p.m. sharp.")
+    table = PunktFold(s)
+    for word, k, c in [("n.h", 5, 0), ("alex", 8, 2), ("ga", 4, 0), ("ore", 5, 1), ("1990s", 5, 1), ("mo", 8, 3),
+                       ("depositor", 3, 0)]:
+        table.add_counts(word, k, c)
+    table.add_counts("a" * 40, 20_994 - 38, 0)
+    table.add_tokens(351_529 - table.tokens)
+    halves = [PunktFold(s), PunktFold(s)]
+    halves[0].add(text[:200])
+    halves[1].add(text[200:])
+    halves[0].merge(halves[1])
+    found = punkt_types(s, text)
+    edge = PunktFold(s, F(1, 2), F(3, 2))
+    edge.add_counts("x", 1, 0)
+    edge.add_tokens(1)
+    tiny = PunktFold(s, F(99, 100), F(1, 3 << 100))
+    tiny.add_counts("x", 99, 0)
+    tiny.add_tokens(1)
+    return [table.result(), found, found.abbreviations(), halves[0].tokens, halves[0].distinct,
+            s.with_abbreviations(found.abbreviations()).digest(), edge.result(), punkt_types(s, ""),
+            run(lambda: PunktFold(s, F(1), F(3, 10))), tiny.result(),
+            run(lambda: table.add_counts("ab", (1 << 64) - 1, 1)), run(lambda: table.add_counts("", 1, 0)),
+            run(lambda: table.merge(edge)), run(lambda: s.with_abbreviations(["Dr"])),
+            run(lambda: s.with_abbreviations([""]))]
+
+
 @case("ground.vec.Int8Vectors")
 def vec_int8():
     from fastwsp.ground.vec import Int8Vectors
@@ -513,7 +546,10 @@ def num_interval():
     from fastwsp.ground.num import Interval
     i = Interval.of(F(1, 3))
     a = Interval.around(F(1, 3), F(1, 8))
-    return (i.lo, i.hi, a.lo, a.hi, a.contains(F(1, 3)), Interval(1.0, 2.0).contains(F(5, 2)))
+    m = (1 << 127) - 1
+    ends = [(e.lo.hex(), e.hi.hex()) for e in map(Interval.of, (F(m), F(-m - 1), F(1, m),
+                                                               F(1, ((1 << 53) + 3) << 22)))]
+    return (i.lo, i.hi, a.lo, a.hi, a.contains(F(1, 3)), Interval(1.0, 2.0).contains(F(5, 2)), ends)
 
 
 @case("ground.num.float_error")

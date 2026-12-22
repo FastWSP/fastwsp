@@ -47,6 +47,10 @@ export declare namespace ground {
   namespace lex {
     const Pieces: typeof m.Pieces;
     type Pieces = m.Pieces;
+    const PunktFold: typeof m.PunktFold;
+    type PunktFold = m.PunktFold;
+    type PunktType = m.PunktType;
+    type PunktTypes = m.PunktTypes;
     const Splitter: typeof m.Splitter;
     type Splitter = m.Splitter;
     const SuffixRules: typeof m.SuffixRules;
@@ -60,6 +64,7 @@ export declare namespace ground {
     const blockScores: typeof m.lex_block_scores;
     const fnv1a64: typeof m.lex_fnv1a64;
     const hashedCounts: typeof m.lex_hashed_counts;
+    const punktTypes: typeof m.lex_punkt_types;
     const tile: typeof m.lex_tile;
   }
   namespace lp {
