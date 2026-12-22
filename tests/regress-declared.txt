@@ -1,5 +1,2 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities BITS-SET is added after GRAPH-PROPAGATE and STAT-INFORMATION-GAIN after STAT-WINDOWDIFF: sets as bitsets counted exactly, information gain chosen exactly with a tie given whole (LLD §6.35)
-registry_strata_bands_and_checks the ground stratum holds bits
-registry_records the registry holds 128 capabilities, with BITS-SET and STAT-INFORMATION-GAIN

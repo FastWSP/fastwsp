@@ -3054,20 +3054,39 @@ impl Logs {
     }
 }
 
-/// The ends `[lo, hi]` of `Σ a_q · log₂(q) · 2^f`. [`log2_fixed`] gives `r ≤ ⌊t⌋ ≤ r + 1` for
-/// `t = log₂(q) · 2^f`, so `t` lies in `[r, r + 2)`, and is `r` itself at a power of two. `None`
-/// when a sum leaves `i128`.
-fn fixed_ends(terms: impl Iterator<Item = (u64, i128)>, f: u32) -> Option<(i128, i128)> {
-    let (mut lo, mut hi) = (0i128, 0i128);
-    for (q, a) in terms {
-        let r = log2_fixed(&Rational::integer(i128::from(q)), f).ok()?;
+/// `log₂ k · 2^f` for a whole `k ≥ 2`, by [`log2_fixed`]: `r ≤ ⌊log₂ k · 2^f⌋ ≤ r + 1`.
+fn log2_whole(k: u64, f: u32) -> Option<i128> {
+    log2_fixed(&Rational::integer(i128::from(k)), f).ok()
+}
+
+/// The ends `[lo, hi]` of a sum `Σ a_q · log₂(q) · 2^f`, a term at a time. [`log2_fixed`] gives
+/// `r ≤ ⌊t⌋ ≤ r + 1` for `t = log₂(q) · 2^f`, so `t` lies in `[r, r + 2)`, and is `r` itself at a
+/// power of two.
+#[derive(Clone, Copy, Default)]
+struct Ends {
+    lo: i128,
+    hi: i128,
+}
+
+impl Ends {
+    /// Adds `a · log₂ q`, `r` its logarithm from [`log2_whole`]; `None` when a sum leaves `i128`.
+    fn add(&mut self, q: u64, a: i128, r: i128) -> Option<()> {
         let top = if q.is_power_of_two() { r } else { r + 2 };
         let (x, y) = (a.checked_mul(r)?, a.checked_mul(top)?);
         let (l, h) = if a > 0 { (x, y) } else { (y, x) };
-        lo = lo.checked_add(l)?;
-        hi = hi.checked_add(h)?;
+        self.lo = self.lo.checked_add(l)?;
+        self.hi = self.hi.checked_add(h)?;
+        Some(())
     }
-    Some((lo, hi))
+}
+
+/// The ends of `Σ a_q · log₂(q) · 2^f` over `terms` ([`Ends`]); `None` when a sum leaves `i128`.
+fn fixed_ends(terms: impl Iterator<Item = (u64, i128)>, f: u32) -> Option<(i128, i128)> {
+    let mut ends = Ends::default();
+    for (q, a) in terms {
+        ends.add(q, a, log2_whole(q, f)?)?;
+    }
+    Some((ends.lo, ends.hi))
 }
 
 /// The sign of a sum whose ends are `[lo, hi]`, where the ends settle it.
@@ -3248,25 +3267,53 @@ pub struct InformationGain {
 }
 
 impl InformationGain {
-    fn new(items: u64, prior: Logs, posterior: Logs, zero: bool) -> Result<Self, Error> {
-        let f = LOG2_FRAC_BITS;
-        let den = i128::from(items) << f;
-        let bits = |terms: &Logs| -> Result<num::Interval, Error> {
-            let (lo, hi) = fixed_ends(terms.0.iter().map(|(&k, &a)| (k, a)), f)
-                .ok_or(Error::Overflow { operation: GAIN })?;
-            let lo = Rational::new(lo, den)?.enclose().0.max(0.0);
-            num::Interval::new(lo, Rational::new(hi, den)?.enclose().1.max(lo))
-        };
+    fn new(parts: Parts) -> Result<Self, Error> {
+        Self::with_logs(parts, |k| log2_whole(k, LOG2_FRAC_BITS))
+    }
+
+    /// [`new`](Self::new), each count's logarithm at [`LOG2_FRAC_BITS`] places from `log`.
+    fn with_logs(
+        (items, prior, posterior, zero): Parts,
+        mut log: impl FnMut(u64) -> Option<i128>,
+    ) -> Result<Self, Error> {
+        let den = i128::from(items) << LOG2_FRAC_BITS;
+        let over = || Error::Overflow { operation: GAIN };
         let terms = prior.combine(1, &posterior, -1)?;
+        // The prior's, the posterior's and the gain's ends in one walk over the counts in order,
+        // each count's logarithm taken once. Each sum takes its terms in the order `fixed_ends`
+        // would, a count it lacks adding 0, so its ends are the same; the gain's coefficient is
+        // the prior's less the posterior's, as in `terms`.
+        let (mut p, mut q, mut g) = (Ends::default(), Ends::default(), Ends::default());
+        let (mut before, mut after) = (prior.0.iter().peekable(), posterior.0.iter().peekable());
+        loop {
+            let k = match (before.peek(), after.peek()) {
+                (Some(&(&x, _)), Some(&(&y, _))) => x.min(y),
+                (Some(&(&x, _)), None) | (None, Some(&(&x, _))) => x,
+                (None, None) => break,
+            };
+            let cp = before.next_if(|&(&x, _)| x == k).map_or(0, |(_, &c)| c);
+            let cq = after.next_if(|&(&x, _)| x == k).map_or(0, |(_, &c)| c);
+            let r = log(k).ok_or_else(over)?;
+            p.add(k, cp, r).ok_or_else(over)?;
+            q.add(k, cq, r).ok_or_else(over)?;
+            if !zero {
+                g.add(k, cp.checked_sub(cq).ok_or_else(over)?, r)
+                    .ok_or_else(over)?;
+            }
+        }
+        let bits = |e: Ends| -> Result<num::Interval, Error> {
+            let lo = num::enclose_quotient(e.lo, den)?.0.max(0.0);
+            num::Interval::new(lo, num::enclose_quotient(e.hi, den)?.1.max(lo))
+        };
         let gain = if zero {
             num::Interval::new(0.0, 0.0)?
         } else {
-            bits(&terms)?
+            bits(g)?
         };
         Ok(Self {
             items,
-            prior: bits(&prior)?,
-            posterior: bits(&posterior)?,
+            prior: bits(p)?,
+            posterior: bits(q)?,
             gain,
             zero,
             terms,
@@ -3372,6 +3419,15 @@ impl InformationGain {
 /// # Ok::<(), fastwsp::Error>(())
 /// ```
 pub fn information_gain(table: &[Vec<u64>]) -> Result<InformationGain, Error> {
+    InformationGain::new(table_parts(table)?)
+}
+
+/// `N`, the prior's and the posterior's terms, and whether the gain is 0: what a gain is built
+/// from.
+type Parts = (u64, Logs, Logs, bool);
+
+/// The parts of [`information_gain`]'s gain, refused as it is.
+fn table_parts(table: &[Vec<u64>]) -> Result<Parts, Error> {
     let over = || Error::Overflow { operation: GAIN };
     let classes = table.first().map_or(0, Vec::len);
     if classes == 0 {
@@ -3413,7 +3469,7 @@ pub fn information_gain(table: &[Vec<u64>]) -> Result<InformationGain, Error> {
             .zip(&column)
             .all(|(&c, &cj)| wide(c) * wide(items) == wide(n) * wide(cj))
     });
-    InformationGain::new(items, prior, posterior, zero)
+    Ok((items, prior, posterior, zero))
 }
 
 /// The gain of a split of `N` items into parts of `counts`, each item its own class
@@ -3439,6 +3495,11 @@ pub fn information_gain(table: &[Vec<u64>]) -> Result<InformationGain, Error> {
 /// # Ok::<(), fastwsp::Error>(())
 /// ```
 pub fn split_gain(counts: &[u64]) -> Result<InformationGain, Error> {
+    InformationGain::new(split_parts(counts)?)
+}
+
+/// The parts of [`split_gain`]'s gain, refused as it is.
+fn split_parts(counts: &[u64]) -> Result<Parts, Error> {
     let mut items = 0u64;
     let mut posterior = Logs::default();
     for &n in counts {
@@ -3453,7 +3514,7 @@ pub fn split_gain(counts: &[u64]) -> Result<InformationGain, Error> {
     let mut prior = Logs::default();
     prior.count(items, 1)?;
     let zero = counts.contains(&items);
-    InformationGain::new(items, prior, posterior, zero)
+    Ok((items, prior, posterior, zero))
 }
 
 /// The largest of some gains, found exactly ([`choose`]).
@@ -6139,6 +6200,98 @@ mod information_gain_tests {
             one.order(&split_gain(&[1, 2]).unwrap()).unwrap(),
             Ordering::Greater
         );
+    }
+
+    /// A gain takes each distinct count's logarithm once, however many of its three intervals
+    /// the count is in, and none of 1, whose logarithm is 0.
+    #[test]
+    fn a_gain_takes_one_logarithm_a_distinct_count() {
+        // The gain built as `split_gain` and `information_gain` build it, each logarithm counted,
+        // and the same gain as theirs.
+        let taken = |parts: Parts, public: InformationGain| {
+            let mut n = 0;
+            let gain = InformationGain::with_logs(parts, |k| {
+                n += 1;
+                log2_whole(k, LOG2_FRAC_BITS)
+            })
+            .unwrap();
+            assert_eq!(gain, public);
+            (n, gain)
+        };
+        let split = |c: &[u64]| taken(split_parts(c).unwrap(), split_gain(c).unwrap());
+        let table = |t: &[Vec<u64>]| taken(table_parts(t).unwrap(), information_gain(t).unwrap());
+        // 15 items in parts 1 to 5: the counts 2, 3, 4, 5 and 15.
+        let (n, gain) = split(&[1, 2, 3, 4, 5]);
+        assert_eq!(n, 5);
+        assert!(!gain.is_zero());
+        // Quinlan's outlook: items 14, classes 9 and 5, rows 5, 4 and 5, cells 2, 3, 4, 0, 3 and 2.
+        // 4 is a row and a cell, its terms cancelling: the counts 2, 3, 5, 9 and 14.
+        assert_eq!(table(&[vec![2, 3], vec![4, 0], vec![3, 2]]).0, 5);
+        // One part holds every item: the gain is 0, and 7 is taken once, for the prior and the
+        // posterior.
+        let (n, gain) = split(&[7]);
+        assert_eq!((n, gain.is_zero()), (1, true));
+        // The extremes: one item, whose every logarithm is 0, and the largest count.
+        assert_eq!(split(&[1]).0, 0);
+        assert_eq!(split(&[u64::MAX - 1, 1]).0, 2);
+    }
+
+    /// Each gain's prior, posterior and gain, every end a double's bits, at few counts, many and
+    /// the largest, as Python and JavaScript pin them.
+    #[test]
+    fn the_intervals_in_bits_are_pinned_to_the_last_bit() {
+        let (top, half) = (u64::MAX, 1u64 << 63);
+        for (g, want) in [
+            (
+                split_gain(&[1, 2, 3, 4, 5]),
+                [
+                    0x400f_414f_db49_8220u64,
+                    0x400f_414f_db49_8230,
+                    0x3ffc_1f46_15f9_92d5,
+                    0x3ffc_1f46_15f9_92e7,
+                    0x4001_31ac_d04c_b8ac,
+                    0x4001_31ac_d04c_b8c6,
+                ],
+            ),
+            (
+                information_gain(&[vec![2, 3], vec![4, 0], vec![3, 2]]),
+                [
+                    0x3fee_16d2_942c_1b46,
+                    0x3fee_16d2_942c_1bc7,
+                    0x3fe6_3172_b364_e764,
+                    0x3fe6_3172_b364_e7ae,
+                    0x3fcf_957f_831c_ce64,
+                    0x3fcf_957f_831c_d18a,
+                ],
+            ),
+            (
+                split_gain(&[top - 1, 1]),
+                [
+                    0x404f_ffff_ffff_ffff,
+                    0x4050_0000_0000_0001,
+                    0x404f_ffff_ffff_ffff,
+                    0x4050_0000_0000_0001,
+                    0,
+                    0x3d00_0200_0000_0000,
+                ],
+            ),
+            (
+                information_gain(&[vec![half, 0], vec![0, half - 1]]),
+                [
+                    0x3fef_ffff_ffff_ffd0,
+                    0x3ff0_0000_0000_0018,
+                    0,
+                    0,
+                    0x3fef_ffff_ffff_ffd0,
+                    0x3ff0_0000_0000_0018,
+                ],
+            ),
+        ] {
+            let g = g.unwrap();
+            let got = [g.prior(), g.posterior(), g.gain()].map(|i| [i.lo(), i.hi()]);
+            let bits: Vec<u64> = got.as_flattened().iter().map(|x| x.to_bits()).collect();
+            assert_eq!(bits, want);
+        }
     }
 
     #[test]

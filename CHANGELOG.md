@@ -7,6 +7,30 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Changed
+
+- **An information gain is built in about a quarter of the time, every bit of it the same.** `information_gain` and
+  `split_gain` take each count's logarithm once for the three intervals, where they took it for each interval it is
+  in, and enclose each interval's ends in integers without reducing them. `log2_fixed` scales a value by a shift and
+  one division where the numerator fits, where it divided a bit at a time, and squares in one 64-bit product.
+  `Rational::enclose`, and so `Interval::of`, finds the doubles either side of a value between `2^-60` and `2^60` by
+  one division, and walks to them as before elsewhere. Every gain, interval, logarithm and enclosure is what it was,
+  bit for bit. Measured on one machine, release builds: `split_gain` of 12 counts in 3.4 µs instead of 12 µs, and
+  `log2_fixed` in 150 ns instead of 260; choosing the next of 16 attributes over 10,000 items, each split counted
+  from bitsets, in 0.048 ms instead of 0.158 in Rust, 0.072 instead of 0.181 in Python and 0.163 instead of 0.353 in
+  Node. The logarithms are taken in one walk over the counts that holds nothing, so the memory run's gain case peaks
+  at 2,552 bytes in Rust, as 0.8.12's source does; 0.8.12's entry above and the design gave 2,880. See
+  [LLD §6.35](FASTWSP-SPEC-LLD.md#635-sets-as-bitsets-and-the-attribute-of-the-most-information-chosen-exactly-bits-set-stat-information-gain).
+
+### Tests
+
+- A gain takes one logarithm for each distinct count (Rust); `log2_fixed` gives what the long division gave, and the
+  doubles found in integers are the walk's, over seeded draws of every size, in lowest terms or not (Rust); a gain's
+  three intervals are pinned to the bit at the extremes of `u64` in Rust, Python and JavaScript, and enclosures and
+  logarithms at the extremes of `i128` in Python and JavaScript.
+
 ## 0.8.12
 
 ### Added

@@ -766,6 +766,33 @@ class InformationGains(unittest.TestCase):
         self.assertEqual((fold.seen, fold.choice.best), (1, [0]))  # unchanged by the refusal
         self.assertEqual(split_gain([(1 << 40) - 1, 1]).order(split_gain([(1 << 40) - 2, 2])), -1)
 
+    def test_the_intervals_in_bits_are_pinned_to_the_last_bit(self):
+        """Each gain's prior, posterior and gain, every end a double written in hex, at few counts, many counts and
+        the largest: a count's logarithm shared by the three intervals, and the ends enclosed in integers, give these
+        bits."""
+        top, half = (1 << 64) - 1, 1 << 63
+        pinned = [
+            (split_gain([1, 2, 3, 4, 5]), "0x1.f414fdb498220p+1 0x1.f414fdb498230p+1", "0x1.c1f4615f992d5p+0",
+             "0x1.c1f4615f992e7p+0", "0x1.131acd04cb8acp+1 0x1.131acd04cb8c6p+1"),
+            (information_gain([[2, 3], [4, 0], [3, 2]]), "0x1.e16d2942c1b46p-1 0x1.e16d2942c1bc7p-1",
+             "0x1.63172b364e764p-1", "0x1.63172b364e7aep-1", "0x1.f957f831cce64p-3 0x1.f957f831cd18ap-3"),
+            (split_gain([top - 1, 1]), "0x1.fffffffffffffp+5 0x1.0000000000001p+6", "0x1.fffffffffffffp+5",
+             "0x1.0000000000001p+6", "0x0.0p+0 0x1.0020000000000p-47"),
+            (split_gain([half, half - 1]), "0x1.fffffffffffffp+5 0x1.0000000000001p+6", "0x1.f7fffffffffffp+5",
+             "0x1.f800000000001p+5", "0x1.fffffffffffd0p-1 0x1.0000000000018p+0"),
+            (information_gain([[half, 0], [0, half - 1]]), "0x1.fffffffffffd0p-1 0x1.0000000000018p+0", "0x0.0p+0",
+             "0x0.0p+0", "0x1.fffffffffffd0p-1 0x1.0000000000018p+0"),
+            (split_gain([7]), "0x1.675767f540428p+1 0x1.675767f540438p+1", "0x1.675767f540428p+1",
+             "0x1.675767f540438p+1", "0x0.0p+0 0x0.0p+0"),
+            (split_gain([1, 1]), "0x1.0000000000000p+0 0x1.0000000000000p+0", "0x0.0p+0", "0x0.0p+0",
+             "0x1.0000000000000p+0 0x1.0000000000000p+0"),
+            (split_gain(list(range(1, 200))), "0x1.c8f9b2e46f22cp+3 0x1.c8f9b2e46f230p+3", "0x1.bacfcfed2e526p+2",
+             "0x1.bacfcfed2e52ep+2", "0x1.d72395dbaff2ap+2 0x1.d72395dbaff3ap+2"),
+        ]
+        for g, *ends in pinned:
+            got = [g.prior.lo, g.prior.hi, g.posterior.lo, g.posterior.hi, g.gain.lo, g.gain.hi]
+            self.assertEqual(" ".join(x.hex() for x in got), " ".join(ends))
+
     def test_gains_apart_in_bits_are_ordered_whatever_their_counts(self):
         # About one bit over 2^64 - 1 items against about 2^-59 bits over 2^64 - 2: their common count would pass i128,
         # but the intervals in bits are apart.

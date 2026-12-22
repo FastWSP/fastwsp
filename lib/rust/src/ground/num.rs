@@ -336,6 +336,12 @@ impl Rational {
     /// one of them is exact and [`to_f64`](Self::to_f64) is within one and a half units; the
     /// enclosure then widens by two units in the last place each side of it.
     pub fn enclose(&self) -> (f64, f64) {
+        adjacent(self.num, self.den).unwrap_or_else(|| self.walk())
+    }
+
+    /// [`enclose`](Self::enclose) by a walk from [`to_f64`](Self::to_f64), each double read back
+    /// exactly and compared.
+    fn walk(&self) -> (f64, f64) {
         let f = self.to_f64();
         let exact = |g: f64| Self::from_f64(g).ok();
         match exact(f).map(|g| g.cmp(self)) {
@@ -1001,6 +1007,64 @@ pub const LOG2_FRAC_BITS: u32 = 48;
 /// The most binary places [`cos_fixed`] gives.
 pub const COS_FRAC_BITS: u32 = 62;
 
+/// The doubles either side of `num / den`, or one double twice when it is exactly one, found in
+/// integers: `None` for `den ≤ 0`, for a value outside `[2^-60, 2^60)` in magnitude other than 0,
+/// and where `num · 2^s` passes `u128`, `s` the shift that puts 53 bits above the point once the
+/// denominator's factors of two are taken out. Where it answers, it is [`Rational::enclose`]'s
+/// answer for the value in lowest terms: in that range every double near the value reads back
+/// exactly, so the walk ends at the same two doubles.
+fn adjacent(num: i128, den: i128) -> Option<(f64, f64)> {
+    if den <= 0 {
+        return None;
+    }
+    if num == 0 {
+        return Some((0.0, 0.0));
+    }
+    let a = num.unsigned_abs();
+    let t = den.trailing_zeros();
+    let b = den.unsigned_abs() >> t;
+    let bits = |v: u128| (128 - v.leading_zeros()) as i32;
+    // a / b lies in (2^(bits(a) − bits(b) − 1), 2^(bits(a) − bits(b) + 1)), so a · 2^s / b lies in
+    // (2^52, 2^54).
+    let s = 53 - bits(a) + bits(b);
+    let (mut q, mut exact) = if s >= 0 {
+        let s = s.unsigned_abs();
+        if s > a.leading_zeros() {
+            return None;
+        }
+        let n = a << s;
+        (n / b, n.is_multiple_of(b))
+    } else {
+        let k = s.unsigned_abs();
+        let high = a >> k;
+        (high / b, a & ((1 << k) - 1) == 0 && high.is_multiple_of(b))
+    };
+    // The value is in [q · 2^e, (q + 1) · 2^e).
+    let mut e = -s - t as i32;
+    if q >> 53 != 0 {
+        exact &= q & 1 == 0;
+        q >>= 1;
+        e += 1;
+    }
+    if !(-112..=7).contains(&e) {
+        return None;
+    }
+    // q < 2^53 and q + 1 ≤ 2^53 are doubles; times 2^e, a normal double, each stays exact.
+    let scale = f64::from_bits(((e + 1023) as u64) << 52);
+    let lo = q as f64 * scale;
+    let hi = if exact { lo } else { (q + 1) as f64 * scale };
+    Some(if num < 0 { (-hi, -lo) } else { (lo, hi) })
+}
+
+/// [`Rational::new`]`(num, den)` enclosed by [`Rational::enclose`], without reducing it where the
+/// doubles either side are found in integers. Refused as [`Rational::new`] refuses.
+pub(crate) fn enclose_quotient(num: i128, den: i128) -> Result<(f64, f64), Error> {
+    match adjacent(num, den) {
+        Some(ends) => Ok(ends),
+        None => Ok(Rational::new(num, den)?.enclose()),
+    }
+}
+
 /// `floor(a · 2^s / b)` for `a ≥ 0`, `b > 0`, by long division a bit at a time, so that nothing
 /// is formed larger than `b` but the quotient; `None` when the quotient leaves `u128`.
 fn shifted_quotient(a: u128, b: u128, s: u32) -> Option<u128> {
@@ -1088,17 +1152,27 @@ pub fn log2_fixed(x: &Rational, frac_bits: u32) -> Result<i128, Error> {
         n -= 1;
     }
     const P: i32 = 62;
-    // y = ⌊x · 2^(P − n)⌋, in [2^P, 2^(P+1)).
+    // y = ⌊x · 2^(P − n)⌋, in [2^P, 2^(P+1)): a shift, and one division unless x is whole,
+    // where num · 2^(P − n) fits in u128; by long division where it does not.
     let mut y: u128 = if n <= P {
-        shifted_quotient(num, den, (P - n).unsigned_abs())
-            .ok_or_else(|| out("the scaled value does not fit".into()))?
+        let s = (P - n).unsigned_abs();
+        if s > num.leading_zeros() {
+            shifted_quotient(num, den, s)
+                .ok_or_else(|| out("the scaled value does not fit".into()))?
+        } else if den == 1 {
+            num << s
+        } else {
+            (num << s) / den
+        }
     } else {
         (num / den) >> (n - P).unsigned_abs()
     };
     let two: u128 = 2 << P;
     let mut r = i128::from(n) << frac_bits;
     for i in (0..frac_bits).rev() {
-        y = (y * y) >> P;
+        // y < 2^(P+1) = 2^63, so it is a u64 and its square one widening product.
+        let w = y as u64;
+        y = (u128::from(w) * u128::from(w)) >> P;
         if y >= two {
             y >>= 1;
             r += 1 << i;
@@ -1293,6 +1367,85 @@ mod tests {
                 matches!(log2_fixed(&x, f), Err(Error::OutsideDomain { .. })),
                 "{x} {f}"
             );
+        }
+    }
+
+    /// [`log2_fixed`] as 0.8.12 computed it: the scaled value by long division a bit at a time,
+    /// and each square a product of two `u128`.
+    fn log2_by_long_division(x: &Rational, frac_bits: u32) -> i128 {
+        let (num, den) = (x.num.unsigned_abs(), x.den.unsigned_abs());
+        let bits = |v: u128| i32::try_from(128 - v.leading_zeros()).unwrap_or(128);
+        let mut n = bits(num) - bits(den);
+        let at_least = if n >= 0 {
+            num >= den << n.unsigned_abs()
+        } else {
+            num << n.unsigned_abs() >= den
+        };
+        if !at_least {
+            n -= 1;
+        }
+        const P: i32 = 62;
+        let mut y: u128 = if n <= P {
+            shifted_quotient(num, den, (P - n).unsigned_abs()).unwrap()
+        } else {
+            (num / den) >> (n - P).unsigned_abs()
+        };
+        let two: u128 = 2 << P;
+        let mut r = i128::from(n) << frac_bits;
+        for i in (0..frac_bits).rev() {
+            y = (y * y) >> P;
+            if y >= two {
+                y >>= 1;
+                r += 1 << i;
+            }
+        }
+        r
+    }
+
+    /// The logarithm gives what the long division gave, at every place count: whole numbers up
+    /// to 2^127 − 1, powers of two either side of 1, and rationals whose numerator shifted to 62
+    /// places leaves `u128` and whose denominator is 1, odd, large or a power of two.
+    #[test]
+    fn the_logarithm_gives_what_the_long_division_gave() {
+        let mut xs: Vec<Rational> = (1..=4096).map(Rational::integer).collect();
+        for e in 0..127u32 {
+            let p = 1i128 << e;
+            xs.extend([p, p - 1, p + 1, p | (p >> 1)].map(|n| Rational::integer(n.max(1))));
+            xs.push(Rational::new(1, p).unwrap());
+            xs.push(Rational::new(3, p.max(4)).unwrap());
+        }
+        xs.extend(
+            [
+                (i128::MAX, 1),
+                (1, i128::MAX),
+                (i128::MAX, i128::MAX - 1),
+                (i128::MAX - 1, i128::MAX),
+                (i128::MAX, 3),
+                (3, i128::MAX),
+                (1 << 100, (1 << 99) + 1),
+                ((1 << 64) + 1, 1 << 63),
+                (u64::MAX.into(), 1),
+            ]
+            .map(|(n, d)| Rational::new(n, d).unwrap()),
+        );
+        let mut s = crate::ground::seed::Seed(20_261_222).stream("check.log2.long");
+        for _ in 0..4000 {
+            let mut big = || {
+                let bits = 1 + s.below(127).unwrap();
+                let x = (u128::from(s.next_u64()) << 64) | u128::from(s.next_u64());
+                i128::try_from(x >> (128 - bits)).unwrap().max(1)
+            };
+            let (n, d) = (big(), big());
+            xs.push(Rational::new(n, d).unwrap());
+        }
+        for x in &xs {
+            for f in [0, 1, 2, 7, 16, 31, 47, LOG2_FRAC_BITS] {
+                assert_eq!(
+                    log2_fixed(x, f).unwrap(),
+                    log2_by_long_division(x, f),
+                    "{x} at {f}"
+                );
+            }
         }
     }
 
@@ -1956,6 +2109,89 @@ mod tests {
         assert_eq!(compare(2 * b, b, 2 * d + 1, d), Ordering::Less);
         assert_eq!(compare(2 * b + 1, b, 2 * d, d), Ordering::Greater);
         assert_eq!(compare(2 * b + 1, b, 2 * d + 1, d), Ordering::Greater);
+    }
+
+    /// Where the doubles either side are found in integers they are the walk's, for the value
+    /// in lowest terms or not: whole numbers and their reciprocals, powers of two, doubles exactly,
+    /// the extremes of `i128`, values just inside and outside the range, and random quotients of
+    /// every size, either sign.
+    #[test]
+    fn the_doubles_found_in_integers_are_the_walks() {
+        let mut pairs: Vec<(i128, i128)> = Vec::new();
+        for k in 1..=2000i128 {
+            pairs.extend([(k, 1), (1, k), (-k, 3), (k, 1 << 48), (k * 7 + 1, k + 11)]);
+        }
+        for e in 0..127u32 {
+            let p = 1i128 << e;
+            pairs.extend([
+                (p, 1),
+                (1, p),
+                (p - 1, p),
+                (p + 1, p.max(2)),
+                (-p, 1),
+                (3, p),
+            ]);
+        }
+        let max = i128::MAX;
+        pairs.extend([
+            (max, 1),
+            (1, max),
+            (max, max - 1),
+            (i128::MIN, 1),
+            (i128::MIN, max),
+            (-max, 1 << 70),
+            (1, 1 << 60),
+            ((1 << 60) - 1, 1),
+            (1 << 60, 1),
+            (1, (1 << 60) + 1),
+            (0, 5),
+        ]);
+        let mut s = crate::ground::seed::Seed(20_261_222).stream("test.adjacent");
+        for _ in 0..40_000 {
+            let mut big = || {
+                let bits = 1 + s.below(127).unwrap();
+                let x = (u128::from(s.next_u64()) << 64) | u128::from(s.next_u64());
+                i128::try_from(x >> (128 - bits)).unwrap().max(1)
+            };
+            let (n, d) = (big(), big());
+            pairs.push((n, d));
+            pairs.push((-n, d));
+        }
+        // A gain's ends: a sum in units of 2^-48 over N items.
+        for k in 0..20_000u64 {
+            let items = 1 + (k * 2_654_435_761) % (1 << (1 + k % 63));
+            let lo = i128::from(k * 977) << (k % 60);
+            pairs.push((lo, i128::from(items) << 48));
+            pairs.push((-lo / 3, i128::from(items) << 48));
+        }
+        let mut found = 0;
+        for &(n, d) in &pairs {
+            let r = Rational::new(n, d).unwrap();
+            if let Some(ends) = adjacent(n, d) {
+                found += 1;
+                let walked = r.walk();
+                assert_eq!(
+                    (ends.0.to_bits(), ends.1.to_bits()),
+                    (walked.0.to_bits(), walked.1.to_bits()),
+                    "{n}/{d}"
+                );
+                // The same in lowest terms, and scaled by a common factor where it fits.
+                assert_eq!(adjacent(r.num, r.den), Some(ends), "{r}");
+                if let (Some(n3), Some(d3)) = (n.checked_mul(3), d.checked_mul(3)) {
+                    assert!(adjacent(n3, d3).is_none_or(|e| e == ends), "{n}/{d} by 3");
+                }
+            }
+            assert_eq!(r.enclose(), adjacent(n, d).unwrap_or_else(|| r.walk()));
+            assert_eq!(enclose_quotient(n, d), Ok(r.enclose()));
+        }
+        assert!(found > pairs.len() / 2, "{found} of {}", pairs.len());
+        assert!(adjacent(1, 0).is_none() && adjacent(1, -2).is_none());
+        assert!(enclose_quotient(1, 0).is_err());
+        // Outside [2^-60, 2^60) the walk answers.
+        assert!(adjacent(1 << 60, 1).is_none() && adjacent(1, (1 << 60) + 1).is_none());
+        // 2^60 − 1 needs 60 bits: the doubles there are 128 apart.
+        let top = (1u64 << 60) as f64;
+        assert_eq!(adjacent((1 << 60) - 1, 1), Some((top - 128.0, top)));
     }
 
     #[test]

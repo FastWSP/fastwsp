@@ -268,6 +268,35 @@ class FixedPoint(unittest.TestCase):
             for f in (0, 16, 48):
                 self.assertEqual(log2_fixed(F(2) ** e, f), e << f)
 
+    def test_an_enclosure_and_a_logarithm_are_pinned_to_the_bit(self):
+        """The doubles either side of a rational, each written in hex, found in integers or by the walk where a value
+        is too large or too small to read back; and the logarithm at 48 places at the extremes of i128."""
+        m = (1 << 127) - 1
+        for x, lo, hi in [
+            (F(1, 3), "0x1.5555555555555p-2", "0x1.5555555555556p-2"),
+            (F(-1, 10), "-0x1.999999999999ap-4", "-0x1.9999999999999p-4"),
+            (F((1 << 60) - 1), "0x1.fffffffffffffp+59", "0x1.0000000000000p+60"),
+            (F(1, m), "0x1.ffffffffffffep-128", "0x1.0000000000002p-127"),
+            (F(m, 3), "0x1.5555555555555p+125", "0x1.5555555555556p+125"),
+            (F(1 << 100, (1 << 99) + 1), "0x1.fffffffffffffp+0", "0x1.0000000000000p+1"),
+            (F(-7, 1 << 70), "-0x1.c000000000000p-68", "-0x1.c000000000000p-68"),
+            (F(m), "0x1.ffffffffffffep+126", "0x1.0000000000002p+127"),
+            (F(-m - 1), "-0x1.0000000000002p+127", "-0x1.ffffffffffffep+126"),
+            (F(5, (1 << 61) + 1), "0x1.3ffffffffffffp-59", "0x1.4000000000000p-59"),
+        ]:
+            i = Interval.of(x)
+            self.assertEqual((i.lo.hex(), i.hi.hex()), (lo, hi), x)
+        for x, r in [
+            (F(m), 35747322042253311),
+            (F(1, m), -35747322042253312),
+            (F(m, m - 1), 0),
+            (F(3, 1 << 100), -27701370388087850),
+            (F((1 << 64) - 1), 18014398509481983),
+            (F(m, 3), 35301194759275561),
+            (F(12345678901234567890123, 98765), 15986290239400439),
+        ]:
+            self.assertEqual(log2_fixed(x, 48), r, x)
+
     def test_the_logarithm_refuses_what_has_none(self):
         for x, f in ((0, 16), (-1, 16), (F(-1, 3), 0), (1, 49)):
             with self.assertRaises(OutsideDomain):

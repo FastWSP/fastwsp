@@ -1103,6 +1103,44 @@ test("naive Bayes counted as a fold scores as Python's, as decimal text, and its
   assert.throws(() => unseen.network(8), refusal("OutsideDomain"));
 });
 
+test("a gain's intervals, an enclosure and a logarithm are pinned to the bit, as Python's are", () => {
+  const { splitGain, informationGain } = measure.stat;
+  const { Interval, Rational, log2Fixed } = ground.num;
+  const bits = (x) => {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, x);
+    return view.getBigUint64(0).toString(16);
+  };
+  const top = (1n << 64n) - 1n, half = 1n << 63n;
+  for (const [g, ends] of [
+    [splitGain([1, 2, 3, 4, 5]), "400f414fdb498220 400f414fdb498230 3ffc1f4615f992d5 3ffc1f4615f992e7 400131acd04cb8ac 400131acd04cb8c6"],
+    [informationGain([[2, 3], [4, 0], [3, 2]]), "3fee16d2942c1b46 3fee16d2942c1bc7 3fe63172b364e764 3fe63172b364e7ae 3fcf957f831cce64 3fcf957f831cd18a"],
+    [splitGain([top - 1n, 1n]), "404fffffffffffff 4050000000000001 404fffffffffffff 4050000000000001 0 3d00020000000000"],
+    [informationGain([[half, 0n], [0n, half - 1n]]), "3fefffffffffffd0 3ff0000000000018 0 0 3fefffffffffffd0 3ff0000000000018"],
+  ]) {
+    assert.equal([g.prior.lo, g.prior.hi, g.posterior.lo, g.posterior.hi, g.gain.lo, g.gain.hi].map(bits).join(" "), ends);
+  }
+  const m = (1n << 127n) - 1n;
+  for (const [n, d, ends] of [
+    [1n, 3n, "3fd5555555555555 3fd5555555555556"],
+    [(1n << 60n) - 1n, 1n, "43afffffffffffff 43b0000000000000"],
+    [1n, m, "37fffffffffffffe 3800000000000002"],
+    [-7n, 1n << 70n, "bbbc000000000000 bbbc000000000000"],
+    [5n, (1n << 61n) + 1n, "3c43ffffffffffff 3c44000000000000"],
+  ]) {
+    const i = Interval.of(new Rational(n, d));
+    assert.equal([i.lo, i.hi].map(bits).join(" "), ends);
+  }
+  for (const [n, d, r] of [
+    [m, 1n, "35747322042253311"],
+    [1n, m, "-35747322042253312"],
+    [m, m - 1n, "0"],
+    [3n, 1n << 100n, "-27701370388087850"],
+    [top, 1n, "18014398509481983"],
+    [12345678901234567890123n, 98765n, "15986290239400439"],
+  ]) assert.equal(log2Fixed(new Rational(n, d), 48), r);
+});
+
 test("a logarithm and a cosine in fixed point are Python's, as decimal text", () => {
   const { Rational, cosFixed, log2Fixed } = ground.num;
   assert.equal(log2Fixed("3/2", 16), "38336");
