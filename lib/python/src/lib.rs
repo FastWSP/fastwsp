@@ -2137,6 +2137,94 @@ fn lex_punkt_types(splitter: &PySplitter, text: &str) -> PyResult<PyPunktTypes> 
         .map_err(refused)
 }
 
+/// Dunning's log-likelihood ratio of two binomials (LEX-DUNNING), as `log_likelihood` and
+/// `pair_likelihood` give it. `counts` is the two binomials, `(k1, n1, k2, n2)`. `ratio` is an
+/// interval of doubles that holds `−2 log λ`, its low end never below 0, and `[0, 0]` exactly
+/// where the two proportions are equal. `ordering` is -1, 0 or 1 as the first proportion is
+/// below, equal to or above the second, exactly. `reaches(threshold)` is `True` or `False` where
+/// the interval's ends prove it, and `None` where the interval holds the threshold.
+#[pyclass(frozen, module = "fastwsp.ground.lex", name = "LogLikelihood")]
+struct PyLogLikelihood(lex::LogLikelihood);
+
+#[pymethods]
+impl PyLogLikelihood {
+    /// The two binomials compared: `(k1, n1, k2, n2)`.
+    #[getter]
+    fn counts(&self) -> (u64, u64, u64, u64) {
+        self.0.counts()
+    }
+
+    /// An interval of doubles holding `−2 log λ`.
+    #[getter]
+    fn ratio(&self) -> PyInterval {
+        PyInterval(self.0.ratio())
+    }
+
+    /// -1, 0 or 1 as `k1/n1` is below, equal to or above `k2/n2`, exactly.
+    #[getter]
+    fn ordering(&self) -> i8 {
+        match self.0.ordering() {
+            std::cmp::Ordering::Less => -1,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => 1,
+        }
+    }
+
+    /// Whether `−2 log λ` is at least `threshold`, an int or a Fraction: `True` or `False` where
+    /// it is proved, `None` where the interval holds the threshold.
+    fn reaches(&self, threshold: Exact) -> Option<bool> {
+        self.0.reaches(&threshold.0)
+    }
+
+    fn __eq__(&self, other: &PyLogLikelihood) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        let ((k1, n1, k2, n2), r) = (self.0.counts(), self.0.ratio());
+        format!(
+            "LogLikelihood(counts=({k1}, {n1}, {k2}, {n2}), ratio=[{:?}, {:?}], ordering={})",
+            r.lo(),
+            r.hi(),
+            self.ordering()
+        )
+    }
+}
+
+/// Dunning's log-likelihood ratio of two binomials (LEX-DUNNING; Dunning 1993, §5.3): `k1` of
+/// `n1` against `k2` of `n2`, as a `LogLikelihood`. The proportions are exact, each logarithm is
+/// the crate's fixed-point one, and the ratio is the same interval on every platform, about
+/// `(n1 + n2)·10^-14` wide. `OutsideDomain` where a total is 0 or a count passes its total;
+/// `Overflow` where a quotient of two proportions leaves `i128`, never below `2^63`.
+#[pyfunction]
+fn lex_log_likelihood(
+    k1: Count<u64>,
+    n1: Count<u64>,
+    k2: Count<u64>,
+    n2: Count<u64>,
+) -> PyResult<PyLogLikelihood> {
+    lex::log_likelihood(k1.0, n1.0, k2.0, n2.0)
+        .map(PyLogLikelihood)
+        .map_err(refused)
+}
+
+/// The log-likelihood ratio of a pair of words from its four counts (LEX-DUNNING): `pair`, how
+/// often the second follows the first; `first` and `second`, how often each occurs; `tokens`,
+/// the tokens counted. It compares the second word after the first, `pair` of `first`, with the
+/// second word after any other token, `second − pair` of `tokens − first`. `ordering` is 1
+/// exactly where `pair/first > second/tokens`.
+#[pyfunction]
+fn lex_pair_likelihood(
+    pair: Count<u64>,
+    first: Count<u64>,
+    second: Count<u64>,
+    tokens: Count<u64>,
+) -> PyResult<PyLogLikelihood> {
+    lex::pair_likelihood(pair.0, first.0, second.0, tokens.0)
+        .map(PyLogLikelihood)
+        .map_err(refused)
+}
+
 /// A text already cut into paragraphs of sentences (LEX-SPLIT): what `Splitter.split` gives, or
 /// what a splitter outside fastwsp gave. `Pieces(paragraphs)` takes a list of paragraphs, each a
 /// list of sentences, and refuses with `OutsideDomain` an empty paragraph, or a sentence that is
@@ -8541,6 +8629,9 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("lex_PunktTypes", py.get_type::<PyPunktTypes>())?;
     m.add("lex_PunktType", py.get_type::<PyPunktType>())?;
     m.add_function(wrap_pyfunction!(lex_punkt_types, m)?)?;
+    m.add("lex_LogLikelihood", py.get_type::<PyLogLikelihood>())?;
+    m.add_function(wrap_pyfunction!(lex_log_likelihood, m)?)?;
+    m.add_function(wrap_pyfunction!(lex_pair_likelihood, m)?)?;
     m.add("vec_Int8Vectors", py.get_type::<PyInt8Vectors>())?;
     m.add_function(wrap_pyfunction!(lp_maximize, m)?)?;
     m.add_function(wrap_pyfunction!(lp_verify, m)?)?;

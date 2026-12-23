@@ -1,5 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities LEX-PUNKT is added after LEX-TEXTTILING-DEPTH: Punkt's type stage, abbreviation types learnt from a text's counts by Kiss & Strunk's scaled log-likelihood ratio, the counts exact, the score enclosed and the verdict three-valued (LLD §6.38)
-registry_records the registry holds 135 capabilities, with LEX-PUNKT
-num_interval the case now encloses values at the ends of i128 and one below 2^-73, which Rational::enclose gives as two adjacent doubles either side of the value where 0.8.16 gave a pair four units wide, or one the value lay just outside (LLD §4.5, §6.38); what it gave before is unchanged
+registry_capabilities LEX-DUNNING is added after LEX-PUNKT: Dunning's log-likelihood ratio of two binomials, −2 log λ as an interval of doubles that holds the real value, which proportion is the larger given exactly, and a threshold read only where the interval clears it (LLD §6.39)
+registry_records the registry holds 136 capabilities, with LEX-DUNNING

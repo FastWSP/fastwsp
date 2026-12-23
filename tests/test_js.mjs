@@ -1119,6 +1119,100 @@ test("PunktTypes and PunktType are the types of the record a fold and punktTypes
   assert.match(index, /namespace lex \{[^}]*type PunktType = m\.PunktType;[^}]*type PunktTypes = m\.PunktTypes;/);
 });
 
+test("Dunning's log-likelihood ratio is Python's: the same doubles, which way it leans, a threshold read or left open", () => {
+  const { LogLikelihood, logLikelihood, pairLikelihood } = ground.lex;
+  const bits = (x) => {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, x);
+    return view.getBigUint64(0).toString(16);
+  };
+  const top = (1n << 64n) - 1n, half = (1n << 63n) - 1n;
+  const held = [];
+  const of = (...counts) => {
+    const found = logLikelihood(...counts);
+    held.push(found);
+    return found;
+  };
+  // The intervals tests/test_lex.py pins, bit for bit: nothing of a platform's mathematical library is in them.
+  for (const [counts, ends] of [
+    [[30, 100, 10, 100], "4029f16a53639636 4029f16a53639a57"],
+    [[110, 2552, 111, 29225], "4070eb8cced486c3 4070eb8cced49c49"],
+    [[21, 35775, 17, 811432], "405488d116b7f54d 405488d116c0eb37"],
+    [[1, 1, 0, 1], "40062e42fefa39ee 40062e42fefa39f1"],
+    [[1n << 62n, half, 1, half], "43db9e1319cf4924 43db9e1319cf49da"],
+    [[top, top, 1, top], "44062e42fefa39e2 44062e42fefa39fc"],
+  ]) {
+    const found = of(...counts);
+    assert.ok(found instanceof LogLikelihood);
+    const ratio = found.ratio;
+    assert.equal([ratio.lo, ratio.hi].map(bits).join(" "), ends);
+    assert.equal(found.ordering, 1);
+    assert.deepEqual(found.counts.map(BigInt), counts.map(BigInt));
+    ratio.free();
+  }
+  const swiss = of(110, 2552, 111, 29225);
+  assert.ok(Object.isFrozen(swiss.counts));
+  assert.deepEqual(swiss.counts, [110, 2552, 111, 29225]);
+  assert.deepEqual(of(top, top, 1n, top).counts, [top, top, 1, top]);
+  // Dunning 1993, Table 2's first row, 270.72 as printed, and the same number with rows and columns exchanged.
+  const [rows, columns] = [swiss.ratio, of(110, 221, 2442, 31556).ratio];
+  for (const r of [rows, columns]) assert.ok(Math.abs(r.lo - 270.72) < 0.005 && Math.abs(r.hi - 270.72) < 0.005);
+  assert.ok(rows.lo <= columns.hi && columns.lo <= rows.hi);
+  // Kiss & Strunk 2006, Table 1, with 847,207 tokens: all four pass 30, and only the ordering tells them apart.
+  for (const [second, pair, printed, leans] of [[9758, 182, 169.8390, -1], [7643, 71, 298.8915, -1],
+    [231, 80, 221.4709, 1], [38, 21, 82.1377, 1]]) {
+    const found = pairLikelihood(pair, 35775, second, 847207);
+    held.push(found);
+    assert.deepEqual(found.counts, [pair, 35775, second - pair, 847207 - 35775]);
+    const ratio = found.ratio;
+    assert.ok(Math.abs(ratio.lo - printed) < 0.00011 && ratio.hi - ratio.lo < 1e-8);
+    assert.deepEqual([found.ordering, found.reaches(30)], [leans, true]);
+    assert.ok(found.equals(of(pair, 35775, second - pair, 847207 - 35775)));
+    ratio.free();
+  }
+  // A threshold: reached at the low end, undecided inside the interval, not reached above the high end.
+  const up = (x) => {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, x);
+    view.setBigUint64(0, view.getBigUint64(0) + 1n);
+    return view.getFloat64(0);
+  };
+  // A positive normal double as the exact fraction it is: its 53 bits over a power of two.
+  const text = (x) => {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, x);
+    const raw = view.getBigUint64(0);
+    const [exponent, mantissa] = [Number((raw >> 52n) & 0x7ffn) - 1075, (raw & ((1n << 52n) - 1n)) | (1n << 52n)];
+    return exponent >= 0 ? String(mantissa << BigInt(exponent)) : `${mantissa}/${1n << BigInt(-exponent)}`;
+  };
+  assert.deepEqual([swiss.reaches(text(rows.lo)), swiss.reaches(text(up(rows.lo))), swiss.reaches(text(rows.hi)),
+    swiss.reaches(text(up(rows.hi)))], [true, null, null, false]);
+  assert.deepEqual([swiss.reaches("788/100"), swiss.reaches(-1), swiss.reaches(`1/${3n << 100n}`),
+    swiss.reaches((1n << 127n) - 1n)], [true, true, true, false]);
+  assert.throws(() => swiss.reaches(7.88), refusal("InexactRefused"));
+  // Equal proportions are exactly 0.
+  const equal = of(3, 10, 30n, 100);
+  assert.deepEqual([equal.ratio.lo, equal.ratio.hi, equal.ordering, equal.reaches(0), equal.reaches("1/1000000")],
+    [0, 0, 0, true, false]);
+  assert.equal(of(1, 3, 2, 3).ordering, -1);
+  // Refusals, as the crate's.
+  const op = { operation: "the log-likelihood ratio" };
+  for (const bad of [[0, 0, 1, 2], [1, 2, 0, 0], [3, 2, 1, 2], [1, 2, 3, 2]]) {
+    assert.throws(() => logLikelihood(...bad), refusal("OutsideDomain", op));
+  }
+  for (const bad of [[-1, 2, 1, 2], [1.5, 2, 1, 2], ["1", 2, 1, 2]]) assert.throws(() => logLikelihood(...bad), refusal("OutsideDomain"));
+  for (const bad of [[5, 4, 9, 100], [5, 9, 4, 100], [1, 101, 2, 100], [1, 60, 50, 100], [0, 0, 3, 100], [100, 100, 100, 100]]) {
+    assert.throws(() => pairLikelihood(...bad), refusal("OutsideDomain", op));
+  }
+  assert.throws(() => logLikelihood(top - 2n, top, 5, top - 4n), refusal("Overflow", op));
+  assert.throws(() => logLikelihood(1, 2, 1, top + 1n), refusal("Overflow"));
+  // Totals near 2^64 and proportions that close: the interval is wide, and a threshold inside it is left open.
+  const close = of(3, top, 5, top - 4n);
+  assert.deepEqual([close.ratio.lo, close.reaches("788/100"), close.reaches(1000000)], [0, null, false]);
+  for (const found of held) found.free();
+  for (const r of [rows, columns]) r.free();
+});
+
 test("TextTiling's block scores and depth stage are Python's, a text of two subjects cut where it changes", () => {
   const { Splitter, Tiling, Vocabulary, blockScores, tile } = ground.lex;
   assert.deepEqual(blockScores([0, null, 0, 1, 1, 1], 2, 2, 16), ["20724", "29308"]);
@@ -2422,8 +2516,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 135);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11788);
+  assert.equal(caps.length, 136);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11875);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -2436,7 +2530,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 324);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 327);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);

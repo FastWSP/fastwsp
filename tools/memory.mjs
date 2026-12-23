@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking", "mcnemar", "punkt"];
+  "ranking", "mcnemar", "punkt", "likelihood"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -296,6 +296,17 @@ if (isMainThread) {
       if (types.tokens !== 100000 || types.types.length !== 5000) throw new Error("memory: punkt counted another text");
     } else {
       line = false; // a release from before Punkt's type stage
+    }
+  } else if (name === "likelihood") {
+    if (ground.lex?.pairLikelihood) {
+      before = memory();
+      for (let i = 0; i < 10000; i++) {
+        if (held) held.free();
+        held = ground.lex.pairLikelihood(i % 97, 97 + i, 97 + (i % 89), 1000000);
+      }
+      if (held.counts.join(" ") !== "8 10096 120 989904") throw new Error("memory: likelihood counted another pair");
+    } else {
+      line = false; // a release from before the log-likelihood ratio
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

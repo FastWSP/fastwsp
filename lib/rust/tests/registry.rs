@@ -225,22 +225,22 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 135);
+    assert_eq!(CAPABILITIES.len(), 136);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [95, 21, 7, 6, 6],
+        [95, 22, 7, 6, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 59);
+    assert_eq!(count(Capability::is_extension), 60);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 51, 74], "as published, extended, own");
+    assert_eq!(by_relation, [10, 52, 74], "as published, extended, own");
     assert_eq!(mean_cds(CAPABILITIES.iter()), "87.3");
     let by_band: Vec<usize> = Band::ALL
         .iter()
@@ -248,7 +248,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_band,
-        [74, 37, 12, 6, 6],
+        [74, 38, 12, 6, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -256,7 +256,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
         .collect();
     let want = [
-        (29, "93.6"),
+        (30, "93.3"),
         (15, "92.2"),
         (25, "91.6"),
         (15, "87.3"),
@@ -304,6 +304,7 @@ fn exactly_these_capabilities_are_implemented() {
             "LEX-TEXTTILING",
             "LEX-TEXTTILING-DEPTH",
             "LEX-PUNKT",
+            "LEX-DUNNING",
             "VEC-INT8",
             "LP-SIMPLEX",
             "GRAPH-ROWS",
@@ -648,6 +649,11 @@ const GUARANTEE_HELD_BY: &[(&str, &str, &str)] = &[
         "NUM-LOG2-FIXED",
         "its stated error is enclosed, and a verdict is read only where the ends clear the threshold",
     ),
+    (
+        "LEX-DUNNING",
+        "NUM-LOG2-FIXED",
+        "its stated error is enclosed, and a threshold is read only where the ends clear it",
+    ),
 ];
 const COST_HELD_BY: &[(&str, &str, &str)] = &[
     (
@@ -752,7 +758,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [324, 113, 48]
+        [327, 113, 48]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));

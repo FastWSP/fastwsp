@@ -181,6 +181,16 @@ In order of publication. The notebook cites each one in the section that uses it
 - Chen, A. M., Lu, H., & Hecht-Nielsen, R. (1993). [On the geometry of feedforward neural network error
   surfaces](https://doi.org/10.1162/neco.1993.5.6.910). Neural Computation, 5(6), 910–927. Permutations and sign flips
   as a group, and minimal search sets. Credited in `SYM-PERMUTE`, `SYM-SIGN-FLIP` and `SYM-CANONICAL`.
+- Dunning, T. (1993). [Accurate Methods for the Statistics of Surprise and
+  Coincidence](https://aclanthology.org/J93-1003/). Computational Linguistics, 19(1), 61–74. Tests that assume a
+  normal distribution fail on rare events, which most of a text is; a likelihood ratio does not. For two binomials,
+  `k1` of `n1` and `k2` of `n2`, it is −2 log λ = 2[log L(p1, k1, n1) + log L(p2, k2, n2) − log L(p, k1, n1) −
+  log L(p, k2, n2)], with L(p, k, n) = p^k (1 − p)^(n − k), p1 and p2 the two proportions and p the pooled one
+  (§5.3), and he applies it to the bigrams of a text, a table of four counts read as two binomials (§6.1). Credited
+  in `LEX-DUNNING`, extended: the ratio as an interval of doubles that holds the real value, the same on every
+  platform; which proportion is the larger, given exactly, since the ratio is as large either way; and a threshold
+  read only where the interval clears it. All 56 rows of his Table 2 come out as printed, to its two places, by rows
+  and by columns.
 - Harman, D. (1994). [Overview of the Second Text REtrieval Conference
   (TREC-2)](https://www-nlpir.nist.gov/projects/irlib/pubs/sp500215/sp500215_text/01_007.txt). In D. K. Harman (Ed.),
   The Second Text REtrieval Conference (TREC-2), NIST Special Publication 500-215. Its two single-value measures
@@ -289,9 +299,13 @@ In order of publication. The notebook cites each one in the section that uses it
   paper takes corpora already cut into tokens, so the rule that cuts a text into them is the crate's own reading. Two
   rows of their Table 2 differ from their equations, which the crate follows: `1990s` prints 0.26 where its counts
   give 0.03, and `mo`, printed 0.30 and set above the table's line, comes to 0.2989, below it. The two hypotheses
-  compared are theirs; for the likelihood ratio they revise they cite Dunning, T. (1993), [Accurate Methods for the
-  Statistics of Surprise and Coincidence](https://aclanthology.org/J93-1003/), Computational Linguistics, 19(1),
-  61–74, which has been read here; it is their second stage's, which the crate does not hold.
+  compared are theirs; the likelihood ratio they revise is Dunning's (1993), credited above. Their second stage,
+  which the crate does not hold, uses his ratio unrevised for a pair of words, from the counts C(w1), C(w2),
+  C(w1, w2) and N, with a condition of their own added (§2.2, eq. 7): the second word must follow the first more
+  often than it follows any token. `LEX-DUNNING` credits them beside Dunning for that: `pair_likelihood` takes those
+  four counts, and the condition is its ordering, decided by whole numbers. Their Table 1 comes out as printed to
+  four places but for one digit: with the 847,207 tokens their Table 7 gives the corpus, `erstens` is 82.1378 where
+  82.1377 is printed, and with the 847,206 of their text the other three rows differ.
 - Weinberger, K., Dasgupta, A., Langford, J., Smola, A., & Attenberg, J. (2009). [Feature hashing for large scale
   multitask learning](https://doi.org/10.1145/1553374.1553516). ICML 2009, 1113–1120. Each feature is added, with a
   sign from a second hash, to the slot one hash gives. Credited in `LEX-HASHING`, extended: one 64-bit FNV-1a hash

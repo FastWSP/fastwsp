@@ -43,7 +43,9 @@
 //! the exact McNemar test of 2^20 wins against 2^20 + 1,024 losses, a walk of 2^20 steps, and of
 //! 6 against 16; `punkt`, Punkt's type stage over a text of 100,000 tokens of 5,000 types, token
 //! `i` the type `t` followed by `7919i mod 5,000`, with a full stop where `i mod 7` is 0: the fold
-//! of the text, then its result.
+//! of the text, then its result; `likelihood`, the log-likelihood ratio of 10,000 pairs of words
+//! among 1,000,000 tokens, pair `i` counted `i mod 97` times, its first word `97 + i` times and
+//! its second `97 + i mod 89`, the last ratio kept.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -62,7 +64,7 @@ use fastwsp::ground::bits::Bits;
 use fastwsp::ground::block::Block;
 use fastwsp::ground::graph::Rows;
 use fastwsp::ground::lex::{
-    block_scores, hashed_counts, tile, Cutoff, PunktFold, Splitter, SuffixRules,
+    block_scores, hashed_counts, pair_likelihood, tile, Cutoff, PunktFold, Splitter, SuffixRules,
 };
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
@@ -469,6 +471,17 @@ fn main() {
     });
     assert_eq!((types.tokens(), types.types().len()), (100_000, 5000));
     print("punkt", (peak, held));
+    drop((splitter, text, types));
+
+    let (peak, held, last) = measure(|| {
+        let mut last = None;
+        for i in 0..10_000_u64 {
+            last = Some(pair_likelihood(i % 97, 97 + i, 97 + i % 89, 1_000_000).expect("a pair"));
+        }
+        last.expect("the last ratio")
+    });
+    assert_eq!(last.counts(), (8, 10_096, 120, 989_904));
+    print("likelihood", (peak, held));
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

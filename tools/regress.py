@@ -321,6 +321,28 @@ def lex_punkt():
             run(lambda: s.with_abbreviations([""]))]
 
 
+@case("ground.lex.log_likelihood", "ground.lex.pair_likelihood", "ground.lex.LogLikelihood")
+def lex_dunning():
+    from fastwsp.ground.lex import log_likelihood, pair_likelihood
+    top = (1 << 64) - 1
+    # Dunning 1993, Table 2's first rows by rows and by columns, two with a count of 0; Kiss & Strunk 2006, Table 1.
+    rows = [log_likelihood(*c) for c in [(110, 2552, 111, 29225), (110, 221, 2442, 31556), (10, 10, 3, 31767),
+                                         (3, 3, 0, 31774), (30, 100, 10, 100), (1, 1, 0, 1), (1, 3, 0, 3)]]
+    table_1 = [pair_likelihood(pair, 35775, second, 847207) for second, pair in [(9758, 182), (7643, 71), (231, 80),
+                                                                                 (38, 21)]]
+    swiss, equal = rows[0], log_likelihood(3, 10, 30, 100)
+    reached = [swiss.reaches(F(788, 100)), swiss.reaches(F(swiss.ratio.lo)), swiss.reaches(F(swiss.ratio.hi)),
+               swiss.reaches(271), swiss.reaches(-1), equal.reaches(0), equal.reaches(F(1, 1 << 100))]
+    ends = [log_likelihood(top, top, 1, top), log_likelihood(1 << 62, (1 << 63) - 1, 1, (1 << 63) - 1),
+            log_likelihood(3, top, 5, top - 4), log_likelihood(0, 5, 0, 9), log_likelihood(1, 2, 2, 3)]
+    return [[show(v) for v in rows], [show(v) for v in table_1], reached, show(equal), [show(v) for v in ends],
+            run(lambda: log_likelihood(top - 2, top, 5, top - 4)), run(lambda: log_likelihood(0, 0, 1, 2)),
+            run(lambda: log_likelihood(3, 2, 1, 2)), run(lambda: log_likelihood(-1, 2, 1, 2)),
+            run(lambda: pair_likelihood(5, 4, 9, 100)), run(lambda: pair_likelihood(1, 60, 50, 100)),
+            run(lambda: pair_likelihood(0, 0, 3, 100)), run(lambda: pair_likelihood(100, 100, 100, 100)),
+            run(lambda: swiss.reaches(7.88))]
+
+
 @case("ground.vec.Int8Vectors")
 def vec_int8():
     from fastwsp.ground.vec import Int8Vectors

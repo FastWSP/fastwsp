@@ -45,6 +45,8 @@ export declare namespace ground {
     const propagate: typeof m.graph_propagate;
   }
   namespace lex {
+    const LogLikelihood: typeof m.LogLikelihood;
+    type LogLikelihood = m.LogLikelihood;
     const Pieces: typeof m.Pieces;
     type Pieces = m.Pieces;
     const PunktFold: typeof m.PunktFold;
@@ -64,6 +66,8 @@ export declare namespace ground {
     const blockScores: typeof m.lex_block_scores;
     const fnv1a64: typeof m.lex_fnv1a64;
     const hashedCounts: typeof m.lex_hashed_counts;
+    const logLikelihood: typeof m.lex_log_likelihood;
+    const pairLikelihood: typeof m.lex_pair_likelihood;
     const punktTypes: typeof m.lex_punkt_types;
     const tile: typeof m.lex_tile;
   }

@@ -1,5 +1,5 @@
 //! `lex`: sentences, words and terms, by lists and rules the caller hands in, the hashing trick,
-//! and the abbreviations a text's own counts give.
+//! the abbreviations a text's own counts give, and the likelihood ratio that compares two counts.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -9,6 +9,7 @@
 //! - LEX-TEXTTILING TextTiling's block comparison, gap scores in fixed point: [`block_scores`], implemented
 //! - LEX-TEXTTILING-DEPTH TextTiling's depths and boundaries, on any exact gap scores: [`tile`], [`Tiling`], [`Cutoff`], implemented
 //! - LEX-PUNKT Punkt's type stage, abbreviation types learnt from a text's counts: [`PunktFold`], [`PunktTypes`], [`PunktType`], [`PunktVerdict`], [`punkt_types`], implemented
+//! - LEX-DUNNING Dunning's log-likelihood ratio of two binomials, enclosed: [`log_likelihood`], [`pair_likelihood`], [`LogLikelihood`], implemented
 //!
 //! **Nothing here knows a language.** The terminators, abbreviations and list markers of a
 //! [`Splitter`], the alphabet and suffix rules of [`SuffixRules`], a [`TermMap`] and a
@@ -29,6 +30,7 @@
 //! reading; [`Splitter::bytes`] and the others write the one canonical form, so a value's digest
 //! does not depend on how it was spaced.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ground::num::{
@@ -44,6 +46,7 @@ const OP_VOCABULARY: &str = "a vocabulary";
 const OP_TILING: &str = "text tiling";
 const OP_SPLITTER: &str = "a splitter's abbreviations";
 const OP_PUNKT: &str = "Punkt's type stage";
+const OP_DUNNING: &str = "the log-likelihood ratio";
 
 fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
     Error::OutsideDomain {
@@ -1949,6 +1952,18 @@ fn punkt_overflow() -> Error {
     }
 }
 
+/// `count` binary logarithms of `q`, in units of `2^-48`: their sum lies in
+/// `[sum, sum + slack]`. [`log2_fixed`] puts one logarithm in `[r, r + 2)` units, and gives it
+/// exactly where `q` is a power of two, which then adds no slack.
+fn log_units(count: u64, q: &Rational, overflow: fn() -> Error) -> Result<(i128, i128), Error> {
+    let r = log2_fixed(q, LOG2_FRAC_BITS)?;
+    let exact = q.numerator().unsigned_abs().is_power_of_two()
+        && q.denominator().unsigned_abs().is_power_of_two();
+    let count = i128::from(count);
+    let sum = count.checked_mul(r).ok_or_else(overflow)?;
+    Ok((sum, if exact { 0 } else { 2 * count }))
+}
+
 /// A whole number between two doubles: itself where it is one, else the doubles either side of
 /// the nearest.
 fn whole(n: u128) -> (f64, f64) {
@@ -2405,17 +2420,7 @@ impl PunktFold {
     /// `p0 > 0`; and where `c ≥ 1` those tokens are among `N` and not among `C(•)`, so `p0 < 1`.
     fn log_lambda(&self, k: u64, c: u64) -> Result<Interval, Error> {
         let p0 = Rational::new(i128::from(self.periods), i128::from(self.tokens))?;
-        // In units of 2^-48, a logarithm lies in `[r, r + 2)`, and is `r` exactly where its
-        // number is a power of two: `count` of them add `count · r` and twice `count` of slack,
-        // or none.
-        let term = |count: u64, q: Rational| -> Result<(i128, i128), Error> {
-            let r = log2_fixed(&q, LOG2_FRAC_BITS)?;
-            let exact = q.numerator().unsigned_abs().is_power_of_two()
-                && q.denominator().unsigned_abs().is_power_of_two();
-            let count = i128::from(count);
-            let sum = count.checked_mul(r).ok_or_else(punkt_overflow)?;
-            Ok((sum, if exact { 0 } else { 2 * count }))
-        };
+        let term = |count: u64, q: Rational| log_units(count, &q, punkt_overflow);
         let (mut sum, mut slack) = term(k, p0.checked_div(&self.alternative)?)?;
         if c > 0 {
             let rest = Rational::ONE.checked_sub(&p0)?;
@@ -2526,6 +2531,242 @@ pub fn punkt_types(splitter: &Splitter, text: &str) -> Result<PunktTypes, Error>
     let mut fold = PunktFold::new(splitter);
     fold.add(text)?;
     fold.result()
+}
+
+// ---------------------------------------------------------------------------------------------
+// LEX-DUNNING
+// ---------------------------------------------------------------------------------------------
+
+fn dunning_overflow() -> Error {
+    Error::Overflow {
+        operation: OP_DUNNING,
+    }
+}
+
+/// Dunning's log-likelihood ratio of two binomials (LEX-DUNNING), as [`log_likelihood`] and
+/// [`pair_likelihood`] give it: the four counts, an interval that holds `−2 log λ`, and which of
+/// the two proportions is the larger.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LogLikelihood {
+    counts: (u64, u64, u64, u64),
+    ratio: Interval,
+    ordering: Ordering,
+}
+
+impl LogLikelihood {
+    /// The two binomials it compares: `(k1, n1, k2, n2)`, `k1` of `n1` and `k2` of `n2`. From
+    /// [`pair_likelihood`] they are the counts its four were mapped to.
+    pub const fn counts(&self) -> (u64, u64, u64, u64) {
+        self.counts
+    }
+
+    /// An interval of doubles that holds `−2 log λ`, its low end never below 0. It is `[0, 0]`
+    /// exactly where the two proportions are equal, and nowhere else is its high end 0.
+    pub const fn ratio(&self) -> Interval {
+        self.ratio
+    }
+
+    /// The first proportion against the second, exactly: `k1/n1` compared with `k2/n2` by whole
+    /// numbers. The ratio is large when the two differ either way, so this says which way.
+    pub const fn ordering(&self) -> Ordering {
+        self.ordering
+    }
+
+    /// Whether `−2 log λ` is at least `threshold`: `Some(true)` where the interval's low end
+    /// reaches it, `Some(false)` where its high end is below it, and `None` where the interval
+    /// holds the threshold, so that neither is proved. The threshold is any exact number: it
+    /// lies between two adjacent doubles or is one ([`Rational::enclose`]), so a double reaches
+    /// it exactly when it reaches the upper of the two.
+    pub fn reaches(&self, threshold: &Rational) -> Option<bool> {
+        let reached = threshold.enclose().1;
+        if self.ratio.lo() >= reached {
+            Some(true)
+        } else if self.ratio.hi() < reached {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
+/// Dunning's log-likelihood ratio of two binomials (LEX-DUNNING; Dunning 1993, §5.3): `k1`
+/// successes of `n1` trials against `k2` of `n2`, and how far the two proportions are from being
+/// one.
+///
+/// With `p1 = k1/n1`, `p2 = k2/n2`, `p = (k1 + k2)/(n1 + n2)` and `L(p, k, n) = p^k (1 − p)^(n − k)`,
+/// `−2 log λ = 2·[log L(p1, k1, n1) + log L(p2, k2, n2) − log L(p, k1, n1) − log L(p, k2, n2)]`.
+/// It is computed as
+/// `2·[k1·ln(p1/p) + (n1 − k1)·ln((1 − p1)/(1 − p)) + k2·ln(p2/p) + (n2 − k2)·ln((1 − p2)/(1 − p))]`,
+/// a term whose count is 0 left out, since `0 · ln 0` is 0 in a likelihood.
+///
+/// **Exact, then enclosed.** The three proportions and their four quotients are exact rationals.
+/// Each logarithm is `log₂ q · ln 2`, `log₂ q` from [`log2_fixed`] at 48 binary places and
+/// `ln 2` held between two adjacent doubles, so the answer calls nothing of a platform's
+/// mathematical library and is the same interval everywhere. It is about `(n1 + n2)·10^-14`
+/// wide: each logarithm is held to `2^-47`, whatever the ratio's size, and a logarithm of a
+/// power of two is exact and adds nothing. Where `k1·n2 = k2·n1` the proportions are equal, the
+/// ratio is 0, and `[0, 0]` is given without a logarithm taken.
+///
+/// **Which way.** The ratio is as large for a proportion far below the other as for one far
+/// above it. [`LogLikelihood::ordering`] says which, by whole numbers, and
+/// [`LogLikelihood::reaches`] reads a threshold only where the interval's ends clear it.
+///
+/// # Errors
+///
+/// [`Error::OutsideDomain`] where a total is 0 or a count is larger than its total.
+/// [`Error::Overflow`] where a quotient of two proportions, in lowest terms, leaves `i128`:
+/// never while the four counts are below `2^63`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::log_likelihood;
+/// use fastwsp::ground::num::Rational;
+/// use std::cmp::Ordering;
+///
+/// // 30 of 100 against 10 of 100.
+/// let found = log_likelihood(30, 100, 10, 100)?;
+/// let ratio = found.ratio();
+/// assert!(12.97 < ratio.lo() && ratio.hi() < 12.98 && ratio.hi() - ratio.lo() < 1e-11);
+/// assert_eq!(found.ordering(), Ordering::Greater);
+/// // Above 7.88, the 99.5% point of χ² with one degree of freedom, and proved so.
+/// assert_eq!(found.reaches(&Rational::new(788, 100)?), Some(true));
+/// // Equal proportions: exactly 0.
+/// assert_eq!(log_likelihood(3, 10, 30, 100)?.ratio().hi(), 0.0);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn log_likelihood(k1: u64, n1: u64, k2: u64, n2: u64) -> Result<LogLikelihood, Error> {
+    if n1 == 0 || n2 == 0 {
+        return Err(refuse(
+            OP_DUNNING,
+            format!("a total is 0, so it has no proportion: {k1} of {n1} against {k2} of {n2}"),
+        ));
+    }
+    if k1 > n1 || k2 > n2 {
+        return Err(refuse(
+            OP_DUNNING,
+            format!("a count is larger than its total: {k1} of {n1} against {k2} of {n2}"),
+        ));
+    }
+    let counts = (k1, n1, k2, n2);
+    let ordering = (u128::from(k1) * u128::from(n2)).cmp(&(u128::from(k2) * u128::from(n1)));
+    if ordering == Ordering::Equal {
+        return Ok(LogLikelihood {
+            counts,
+            ratio: Interval::new(0.0, 0.0)?,
+            ordering,
+        });
+    }
+    // The proportions differ, so the pooled one is strictly between 0 and 1.
+    let pooled = Rational::new(
+        i128::from(k1) + i128::from(k2),
+        i128::from(n1) + i128::from(n2),
+    )?;
+    let pooled_rest = Rational::ONE.checked_sub(&pooled)?;
+    let (mut sum, mut slack) = (0i128, 0i128);
+    for (k, n) in [(k1, n1), (k2, n2)] {
+        let own = Rational::new(i128::from(k), i128::from(n))?;
+        let own_rest = Rational::ONE.checked_sub(&own)?;
+        for (count, top, bottom) in [(k, own, pooled), (n - k, own_rest, pooled_rest)] {
+            if count == 0 {
+                continue;
+            }
+            let q = top.checked_div(&bottom).map_err(|_| dunning_overflow())?;
+            let (more, loose) = log_units(count, &q, dunning_overflow)?;
+            sum = sum.checked_add(more).ok_or_else(dunning_overflow)?;
+            slack += loose;
+        }
+    }
+    let top = sum.checked_add(slack).ok_or_else(dunning_overflow)?;
+    // 2·ln 2·[sum, top]/2^48 is ln 2·[sum, top]/2^47. The ratio is above 0 here, so `top` is.
+    let unit = 1i128 << (LOG2_FRAC_BITS - 1);
+    let in_bits = Interval::new(
+        Rational::new(sum, unit)?.enclose().0,
+        Rational::new(top, unit)?.enclose().1,
+    )?;
+    let ratio = in_bits.mul(&Interval::new(LN_2_BELOW, next_up(LN_2_BELOW))?)?;
+    Ok(LogLikelihood {
+        counts,
+        ratio: Interval::new(ratio.lo().max(0.0), ratio.hi())?,
+        ordering,
+    })
+}
+
+/// The log-likelihood ratio of a pair of words from its four counts (LEX-DUNNING): does the
+/// second follow the first more or less often than it follows anything else?
+///
+/// `pair` is how often the second follows the first, `first` and `second` how often each occurs,
+/// and `tokens` how many tokens were counted. The two binomials are the second word after the
+/// first, `pair` of `first`, and the second word after any other token, `second − pair` of
+/// `tokens − first`; [`log_likelihood`] compares them, and [`LogLikelihood::counts`] gives the
+/// four. The ordering is `Greater` exactly where `pair/first > second/tokens`: the second word
+/// follows the first more often than it follows a token at large, the condition Kiss & Strunk
+/// (2006, eq. 7) add to the ratio before they call a pair a collocation.
+///
+/// # Errors
+///
+/// [`Error::OutsideDomain`] where the pair is counted more often than one of its words; the
+/// two words, the pair counted once, more often than there are tokens (`first + second − pair`
+/// past `tokens`); the first word never occurs, or is every token.
+/// [`Error::Overflow`] as [`log_likelihood`].
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::pair_likelihood;
+/// use std::cmp::Ordering;
+///
+/// // Of 1,000 tokens, 20 are "new" and 12 are "york"; "york" follows "new" 9 times.
+/// let found = pair_likelihood(9, 20, 12, 1000)?;
+/// assert_eq!(found.counts(), (9, 20, 3, 980));
+/// assert_eq!(found.ordering(), Ordering::Greater);
+/// assert!(found.ratio().lo() > 60.0);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn pair_likelihood(
+    pair: u64,
+    first: u64,
+    second: u64,
+    tokens: u64,
+) -> Result<LogLikelihood, Error> {
+    let counted = || format!("pair {pair}, first {first}, second {second}, tokens {tokens}");
+    if pair > first || pair > second {
+        return Err(refuse(
+            OP_DUNNING,
+            format!(
+                "the pair is counted more often than one of its words: {}",
+                counted()
+            ),
+        ));
+    }
+    if first == 0 {
+        return Err(refuse(
+            OP_DUNNING,
+            format!(
+                "the first word never occurs, so nothing follows it: {}",
+                counted()
+            ),
+        ));
+    }
+    if first > tokens || second - pair > tokens - first {
+        return Err(refuse(
+            OP_DUNNING,
+            format!(
+                "the two words are counted more often than there are tokens: {}",
+                counted()
+            ),
+        ));
+    }
+    if first == tokens {
+        return Err(refuse(
+            OP_DUNNING,
+            format!(
+                "every token is the first word, so no other is left to compare with: {}",
+                counted()
+            ),
+        ));
+    }
+    log_likelihood(pair, first, second - pair, tokens - first)
 }
 
 #[cfg(test)]
@@ -3906,5 +4147,293 @@ mod punkt_tests {
         }
         // The seed fixes the texts, so the count is the same everywhere.
         assert_eq!(learnt_in_all, 236);
+    }
+}
+
+#[cfg(test)]
+mod dunning_tests {
+    use super::*;
+    use crate::ground::seed::Seed;
+    use std::cmp::Ordering;
+
+    /// Dunning 1993, Table 2: `−2 log λ` as printed, then the bigram's four counts, `k(AB)`,
+    /// `k(A¬B)`, `k(¬AB)` and `k(¬A¬B)`. All 56 rows the table prints, of 31,777 bigrams each.
+    const TABLE_2: [(f64, u64, u64, u64, u64); 56] = [
+        (270.72, 110, 2442, 111, 29114),
+        (263.90, 29, 13, 123, 31612),
+        (256.84, 31, 23, 139, 31584),
+        (167.23, 10, 0, 3, 31764),
+        (157.21, 76, 104, 2476, 29121),
+        (157.03, 16, 16, 51, 31694),
+        (146.80, 9, 0, 5, 31763),
+        (115.02, 16, 0, 865, 30896),
+        (104.53, 10, 9, 41, 31717),
+        (100.96, 8, 2, 27, 31740),
+        (98.72, 12, 111, 14, 31640),
+        (95.29, 8, 5, 24, 31740),
+        (94.50, 10, 93, 6, 31668),
+        (91.40, 12, 111, 21, 31633),
+        (81.55, 10, 45, 35, 31687),
+        (76.30, 5, 13, 0, 31759),
+        (73.35, 16, 2536, 1, 29224),
+        (68.96, 6, 2, 45, 31724),
+        (68.61, 24, 43, 1316, 30394),
+        (61.61, 3, 0, 0, 31774),
+        (60.77, 6, 92, 2, 31677),
+        (57.44, 4, 11, 1, 31761),
+        (57.44, 4, 11, 1, 31761),
+        (57.14, 13, 7, 1327, 30430),
+        (53.98, 4, 1, 18, 31754),
+        (53.65, 4, 13, 2, 31758),
+        (52.33, 7, 61, 27, 31682),
+        (52.30, 5, 9, 25, 31738),
+        (49.79, 4, 61, 0, 31712),
+        (48.94, 9, 12, 429, 31327),
+        (48.85, 13, 1327, 12, 30425),
+        (48.80, 9, 4, 872, 30892),
+        (47.84, 4, 41, 1, 31731),
+        (47.20, 8, 27, 157, 31585),
+        (46.38, 10, 472, 20, 31275),
+        (45.53, 4, 18, 6, 31749),
+        (44.36, 7, 0, 1333, 30437),
+        (43.93, 5, 18, 33, 31721),
+        (43.61, 19, 50, 1321, 30387),
+        (43.35, 20, 2532, 25, 29200),
+        (43.07, 6, 875, 0, 30896),
+        (43.06, 3, 1, 10, 31763),
+        (41.69, 3, 29, 0, 31745),
+        (41.67, 3, 1, 13, 31760),
+        (40.68, 4, 5, 40, 31728),
+        (39.23, 9, 5, 1331, 30432),
+        (39.20, 5, 40, 25, 31707),
+        (38.87, 2, 0, 1, 31774),
+        (38.79, 3, 0, 48, 31726),
+        (38.51, 3, 23, 1, 31750),
+        (38.46, 4, 2, 98, 31673),
+        (38.28, 3, 12, 3, 31759),
+        (38.14, 6, 4, 432, 31335),
+        (37.20, 6, 41, 70, 31660),
+        (37.15, 2, 0, 2, 31773),
+        (36.98, 3, 10, 5, 31759),
+    ];
+
+    /// Kiss & Strunk 2006, Table 1: the word after a sentence boundary, its count, the pair's,
+    /// `log λ` as printed, and whether it follows a boundary more often than any token does.
+    const TABLE_1: [(&str, u64, u64, f64, bool); 4] = [
+        ("ist", 9_758, 182, 169.8390, false),
+        ("zu", 7_643, 71, 298.8915, false),
+        ("dennoch", 231, 80, 221.4709, true),
+        ("erstens", 38, 21, 82.1377, true),
+    ];
+
+    #[test]
+    fn dunnings_table_2_is_enclosed_as_printed_and_the_same_with_rows_and_columns_exchanged() {
+        for (printed, ab, a_not_b, not_a_b, neither) in TABLE_2 {
+            assert_eq!(ab + a_not_b + not_a_b + neither, 31_777, "{printed}");
+            // B after A against B after anything else, and A before B against A before anything else.
+            let by_rows =
+                log_likelihood(ab, ab + a_not_b, not_a_b, not_a_b + neither).expect("a row");
+            let by_columns =
+                log_likelihood(ab, ab + not_a_b, a_not_b, a_not_b + neither).expect("a row");
+            for found in [by_rows, by_columns] {
+                let ratio = found.ratio();
+                assert!((ratio.lo() - printed).abs() < 0.005, "{printed}: {ratio}");
+                assert!((ratio.hi() - printed).abs() < 0.005, "{printed}: {ratio}");
+                assert!(
+                    ratio.lo() > 0.0 && ratio.hi() - ratio.lo() < 1e-9,
+                    "{printed}: {ratio}"
+                );
+                assert_eq!(found.ordering(), Ordering::Greater, "{printed}");
+                assert_eq!(found.reaches(&Rational::new(788, 100).unwrap()), Some(true));
+            }
+            // The two readings of the table are one number: their intervals meet.
+            let (rows, columns) = (by_rows.ratio(), by_columns.ratio());
+            assert!(
+                rows.lo() <= columns.hi() && columns.lo() <= rows.hi(),
+                "{printed}"
+            );
+            assert_eq!(
+                by_rows.counts(),
+                (ab, ab + a_not_b, not_a_b, not_a_b + neither)
+            );
+        }
+    }
+
+    #[test]
+    fn kiss_and_strunks_table_1_by_a_pairs_counts_and_which_way_each_word_leans() {
+        // Their text gives N = 847,206 and their Table 7 gives 847,207 for the same corpus. With
+        // the second, three ratios are as printed to four places and `erstens` is 82.1378 where
+        // the table prints 82.1377; with the first only `erstens` is as printed.
+        let (boundaries, tokens) = (35_775, 847_207);
+        for (word, second, pair, printed, attracted) in TABLE_1 {
+            let found = pair_likelihood(pair, boundaries, second, tokens).expect(word);
+            assert_eq!(
+                found.counts(),
+                (pair, boundaries, second - pair, tokens - boundaries),
+                "{word}"
+            );
+            let ratio = found.ratio();
+            assert!((ratio.lo() - printed).abs() < 0.00011, "{word}: {ratio}");
+            assert!(ratio.hi() - ratio.lo() < 1e-8, "{word}: {ratio}");
+            // Their eq. 7, C(w1, w2)/C(w1) > C(w2)/N, is the first proportion above the second.
+            let eq_7 =
+                u128::from(pair) * u128::from(tokens) > u128::from(second) * u128::from(boundaries);
+            assert_eq!(eq_7, attracted, "{word}");
+            let leans = if attracted {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            };
+            assert_eq!(found.ordering(), leans, "{word}");
+            // All four pass the threshold of 30 they set for a sentence starter: only the
+            // ordering tells the two kinds apart.
+            assert_eq!(found.reaches(&Rational::integer(30)), Some(true), "{word}");
+        }
+        let erstens = pair_likelihood(21, boundaries, 38, tokens).unwrap().ratio();
+        assert!(
+            erstens.lo() > 82.13775 && erstens.hi() < 82.13777,
+            "{erstens}"
+        );
+    }
+
+    #[test]
+    fn equal_proportions_are_exactly_0_and_a_logarithm_that_is_exact_adds_no_width() {
+        for (k1, n1, k2, n2) in [
+            (1, 2, 2, 4),
+            (0, 5, 0, 9),
+            (7, 7, 3, 3),
+            (u64::MAX, u64::MAX, 1, 1),
+            (1 << 62, 1 << 63, 3, 6),
+        ] {
+            let found = log_likelihood(k1, n1, k2, n2).expect("counts");
+            let ratio = found.ratio();
+            assert_eq!((ratio.lo(), ratio.hi()), (0.0, 0.0), "{k1} {n1} {k2} {n2}");
+            assert_eq!(found.ordering(), Ordering::Equal);
+            assert_eq!(found.reaches(&Rational::ZERO), Some(true));
+            assert_eq!(
+                found.reaches(&Rational::new(1, 1 << 100).unwrap()),
+                Some(false)
+            );
+        }
+        // All of 1 against none of 1: p = 1/2, each logarithm is of 2, and −2 log λ = 4·ln 2,
+        // widened only by ln 2's two doubles and one product.
+        let found = log_likelihood(1, 1, 0, 1).expect("counts");
+        let ratio = found.ratio();
+        assert!(ratio.lo() <= 4.0 * LN_2_BELOW && 4.0 * next_up(LN_2_BELOW) <= ratio.hi());
+        assert!(ratio.hi() - ratio.lo() < 4e-15, "{ratio}");
+        assert_eq!(found.ordering(), Ordering::Greater);
+        // One of 3 against none of 3: the logarithms are of 2, of 4/5 and of 6/5, and the two
+        // that are not exact show.
+        let ratio = log_likelihood(1, 3, 0, 3).expect("counts").ratio();
+        assert!(ratio.hi() - ratio.lo() > 2e-14, "{ratio}");
+    }
+
+    #[test]
+    fn the_ratio_is_the_same_whichever_binomial_comes_first_and_never_below_0() {
+        let mut s = Seed(20_261_223).stream("test.dunning.symmetry");
+        let mut positive = 0;
+        for _ in 0..3000 {
+            let top = [10, 1000, 1_000_000, 1 << 32, 1 << 62][s.below(5).unwrap() as usize];
+            let (n1, n2) = (1 + s.below(top).unwrap(), 1 + s.below(top).unwrap());
+            let pick = |s: &mut crate::ground::seed::Stream, n: u64| match s.below(4).unwrap() {
+                0 => 0,
+                1 => n,
+                _ => s.below(n + 1).unwrap(),
+            };
+            let (k1, k2) = (pick(&mut s, n1), pick(&mut s, n2));
+            let found = log_likelihood(k1, n1, k2, n2).expect("counts below 2^63 always answer");
+            let other = log_likelihood(k2, n2, k1, n1).expect("the other way round");
+            // The same four terms in another order: the same whole numbers, the same doubles.
+            assert_eq!(found.ratio(), other.ratio(), "{k1} {n1} {k2} {n2}");
+            assert_eq!(found.ordering(), other.ordering().reverse());
+            let ratio = found.ratio();
+            assert!(ratio.lo() >= 0.0 && ratio.lo() <= ratio.hi());
+            let exact = u128::from(k1) * u128::from(n2) == u128::from(k2) * u128::from(n1);
+            assert_eq!(exact, (ratio.lo(), ratio.hi()) == (0.0, 0.0));
+            assert_eq!(exact, found.ordering() == Ordering::Equal);
+            if !exact {
+                positive += 1;
+                assert!(ratio.hi() > 0.0);
+                // About (n1 + n2)·10^-14 wide, and a few units in the last place more.
+                let wide = (n1 as f64 + n2 as f64) * 1e-14 + ratio.hi() * 1e-15;
+                assert!(
+                    ratio.hi() - ratio.lo() <= wide,
+                    "{k1} {n1} {k2} {n2}: {ratio}"
+                );
+            }
+        }
+        assert!(positive > 2000, "{positive}");
+    }
+
+    #[test]
+    fn a_threshold_is_reached_below_or_inside_the_interval() {
+        let found = log_likelihood(110, 2552, 111, 29_225).expect("the swiss");
+        let ratio = found.ratio();
+        let (lo, hi) = (
+            Rational::from_f64(ratio.lo()).unwrap(),
+            Rational::from_f64(ratio.hi()).unwrap(),
+        );
+        let above = Rational::from_f64(next_up(ratio.hi())).unwrap();
+        let between = Rational::from_f64(next_up(ratio.lo())).unwrap();
+        assert!(ratio.lo() < ratio.hi());
+        assert_eq!(found.reaches(&lo), Some(true));
+        assert_eq!(found.reaches(&between), None);
+        assert_eq!(found.reaches(&hi), None);
+        assert_eq!(found.reaches(&above), Some(false));
+        assert_eq!(found.reaches(&Rational::integer(-1)), Some(true));
+        assert_eq!(
+            found.reaches(&Rational::new(1, 3 << 100).unwrap()),
+            Some(true)
+        );
+        assert_eq!(found.reaches(&Rational::integer(i128::MAX)), Some(false));
+    }
+
+    #[test]
+    fn what_the_ratio_refuses() {
+        let outside = |r: Result<LogLikelihood, Error>| {
+            assert!(
+                matches!(r, Err(Error::OutsideDomain { operation, .. }) if operation == OP_DUNNING),
+                "{r:?}"
+            );
+        };
+        outside(log_likelihood(0, 0, 1, 2));
+        outside(log_likelihood(1, 2, 0, 0));
+        outside(log_likelihood(3, 2, 1, 2));
+        outside(log_likelihood(1, 2, 3, 2));
+        // A pair counted more often than either word, words more often than the tokens, a first
+        // word that never occurs, and one that is every token.
+        outside(pair_likelihood(5, 4, 9, 100));
+        outside(pair_likelihood(5, 9, 4, 100));
+        outside(pair_likelihood(1, 101, 2, 100));
+        outside(pair_likelihood(1, 60, 50, 100));
+        outside(pair_likelihood(0, 0, 3, 100));
+        outside(pair_likelihood(100, 100, 100, 100));
+        // The ends of u64: an answer, or Overflow where a quotient of two proportions leaves
+        // i128. Counts below 2^63 never do (the seeded test above).
+        let top = u64::MAX;
+        let found = log_likelihood(top, top, 1, top).expect("it fits");
+        assert_eq!(found.ordering(), Ordering::Greater);
+        assert!(found.ratio().lo() > 1e19, "{}", found.ratio());
+        let mut s = Seed(20_261_223).stream("test.dunning.ends");
+        let (mut answered, mut refused) = (0, 0);
+        for _ in 0..500 {
+            let (n1, n2) = (top - s.below(1000).unwrap(), top - s.below(1000).unwrap());
+            let (k1, k2) = (s.below(n1).unwrap() | 1, s.below(n2).unwrap() | 1);
+            match log_likelihood(k1, n1, k2, n2) {
+                Ok(found) => {
+                    answered += 1;
+                    assert!(found.ratio().lo() >= 0.0);
+                }
+                Err(Error::Overflow { operation }) => {
+                    refused += 1;
+                    assert_eq!(operation, OP_DUNNING);
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(
+            refused > 0 && answered + refused == 500,
+            "{answered} {refused}"
+        );
     }
 }

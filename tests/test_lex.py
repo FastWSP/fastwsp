@@ -1,6 +1,7 @@
-"""The lex module from Python (LEX-SPLIT, LEX-PORTER, LEX-HASHING, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, LEX-PUNKT): a
-splitter, suffix rules, a term map and a vocabulary handed in as values, read strictly and named by their digests, the
-hashing trick, Hearst's TextTiling, and the type stage of Kiss & Strunk's Punkt.
+"""The lex module from Python (LEX-SPLIT, LEX-PORTER, LEX-HASHING, LEX-TEXTTILING, LEX-TEXTTILING-DEPTH, LEX-PUNKT,
+LEX-DUNNING): a splitter, suffix rules, a term map and a vocabulary handed in as values, read strictly and named by
+their digests, the hashing trick, Hearst's TextTiling, the type stage of Kiss & Strunk's Punkt, and Dunning's
+log-likelihood ratio.
 
 The splitter and Porter's rules of 1980 are the files beside this one, tests/lex-splitter.txt and
 tests/lex-porter-1980.txt, the same texts the crate's own tests hold and the npm package's tests read, so the three
@@ -10,7 +11,8 @@ FNV-1a written again here, from its definition. TextTiling's block scores are ch
 cosine's definition, by squares of integers, and its depth stage against Hearst's procedure written again here, its
 standard deviation taken to fifty digits; a text of two subjects is cut where its subject changes. Punkt's scores are
 checked against its equations computed here to sixty digits, each inside the interval the binding gives, and its
-counts against the token rule written again here.
+counts against the token rule written again here. Dunning's ratio is checked the same way, against his definition
+to sixty digits, over his own table, Kiss & Strunk's and seeded counts.
 """
 import math
 import random
@@ -22,6 +24,7 @@ from pathlib import Path
 
 from fastwsp import GrammarError, InexactRefused, OutsideDomain, Overflow
 from fastwsp.ground.lex import (
+    LogLikelihood,
     Pieces,
     PunktFold,
     PunktType,
@@ -34,6 +37,8 @@ from fastwsp.ground.lex import (
     block_scores,
     fnv1a64,
     hashed_counts,
+    log_likelihood,
+    pair_likelihood,
     punkt_types,
     tile,
 )
@@ -575,6 +580,177 @@ class Punkt(unittest.TestCase):
         long, = fold.result().types
         self.assertEqual((long.length, long.verdict, long.score.lo), (5000, "ordinary", 0.0))
         self.assertGreater(long.score.hi, 0.0)
+
+
+class Dunning(unittest.TestCase):
+    """Dunning's log-likelihood ratio of two binomials (Dunning 1993, §5.3): each ratio against his definition
+    computed here to sixty digits, inside the interval the binding gives; his Table 2 and Kiss & Strunk's Table 1 as
+    printed; which proportion is the larger, exactly; and a threshold read only where the interval clears it."""
+
+    # His Table 2, all 56 rows printed: −2 log λ, then k(AB), k(A¬B), k(¬AB) and k(¬A¬B), 31,777 bigrams in each.
+    TABLE_2 = (("270.72", 110, 2442, 111, 29114), ("263.90", 29, 13, 123, 31612), ("256.84", 31, 23, 139, 31584),
+               ("167.23", 10, 0, 3, 31764), ("157.21", 76, 104, 2476, 29121), ("157.03", 16, 16, 51, 31694),
+               ("146.80", 9, 0, 5, 31763), ("115.02", 16, 0, 865, 30896), ("104.53", 10, 9, 41, 31717),
+               ("100.96", 8, 2, 27, 31740), ("98.72", 12, 111, 14, 31640), ("95.29", 8, 5, 24, 31740),
+               ("94.50", 10, 93, 6, 31668), ("91.40", 12, 111, 21, 31633), ("81.55", 10, 45, 35, 31687),
+               ("76.30", 5, 13, 0, 31759), ("73.35", 16, 2536, 1, 29224), ("68.96", 6, 2, 45, 31724),
+               ("68.61", 24, 43, 1316, 30394), ("61.61", 3, 0, 0, 31774), ("60.77", 6, 92, 2, 31677),
+               ("57.44", 4, 11, 1, 31761), ("57.44", 4, 11, 1, 31761), ("57.14", 13, 7, 1327, 30430),
+               ("53.98", 4, 1, 18, 31754), ("53.65", 4, 13, 2, 31758), ("52.33", 7, 61, 27, 31682),
+               ("52.30", 5, 9, 25, 31738), ("49.79", 4, 61, 0, 31712), ("48.94", 9, 12, 429, 31327),
+               ("48.85", 13, 1327, 12, 30425), ("48.80", 9, 4, 872, 30892), ("47.84", 4, 41, 1, 31731),
+               ("47.20", 8, 27, 157, 31585), ("46.38", 10, 472, 20, 31275), ("45.53", 4, 18, 6, 31749),
+               ("44.36", 7, 0, 1333, 30437), ("43.93", 5, 18, 33, 31721), ("43.61", 19, 50, 1321, 30387),
+               ("43.35", 20, 2532, 25, 29200), ("43.07", 6, 875, 0, 30896), ("43.06", 3, 1, 10, 31763),
+               ("41.69", 3, 29, 0, 31745), ("41.67", 3, 1, 13, 31760), ("40.68", 4, 5, 40, 31728),
+               ("39.23", 9, 5, 1331, 30432), ("39.20", 5, 40, 25, 31707), ("38.87", 2, 0, 1, 31774),
+               ("38.79", 3, 0, 48, 31726), ("38.51", 3, 23, 1, 31750), ("38.46", 4, 2, 98, 31673),
+               ("38.28", 3, 12, 3, 31759), ("38.14", 6, 4, 432, 31335), ("37.20", 6, 41, 70, 31660),
+               ("37.15", 2, 0, 2, 31773), ("36.98", 3, 10, 5, 31759))
+    # Kiss & Strunk 2006, Table 1: the word after a sentence boundary, C(w2), C(w1, w2), and whether p1 > p2.
+    TABLE_1 = (("ist", 9_758, 182, False), ("zu", 7_643, 71, False), ("dennoch", 231, 80, True),
+               ("erstens", 38, 21, True))
+    BOUNDARIES = 35_775
+
+    @staticmethod
+    def definition(k1, n1, k2, n2):
+        """−2 log λ to sixty digits, from the formula as printed: 2·[log L(p1, k1, n1) + log L(p2, k2, n2) −
+        log L(p, k1, n1) − log L(p, k2, n2)], L(p, k, n) = p^k (1 − p)^(n − k), a factor to the power 0 being 1."""
+        with localcontext() as context:
+            context.prec = 60
+            ln = lambda q: (Decimal(q.numerator) / Decimal(q.denominator)).ln()
+            log_l = lambda q, k, n: (k * ln(q) if k else 0) + ((n - k) * ln(1 - q) if n - k else 0)
+            p1, p2, p = F(k1, n1), F(k2, n2), F(k1 + k2, n1 + n2)
+            return 2 * (log_l(p1, k1, n1) + log_l(p2, k2, n2) - log_l(p, k1, n1) - log_l(p, k2, n2))
+
+    def holds(self, interval, value):
+        self.assertLessEqual(Decimal(interval.lo), value, (interval, value))
+        self.assertLessEqual(value, Decimal(interval.hi), (interval, value))
+
+    def test_dunnings_table_2_is_as_printed_by_rows_and_by_columns(self):
+        for printed, ab, a_not_b, not_a_b, neither in self.TABLE_2:
+            # B after A against B after anything else; and A before B against A before anything else.
+            by_rows = (ab, ab + a_not_b, not_a_b, not_a_b + neither)
+            by_columns = (ab, ab + not_a_b, a_not_b, a_not_b + neither)
+            self.assertEqual(ab + a_not_b + not_a_b + neither, 31_777)
+            exact = self.definition(*by_rows)
+            self.assertEqual(exact.quantize(Decimal("0.01")), Decimal(printed))
+            for counts in (by_rows, by_columns):
+                found = log_likelihood(*counts)
+                self.assertIsInstance(found, LogLikelihood)
+                self.assertEqual((found.counts, found.ordering), (counts, 1))
+                self.holds(found.ratio, exact)
+                self.assertLess(found.ratio.hi - found.ratio.lo, 1e-9)
+                self.assertIs(found.reaches(F(788, 100)), True)
+
+    def test_kiss_and_strunks_table_1_and_which_way_each_word_leans(self):
+        # Their text gives N = 847,206 and their Table 7 gives 847,207 for the same corpus. The printed ratios are
+        # 169.8390, 298.8915, 221.4709 and 82.1377: the second count gives the first three, and the first the fourth.
+        by_tokens = {847_207: ["169.8390", "298.8915", "221.4709", "82.1378"],
+                     847_206: ["169.8395", "298.8921", "221.4707", "82.1377"]}
+        for tokens, rounded in by_tokens.items():
+            for (word, second, pair, attracted), to_four in zip(self.TABLE_1, rounded):
+                found = pair_likelihood(pair, self.BOUNDARIES, second, tokens)
+                counts = (pair, self.BOUNDARIES, second - pair, tokens - self.BOUNDARIES)
+                self.assertEqual(found.counts, counts, word)
+                self.assertEqual(found, log_likelihood(*counts))
+                exact = self.definition(*counts)
+                self.holds(found.ratio, exact)
+                self.assertEqual(str(exact.quantize(Decimal("0.0001"))), to_four, word)
+                self.assertLess(found.ratio.hi - found.ratio.lo, 1e-8)
+                # Their eq. 7, C(w1, w2)/C(w1) > C(w2)/N, in whole numbers: the ordering, and nothing else, tells
+                # a word that follows a boundary often from one that follows it seldom. All four pass 30.
+                self.assertEqual(pair * tokens > second * self.BOUNDARIES, attracted, word)
+                self.assertEqual(found.ordering, 1 if attracted else -1, word)
+                self.assertIs(found.reaches(30), True)
+
+    def test_seeded_counts_hold_the_definition_and_equal_proportions_are_exactly_0(self):
+        rng = random.Random(20261223)
+        zeros = held = 0
+        for _ in range(1500):
+            top = rng.choice([10, 1000, 10**6, 2**32, 2**62])
+            n1, n2 = rng.randint(1, top), rng.randint(1, top)
+            k1, k2 = rng.choice([0, n1, rng.randint(0, n1)]), rng.choice([0, n2, rng.randint(0, n2)])
+            found, other = log_likelihood(k1, n1, k2, n2), log_likelihood(k2, n2, k1, n1)
+            lo, hi = found.ratio.lo, found.ratio.hi
+            self.assertEqual((other.ratio, other.ordering), (found.ratio, -found.ordering))
+            self.assertEqual(found.ordering, (F(k1, n1) > F(k2, n2)) - (F(k1, n1) < F(k2, n2)))
+            if k1 * n2 == k2 * n1:
+                zeros += 1
+                self.assertEqual((lo, hi, self.definition(k1, n1, k2, n2)), (0.0, 0.0, 0))
+                continue
+            held += 1
+            self.holds(found.ratio, self.definition(k1, n1, k2, n2))
+            self.assertGreaterEqual(lo, 0.0)
+            self.assertGreater(hi, 0.0)
+            # About (n1 + n2)·10^-14 wide, and a few units in the last place more.
+            self.assertLessEqual(F(hi) - F(lo), F(n1 + n2, 10**14) + F(hi) / 10**15, (k1, n1, k2, n2))
+        self.assertGreater(zeros, 200)
+        self.assertGreater(held, 900)
+
+    def test_a_threshold_is_reached_not_reached_or_left_undecided(self):
+        found = log_likelihood(110, 2552, 111, 29_225)
+        lo, hi = found.ratio.lo, found.ratio.hi
+        self.assertLess(lo, hi)
+        self.assertIs(found.reaches(F(lo)), True)
+        self.assertIs(found.reaches(F(math.nextafter(lo, math.inf))), None)
+        self.assertIs(found.reaches(F(hi)), None)
+        self.assertIs(found.reaches(F(math.nextafter(hi, math.inf))), False)
+        self.assertIs(found.reaches(-1), True)
+        self.assertIs(found.reaches(F(1, 3 << 100)), True)
+        self.assertIs(found.reaches(2**127 - 1), False)
+        # A threshold is an exact number: a float is refused, never rounded.
+        with self.assertRaises(InexactRefused):
+            found.reaches(7.88)
+        # Equal proportions: 0 reaches 0 and nothing above it.
+        equal = log_likelihood(3, 10, 30, 100)
+        self.assertEqual((equal.ratio.lo, equal.ratio.hi, equal.ordering), (0.0, 0.0, 0))
+        self.assertEqual((equal.reaches(0), equal.reaches(F(1, 2**100))), (True, False))
+
+    def test_the_intervals_are_pinned_to_the_bit(self):
+        """The doubles themselves, which the npm package's tests pin too: nothing of a platform's mathematical
+        library is in them."""
+        top = 2**64 - 1
+        for counts, lo, hi in [
+            ((30, 100, 10, 100), "0x1.9f16a53639636p+3", "0x1.9f16a53639a57p+3"),
+            ((110, 2552, 111, 29225), "0x1.0eb8cced486c3p+8", "0x1.0eb8cced49c49p+8"),
+            ((21, 35775, 17, 811432), "0x1.488d116b7f54dp+6", "0x1.488d116c0eb37p+6"),
+            ((1, 1, 0, 1), "0x1.62e42fefa39eep+1", "0x1.62e42fefa39f1p+1"),
+            ((2**62, 2**63 - 1, 1, 2**63 - 1), "0x1.b9e1319cf4924p+62", "0x1.b9e1319cf49dap+62"),
+            ((top, top, 1, top), "0x1.62e42fefa39e2p+65", "0x1.62e42fefa39fcp+65"),
+        ]:
+            ratio = log_likelihood(*counts).ratio
+            self.assertEqual((ratio.lo.hex(), ratio.hi.hex()), (lo, hi), counts)
+        # All of 1 against none of 1 is 4·ln 2: both logarithms are of 2, exact, and only ln 2's doubles widen it.
+        four = log_likelihood(1, 1, 0, 1).ratio
+        self.assertLessEqual(four.lo, 4 * math.log(2))
+        self.assertLessEqual(4 * math.log(2), four.hi)
+        self.assertLess(four.hi - four.lo, 4e-15)
+
+    def test_what_it_refuses_and_the_ends_of_u64(self):
+        top = 2**64 - 1
+        for counts in ((0, 0, 1, 2), (1, 2, 0, 0), (3, 2, 1, 2), (1, 2, 3, 2), (-1, 2, 1, 2), (1.5, 2, 1, 2),
+                       ("1", 2, 1, 2)):
+            with self.assertRaises(OutsideDomain, msg=counts):
+                log_likelihood(*counts)
+        with self.assertRaises(Overflow):
+            log_likelihood(1, 2, 1, top + 1)
+        # A pair counted more often than a word, words more often than the tokens, a first word that never occurs,
+        # and one that is every token.
+        for counts in ((5, 4, 9, 100), (5, 9, 4, 100), (1, 101, 2, 100), (1, 60, 50, 100), (0, 0, 3, 100),
+                       (100, 100, 100, 100)):
+            with self.assertRaises(OutsideDomain, msg=counts) as e:
+                pair_likelihood(*counts)
+            self.assertIn("the log-likelihood ratio", str(e.exception))
+        # At the ends of u64 it answers, or refuses where a quotient of two proportions leaves i128.
+        self.assertEqual(log_likelihood(top, top, 1, top).ordering, 1)
+        self.holds(log_likelihood(top, top, 1, top).ratio, self.definition(top, top, 1, top))
+        with self.assertRaises(Overflow):
+            log_likelihood(top - 2, top, 5, top - 4)
+        # Where the totals are that large and the proportions that close, the interval is wide and says so.
+        close = log_likelihood(3, top, 5, top - 4)
+        self.holds(close.ratio, self.definition(3, top, 5, top - 4))
+        self.assertEqual((close.ratio.lo, close.reaches(F(788, 100)), close.reaches(10**6)), (0.0, None, False))
 
 
 if __name__ == "__main__":

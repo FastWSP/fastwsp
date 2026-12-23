@@ -7,6 +7,32 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::lex::log_likelihood`, `pair_likelihood` and `LogLikelihood` (LEX-DUNNING): Dunning's log-likelihood ratio
+  of two binomials (1993), `k1` of `n1` against `k2` of `n2`, for counts too small for a test that assumes a normal
+  distribution. `ratio()` is an interval of doubles that holds `−2 log λ`, the same on every platform, about
+  `(n1 + n2)·10^-14` wide, and `[0, 0]` exactly where the two proportions are equal. The ratio is as large for a
+  proportion far below the other as for one far above it, so `ordering()` says which is the larger, exactly, by whole
+  numbers. `reaches(threshold)` reads a threshold only where the interval's ends clear it, and says so where they do
+  not. `pair_likelihood(pair, first, second, tokens)` takes a pair of words by the four counts Kiss & Strunk (2006)
+  write: the second word after the first against it after any other token, its ordering their one-sidedness
+  condition. It allocates nothing
+  ([§6.39 of the design](FASTWSP-SPEC-LLD.md#639-two-proportions-compared-by-their-likelihood-lex-dunning)).
+- Python `fastwsp.ground.lex.log_likelihood`, `pair_likelihood` and `LogLikelihood`, the ordering -1, 0 or 1 and
+  `reaches` `True`, `False` or `None`; JavaScript `ground.lex.logLikelihood`, `pairLikelihood` and the class
+  `LogLikelihood`, `reaches` giving `true`, `false` or `null`.
+
+### Tests
+
+- All 56 rows of Dunning's Table 2 as printed, by rows and by columns, and Kiss & Strunk's Table 1, in Rust and
+  Python, against the definition to 60-digit decimals in Python; equal proportions exactly 0; seeded counts, the
+  same interval whichever binomial comes first; a threshold at, inside and above an interval; the refusals and the
+  ends of `u64`; six intervals pinned to the bit in Python and JavaScript; a regression case; and the memory run's
+  `likelihood` case in all three.
+
 ## 0.8.17
 
 ### Added

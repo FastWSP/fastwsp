@@ -1360,6 +1360,92 @@ pub fn lex_punkt_types(splitter: &JsSplitter, text: &str) -> Out<JsValue> {
     punkt_out(&lex::punkt_types(&splitter.0, text).map_err(refused)?)
 }
 
+/// Dunning's log-likelihood ratio of two binomials (LEX-DUNNING), as `logLikelihood` and
+/// `pairLikelihood` give it. `counts` is the two binomials, `[k1, n1, k2, n2]`, each a number,
+/// or a `BigInt` past 2⁵³ − 1. `ratio` is an interval of doubles that holds `−2 log λ`, its low
+/// end never below 0, and `[0, 0]` exactly where the two proportions are equal. `ordering` is
+/// -1, 0 or 1 as the first proportion is below, equal to or above the second, exactly.
+/// `reaches(threshold)`, the threshold an exact value, is `true` or `false` where the interval's
+/// ends prove it, and `null` where the interval holds the threshold.
+#[wasm_bindgen(js_name = LogLikelihood)]
+pub struct JsLogLikelihood(lex::LogLikelihood);
+
+#[wasm_bindgen(js_class = LogLikelihood)]
+impl JsLogLikelihood {
+    #[wasm_bindgen(
+        getter,
+        unchecked_return_type = "readonly [number | bigint, number | bigint, number | bigint, number | bigint]"
+    )]
+    pub fn counts(&self) -> JsValue {
+        let (k1, n1, k2, n2) = self.0.counts();
+        frozen([tally(k1), tally(n1), tally(k2), tally(n2)])
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn ratio(&self) -> JsInterval {
+        JsInterval(self.0.ratio())
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn ordering(&self) -> i8 {
+        match self.0.ordering() {
+            std::cmp::Ordering::Less => -1,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => 1,
+        }
+    }
+
+    #[wasm_bindgen(unchecked_return_type = "boolean | null")]
+    pub fn reaches(&self, threshold: JsValue) -> Out<JsValue> {
+        let reached = self.0.reaches(&exact(&threshold)?);
+        Ok(reached.map_or(JsValue::NULL, JsValue::from_bool))
+    }
+
+    pub fn equals(&self, other: &JsLogLikelihood) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// Dunning's log-likelihood ratio of two binomials (LEX-DUNNING; Dunning 1993, §5.3): `k1` of
+/// `n1` against `k2` of `n2`, each a safe integer or a `BigInt`, as a `LogLikelihood`. The
+/// proportions are exact, each logarithm is the crate's fixed-point one, and the ratio is the
+/// same interval on every platform, about `(n1 + n2)·10^-14` wide. `OutsideDomain` where a total
+/// is 0 or a count passes its total; `Overflow` where a quotient of two proportions leaves
+/// `i128`, never below `2^63`. The result holds a little of the module's memory: `free()` it.
+#[wasm_bindgen]
+pub fn lex_log_likelihood(
+    k1: JsValue,
+    n1: JsValue,
+    k2: JsValue,
+    n2: JsValue,
+) -> Out<JsLogLikelihood> {
+    lex::log_likelihood(count(&k1)?, count(&n1)?, count(&k2)?, count(&n2)?)
+        .map(JsLogLikelihood)
+        .map_err(refused)
+}
+
+/// The log-likelihood ratio of a pair of words from its four counts (LEX-DUNNING): `pair`, how
+/// often the second follows the first; `first` and `second`, how often each occurs; `tokens`,
+/// the tokens counted. It compares the second word after the first, `pair` of `first`, with the
+/// second word after any other token, `second − pair` of `tokens − first`. `ordering` is 1
+/// exactly where `pair/first > second/tokens`.
+#[wasm_bindgen]
+pub fn lex_pair_likelihood(
+    pair: JsValue,
+    first: JsValue,
+    second: JsValue,
+    tokens: JsValue,
+) -> Out<JsLogLikelihood> {
+    lex::pair_likelihood(
+        count(&pair)?,
+        count(&first)?,
+        count(&second)?,
+        count(&tokens)?,
+    )
+    .map(JsLogLikelihood)
+    .map_err(refused)
+}
+
 /// A text already cut into paragraphs of sentences (LEX-SPLIT). `new Pieces(paragraphs)` takes an
 /// array of paragraphs, each an array of sentences.
 #[wasm_bindgen(js_name = Pieces)]
