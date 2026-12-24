@@ -14,6 +14,8 @@
 //! as a `BigInt`, a `u128` or an `i128` as its decimal text, which a `u128` going in may also be;
 //! counts and indices as numbers.
 
+mod align;
+
 use fastwsp::ground::{bits, block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};

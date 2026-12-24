@@ -1,0 +1,508 @@
+"""fastwsp.ground.align: the fewest edits between two token sequences and the script that reaches them, the longest
+common subsequence and its script of deletions and insertions, and every refusal, against the built package."""
+import importlib.util
+import itertools
+import unittest
+from fractions import Fraction
+from pathlib import Path
+
+import fastwsp
+from fastwsp.ground.align import Script, common_length, diff_script, edit_distance, edit_script, error_rate
+
+
+def apart():
+    """The plain reference of tests/reference/align.py, read as a file: it imports nothing of the library."""
+    spec = importlib.util.spec_from_file_location("reference_align", Path(__file__).parent / "reference" / "align.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+reference = apart()
+TOP = 2**64 - 1
+CEILING = 67_108_864
+
+# first, second, the edit script's cost and runs, the diff script's cost and runs: computed apart from the library.
+VECTORS = [
+    ("kitten", "sitting", 3, "substitute 1, keep 3, substitute 1, keep 1, insert 1",
+     5, "insert 1, delete 1, keep 3, insert 1, delete 1, keep 1, insert 1"),
+    ("Sunday", "Saturday", 3, "keep 1, insert 2, keep 1, substitute 1, keep 3",
+     4, "keep 1, insert 2, keep 1, insert 1, delete 1, keep 3"),
+    ("flaw", "lawn", 2, "delete 1, keep 3, insert 1", 2, "delete 1, keep 3, insert 1"),
+    ("uninformed", "uniformed", 1, "keep 3, delete 1, keep 6", 1, "keep 3, delete 1, keep 6"),
+    ("", "", 0, "", 0, ""),
+    ("", "abc", 3, "insert 3", 3, "insert 3"),
+    ("abc", "", 3, "delete 3", 3, "delete 3"),
+    ("abc", "abc", 0, "keep 3", 0, "keep 3"),
+    ("ABCABBA", "CBABAC", 4, "substitute 1, keep 1, delete 1, keep 2, substitute 2",
+     5, "insert 1, delete 1, keep 1, delete 1, keep 1, delete 1, keep 2, insert 1"),
+    ("ab", "ba", 2, "substitute 2", 2, "insert 1, keep 1, delete 1"),
+    ("a", "bcd", 3, "insert 2, substitute 1", 4, "insert 3, delete 1"),
+    ("aa", "a", 1, "delete 1, keep 1", 1, "delete 1, keep 1"),
+]
+REFERENCE = "the cat sat on the mat".split()
+HYPOTHESIS = "the cat sat down on a mat".split()
+# The SHA-256 of the canonical text of the edit script and of the diff script.
+DIGESTS = {
+    ("kitten", "sitting"): ("acb83bc0dd0e671cd6a1b8e45f5dffb5c7c2ccef18d6211c6bb7a609591495c7",
+                            "f532e53511f0fce7e9240a6c15417a3faddbb43b650c8e0869437bb1c39e1988"),
+    ("", ""): ("2c1c8c6ea379028af9a628c2818ba430d4e20395c64d9f4bd974f2c3313b99dd",
+               "52ce7216c4d73685c4923e876951c92c78b0e9f3b8e293d5a2bac32f7b965898"),
+    ("ABCABBA", "CBABAC"): ("661b4671075877de4f9f0269413a98e5c141554e0fea41e507b0537ff118fffe",
+                            "b9433d5e91e5c5a693215eb03356036fed0b5f6d1ffad94aa92dfa7146c27d17"),
+    ("ab", "ba"): ("730b89b52d3f272adfbf3994fc34c7aeb3acb9b29783c951c5c0b2c762aa3621",
+                   "ea29649be3f0251fb2b70ba4d2995dd398aefc67db968b99d9c6d2c8b77f8e0f"),
+}
+
+
+def written(script):
+    return ", ".join(f"{step} {count}" for step, count in script.runs)
+
+
+def sequences(letters, longest):
+    return [list(s) for n in range(longest + 1) for s in itertools.product(letters, repeat=n)]
+
+
+class Vectors(unittest.TestCase):
+    def test_the_vectors_give_their_costs_and_their_canonical_scripts(self):
+        for first, second, edit_cost, edit_runs, diff_cost, diff_runs in VECTORS:
+            a, b = list(first), list(second)
+            edit, diff = edit_script(a, b, TOP), diff_script(a, b, TOP)
+            self.assertEqual((edit.cost, written(edit)), (edit_cost, edit_runs), (first, second))
+            self.assertEqual((diff.cost, written(diff)), (diff_cost, diff_runs), (first, second))
+            self.assertEqual(edit_distance(a, b, TOP), edit_cost)
+            self.assertEqual(diff_cost, len(a) + len(b) - 2 * common_length(a, b, TOP))
+            self.assertEqual((edit.kind, diff.kind), ("edit", "diff"))
+            self.assertIsNone(edit.check(a, b))
+            self.assertIsNone(diff.check(a, b))
+
+    def test_words_are_tokens_and_tokens_are_compared_whole(self):
+        edit, diff = edit_script(REFERENCE, HYPOTHESIS, TOP), diff_script(REFERENCE, HYPOTHESIS, TOP)
+        self.assertEqual(written(edit), "keep 3, insert 1, keep 1, substitute 1, keep 1")
+        self.assertEqual(written(diff), "keep 3, insert 1, keep 1, insert 1, delete 1, keep 1")
+        self.assertEqual(edit.digest(), "17e333c59f048161e66900c234ab897f5c073cdb22f4f143a465d1a614104e77")
+        self.assertEqual(diff.digest(), "f2b7cbe7a757414580fb407961252f0585054be3e3238218b3d4465ea39d84a5")
+        # "ab", "c" against "a", "bc": the same letters, and no token in common.
+        first, second = ["ab", "c"], ["a", "bc"]
+        self.assertEqual(edit_distance(first, second, TOP), 2)
+        self.assertEqual(common_length(first, second, TOP), 0)
+        apart = diff_script(first, second, TOP)
+        self.assertEqual(written(apart), "insert 2, delete 2")
+        self.assertEqual(apart.digest(), "68bfae5b6b0c6ec0f4ea8e2cf043670c7b0d09e84e14336a11ebf48482bd8226")
+
+    def test_the_texts_and_digests_are_the_computed_ones(self):
+        kitten = edit_script(list("kitten"), list("sitting"), TOP)
+        text = "alignment\nkind edit\nsubstitute 1\nkeep 3\nsubstitute 1\nkeep 1\ninsert 1\n"
+        self.assertEqual(kitten.text(), text)
+        self.assertEqual(kitten.bytes(), text.encode())
+        for (first, second), digests in DIGESTS.items():
+            a, b = list(first), list(second)
+            self.assertEqual((edit_script(a, b, TOP).digest(), diff_script(a, b, TOP).digest()), digests)
+        self.assertEqual(diff_script([], [], 1).text(), "alignment\nkind diff\n")
+
+    def test_the_error_rate_is_the_distance_over_the_reference(self):
+        self.assertEqual(error_rate(REFERENCE, HYPOTHESIS, TOP), Fraction(1, 3))
+        self.assertIsInstance(error_rate(REFERENCE, HYPOTHESIS, TOP), Fraction)
+        self.assertEqual(error_rate(["a"], list("bcd"), TOP), 3)
+        self.assertEqual(error_rate(list("abc"), [], TOP), 1)
+        self.assertEqual(error_rate(list("abc"), list("abc"), TOP), 0)
+        for first, second, *_ in VECTORS:
+            if first:
+                a, b = list(first), list(second)
+                self.assertEqual(error_rate(a, b, TOP), Fraction(edit_distance(a, b, TOP), len(a)))
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            error_rate([], ["a"], 10)
+        self.assertEqual(refused.exception.operation, "an alignment")
+        self.assertIn("the reference is empty", refused.exception.reason)
+
+
+class Laws(unittest.TestCase):
+    def test_every_pair_of_short_sequences_keeps_the_laws(self):
+        # Alphabet of 3, lengths 0 to 4: 121 sequences, 14,641 ordered pairs.
+        every = sequences("abc", 4)
+        self.assertEqual(len(every), 121)
+        edits = diffs = 0
+        for a in every:
+            for b in every:
+                m, n = len(a), len(b)
+                edit, diff = edit_script(a, b, TOP), diff_script(a, b, TOP)
+                distance, common = edit_distance(a, b, TOP), common_length(a, b, TOP)
+                self.assertIsNone(edit.check(a, b))
+                self.assertIsNone(diff.check(a, b))
+                self.assertEqual(edit.cost, distance)
+                self.assertEqual((diff.kind, diff.substituted, diff.kept), ("diff", 0, common))
+                self.assertEqual(diff.cost, m + n - 2 * common)
+                self.assertEqual((edit.first_len, edit.second_len, diff.first_len, diff.second_len), (m, n, m, n))
+                self.assertTrue(abs(m - n) <= distance <= max(m, n))
+                self.assertTrue(distance <= diff.cost <= 2 * distance)
+                self.assertEqual(diff.cost % 2, (m + n) % 2)
+                self.assertLessEqual(common, min(m, n))
+                self.assertEqual(distance == 0, a == b)
+                if a == b:
+                    whole = [("keep", m)] if m else []
+                    self.assertEqual((edit.runs, diff.runs), (whole, whole))
+                self.assertEqual(distance, edit_distance(b, a, TOP))
+                self.assertEqual(common, common_length(b, a, TOP))
+                edits += distance
+                diffs += diff.cost
+        # The sums a plain table gives for these 14,641 pairs, computed here apart from the library.
+        self.assertEqual((edits, diffs), (sum(plain(a, b, True) for a in every for b in every),
+                                          sum(plain(a, b, False) for a in every for b in every)))
+
+    def test_three_sequences_keep_the_triangle(self):
+        every = sequences("ab", 3)
+        edit = {(i, j): edit_distance(a, b, TOP) for i, a in enumerate(every) for j, b in enumerate(every)}
+        diff = {(i, j): diff_script(a, b, TOP).cost for i, a in enumerate(every) for j, b in enumerate(every)}
+        r = range(len(every))
+        for a, b, c in itertools.product(r, r, r):
+            self.assertLessEqual(edit[a, c], edit[a, b] + edit[b, c])
+            self.assertLessEqual(diff[a, c], diff[a, b] + diff[b, c])
+
+    def test_a_script_reads_back_and_is_a_value(self):
+        for first, second, *_ in VECTORS:
+            for script in (edit_script(list(first), list(second), TOP), diff_script(list(first), list(second), TOP)):
+                again = Script.read(script.text())
+                self.assertEqual(again, script)
+                self.assertEqual(hash(again), hash(script))
+                self.assertEqual(again.text(), script.text())
+                self.assertEqual(Script(script.kind, script.runs), script)
+        runs = [("keep", 1), ("delete", 1)]
+        self.assertNotEqual(Script("edit", runs), Script("diff", runs))
+        self.assertEqual(repr(Script("edit", runs)), "Script(kind=\"edit\", cost=1, runs=2)")
+        with self.assertRaises(AttributeError):
+            Script("edit", runs).cost = 0
+
+
+def plain(a, b, substitute):
+    """The least cost by the plain table, every cell the least of its neighbours."""
+    rows = [[i + j if 0 in (i, j) else 0 for j in range(len(b) + 1)] for i in range(len(a) + 1)]
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            around = [rows[i - 1][j] + 1, rows[i][j - 1] + 1]
+            if a[i - 1] == b[j - 1]:
+                around.append(rows[i - 1][j - 1])
+            elif substitute:
+                around.append(rows[i - 1][j - 1] + 1)
+            rows[i][j] = min(around)
+    return rows[-1][-1]
+
+
+class Scripts(unittest.TestCase):
+    def test_a_script_is_made_from_runs_joined_and_counted(self):
+        script = Script("edit", [("keep", 2), ("keep", 3), ("substitute", 1), ("delete", 4), ("insert", 6)])
+        self.assertEqual(script.runs, [("keep", 5), ("substitute", 1), ("delete", 4), ("insert", 6)])
+        self.assertEqual((script.kept, script.substituted, script.deleted, script.inserted), (5, 1, 4, 6))
+        self.assertEqual((script.cost, script.first_len, script.second_len, script.kind), (11, 10, 12, "edit"))
+        self.assertEqual(Script("diff", []).text(), "alignment\nkind diff\n")
+        for kind, runs in (("edit", [("keep", 0)]), ("diff", [("substitute", 1)]), ("merge", []),
+                           ("edit", [("merge", 1)]), ("Edit", []), ("edit", [("keep", -1)]), ("edit", [("keep", 1.0)]),
+                           ("edit", [("keep", True)])):
+            with self.assertRaises(fastwsp.OutsideDomain, msg=(kind, runs)):
+                Script(kind, runs)
+
+    def test_the_largest_count_is_a_script_and_one_more_is_overflow(self):
+        for step in ("keep", "substitute", "delete", "insert"):
+            script = Script("edit", [(step, TOP)])
+            self.assertEqual(script.cost, 0 if step == "keep" else TOP)
+            self.assertEqual(Script.read(script.text()), script)
+        script = Script("edit", [("insert", TOP)])
+        self.assertEqual((script.cost, script.first_len, script.second_len), (TOP, 0, TOP))
+        self.assertEqual(script.text(), "alignment\nkind edit\ninsert 18446744073709551615\n")
+        for runs in ([("delete", TOP), ("keep", 1)], [("insert", TOP), ("insert", 1)], [("delete", TOP), ("insert", 1)],
+                     [("keep", TOP), ("insert", 1)], [("keep", 2**64)], [("keep", 2**127 - 1)]):
+            with self.assertRaises(fastwsp.Overflow, msg=runs):
+                Script("edit", runs)
+        with self.assertRaises(fastwsp.OutsideDomain):
+            Script("edit", [("keep", -(2**127))])
+
+    def test_only_the_canonical_text_is_read(self):
+        cases = {
+            "alignment\nkind edit\nkeep 03\n": [3],
+            "alignment\nkind diff\nsubstitute 1\n": [3],
+            "alignment\nkind edit\nkeep 1\nkeep 1\n": [4],
+            "alignment\nkind edit\ninsert 18446744073709551616\n": [3],
+            "alignment\nkind edit\nkeep 0\n": [3],
+            "alignment\nkind edit\nkeep +1\n": [3],
+            "alignment\nkind edit\nkeep 1 \n": [3],
+            "alignment\nkind edit\nmerge 1\n": [3],
+            "alignment\nkind edit\nkeep 1\n\n": [4],
+            "alignment\nkind edit\nkeep 1\r\n": [3],
+            "alignment\nkind edit\nkeep 1": [3],
+            "alignment\nkind merge\nkeep 1\n": [2],
+            "pieces\nkind edit\nkeep 0\ninsert x\n": [1, 3, 4],
+            "": [1, 1, 2],
+            "alignment\nkind edit\ndelete 18446744073709551615\nkeep 1\ninsert 5\n": [4],
+        }
+        for text, lines in cases.items():
+            with self.assertRaises(fastwsp.GrammarError, msg=text) as refused:
+                Script.read(text)
+            self.assertEqual([line for line, _ in refused.exception.errors], lines, text)
+        # A kind edit text relabelled kind diff is refused where it substitutes.
+        relabelled = edit_script(list("kitten"), list("sitting"), TOP).text().replace("kind edit", "kind diff")
+        with self.assertRaises(fastwsp.GrammarError) as refused:
+            Script.read(relabelled)
+        self.assertEqual([line for line, _ in refused.exception.errors], [3, 5])
+
+    def test_a_forged_script_is_refused_and_a_true_one_passes(self):
+        first, second = ["a", "b", "c"], ["a", "x", "c", "d"]
+        self.assertIsNone(edit_script(first, second, TOP).check(first, second))
+        # A true script that is not the least: delete all, insert all.
+        self.assertIsNone(Script("diff", [("delete", 3), ("insert", 4)]).check(first, second))
+        forged = {
+            (("keep", 3), ("insert", 1)): "step 2 is `keep` over two unequal tokens, at 1 of the first sequence and 1 "
+                                          "of the second",
+            (("substitute", 3), ("insert", 1)): "step 1 is `substitute` over two equal tokens, at 0",
+            (("delete", 1), ("insert", 2), ("keep", 2)): "step 4 is `keep` over two unequal tokens, at 1 of the first "
+                                                         "sequence and 2 of the second",
+            (("keep", 1), ("substitute", 1), ("keep", 2), ("insert", 1)): "the sequences have 3 and 4",
+            (("keep", 1), ("substitute", 1), ("keep", 1), ("delete", 1)): "the sequences have 3 and 4",
+        }
+        for runs, reason in forged.items():
+            with self.assertRaises(fastwsp.OutsideDomain, msg=runs) as refused:
+                Script("edit", list(runs)).check(first, second)
+            self.assertEqual(refused.exception.operation, "a script")
+            self.assertIn(reason, refused.exception.reason)
+        self.assertIsNone(Script("edit", []).check([], []))
+        with self.assertRaises(fastwsp.OutsideDomain):
+            Script("edit", []).check(["a"], [])
+        with self.assertRaises(TypeError):
+            Script("edit", [("keep", 1)]).check([1], [1])
+
+
+class Refusals(unittest.TestCase):
+    def test_a_table_past_the_stated_product_is_refused(self):
+        # One token against one token is four cells.
+        self.assertEqual(edit_distance(["a"], ["b"], 4), 1)
+        self.assertEqual(common_length(["a"], ["b"], 4), 0)
+        self.assertEqual(error_rate(["a"], ["b"], 4), 1)
+        self.assertEqual(edit_script(["a"], ["b"], 4).cost, 1)
+        self.assertEqual(diff_script(["a"], ["b"], 4).cost, 2)
+        for cells in (0, 3):
+            for call in (edit_distance, common_length, error_rate, edit_script, diff_script):
+                with self.assertRaises(fastwsp.OutsideDomain, msg=(call, cells)) as refused:
+                    call(["a"], ["b"], cells)
+                self.assertEqual(refused.exception.operation, "an alignment")
+                self.assertIn(f"4 cells, and the limit is {cells}", refused.exception.reason)
+        with self.assertRaises(fastwsp.OutsideDomain):
+            common_length([], [], 0)
+        self.assertEqual(common_length([], [], 1), 0)
+        self.assertEqual(edit_script([], [], 1).runs, [])
+        self.assertEqual(edit_distance(["a"], [], 2), 1)
+
+    def test_the_product_is_a_whole_number_inside_64_bits(self):
+        for call in (edit_distance, common_length, error_rate, edit_script, diff_script):
+            for cells in (-1, -(2**127), 4.0, True, "4", None):
+                with self.assertRaises((fastwsp.Refused, TypeError), msg=(call, cells)):
+                    call(["a"], ["b"], cells)
+            for cells in (-1, -(2**127), 4.0, True):
+                with self.assertRaises(fastwsp.OutsideDomain, msg=(call, cells)):
+                    call(["a"], ["b"], cells)
+            for cells in (2**64, 2**127 - 1):
+                with self.assertRaises(fastwsp.Overflow, msg=(call, cells)):
+                    call(["a"], ["b"], cells)
+            with self.assertRaises(TypeError):
+                call([1], ["b"], 4)
+
+    def test_a_script_stops_at_the_ceiling_and_a_value_does_not(self):
+        # The wheel is a release build, so this is that build probed at its limit. 8,192 tokens a side make
+        # 8,193 x 8,193 = 67,125,249 cells, past the ceiling; 8,191 a side make exactly 67,108,864.
+        long = ["a"] * 8_192
+        for call in (edit_script, diff_script):
+            with self.assertRaises(fastwsp.OutsideDomain) as refused:
+                call(long, long, TOP)
+            self.assertIn(f"67125249 cells, and the limit is {CEILING}", refused.exception.reason)
+        self.assertEqual(edit_distance(long, long[:-1] + ["b"], TOP), 1)
+        self.assertEqual(common_length(long, long[:-1] + ["b"], TOP), 8_191)
+        at = long[:8_191]
+        script = edit_script(at, at[:-1] + ["b"], CEILING)
+        self.assertEqual((script.runs, script.cost), ([("keep", 8_190), ("substitute", 1)], 1))
+        self.assertIsNone(script.check(at, at[:-1] + ["b"]))
+        with self.assertRaises(fastwsp.OutsideDomain):
+            diff_script(at, at, CEILING - 1)
+
+
+class Reference(unittest.TestCase):
+    """The built package against a plain reference written apart from it, exhaustive on the small."""
+
+    def test_the_reference_gives_the_computed_vectors_and_digests(self):
+        # The reference is held first, by figures computed apart from it as well.
+        for first, second, edit_cost, edit_runs, diff_cost, diff_runs in VECTORS:
+            for kind, cost, runs in (("edit", edit_cost, edit_runs), ("diff", diff_cost, diff_runs)):
+                got = reference.script(list(first), list(second), kind)
+                self.assertEqual((reference.cost(got), ", ".join(f"{step} {count}" for step, count in got)),
+                                 (cost, runs), (first, second, kind))
+        for (first, second), digests in DIGESTS.items():
+            for kind, digest in zip(("edit", "diff"), digests):
+                runs = reference.script(list(first), list(second), kind)
+                self.assertEqual(reference.digest(kind, runs), digest, (first, second, kind))
+
+    def test_the_reference_gives_the_sums_of_the_longer_run(self):
+        # Alphabet of 3, lengths 0 to 5: 132,496 ordered pairs, and alphabet of 2, lengths 0 to 6: 16,129.
+        every = sequences("abc", 5)
+        self.assertEqual(sum(reference.edit_distance(a, b) for a in every for b in every), 399_384)
+        self.assertEqual(sum(len(a) + len(b) - 2 * reference.common_length(a, b) for a in every for b in every),
+                         568_026)
+        every = sequences("ab", 6)
+        self.assertEqual(sum(reference.common_length(a, b) for a in every for b in every), 51_144)
+
+    def test_every_pair_of_short_sequences_agrees_with_the_reference(self):
+        # Alphabet of 3, lengths 0 to 4: 14,641 ordered pairs; both values and both scripts, run for run.
+        every = sequences("abc", 4)
+        for a in every:
+            for b in every:
+                self.assertEqual(edit_distance(a, b, TOP), reference.edit_distance(a, b), (a, b))
+                self.assertEqual(common_length(a, b, TOP), reference.common_length(a, b), (a, b))
+                for kind, made in (("edit", edit_script), ("diff", diff_script)):
+                    got, runs = made(a, b, TOP), reference.script(a, b, kind)
+                    self.assertEqual((got.kind, got.runs), (kind, runs), (a, b))
+                    self.assertEqual((got.text(), got.digest()),
+                                     (reference.text(kind, runs), reference.digest(kind, runs)), (a, b))
+                if a:
+                    self.assertEqual(error_rate(a, b, TOP), Fraction(reference.edit_distance(a, b), len(a)), (a, b))
+
+    def test_no_script_that_passes_costs_less_than_the_least(self):
+        # Alphabet of 3, lengths 0 to 3: 1,600 ordered pairs, and for each every script of its two lengths, true
+        # or not. The check passes exactly the true ones, and the least cost among them is the one returned.
+        every, checked = sequences("abc", 3), 0
+        made = {(m, n, kind): [(runs, Script(kind, runs)) for runs in reference.every_script(m, n, kind)]
+                for m in range(4) for n in range(4) for kind in ("edit", "diff")}
+        self.assertEqual((len(made[3, 3, "edit"]), len(made[3, 3, "diff"])), (136, 63))
+        for a in every:
+            for b in every:
+                for kind in ("edit", "diff"):
+                    least = None
+                    for runs, script in made[len(a), len(b), kind]:
+                        try:
+                            script.check(a, b)
+                        except fastwsp.OutsideDomain:
+                            passed = False
+                        else:
+                            passed = True
+                            least = script.cost if least is None else min(least, script.cost)
+                        self.assertEqual(passed, reference.holds(kind, runs, a, b), (kind, runs, a, b))
+                        checked += 1
+                    returned = edit_distance(a, b, TOP) if kind == "edit" else diff_script(a, b, TOP).cost
+                    self.assertEqual(least, returned, (kind, a, b))
+                    self.assertEqual(least, reference.least_of_every_script(a, b, kind), (kind, a, b))
+        self.assertEqual(checked, 186_035)
+
+    def test_every_forged_script_is_refused_and_the_true_one_passes(self):
+        # Every least script of 1,600 pairs, forged at every run in each way, with the true one as the control.
+        other = {"keep": "substitute", "substitute": "keep", "delete": "insert", "insert": "delete"}
+        forged = 0
+        for a in sequences("abc", 3):
+            for b in sequences("abc", 3):
+                # A true script that is not the least: delete all, insert all. The check passes it.
+                whole = [("delete", len(a))] * bool(a) + [("insert", len(b))] * bool(b)
+                self.assertIsNone(Script("diff", whole).check(a, b))
+                for kind, made in (("edit", edit_script), ("diff", diff_script)):
+                    true = made(a, b, TOP)
+                    self.assertIsNone(true.check(a, b))
+                    self.assertTrue(reference.holds(kind, true.runs, a, b))
+                    for at, (step, count) in enumerate(true.runs):
+                        # The step renamed (a kept token for a substituted one, a deletion for an insertion), in
+                        # the whole run and in its first step alone; the count raised by one, and lowered by one.
+                        for run in ([(other[step], count)], [(other[step], 1), (step, count - 1)],
+                                    [(step, count + 1)], [(step, count - 1)]):
+                            runs = true.runs[:at] + [r for r in run if r[1]] + true.runs[at + 1:]
+                            self.assertFalse(reference.holds(kind, runs, a, b), (kind, runs, a, b))
+                            with self.assertRaises(fastwsp.OutsideDomain, msg=(kind, runs, a, b)):
+                                Script(kind, runs).check(a, b)
+                            forged += 1
+                    # The true script held against the two sequences exchanged: passed only where it is true there.
+                    try:
+                        true.check(b, a)
+                    except fastwsp.OutsideDomain:
+                        self.assertFalse(reference.holds(kind, true.runs, b, a), (kind, a, b))
+                    else:
+                        self.assertTrue(reference.holds(kind, true.runs, b, a), (kind, a, b))
+                # An edit script's text renamed a diff: refused where it substitutes, a true diff script where not.
+                edit = edit_script(a, b, TOP)
+                renamed = edit.text().replace("kind edit", "kind diff")
+                if edit.substituted:
+                    with self.assertRaises(fastwsp.GrammarError, msg=renamed):
+                        Script.read(renamed)
+                else:
+                    self.assertIsNone(Script.read(renamed).check(a, b))
+        self.assertGreater(forged, 20_000)
+
+    def test_every_short_list_of_runs_is_made_or_refused_as_the_reference_says(self):
+        # Every list of up to three runs over the four steps and the counts 0, 1, 2, 2^64 - 2 and 2^64 - 1.
+        each = [(step, count) for step in ("keep", "substitute", "delete", "insert")
+                for count in (0, 1, 2, TOP - 1, TOP)]
+        scripts = 0
+        for kind in ("edit", "diff"):
+            for size in range(4):
+                for runs in itertools.product(each, repeat=size):
+                    what, value = reference.new(kind, runs)
+                    try:
+                        got = Script(kind, list(runs))
+                    except fastwsp.OutsideDomain:
+                        self.assertEqual(what, "refused", (kind, runs))
+                        self.assertIn("domain", value, (kind, runs))
+                    except fastwsp.Overflow:
+                        self.assertEqual(what, "refused", (kind, runs))
+                        self.assertIn("overflow", value, (kind, runs))
+                    else:
+                        self.assertEqual((what, value), ("script", got.runs), (kind, runs))
+                        self.assertEqual((got.kept, got.substituted, got.deleted, got.inserted),
+                                         reference.counts(value), (kind, runs))
+                        self.assertEqual((got.cost, (got.first_len, got.second_len)),
+                                         (reference.cost(value), reference.lengths(value)), (kind, runs))
+                        self.assertEqual(got.text(), reference.text(kind, value), (kind, runs))
+                        self.assertEqual(Script.read(got.text()), got, (kind, runs))
+                        self.assertEqual(reference.read(got.text()), (kind, value), (kind, runs))
+                        scripts += 1
+        self.assertGreater(scripts, 400)
+
+    def test_a_text_with_no_utf8_form_is_never_taken_for_another_token(self):
+        # A lone surrogate cannot be carried as UTF-8: the carrier refuses it, and never reads it as another text.
+        for call in (lambda: edit_distance(["\ud800"], ["\udfff"], 4), lambda: common_length(["\ud800"], ["\ufffd"], 4),
+                     lambda: edit_script(["\ud800"], ["\udfff"], 4), lambda: diff_script(["\ud800"], ["\udfff"], 4),
+                     lambda: error_rate(["\ud800"], ["\udfff"], 4),
+                     lambda: Script("edit", [("keep", 1)]).check(["\ud800"], ["\udfff"])):
+            with self.assertRaises(UnicodeEncodeError):
+                call()
+        self.assertEqual(edit_distance(["\U0001f600"], ["\U0001f601"], 4), 1)
+        self.assertEqual(edit_distance(["a\x00"], ["a"], 4), 1)
+
+    def test_a_text_one_byte_from_a_script_is_read_only_where_it_is_canonical(self):
+        # Each text with one byte dropped, added or replaced, at every place: read exactly where the reference
+        # reads it, to the same script, and written back byte for byte.
+        bases = [
+            "alignment\nkind edit\n",
+            "alignment\nkind diff\ninsert 1\ndelete 1\nkeep 3\n",
+            "alignment\nkind edit\nsubstitute 1\nkeep 30\nsubstitute 1\nkeep 1\ninsert 10\n",
+            "alignment\nkind edit\ninsert 18446744073709551615\n",
+            "alignment\nkind edit\nkeep 18446744073709551614\ndelete 1\n",
+            "alignment\nkind edit\nsubstitute 9223372036854775807\ndelete 9223372036854775807\ninsert 1\n",
+            "alignment\nkind diff\nkeep 9223372036854775807\ninsert 9223372036854775808\n",
+        ]
+        marks = ["\n", " ", "\r", "\t", "0", "1", "9", "-", "+", "k", "\u0661", "\u00a0", "\x00"]
+        texts = {"", "\n", "alignment", "alignment\n", "\ufeffalignment\nkind edit\n", "alignment\nkind edit\nkeep \uff11\n"}
+        for base in bases:
+            self.assertIsNotNone(reference.read(base), base)
+            texts.add(base)
+            for at in range(len(base) + 1):
+                texts.add(base[:at] + base[at + 1:])
+                for mark in marks:
+                    texts.add(base[:at] + mark + base[at:])
+                    texts.add(base[:at] + mark + base[at + 1:])
+        read = 0
+        for text in sorted(texts):
+            want = reference.read(text)
+            try:
+                got = Script.read(text)
+            except fastwsp.GrammarError as refused:
+                self.assertIsNone(want, text)
+                self.assertTrue(refused.errors, text)
+            else:
+                self.assertEqual((got.kind, got.runs), want, text)
+                self.assertEqual((got.text(), got.bytes()), (text, text.encode("utf-8")), text)
+                read += 1
+        self.assertGreater(len(texts), 5_000)
+        self.assertGreater(read, 100)
+
+
+if __name__ == "__main__":
+    unittest.main()

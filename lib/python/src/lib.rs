@@ -6,6 +6,8 @@
 //! - a flat name is `<module>_<name>`, and a Python file re-exports it as `<name>`;
 //! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
+mod align;
+
 use fastwsp::ground::{bits, block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
 use fastwsp::know::{bound, read, shrink};
@@ -9002,5 +9004,6 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(registry_bands, m)?)?;
     m.add_function(wrap_pyfunction!(registry_conformance, m)?)?;
     m.add_function(wrap_pyfunction!(error_names, m)?)?;
+    align::register(m)?;
     Ok(())
 }

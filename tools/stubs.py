@@ -59,6 +59,7 @@ BUILT = {
                  " | tuple[Literal[\"program\"], str] | None]"),
     "Judged": JUDGED,
     # fastwsp.ground
+    "fastwsp.ground.align.error_rate ->": FRACTION,
     "fastwsp.ground.block.Block.from_i32(numerators)": "Buffer | Sequence[int]",
     "fastwsp.ground.block.Block.from_i64(numerators)": "Buffer | Sequence[int]",
     "fastwsp.ground.block.Block.value ->": FRACTION,

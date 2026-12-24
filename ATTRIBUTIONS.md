@@ -138,6 +138,15 @@ In order of publication. The notebook cites each one in the section that uses it
   techniques then proposed for the binary logarithm with an iterative method of a fixed number of iterations.
   Credited in `NUM-LOG2-FIXED`, extended: each iteration squares a 62-bit fixed-point value and is truncated, so the
   result is never above the floor and at most one unit below it.
+- Wagner, R. A., & Fischer, M. J. (1974). [The String-to-String Correction
+  Problem](https://doi.org/10.1145/321796.321811). Journal of the ACM, 21(1), 168–173. The least cost of turning one
+  string into another by changing, deleting and inserting single symbols, found in time proportional to the product
+  of the two lengths. That much is its abstract, which is the earliest record of the method that has been read; the
+  paper itself has not yet been read here, so the table as built is derived in the design and proved by an
+  exhaustive comparison, and none of the paper's own examples is a test. Credited in `ALIGN-EDIT`, extended: every
+  edit costs 1, where the abstract speaks of the least cost of a sequence of edits, and of several least scripts the
+  one read back from the end of the table is given. Credited in `ALIGN-DIFF`, extended: no substitution, the same
+  table with a substitution priced as a deletion and an insertion.
 - Bland, R. G. (1977). [New finite pivoting rules for the simplex method](https://doi.org/10.1287/moor.2.2.103).
   Mathematics of Operations Research, 2(2), 103–107. Rule I: the entering variable is the first whose reduced cost is
   negative, and among the rows tied for leaving, the one whose basic variable has the least index; under it the

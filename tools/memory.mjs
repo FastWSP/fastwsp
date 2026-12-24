@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token"];
+  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -322,6 +322,19 @@ if (isMainThread) {
       if (held.tokens !== 100000 || marks.length !== 14286) throw new Error("memory: punkt-token marked another text");
     } else {
       line = false; // a release from before Punkt's token stage
+    }
+  } else if (name === "align") {
+    if (ground.align?.editScript) {
+      const first = Array.from({ length: 1000 }, (_, i) => `t${i % 97}`);
+      const second = Array.from({ length: 1000 }, (_, i) => `t${(i * 7) % 89}`);
+      before = memory();
+      const edit = ground.align.editScript(first, second, 2n ** 64n - 1n);
+      const cost = edit.cost;
+      edit.free();
+      held = ground.align.diffScript(first, second, 2n ** 64n - 1n);
+      if (cost !== 985 || held.cost !== 1640 || held.kept !== 180) throw new Error("memory: align aligned other sequences");
+    } else {
+      line = false; // a release from before the alignment of two token sequences
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

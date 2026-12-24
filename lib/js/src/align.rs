@@ -1,0 +1,290 @@
+//! The binding of `fastwsp::ground::align`.
+
+use super::{count, exact_out, frozen, list, outside, refused, s, show, tally, Out};
+use fastwsp::ground::align;
+use wasm_bindgen::prelude::*;
+
+/// Tokens: an array of texts, each carried whole. A JavaScript text that holds a lone surrogate
+/// has no UTF-8 form: carried as it stands it would become U+FFFD, and two different tokens would
+/// be one. So a token is written back and compared with what was given, and one that does not
+/// come back the same is refused as `OutsideDomain`.
+fn align_tokens(v: &JsValue) -> Out<Vec<String>> {
+    list(v, "tokens")?
+        .iter()
+        .enumerate()
+        .map(|(at, token)| match token.as_string() {
+            Some(text) if s(&text) == *token => Ok(text),
+            Some(_) => Err(outside(
+                "tokens",
+                format!(
+                    "token {at} holds a lone surrogate, which has no UTF-8 form, so it would be \
+                     read as another text"
+                ),
+            )),
+            None => Err(outside("tokens", format!("{} is not a text", show(token)))),
+        })
+        .collect()
+}
+
+/// A kind by its word.
+fn kind_of(v: &JsValue) -> Out<align::Kind> {
+    let word = v.as_string();
+    [align::Kind::Edit, align::Kind::Diff]
+        .into_iter()
+        .find(|kind| word.as_deref() == Some(kind.name()))
+        .ok_or_else(|| {
+            outside(
+                "a script",
+                format!("{} is not a kind: edit or diff", show(v)),
+            )
+        })
+}
+
+/// A step by its word.
+fn step_of(v: &JsValue) -> Out<align::Step> {
+    let word = v.as_string();
+    [
+        align::Step::Keep,
+        align::Step::Substitute,
+        align::Step::Delete,
+        align::Step::Insert,
+    ]
+    .into_iter()
+    .find(|step| word.as_deref() == Some(step.name()))
+    .ok_or_else(|| {
+        outside(
+            "a script",
+            format!(
+                "{} is not a step: keep, substitute, delete or insert",
+                show(v)
+            ),
+        )
+    })
+}
+
+/// The steps that turn a first token sequence into a second, as runs of one step (ALIGN-EDIT,
+/// ALIGN-DIFF). It holds no token: `check` reads it against the two sequences. A count is a
+/// number, or a `BigInt` past 2⁵³ − 1. Wherever tokens are taken, here and in the five functions,
+/// a string that holds a lone surrogate is refused as `OutsideDomain`: it has no UTF-8 form and
+/// would be read as another text.
+#[wasm_bindgen(js_name = Script)]
+pub struct JsScript(align::Script);
+
+#[wasm_bindgen(js_class = Script)]
+impl JsScript {
+    /// `new Script(kind, runs)` takes the kind, `"edit"` or `"diff"`, and an array of
+    /// `[step, count]`, the step one of `"keep"`, `"substitute"`, `"delete"` and `"insert"`;
+    /// neighbouring runs of one step are joined. Refused with `OutsideDomain`: an unknown word, a
+    /// count of 0, a substitution under `"diff"`; with `Overflow`: a joined run, a length or the
+    /// cost past 2⁶⁴ − 1.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        kind: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "readonly (readonly [string, number | bigint])[]")]
+        runs: JsValue,
+    ) -> Out<JsScript> {
+        let kind = kind_of(&kind)?;
+        let runs = list(&runs, "a script's runs")?
+            .iter()
+            .map(|run| match list(run, "a script's run")?.as_slice() {
+                [step, n] => Ok((step_of(step)?, count(n)?)),
+                _ => Err(outside(
+                    "a script",
+                    format!("{} is not a run: a step and a count", show(run)),
+                )),
+            })
+            .collect::<Out<Vec<_>>>()?;
+        align::Script::new(kind, &runs)
+            .map(JsScript)
+            .map_err(refused)
+    }
+
+    /// The script this text writes. Only a script's canonical text is read: any other is refused
+    /// with `GrammarError`, every wrong line named.
+    pub fn read(text: &str) -> Out<JsScript> {
+        align::Script::read(text).map(JsScript).map_err(refused)
+    }
+
+    /// Which steps it may hold: `"edit"`, all four, or `"diff"`, no substitution.
+    #[wasm_bindgen(getter, unchecked_return_type = "\"edit\" | \"diff\"")]
+    pub fn kind(&self) -> JsValue {
+        s(self.0.kind().name())
+    }
+
+    /// The runs, in order, each `[step, count]`.
+    #[wasm_bindgen(
+        getter,
+        unchecked_return_type = "readonly (readonly [string, number | bigint])[]"
+    )]
+    pub fn runs(&self) -> JsValue {
+        frozen(
+            self.0
+                .runs()
+                .iter()
+                .map(|(step, n)| frozen([s(step.name()), tally(*n)])),
+        )
+    }
+
+    /// The tokens kept. Under `"diff"` they are a common subsequence of the two sequences.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn kept(&self) -> JsValue {
+        tally(self.0.kept())
+    }
+
+    /// The tokens substituted.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn substituted(&self) -> JsValue {
+        tally(self.0.substituted())
+    }
+
+    /// The tokens deleted from the first sequence.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn deleted(&self) -> JsValue {
+        tally(self.0.deleted())
+    }
+
+    /// The tokens inserted from the second sequence.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn inserted(&self) -> JsValue {
+        tally(self.0.inserted())
+    }
+
+    /// The cost: the substitutions, deletions and insertions together.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn cost(&self) -> JsValue {
+        tally(self.0.cost())
+    }
+
+    /// The length of the first sequence it reads.
+    #[wasm_bindgen(getter, js_name = firstLen, unchecked_return_type = "number | bigint")]
+    pub fn first_len(&self) -> JsValue {
+        tally(self.0.first_len())
+    }
+
+    /// The length of the second sequence it writes.
+    #[wasm_bindgen(getter, js_name = secondLen, unchecked_return_type = "number | bigint")]
+    pub fn second_len(&self) -> JsValue {
+        tally(self.0.second_len())
+    }
+
+    /// Its text, in the one canonical form.
+    pub fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Its bytes: its text, UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// Check the script against two token sequences, in one pass: it returns where the script
+    /// turns `first` into `second`, which proves that its cost is reached, not that none is
+    /// less. Refused with `OutsideDomain`: a length that is not the sequence's, a kept token over
+    /// two unequal tokens, a substitution over two equal ones.
+    pub fn check(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "readonly string[]")] first: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "readonly string[]")] second: JsValue,
+    ) -> Out<()> {
+        self.0
+            .check(&align_tokens(&first)?, &align_tokens(&second)?)
+            .map_err(refused)
+    }
+}
+
+/// The fewest substitutions, deletions and insertions that turn `first` into `second`
+/// (ALIGN-EDIT), tokens compared whole: a number, or a `BigInt` past 2⁵³ − 1. Refused with
+/// `OutsideDomain`, before any work, where `(first.length + 1) * (second.length + 1)` is more
+/// than `cells`.
+#[wasm_bindgen(unchecked_return_type = "number | bigint")]
+pub fn align_edit_distance(
+    #[wasm_bindgen(unchecked_param_type = "readonly string[]")] first: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "readonly string[]")] second: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "number | bigint")] cells: JsValue,
+) -> Out<JsValue> {
+    align::edit_distance(
+        &align_tokens(&first)?,
+        &align_tokens(&second)?,
+        count(&cells)?,
+    )
+    .map(tally)
+    .map_err(refused)
+}
+
+/// The least script of substitutions, deletions and insertions that turns `first` into `second`
+/// (ALIGN-EDIT): of several, the one read back from the end of the table, a kept token before a
+/// substitution before a deletion before an insertion. Refused with `OutsideDomain`, before any
+/// work, where the table has more than `cells` cells, or more than 67,108,864.
+#[wasm_bindgen]
+pub fn align_edit_script(
+    #[wasm_bindgen(unchecked_param_type = "readonly string[]")] first: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "readonly string[]")] second: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "number | bigint")] cells: JsValue,
+) -> Out<JsScript> {
+    align::edit_script(
+        &align_tokens(&first)?,
+        &align_tokens(&second)?,
+        count(&cells)?,
+    )
+    .map(JsScript)
+    .map_err(refused)
+}
+
+/// The edit distance of a hypothesis from a reference, over the reference's length (ALIGN-EDIT),
+/// as exact text: what is called the word error rate when the tokens are words. It can pass 1.
+/// Refused with `OutsideDomain`: more than `cells` cells, or an empty reference.
+#[wasm_bindgen(unchecked_return_type = "string")]
+pub fn align_error_rate(
+    #[wasm_bindgen(unchecked_param_type = "readonly string[]")] reference: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "readonly string[]")] hypothesis: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "number | bigint")] cells: JsValue,
+) -> Out<JsValue> {
+    align::error_rate(
+        &align_tokens(&reference)?,
+        &align_tokens(&hypothesis)?,
+        count(&cells)?,
+    )
+    .map(|rate| exact_out(&rate))
+    .map_err(refused)
+}
+
+/// The length of the longest common subsequence of two token sequences (ALIGN-DIFF): a number, or
+/// a `BigInt` past 2⁵³ − 1. Refused with `OutsideDomain`, before any work, where the table has
+/// more than `cells` cells.
+#[wasm_bindgen(unchecked_return_type = "number | bigint")]
+pub fn align_common_length(
+    #[wasm_bindgen(unchecked_param_type = "readonly string[]")] first: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "readonly string[]")] second: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "number | bigint")] cells: JsValue,
+) -> Out<JsValue> {
+    align::common_length(
+        &align_tokens(&first)?,
+        &align_tokens(&second)?,
+        count(&cells)?,
+    )
+    .map(tally)
+    .map_err(refused)
+}
+
+/// A shortest script of deletions and insertions only that turns `first` into `second`
+/// (ALIGN-DIFF): its kept tokens are a longest common subsequence. Refused with `OutsideDomain`,
+/// before any work, where the table has more than `cells` cells, or more than 67,108,864.
+#[wasm_bindgen]
+pub fn align_diff_script(
+    #[wasm_bindgen(unchecked_param_type = "readonly string[]")] first: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "readonly string[]")] second: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "number | bigint")] cells: JsValue,
+) -> Out<JsScript> {
+    align::diff_script(
+        &align_tokens(&first)?,
+        &align_tokens(&second)?,
+        count(&cells)?,
+    )
+    .map(JsScript)
+    .map_err(refused)
+}

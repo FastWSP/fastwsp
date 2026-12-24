@@ -2,6 +2,7 @@
 //!
 //! It may use no other stratum.
 
+pub mod align;
 pub mod bits;
 pub mod block;
 pub mod edit;

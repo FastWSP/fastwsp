@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood` and `punkt-token`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token` and `align`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
          "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token"]
+         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -341,6 +341,18 @@ def case(name):
         fold.add(text)
         context = fold.result()
         marks = context.marks(text)  # noqa: F841
+    elif name == "align":
+        try:
+            from fastwsp.ground.align import diff_script, edit_script
+        except ImportError:
+            return None  # a release from before the alignment of two token sequences: no line
+        first = [f"t{i % 97}" for i in range(1000)]
+        second = [f"t{i * 7 % 89}" for i in range(1000)]
+        before = peak_rss()
+        edit = edit_script(first, second, 2**64 - 1).cost
+        diff = diff_script(first, second, 2**64 - 1)
+        if (edit, diff.cost, diff.kept) != (985, 1640, 180):
+            raise SystemExit("memory: align aligned other sequences")
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

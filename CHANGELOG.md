@@ -7,6 +7,36 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::align`, a new module: two token sequences set side by side. `edit_distance(first, second, cells)` is the
+  fewest substitutions, deletions and insertions that turn the first into the second, and `edit_script` the least
+  script that does it (ALIGN-EDIT); `common_length` is the length of their longest common subsequence, and
+  `diff_script` a shortest script of deletions and insertions only (ALIGN-DIFF). Tokens are any values with an
+  equality, compared whole and never hashed. A `Script` holds steps only, as runs of `Step::Keep`, `Substitute`,
+  `Delete` and `Insert` under a `Kind`, `Edit` or `Diff`; its lengths and its cost are counted from its runs, and
+  `Script::check(first, second)` reads it against the two sequences in one pass, so a script proves that its cost
+  is reached. It does not prove that none is less: that rests on two methods agreeing and on an exhaustive
+  comparison over short sequences. Of several least scripts the one given is always the same: read back from the
+  end of the table, a kept token before a substitution before a deletion before an insertion. A script has one
+  canonical text, the lines `alignment` and `kind edit` or `kind diff` and then a line a run, with `bytes()`,
+  `digest()` and `Script::read`, which accepts no other text. `error_rate(reference, hypothesis, cells)` is the
+  edit distance over the reference's length as an exact fraction, what is called the word error rate when the
+  tokens are words; it can pass 1, and an empty reference is refused. The caller states the product it allows:
+  every function refuses, before any work, two sequences of `m` and `n` tokens where `(m + 1) × (n + 1)` is more
+  than `cells`. A value needs two rows along the shorter sequence. A script needs a byte a cell, and is refused
+  past `MAX_CELLS`, 67,108,864, whatever the caller states: two sequences of more than about 8,000 tokens each
+  get their distance and their common length, and no script
+  ([§6.41 of the design](FASTWSP-SPEC-LLD.md#641-two-token-sequences-side-by-side-align-edit-align-diff)).
+- Python `fastwsp.ground.align.Script`, `edit_distance`, `edit_script`, `error_rate`, `common_length` and
+  `diff_script`: tokens are a list of `str`, a step and a kind are their words (`"keep"`, `"substitute"`,
+  `"delete"`, `"insert"`; `"edit"`, `"diff"`), and the rate is a `Fraction`. JavaScript `ground.align.Script`,
+  `editDistance`, `editScript`, `errorRate`, `commonLength` and `diffScript`: tokens are an array of strings, a
+  count is a number, or a `BigInt` past 2⁵³ − 1, and the rate is exact text. A string that holds a lone surrogate has
+  no UTF-8 form and is refused as a token, where it would otherwise be read as another.
+
 ## 0.9.0
 
 ### Changed

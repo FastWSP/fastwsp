@@ -682,6 +682,44 @@ def text_round_trip():
     return render(net), render(net, decimals=3), length(net), length(net, decimals=2), render(parse(render(net))) == N0
 
 
+@case("ground.align.Script", "ground.align.edit_distance", "ground.align.edit_script", "ground.align.error_rate")
+def align_edit():
+    from fastwsp.ground.align import Script, edit_distance, edit_script, error_rate
+    pairs = [("kitten", "sitting"), ("Sunday", "Saturday"), ("flaw", "lawn"), ("ABCABBA", "CBABAC"), ("ab", "ba"),
+             ("a", "bcd"), ("aa", "a"), ("", "abc"), ("abc", ""), ("", "")]
+    words = "the cat sat on the mat".split(), "the cat sat down on a mat".split()
+    scripts = [edit_script(list(a), list(b), 2 ** 64 - 1) for a, b in pairs] + [edit_script(*words, 56)]
+    values = [(s.kind, s.runs, s.kept, s.substituted, s.deleted, s.inserted, s.cost, s.first_len, s.second_len,
+               s.text(), s.bytes(), s.digest(), Script.read(s.text()) == s, Script(s.kind, s.runs) == s)
+              for s in scripts]
+    distances = [edit_distance(list(a), list(b), 2 ** 64 - 1) for a, b in pairs] + [edit_distance(*words, 56)]
+    rates = [run(lambda: error_rate(list(a), list(b), 100)) for a, b in pairs] + [error_rate(*words, 56)]
+    checks = [run(lambda: Script("edit", [("keep", 1)]).check(["a"], ["b"])),
+              run(lambda: Script("edit", [("substitute", 1)]).check(["a"], ["a"])),
+              run(lambda: Script("edit", [("keep", 2)]).check(["a"], ["a"])),
+              Script("edit", [("delete", 1), ("insert", 1)]).check(["a"], ["b"])]
+    refused = [run(lambda: edit_distance(["a"], ["b"], 3)), run(lambda: edit_script(["a"], ["b"], 3)),
+               run(lambda: edit_script(["a"] * 8192, ["a"] * 8192, 2 ** 64 - 1)), run(lambda: Script("edit", [("keep", 0)])),
+               run(lambda: Script("diff", [("substitute", 1)])), run(lambda: Script("merge", [])),
+               run(lambda: Script("edit", [("delete", 2 ** 64 - 1), ("keep", 1)])),
+               run(lambda: Script.read("alignment\nkind edit\nkeep 03\n")),
+               run(lambda: Script.read("alignment\nkind diff\nsubstitute 1\n"))]
+    return values, distances, rates, checks, refused
+
+
+@case("ground.align.common_length", "ground.align.diff_script")
+def align_diff():
+    from fastwsp.ground.align import common_length, diff_script
+    pairs = [("kitten", "sitting"), ("Sunday", "Saturday"), ("flaw", "lawn"), ("ABCABBA", "CBABAC"), ("ab", "ba"),
+             ("a", "bcd"), ("aa", "a"), ("", "abc"), ("abc", ""), ("", "")]
+    scripts = [diff_script(list(a), list(b), 2 ** 64 - 1) for a, b in pairs] + [diff_script(["ab", "c"], ["a", "bc"], 9)]
+    values = [(s.kind, s.runs, s.kept, s.cost, s.text(), s.digest()) for s in scripts]
+    lengths = [common_length(list(a), list(b), 2 ** 64 - 1) for a, b in pairs]
+    refused = [run(lambda: common_length([], [], 0)), run(lambda: diff_script(["a"], ["b"], 3)),
+               run(lambda: diff_script(["a"] * 8192, ["a"] * 8192, 2 ** 64 - 1))]
+    return values, lengths, refused
+
+
 # law
 
 @case("law.count.compiled_size", "law.count.edit_share", "law.count.edit_size", "law.count.params")

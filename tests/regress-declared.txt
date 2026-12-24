@@ -1,2 +1,5 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
+registry_capabilities ALIGN-EDIT and ALIGN-DIFF are added after BITS-SET: the fewest substitutions, deletions and insertions between two token sequences, in two rows, and the least script that reaches them, one byte a cell, the script checked against the two sequences in one pass and the table refused past a stated product; the longest common subsequence's length and a shortest script of deletions and insertions only, the same table with no substitution (LLD §6.41)
+registry_strata_bands_and_checks the ground stratum holds align
+registry_records the registry holds 139 capabilities, with ALIGN-EDIT and ALIGN-DIFF

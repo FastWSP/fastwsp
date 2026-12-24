@@ -47,7 +47,10 @@
 //! among 1,000,000 tokens, pair `i` counted `i mod 97` times, its first word `97 + i` times and
 //! its second `97 + i mod 89`, the last ratio kept; `punkt-token`, Punkt's token stage over the
 //! `punkt` case's text with a capital `T` after each full stop and, where `i mod 11` is 5, the
-//! numeral `i mod 13` for the type: the fold of the text, its result, and the text's marks.
+//! numeral `i mod 13` for the type: the fold of the text, its result, and the text's marks;
+//! `align`, two sequences of 1,000 tokens, token `i` of the first `t` followed by `i mod 97` and of
+//! the second by `7i mod 89`: their least edit script, dropped, then their least script of
+//! deletions and insertions only, a table of a byte a cell each time.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -62,6 +65,7 @@
 
 mod workload;
 
+use fastwsp::ground::align::{diff_script, edit_script};
 use fastwsp::ground::bits::Bits;
 use fastwsp::ground::block::Block;
 use fastwsp::ground::graph::Rows;
@@ -510,6 +514,21 @@ fn main() {
     });
     assert_eq!((context.tokens(), marks.len()), (100_000, 14_286));
     print("punkt-token", (peak, held));
+    drop((context, marks));
+
+    let first: Vec<String> = (0..1_000_usize).map(|i| format!("t{}", i % 97)).collect();
+    let second: Vec<String> = (0..1_000_usize)
+        .map(|i| format!("t{}", i * 7 % 89))
+        .collect();
+    let (peak, held, costs) = measure(|| {
+        let edit = edit_script(&first, &second, u64::MAX)
+            .expect("the edit script")
+            .cost();
+        let diff = diff_script(&first, &second, u64::MAX).expect("the diff script");
+        (edit, diff.cost(), diff.kept())
+    });
+    assert_eq!(costs, (985, 1_640, 180));
+    print("align", (peak, held));
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.
