@@ -5,6 +5,7 @@
 //!
 //! - GRAPH-ROWS weighted rows, held exactly and compactly: [`Rows`], implemented
 //! - GRAPH-PROPAGATE a fixed number of propagation steps in integers, every floor counted: [`propagate`], [`Propagated`], [`SCALE_BITS`], implemented
+//! - GRAPH-ROWS-BYTES weighted rows as ledger fields: [`Rows::record`], [`Rows::read`], [`Rows::digest`], [`rows_record`], [`rows_digest`], [`rows_read`], implemented
 //!
 //! **Rows.** A graph of `n` nodes is held by its rows: for each node the nodes it points to, each
 //! with a whole weight, and the row's total. The share of an edge is its weight over its row's
@@ -25,9 +26,11 @@
 //! to the values, so each true value lies in `[lower, lower + slack]`, one slack for all.
 
 use crate::ground::num::Rational;
+use crate::ground::text::{field, fields, hex, sha256, Fields};
 use crate::Error;
 
 const ROWS: &str = "graph rows";
+const ROWS_BYTES: &str = "rows read from bytes";
 const PROPAGATE: &str = "graph propagation";
 
 /// The scale of [`propagate`]: values are whole numbers of `2^-62`.
@@ -49,6 +52,17 @@ fn gcd(mut a: u128, mut b: u128) -> u128 {
         (a, b) = (b, a % b);
     }
     a
+}
+
+/// A row's edges as its field writes them: `<target> SP <weight>` for each, joined by spaces, the
+/// empty value for none. `None` where the value is not that.
+fn row_edges(value: &str) -> Option<Vec<(u32, u64)>> {
+    let mut out = Vec::new();
+    let mut parts = value.split(' ').filter(|_| !value.is_empty());
+    while let Some(target) = parts.next() {
+        out.push((target.parse().ok()?, parts.next()?.parse().ok()?));
+    }
+    Some(out)
 }
 
 /// A weighted graph held by its rows (GRAPH-ROWS): for each node the nodes it points to, in
@@ -287,6 +301,152 @@ impl Rows {
             + self.weight.len() * 8
             + self.total.len() * 16
             + self.share.len() * 8
+    }
+
+    /// The rows as ledger fields (GRAPH-ROWS-BYTES), each `<name> SP <byte length> LF <value>
+    /// LF`, in this order: `record rows`; `nodes`, the number of nodes `n`; and exactly `n`
+    /// fields `row`, node 0 first, each `<target> SP <weight>` for every edge of the row,
+    /// ascending by target and joined by spaces, the empty value for a row of no edges. The
+    /// totals and the shares are functions of the weights and are not written. Two rows are
+    /// equal exactly when their records are: [`Rows::read`] reads the record back.
+    /// ([`Rows::bytes`] is the bytes the rows hold in memory, a number.)
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::graph::Rows;
+    ///
+    /// let rows = Rows::from_counts(3, &[(0, 1, 2), (0, 2, 1), (1, 0, 5)])?;
+    /// let record = rows.record();
+    /// assert_eq!(record, b"record 4\nrows\nnodes 1\n3\nrow 7\n1 2 2 1\nrow 3\n0 5\nrow 0\n\n");
+    /// assert_eq!(Rows::read(&record)?, rows);
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn record(&self) -> Vec<u8> {
+        let n = self.nodes();
+        let mut out = field("record", "rows");
+        out.extend(field("nodes", &n.to_string()));
+        for u in 0..n {
+            let (targets, weights) = self.row(u);
+            let edges: Vec<String> = targets
+                .iter()
+                .zip(weights)
+                .map(|(target, weight)| format!("{target} {weight}"))
+                .collect();
+            out.extend(field("row", &edges.join(" ")));
+        }
+        out
+    }
+
+    /// The SHA-256 of [`Rows::record`], in lowercase hex: the rows' name in a record.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::graph::Rows;
+    ///
+    /// let rows = Rows::from_counts(3, &[(0, 1, 2), (0, 2, 1), (1, 0, 5)])?;
+    /// assert_eq!(
+    ///     rows.digest(),
+    ///     "2fca9e7ae237a96cc2f226e58b08f9c13bfa27c16fde51fe72b9529a6e60e7ae"
+    /// );
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.record()))
+    }
+
+    /// Rows read back from [`Rows::record`]: the same rows, which write the same record. It
+    /// reads the bytes alone and trusts none of them: every field in its place and every row
+    /// checked before anything is built, so no number written in a record sizes memory, which
+    /// stays within a constant times the record's length; then the rows are built as
+    /// [`Rows::from_counts`] builds them, and last compared with the bytes they write.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`], naming the first field that does not read: bytes that are not
+    /// ledger fields; a field missing, out of place or past the end; a number that does not
+    /// read; more than `u32::MAX` nodes or edges; a number of `row` fields that is not `nodes`;
+    /// a row that is not targets and weights; a target not below `nodes`, out of order or
+    /// twice; a weight of 0; and bytes that are not the one canonical spelling.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::graph::Rows;
+    ///
+    /// let rows = Rows::read(b"record 4\nrows\nnodes 1\n2\nrow 3\n1 7\nrow 0\n\n")?;
+    /// assert_eq!((rows.nodes(), rows.edges(), rows.total(0)), (2, 1, 7));
+    /// // A record that names more nodes than it holds rows is refused before anything is built.
+    /// assert!(Rows::read(b"record 4\nrows\nnodes 10\n4294967295\n").is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, ROWS_BYTES)?;
+        f.header("rows")?;
+        let nodes: u64 = f.number("nodes")?;
+        if nodes > u64::from(u32::MAX) {
+            return Err(f.unread(format!("`nodes` is {nodes}, past u32::MAX")));
+        }
+        // Every row is read and judged before anything is built, and nothing is sized by `nodes`
+        // until that many `row` fields have been counted.
+        let (mut rows, mut edges): (u64, u64) = (0, 0);
+        while let Some(value) = f.maybe("row") {
+            let Some(row) = row_edges(&value) else {
+                return Err(f.unread(format!("row {rows} is not targets and weights: {value:?}")));
+            };
+            for (i, &(target, weight)) in row.iter().enumerate() {
+                if u64::from(target) >= nodes {
+                    return Err(f.unread(format!(
+                        "row {rows} names the node {target}, not below the {nodes} nodes"
+                    )));
+                }
+                if i > 0 && row[i - 1].0 >= target {
+                    return Err(f.unread(format!(
+                        "row {rows} names the node {target} out of order or twice"
+                    )));
+                }
+                if weight == 0 {
+                    return Err(
+                        f.unread(format!("row {rows} gives the node {target} a weight of 0"))
+                    );
+                }
+            }
+            rows += 1;
+            edges += row.len() as u64;
+        }
+        f.end()?;
+        if rows != nodes {
+            return Err(f.unread(format!(
+                "`nodes` is {nodes}; the record holds {rows} `row` fields"
+            )));
+        }
+        if edges > u64::from(u32::MAX) {
+            return Err(f.unread("more than u32::MAX edges"));
+        }
+        // The fields are let go before the rows are built, and read again as the edges are
+        // counted and placed: no list of edges is held beside the rows.
+        drop(f);
+        let read = Self::build(nodes as usize, || {
+            fields(bytes)
+                .unwrap_or_default()
+                .into_iter()
+                .skip(2)
+                .zip(0u32..)
+                .flat_map(|((_, value), from)| {
+                    row_edges(&value)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(move |(to, weight)| (from, to, weight))
+                })
+        })?;
+        if read.record() != bytes {
+            return Err(refuse(
+                ROWS_BYTES,
+                "it does not write back to the same bytes",
+            ));
+        }
+        Ok(read)
     }
 
     fn range(&self, u: usize) -> Option<std::ops::Range<usize>> {
@@ -536,6 +696,35 @@ pub fn propagate(
     }
     let slack = lost_units + lost_over_dd.div_ceil(dd) + start_floors;
     Ok(Propagated { value: x, slack })
+}
+
+/// [`Rows::record`] as a function of the module (GRAPH-ROWS-BYTES), under the name it has in
+/// Python, where the rows' record is a function of the rows; JavaScript's is its camel case.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::graph::{rows_digest, rows_read, rows_record, Rows};
+///
+/// let rows = Rows::from_counts(2, &[(0, 1, 7)])?;
+/// let record = rows_record(&rows);
+/// assert_eq!(record, rows.record());
+/// assert_eq!(rows_read(&record)?, rows);
+/// assert_eq!(rows_digest(&rows), rows.digest());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn rows_record(rows: &Rows) -> Vec<u8> {
+    rows.record()
+}
+
+/// [`Rows::digest`] as a function of the module (GRAPH-ROWS-BYTES).
+pub fn rows_digest(rows: &Rows) -> String {
+    rows.digest()
+}
+
+/// [`Rows::read`] as a function of the module (GRAPH-ROWS-BYTES), with its refusals.
+pub fn rows_read(bytes: &[u8]) -> Result<Rows, Error> {
+    Rows::read(bytes)
 }
 
 #[cfg(test)]
@@ -816,5 +1005,304 @@ mod tests {
         assert_eq!(p.top(4), vec![vec![2, 0, 3], vec![1]]);
         assert_eq!(p.top(usize::MAX), vec![vec![2, 0, 3], vec![1]]);
         assert_eq!(p.top(0), Vec::<Vec<usize>>::new());
+    }
+}
+
+#[cfg(test)]
+mod rows_record_tests {
+    use super::*;
+
+    const E7: &[u8] = b"record 4\nrows\nnodes 1\n3\nrow 7\n1 2 2 1\nrow 3\n0 5\nrow 0\n\n";
+    const E8: &[u8] = b"record 4\nrows\nnodes 1\n0\n";
+    const E9: &[u8] = b"record 4\nrows\nnodes 1\n1\nrow 22\n0 18446744073709551615\n";
+    const READ: &str = "rows read from bytes";
+
+    /// A record written here, apart from the crate's writer.
+    fn rec(nodes: &str, rows: &[&str]) -> Vec<u8> {
+        let mut out = format!("record 4\nrows\nnodes {}\n{nodes}\n", nodes.len()).into_bytes();
+        for row in rows {
+            out.extend(format!("row {}\n{row}\n", row.len()).into_bytes());
+        }
+        out
+    }
+
+    fn reason(read: Result<Rows, Error>) -> String {
+        match read {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, READ, "{reason}");
+                reason
+            }
+            other => panic!("not refused as outside the domain: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_examples_are_written_byte_for_byte_and_named_by_their_digests() {
+        let rows = Rows::from_counts(3, &[(0, 1, 2), (0, 2, 1), (1, 0, 5)]).expect("rows");
+        assert_eq!(rows.record(), E7);
+        assert_eq!(E7.len(), 55);
+        assert_eq!(
+            rows.digest(),
+            "2fca9e7ae237a96cc2f226e58b08f9c13bfa27c16fde51fe72b9529a6e60e7ae"
+        );
+        assert_eq!(rows.digest(), hex(&sha256(E7)));
+        let read = Rows::read(E7).expect("read");
+        assert_eq!(read, rows);
+        // The functions of the module are the methods, under the names the bindings carry.
+        assert_eq!(rows_record(&rows), E7);
+        assert_eq!(rows_digest(&rows), rows.digest());
+        assert_eq!(rows_read(E7).expect("read"), rows);
+        assert_eq!(rows_read(b"record"), Rows::read(b"record"));
+        assert_eq!(
+            read.share(0, 1).expect("a share"),
+            Rational::new(2, 3).expect("2/3")
+        );
+        // The bytes the rows hold are still a number: 4 a start, 4 a target, 8 a weight, 16 a
+        // total and 8 a share.
+        assert_eq!(
+            rows.bytes(),
+            std::mem::size_of::<Rows>() + 16 + 12 + 24 + 48 + 24
+        );
+        assert_eq!(read.bytes(), rows.bytes());
+
+        // Exact weights: each row scaled by the least common multiple of its denominators.
+        let half = Rational::new(1, 2).expect("1/2");
+        let weighted = Rows::from_weights(
+            3,
+            &[(0, 1, Rational::ONE), (0, 2, half), (1, 0, Rational::ONE)],
+        )
+        .expect("rows");
+        assert_eq!(weighted.record(), rec("3", &["1 2 2 1", "0 1", ""]));
+        assert_eq!(
+            weighted.digest(),
+            "b5f8d9f39fe6f5577c9d4e8e34f91c37fbc2e95a7b41c23715704d33e8fc92af"
+        );
+        assert_eq!(Rows::read(&weighted.record()).expect("read"), weighted);
+        // A row is not divided by a common factor: the weights are the value, not only the shares.
+        let doubled = Rows::from_counts(3, &[(0, 1, 4), (0, 2, 2), (1, 0, 5)]).expect("rows");
+        assert_ne!(doubled, rows);
+        assert_ne!(doubled.record(), rows.record());
+        assert_ne!(doubled.digest(), rows.digest());
+
+        let none = Rows::from_counts(0, &[]).expect("rows");
+        assert_eq!(none.record(), E8);
+        assert_eq!(E8.len(), 24);
+        assert_eq!(
+            none.digest(),
+            "61c893edf4b0a09e1771fca480e3f523c38ab9aa6c19689f9f6ada743f12bc59"
+        );
+        assert_eq!(Rows::read(E8).expect("read"), none);
+
+        let most = Rows::from_counts(1, &[(0, 0, u64::MAX)]).expect("rows");
+        assert_eq!(most.record(), E9);
+        assert_eq!(E9.len(), 54);
+        assert_eq!(
+            most.digest(),
+            "3d6a7e0f74333ac802b4df245b56e2eaf4c72efeda2a9f324801dd888f2ed742"
+        );
+        let read = Rows::read(E9).expect("read");
+        assert_eq!(read, most);
+        assert_eq!(read.total(0), u128::from(u64::MAX));
+        assert_eq!(read.share(0, 0).expect("a share"), Rational::ONE);
+    }
+
+    #[test]
+    fn every_small_graph_is_read_back_and_distinct_rows_have_distinct_digests() {
+        // Every graph on at most 3 nodes with weights 0, 1 and 2: 1 + 3 + 81 + 19,683.
+        let mut seen = 0usize;
+        for n in 0..=3usize {
+            let places = n * n;
+            let mut digests = std::collections::BTreeSet::new();
+            for code in 0..3usize.pow(places as u32) {
+                let mut edges = Vec::new();
+                let mut rest = code;
+                for place in 0..places {
+                    edges.push((place / n, place % n, (rest % 3) as u64));
+                    rest /= 3;
+                }
+                let rows = Rows::from_counts(n, &edges).expect("rows");
+                let record = rows.record();
+                let read = Rows::read(&record).expect("read");
+                assert_eq!(read, rows, "{edges:?}");
+                assert_eq!(read.record(), record);
+                assert!(digests.insert(rows.digest()), "{edges:?}");
+                seen += 1;
+            }
+            assert_eq!(digests.len(), 3usize.pow(places as u32));
+        }
+        assert_eq!(seen, 19_768);
+    }
+
+    #[test]
+    fn seeded_rows_of_counts_and_of_exact_weights_are_read_back() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..300 {
+            let n = (next() % 9) as usize;
+            let m = if n == 0 { 0 } else { (next() % 40) as usize };
+            let edges: Vec<(usize, usize, u64)> = (0..m)
+                .map(|_| {
+                    let weight = match next() % 5 {
+                        0 => 0,
+                        1 => u64::MAX / 64,
+                        _ => next() % 1000,
+                    };
+                    (
+                        (next() % n as u64) as usize,
+                        (next() % n as u64) as usize,
+                        weight,
+                    )
+                })
+                .collect();
+            let rows = Rows::from_counts(n, &edges).expect("rows");
+            let read = Rows::read(&rows.record()).expect("read");
+            assert_eq!(read, rows, "{edges:?}");
+            for u in 0..n {
+                assert_eq!(read.row(u), rows.row(u));
+                assert_eq!(read.total(u), rows.total(u));
+            }
+            let weights: Vec<(usize, usize, Rational)> = edges
+                .iter()
+                .map(|&(a, b, w)| {
+                    (
+                        a,
+                        b,
+                        Rational::new((w % 7) as i128, 1 + (w % 5) as i128).expect("a weight"),
+                    )
+                })
+                .collect();
+            let rows = Rows::from_weights(n, &weights).expect("rows");
+            assert_eq!(
+                Rows::read(&rows.record()).expect("read"),
+                rows,
+                "{weights:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_pays_for_what_its_reader_builds() {
+        // 34 bytes that name four thousand million nodes and hold no row: refused before
+        // anything of that size is asked for.
+        let bytes = b"record 4\nrows\nnodes 10\n4294967295\n";
+        assert_eq!(bytes.len(), 34);
+        assert!(reason(Rows::read(bytes))
+            .contains("`nodes` is 4294967295; the record holds 0 `row` fields"));
+        assert!(reason(Rows::read(&rec("4294967296", &[])))
+            .contains("`nodes` is 4294967296, past u32::MAX"));
+        assert!(reason(Rows::read(&rec("18446744073709551615", &[]))).contains("past u32::MAX"));
+        assert!(reason(Rows::read(&rec("18446744073709551616", &[])))
+            .contains("`nodes` is not a whole number"));
+        assert!(reason(Rows::read(&rec("2", &[""])))
+            .contains("`nodes` is 2; the record holds 1 `row` fields"));
+        assert!(
+            reason(Rows::read(&rec("1", &["", ""]))).contains("where the end belongs")
+                || reason(Rows::read(&rec("1", &["", ""]))).contains("`row` fields")
+        );
+    }
+
+    #[test]
+    fn what_rows_read_from_bytes_refuse() {
+        for bytes in [&b"record"[..], b"record 4\nrows", b"record 1\n\xff\n"] {
+            assert_eq!(reason(Rows::read(bytes)), "its bytes are not ledger fields");
+        }
+        assert_eq!(
+            reason(Rows::read(
+                b"record 10\ncollection\ndocuments 1\n0\nlength 1\n0\n"
+            )),
+            "its first field is not `record rows`"
+        );
+        assert!(reason(Rows::read(b"record 4\nrows\n")).contains("it ends where `nodes` belongs"));
+        assert!(reason(Rows::read(b"record 4\nrows\nrow 0\n\n")).contains("`nodes` belongs"));
+        let mut past = E7.to_vec();
+        past.extend(b"x 1\ny\n");
+        assert!(reason(Rows::read(&past)).contains("where the end belongs"));
+        // A row that is not targets and weights.
+        for row in [
+            "0",
+            "0 1 1",
+            "x 1",
+            "0 x",
+            "0  1",
+            " 0 1",
+            "0 1 ",
+            "-1 1",
+            "0 -1",
+            "4294967296 1",
+            "0 18446744073709551616",
+        ] {
+            assert!(
+                reason(Rows::read(&rec("1", &[row]))).contains("row 0 is not targets and weights"),
+                "{row:?}"
+            );
+        }
+        // A target not below the nodes; out of order or twice; a weight of 0.
+        assert!(reason(Rows::read(&rec("1", &["1 1"])))
+            .contains("row 0 names the node 1, not below the 1 nodes"));
+        assert!(reason(Rows::read(&rec("2", &["", "2 1"])))
+            .contains("row 1 names the node 2, not below the 2 nodes"));
+        assert!(reason(Rows::read(&rec("2", &["1 1 0 1", ""])))
+            .contains("row 0 names the node 0 out of order or twice"));
+        assert!(reason(Rows::read(&rec("2", &["1 1 1 1", ""])))
+            .contains("row 0 names the node 1 out of order or twice"));
+        assert!(reason(Rows::read(&rec("1", &["0 0"])))
+            .contains("row 0 gives the node 0 a weight of 0"));
+        // Not the one spelling.
+        assert_eq!(
+            reason(Rows::read(&rec("01", &[""]))),
+            "it does not write back to the same bytes"
+        );
+        assert_eq!(
+            reason(Rows::read(&rec("1", &["00 1"]))),
+            "it does not write back to the same bytes"
+        );
+        assert_eq!(
+            reason(Rows::read(&rec("1", &["0 +1"]))),
+            "it does not write back to the same bytes"
+        );
+        // The controls.
+        assert!(Rows::read(&rec("2", &["0 1 1 1", "1 9"])).is_ok());
+        assert!(Rows::read(&rec("2", &["", ""])).is_ok());
+    }
+
+    #[test]
+    fn every_one_byte_change_and_every_truncation_is_refused_or_reads_to_those_bytes() {
+        let total = |bytes: &[u8]| match Rows::read(bytes) {
+            Ok(rows) => assert_eq!(rows.record(), bytes),
+            Err(Error::OutsideDomain { operation, .. }) => assert_eq!(operation, READ),
+            Err(e) => panic!("{e:?}"),
+        };
+        for example in [E7, E8, E9] {
+            for at in 0..example.len() {
+                total(&example[..at]);
+                let mut changed = example.to_vec();
+                for value in 0..=255u8 {
+                    if value != example[at] {
+                        changed[at] = value;
+                        total(&changed);
+                    }
+                }
+            }
+        }
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        for round in 0..2000 {
+            let mut bytes = if round % 2 == 0 {
+                Vec::new()
+            } else {
+                E7[..24].to_vec()
+            };
+            for _ in 0..(round % 61) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                bytes.push(b"row 3\n0 1row 0\n\nrow 7\n1 2 2 1\n59"[(state % 32) as usize]);
+            }
+            total(&bytes);
+        }
     }
 }

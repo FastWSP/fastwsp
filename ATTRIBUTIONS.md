@@ -155,6 +155,14 @@ In order of publication. The notebook cites each one in the section that uses it
   edit costs 1, where the abstract speaks of the least cost of a sequence of edits, and of several least scripts the
   one read back from the end of the table is given. Credited in `ALIGN-DIFF`, extended: no substitution, the same
   table with a substitution priced as a deletion and an insertion.
+- Aho, A. V., & Corasick, M. J. (1975). [Efficient string matching: an aid to bibliographic
+  search](https://doi.org/10.1145/360825.360855). Communications of the ACM, 18(6), 333–340. A machine built from a
+  set of keywords that finds every occurrence of each in one pass over a text; its abstract calls it a "pattern
+  matching machine". Credited in `SCAN-AHO-CORASICK`, extended. Only the record of the paper and its abstract have
+  been read here, not its body: the machine is built from the definition, with a link from each node to its longest
+  proper suffix that is a node, and every hit is checked against the text and counted against a plain search. A
+  boundary rule from a class of bytes handed in, the state carried across chunks, and the budget of hits are the
+  crate's.
 - Bland, R. G. (1977). [New finite pivoting rules for the simplex method](https://doi.org/10.1287/moor.2.2.103).
   Mathematics of Operations Research, 2(2), 103–107. Rule I: the entering variable is the first whose reduced cost is
   negative, and among the rows tied for leaving, the one whose basic variable has the least index; under it the
@@ -409,6 +417,16 @@ In order of publication. The notebook cites each one in the section that uses it
 - Tjeng, V., Xiao, K., & Tedrake, R. (2019). [Evaluating Robustness of Neural Networks with Mixed Integer
   Programming](https://arxiv.org/abs/1711.07356). ICLR 2019. The terms stably active, stably inactive and unstable.
   Credited in `BOUND-UNIT-STATUS`.
+- Black, P. E. (2019). [trie](https://xlinux.nist.gov/dads/HTML/trie.html). In P. E. Black (Ed.), Dictionary of
+  Algorithms and Data Structures, National Institute of Standards and Technology; entry modified 12 February 2019. Its
+  definition: "A tree for storing strings in which there is one node for every common prefix. The strings are stored
+  in extra leaf nodes." Credited in `SCAN-TRIE` as the earliest record of the trie that has been read, extended: the
+  table is static, a name is marked at the node where it ends with no leaf beside it, the names are numbered in byte
+  order, and the table has canonical bytes and a digest. It is not the origin. Under "More information" it lists de
+  la Briandais (1959), File Searching Using Variable Length Keys, Proceedings of the AFIPS Western Joint Computer
+  Conference, 15, 295–298, and Fredkin (1960), [Trie memory](https://doi.org/10.1145/367390.367400), Communications
+  of the ACM, 3(9), 490–499, and it prints a note Fredkin wrote in 2008 on the name he gave it: "As defined by me,
+  nearly 50 years ago". Neither paper has yet been read here.
 - Dettmers, T., Lewis, M., Belkada, Y., & Zettlemoyer, L. (2022). [LLM.int8(): 8-bit Matrix Multiplication for
   Transformers at Scale](https://arxiv.org/abs/2208.07339). NeurIPS 2022. Absmax quantization into [−127, 127], with a
   scale for each vector. Credited in `VEC-INT8`, extended: the scale is the least 24-bit dyadic number that holds the

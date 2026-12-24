@@ -5,7 +5,7 @@ from fractions import Fraction
 from typing import ClassVar, Self, final
 from fastwsp.ground.num import Rational
 
-__all__ = ["Propagated", "Rows", "propagate"]
+__all__ = ["Propagated", "Rows", "propagate", "rows_digest", "rows_read", "rows_record"]
 
 
 @final
@@ -44,3 +44,6 @@ class Rows:
 
 
 def propagate(rows: Rows, start: Sequence[tuple[int, Rational | int | Fraction]], d: Rational | int | Fraction, steps: int) -> Propagated: ...
+def rows_digest(rows: Rows) -> str: ...
+def rows_read(data: bytes) -> Rows: ...
+def rows_record(rows: Rows) -> bytes: ...

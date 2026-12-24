@@ -15,7 +15,9 @@
 //! counts and indices as numbers.
 
 mod align;
+mod bytes;
 mod lp_strict;
+mod scan;
 mod span;
 
 use fastwsp::ground::{bits, block, edit, gate, graph, lex, lp, net, num, seed, text, vec};

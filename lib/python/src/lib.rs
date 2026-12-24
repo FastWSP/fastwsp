@@ -7,7 +7,9 @@
 //! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
 mod align;
+mod bytes;
 mod lp_strict;
+mod scan;
 mod span;
 
 use fastwsp::ground::{bits, block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
@@ -9009,5 +9011,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     align::register(m)?;
     span::register(m)?;
     lp_strict::register(m)?;
+    bytes::register(m)?;
+    scan::register(m)?;
     Ok(())
 }

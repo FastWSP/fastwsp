@@ -52,6 +52,9 @@ export declare namespace ground {
     const Rows: typeof m.Rows;
     type Rows = m.Rows;
     const propagate: typeof m.graph_propagate;
+    const rowsDigest: typeof m.graph_rows_digest;
+    const rowsRead: typeof m.graph_rows_read;
+    const rowsRecord: typeof m.graph_rows_record;
   }
   namespace lex {
     const LogLikelihood: typeof m.LogLikelihood;
@@ -82,6 +85,12 @@ export declare namespace ground {
     const hashedCounts: typeof m.lex_hashed_counts;
     const logLikelihood: typeof m.lex_log_likelihood;
     const pairLikelihood: typeof m.lex_pair_likelihood;
+    const punktContextFoldBytes: typeof m.lex_punkt_context_fold_bytes;
+    const punktContextFoldDigest: typeof m.lex_punkt_context_fold_digest;
+    const punktContextFoldRead: typeof m.lex_punkt_context_fold_read;
+    const punktFoldBytes: typeof m.lex_punkt_fold_bytes;
+    const punktFoldDigest: typeof m.lex_punkt_fold_digest;
+    const punktFoldRead: typeof m.lex_punkt_fold_read;
     const punktMarks: typeof m.lex_punkt_marks;
     const punktTypes: typeof m.lex_punkt_types;
     const tile: typeof m.lex_tile;
@@ -116,6 +125,17 @@ export declare namespace ground {
     const cosFixed: typeof m.num_cos_fixed;
     const floatError: typeof m.num_float_error;
     const log2Fixed: typeof m.num_log2_fixed;
+  }
+  namespace scan {
+    const Matcher: typeof m.scan_Matcher;
+    type Matcher = m.scan_Matcher;
+    const Names: typeof m.scan_Names;
+    type Names = m.scan_Names;
+    const ScanState: typeof m.ScanState;
+    type ScanState = m.ScanState;
+    const hitsBytes: typeof m.scan_hits_bytes;
+    const hitsDigest: typeof m.scan_hits_digest;
+    const verify: typeof m.scan_verify;
   }
   namespace seed {
     const Seed: typeof m.Seed;
@@ -299,6 +319,9 @@ export declare namespace measure {
     const PageRank: typeof m.PageRank;
     type PageRank = m.PageRank;
     const averagePrecision: typeof m.rank_average_precision;
+    const collectionBytes: typeof m.rank_collection_bytes;
+    const collectionDigest: typeof m.rank_collection_digest;
+    const collectionRead: typeof m.rank_collection_read;
     const cumulatedGain: typeof m.rank_cumulated_gain;
     const discountedCumulatedGain: typeof m.rank_discounted_cumulated_gain;
     const normalizedCumulatedGain: typeof m.rank_normalized_cumulated_gain;

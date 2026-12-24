@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 143 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 148 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -47,6 +47,10 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`SPAN-UNITS`](crate::ground::span::Unit) | an offset converted among bytes, scalar values and UTF-16 units, exactly | exact | 95 |
 | [`SPAN-COVER`](crate::ground::span::Span) | labelled intervals as the ordered partition into maximal runs, gaps included | exact | 90 |
 | [`SPAN-NEST`](crate::ground::span::Nesting) | whether intervals nest, with the forest or a crossing pair | exact | 95 |
+| [`LEX-FOLD-BYTES`](crate::ground::lex::PunktFold::bytes) | the two Punkt folds as ledger fields | exact | 95 |
+| [`GRAPH-ROWS-BYTES`](crate::ground::graph::Rows::record) | weighted rows as ledger fields | exact | 95 |
+| [`SCAN-TRIE`](crate::ground::scan::Names) | a static table of names with shared prefixes: both lookups and the longest prefix | exact | 95 |
+| [`SCAN-AHO-CORASICK`](crate::ground::scan::Matcher) | every occurrence of every name of a table in a text, in one pass, across chunks | exact | 95 |
 
 ## [`law`]
 
@@ -161,6 +165,7 @@ What does a score say under a budget, and how is it recorded?
 | [`RANK-NDCG`](crate::measure::rank::normalized_cumulated_gain) | cumulated gains over the ideal's, from a recall base | certified | 87 |
 | [`LEDGER-HASH-CHAIN`](crate::measure::ledger::Ledger::append) | append-only chained record | exact | 100 |
 | [`LEDGER-REPLAY`](crate::measure::ledger::replay) | replay to identical bytes | exact | 95 |
+| [`RANK-COLLECTION-BYTES`](crate::measure::rank::Collection::bytes) | a collection's counts as ledger fields | exact | 95 |
 
 ## [`search`]
 

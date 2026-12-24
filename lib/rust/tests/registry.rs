@@ -225,30 +225,30 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 143);
+    assert_eq!(CAPABILITIES.len(), 148);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [101, 23, 7, 6, 6],
+        [106, 23, 7, 6, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 67);
+    assert_eq!(count(Capability::is_extension), 72);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 57, 76], "as published, extended, own");
-    assert_eq!(mean_cds(CAPABILITIES.iter()), "87.3");
+    assert_eq!(by_relation, [10, 59, 79], "as published, extended, own");
+    assert_eq!(mean_cds(CAPABILITIES.iter()), "87.6");
     let by_band: Vec<usize> = Band::ALL
         .iter()
         .map(|b| count(|c| c.band() == *b))
         .collect();
     assert_eq!(
         by_band,
-        [76, 43, 12, 6, 6],
+        [81, 43, 12, 6, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -256,11 +256,11 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
         .collect();
     let want = [
-        (37, "92.3"),
+        (41, "92.6"),
         (15, "92.2"),
         (25, "91.6"),
         (15, "87.3"),
-        (31, "90.6"),
+        (32, "90.8"),
         (12, "74.6"),
         (8, "48.8"),
     ];
@@ -317,6 +317,10 @@ fn exactly_these_capabilities_are_implemented() {
             "SPAN-UNITS",
             "SPAN-COVER",
             "SPAN-NEST",
+            "LEX-FOLD-BYTES",
+            "GRAPH-ROWS-BYTES",
+            "SCAN-TRIE",
+            "SCAN-AHO-CORASICK",
             "COUNT-PARAMS",
             "COUNT-EDIT",
             "COUNT-COMPILED",
@@ -403,6 +407,7 @@ fn exactly_these_capabilities_are_implemented() {
             "RANK-NDCG",
             "LEDGER-HASH-CHAIN",
             "LEDGER-REPLAY",
+            "RANK-COLLECTION-BYTES",
             "ARM-NO-EDIT",
             "ARM-REFERENCE",
             "ARM-PLACEBO",
@@ -765,7 +770,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [335, 114, 48]
+        [339, 117, 48]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));

@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict"];
+  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -363,6 +363,38 @@ if (isMainThread) {
       }
     } else {
       line = false; // a release from before rows with strict ones
+    }
+  } else if (name === "collection-bytes") {
+    if (fastwsp.measure.rank?.collectionRead) {
+      const written = new fastwsp.measure.rank.Collection();
+      written.add(Array.from({ length: 65536 }, (_, i) => i));
+      before = memory();
+      const bytes = fastwsp.measure.rank.collectionBytes(written);
+      held = fastwsp.measure.rank.collectionRead(bytes);
+      written.free();
+      if (held.terms !== 65536 || held.documents !== 1) throw new Error("memory: collection-bytes read another collection");
+    } else {
+      line = false; // a release from before a collection's bytes
+    }
+  } else if (name === "scan-names" || name === "scan-matcher") {
+    if (ground.scan?.Names) {
+      const { Matcher, Names } = ground.scan;
+      const encoder = new TextEncoder();
+      const words = Array.from({ length: 20000 }, (_, i) => `n${(i * 7919 + 104729) % 1000003}`);
+      const names = words.map((w) => encoder.encode(w));
+      if (name === "scan-names") {
+        before = memory();
+        held = new Names(names, 1 << 24);
+        if (held.len() !== 20000) throw new Error("memory: scan-names made another table");
+      } else {
+        const table = new Names(names, 1 << 24);
+        const text = encoder.encode(words.join(" "));
+        before = memory();
+        held = new Matcher(table, encoder.encode("n0123456789"));
+        if (held.find(text, 2 ** 32 - 1).length !== 20000) throw new Error("memory: scan-matcher found other hits");
+      }
+    } else {
+      line = false; // a release from before the table of names
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

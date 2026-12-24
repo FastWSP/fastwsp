@@ -55,7 +55,15 @@
 //! 100,000 spans, 50,000 nested pairs along a line of 1,000,000 positions;
 //! `strict`, rows with strict ones decided and the answer checked: 64 rows of 8 numbers, row `r`'s
 //! coefficient `j` being `7919·r·(j + 1) mod 7 − 3` and its right side `4 + r mod 5`, strict
-//! where `r mod 3` is 0.
+//! where `r mod 3` is 0;
+//! `collection-bytes`, a collection of one document of 65,536 terms written as ledger fields and
+//! read back: the bytes, the fields read from them, the collection read, and the bytes it writes
+//! to be compared. After it, with no case printed, the design's other figures for reading are
+//! held: a Punkt fold of one type of a million bytes, a context fold with such a type and a pair,
+//! one of 50,000 terminators, one of 100,000 abbreviations, and four forged records;
+//! `scan-names`, the table of 20,000 names, `n` and the number `(7919 i + 104729) mod 1000003`;
+//! `scan-matcher`, the matcher of that table under the class of `n` and the ten digits, and the
+//! 20,000 hits of the names joined by spaces.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -81,6 +89,7 @@ use fastwsp::ground::lex::{
 use fastwsp::ground::lp::{feasible, verify_feasible, Feasible, Row};
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
+use fastwsp::ground::scan::{Matcher, Names, MAX_NODES};
 use fastwsp::ground::seed::Seed;
 use fastwsp::ground::span::{cover, nest, Span, UnitIndex};
 use fastwsp::ground::text::parse;
@@ -627,6 +636,153 @@ fn main() {
             bound(m, n)
         );
     }
+
+    let document: Vec<usize> = (0..65_536).collect();
+    let mut written = Collection::new();
+    written.add(&document).expect("the document added");
+    drop(document);
+    let length = written.bytes().len();
+    let (peak, held, read) = measure(|| {
+        let bytes = written.bytes();
+        Collection::read(&bytes).expect("the collection read")
+    });
+    assert_eq!((read.terms(), read.documents()), (65_536, 1));
+    assert_eq!(read, written);
+    // The design's formula: beside the bytes read and the collection built, twice the record's
+    // length and six string headers a field, the fields being 3 and one a term.
+    let fields = 3 + read.terms();
+    assert!(peak <= held + 3 * length + 6 * std::mem::size_of::<String>() * fields);
+    print("collection-bytes", (peak, held));
+
+    // What reading costs where a record is one long field, or is forged: the design's figures,
+    // each beside the bytes read and the value built. No case of its own is printed.
+    let record = |fields: &[(&str, &str)]| {
+        let mut out = Vec::new();
+        for (name, value) in fields {
+            out.extend(format!("{name} {}\n{value}\n", value.len()).into_bytes());
+        }
+        out
+    };
+    let long = "x".repeat(1_000_000);
+    let spaces = " ".repeat(1_000_000);
+    let types = |stop: &str, last: (&str, &str)| {
+        record(&[
+            ("record", "punkt-fold"),
+            ("stop", stop),
+            ("alternative", "99/100"),
+            ("threshold", "3/10"),
+            ("tokens", "1"),
+            ("periods", "0"),
+            last,
+        ])
+    };
+    let context = |terminators: &str, abbreviations: &str, number: &str, rest: &[(&str, &str)]| {
+        let mut fields = vec![
+            ("record", "punkt-context-fold"),
+            ("stop", "!"),
+            ("terminators", terminators),
+            ("abbreviations", abbreviations),
+            ("collocation", "197/25"),
+            ("starter", "30"),
+            ("ordinals", "no"),
+            ("tokens", "2"),
+            ("sure", "0"),
+            ("number", number),
+        ];
+        fields.extend_from_slice(rest);
+        record(&fields)
+    };
+    // A value's record of one long type: under six times its length.
+    let bytes = types(".", ("type", &format!("0 1 {long}")));
+    let (peak, held, read) = measure(|| PunktFold::read(&bytes).expect("the fold read"));
+    assert_eq!(read.distinct(), 1);
+    assert!(peak <= held + 6 * bytes.len());
+    drop(read);
+    let bytes = context(
+        "! . ?",
+        "",
+        "0 0 0",
+        &[
+            ("type", "1 0 2 a"),
+            ("type", &format!("1 0 2 {long}")),
+            ("pair", &format!("1 a {long}")),
+        ],
+    );
+    let (peak, held, read) = measure(|| PunktContextFold::read(&bytes).expect("the fold read"));
+    assert_eq!((read.distinct(), read.pairs()), (2, 1));
+    assert!(peak <= held + 6 * bytes.len());
+    drop(read);
+    // A list is the costliest field: 50,000 terminators, and 100,000 abbreviations, each a
+    // value's record, under twelve times its length.
+    let mut marks: Vec<char> = (0x21u32..0x30000)
+        .filter_map(char::from_u32)
+        .filter(|c| !c.is_alphanumeric() && !c.is_whitespace() && !c.is_control())
+        .take(50_000)
+        .collect();
+    marks.sort_unstable();
+    assert_eq!((marks.len(), marks[0]), (50_000, '!'));
+    let list = marks
+        .iter()
+        .map(char::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let bytes = context(&list, "", "0 0 0", &[]);
+    let (peak, held, read) = measure(|| PunktContextFold::read(&bytes).expect("the fold read"));
+    assert_eq!(read.bytes(), bytes);
+    assert!(peak <= held + 12 * bytes.len());
+    drop(read);
+    let list = (0..100_000)
+        .map(|i| format!("a{i:06}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let bytes = context("! . ?", &list, "0 0 0", &[]);
+    let (peak, held, read) = measure(|| PunktContextFold::read(&bytes).expect("the fold read"));
+    assert_eq!(read.bytes(), bytes);
+    assert!(peak <= held + 12 * bytes.len());
+    drop(read);
+    // A forged field of a million spaces, or a full stop that is a long list, is refused under
+    // six times the record's length, the refusal's own words among them.
+    let stops = ". ".repeat(500_000) + ".";
+    for (bytes, types_fold) in [
+        (
+            context(
+                "! . ?",
+                "",
+                "0 0 0",
+                &[("type", "1 0 2 a"), ("pair", &spaces)],
+            ),
+            false,
+        ),
+        (context("! . ?", "", &spaces, &[]), false),
+        (types(&stops, ("type", "0 1 a")), true),
+        (types(".", ("type", &spaces)), true),
+    ] {
+        let (peak, _, refused) = measure(|| {
+            if types_fold {
+                PunktFold::read(&bytes).is_err()
+            } else {
+                PunktContextFold::read(&bytes).is_err()
+            }
+        });
+        assert!(refused);
+        assert!(peak <= 6 * bytes.len(), "{peak} of {}", bytes.len());
+    }
+    drop((context, marks));
+
+    let names: Vec<String> = (0..20_000_usize)
+        .map(|i| format!("n{}", (i * 7919 + 104_729) % 1_000_003))
+        .collect();
+    let (peak, held, table) = measure(|| Names::new(&names, MAX_NODES).expect("the table"));
+    assert_eq!(table.len(), 20_000);
+    print("scan-names", (peak, held));
+    let text = names.join(" ");
+    let (peak, held, (matcher, hits)) = measure(|| {
+        let matcher = Matcher::new(table.clone(), b"n0123456789");
+        let hits = matcher.find(text.as_bytes(), u32::MAX).expect("the hits");
+        (matcher, hits)
+    });
+    assert_eq!((matcher.names().len(), hits.len()), (20_000, 20_000));
+    print("scan-matcher", (peak, held));
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

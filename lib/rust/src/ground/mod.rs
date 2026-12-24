@@ -12,6 +12,7 @@ pub mod lex;
 pub mod lp;
 pub mod net;
 pub mod num;
+pub mod scan;
 pub mod seed;
 pub mod span;
 pub mod text;

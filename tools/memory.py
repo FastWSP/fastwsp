@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span` and `strict`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names` and `scan-matcher`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
          "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict"]
+         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -375,6 +375,31 @@ def case(name):
         before = peak_rss()
         answer = feasible(rows, marks)
         reasons = verify_feasible(rows, marks, answer)  # noqa: F841
+    elif name == "collection-bytes":
+        try:
+            from fastwsp.measure.rank import Collection, collection_bytes, collection_read
+        except ImportError:
+            return None  # a release from before a collection's bytes: no line
+        written = Collection()
+        written.add(list(range(65536)))
+        before = peak_rss()
+        data = collection_bytes(written)
+        read = collection_read(data)  # noqa: F841
+    elif name in ("scan-names", "scan-matcher"):
+        try:
+            from fastwsp.ground.scan import Matcher, Names
+        except ImportError:
+            return None  # a release from before the table of names: no line
+        names = [b"n%d" % ((i * 7919 + 104729) % 1000003) for i in range(20000)]
+        if name == "scan-names":
+            before = peak_rss()
+            table = Names(names, 1 << 24)  # noqa: F841
+        else:
+            table = Names(names, 1 << 24)
+            text = b" ".join(names)
+            before = peak_rss()
+            matcher = Matcher(table, b"n0123456789")
+            hits = matcher.find(text, 2**32 - 1)  # noqa: F841
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

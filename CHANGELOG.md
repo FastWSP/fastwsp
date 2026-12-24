@@ -7,6 +7,64 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::lex::PunktFold::bytes`, `digest` and `read`, and the same three on `PunktContextFold` (LEX-FOLD-BYTES);
+  `measure::rank::Collection::bytes`, `digest` and `read` (RANK-COLLECTION-BYTES); and `ground::graph::Rows::record`,
+  `digest` and `read` (GRAPH-ROWS-BYTES): a fold begun in one place can be written, carried and gone on with in another.
+  Each value is written as ledger fields, the form a table's bytes take, in one canonical spelling: two values are equal
+  exactly when their bytes are, and `digest` is the SHA-256 of the bytes in lowercase hex. A fold that is written after
+  some of its texts, read back and given the rest has the digest of the fold made in one piece, and so do two parts
+  written, read and merged; the cut is between two texts, never inside one. `read` trusts none of the bytes: it refuses
+  with `OutsideDomain`, naming the first field that does not read, bytes that are not ledger fields, another kind of
+  record, a field missing, out of place or past the end, a number that does not read, anything out of order or twice,
+  counts that break a relation the value's own counting keeps (more tokens in the types than the fold counted, a term in
+  more documents than there are, a target that is no node), and any spelling but the one it writes. No number written in
+  a record sizes memory: a record of 34 bytes that names four thousand million nodes is refused before anything is
+  built. A value that was read is safe to go on with at the ends of 64 bits: a count that would leave them is
+  `Overflow`, and nothing is counted. For rows the writer is `record`, since `Rows::bytes` is the number of bytes the
+  rows hold and stays so. Each is also a function of its module, under the name Python gives it:
+  `ground::lex::punkt_fold_bytes(&fold)` is `fold.bytes()`, and so for the other eleven. In Python they are those
+  functions: `fastwsp.ground.lex.punkt_fold_bytes`, `punkt_fold_digest`, `punkt_fold_read`, `punkt_context_fold_bytes`,
+  `punkt_context_fold_digest` and `punkt_context_fold_read`; `fastwsp.measure.rank.collection_bytes`,
+  `collection_digest` and `collection_read`; `fastwsp.ground.graph.rows_record`, `rows_digest` and `rows_read`. In
+  JavaScript: `ground.lex.punktFoldBytes`, `punktFoldDigest`, `punktFoldRead`, `punktContextFoldBytes`,
+  `punktContextFoldDigest` and `punktContextFoldRead`; `measure.rank.collectionBytes`, `collectionDigest` and
+  `collectionRead`; `ground.graph.rowsRecord`, `rowsDigest` and `rowsRead`, the bytes a `Uint8Array`. `read` does not
+  prove that a record is the fold of some text, only that it keeps the relations the design lists. Nothing that existed
+  changes its result ([§6.44 of the
+  design](FASTWSP-SPEC-LLD.md#644-a-fold-written-carried-and-gone-on-with-lex-fold-bytes-graph-rows-bytes-rank-collection-bytes)).
+- `ground::scan`, a table of names and every place its names stand in a text of bytes (SCAN-TRIE, SCAN-AHO-CORASICK).
+  `scan::Names::new(names, limit)` holds byte strings as a tree in which names that begin alike share nodes, numbers
+  them in increasing byte order whatever order they came in, and gives `number(name)`, `name(number)`,
+  `longest_prefix(text)`, `len()`, `nodes()`, and `bytes()`, `digest()` and `Names::read(bytes, limit)`.
+  `scan::Matcher::new(names, boundary)` reads a text once and gives every occurrence of every name as a `scan::Hit` of
+  `start`, `end` and `pattern`, a name that ends inside a longer one included, in increasing order of the end and then
+  the start. The boundary is a class of byte values: an occurrence stands when the byte before it and the byte after
+  it are outside the class, or the text ends there, and with no class every occurrence stands. `find(text, budget)`
+  gives the hits of a whole text; `start()`, `push(state, chunk, budget)` and `close(state)` read it in chunks cut
+  anywhere, a `scan::ScanState` carrying the scan between them; `push` stops before a byte whose hits would pass the
+  budget and says how many bytes it read, and `most_at_once()` is the least budget that always reads a byte.
+  `state_bytes`, `state_digest` and `read_state` hand a scan over as bytes that number no node. `scan::verify(names,
+  boundary, text, hits)` gives the reasons a list of hits is not exactly the standing occurrences, by the text and the
+  names alone and a recount by plain search; it takes no budget and its cost is at most the length of the text times
+  the bytes of all names. `scan::hits_bytes` and `scan::hits_digest` write and name a list of hits. A table holds at
+  most `scan::MAX_NODES`, 16,777,216, nodes, and fewer where the caller's limit says so. The method is Aho &
+  Corasick's pattern matching machine (1975), built here from its definition and held against a plain search; only the
+  record of the paper and its abstract have been read, not its body. The table is a trie, built from the definition
+  in the earliest record of it that has been read, a dictionary entry (Black, 2019); the papers that entry lists, de
+  la Briandais (1959) and Fredkin (1960), have not been read ([§6.45 of the
+  design](FASTWSP-SPEC-LLD.md#645-a-table-of-names-and-every-place-they-stand-in-a-text-scan-trie-scan-aho-corasick)).
+- Python `fastwsp.ground.scan.Names`, `Matcher`, `ScanState`, `hits_bytes`, `hits_digest` and `verify`, names and
+  texts as `bytes` and a hit a tuple `(start, end, pattern)`; JavaScript `ground.scan.Names`, `Matcher`, `ScanState`,
+  `hitsBytes`, `hitsDigest` and `verify`, names and texts as `Uint8Array`s and a hit a frozen record `{start, end,
+  pattern}` whose offsets are numbers, or `BigInt`s past 2⁵³ − 1. The digests of a table, a matcher, a state and a
+  list of hits are the same on the three.
+- The memory run's cases `scan-names` and `scan-matcher`, in Rust, Python and JavaScript, and the regression case
+  `scan_names_and_hits`.
+
 ## 0.9.2
 
 ### Added

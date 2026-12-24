@@ -792,7 +792,96 @@ def span_nest():
             run(lambda: Nesting.read(nesting.bytes()[:-1])))
 
 
+@case("ground.scan.Matcher", "ground.scan.Names", "ground.scan.ScanState", "ground.scan.hits_bytes",
+      "ground.scan.hits_digest", "ground.scan.verify")
+def scan_names_and_hits():
+    from fastwsp.ground.scan import Matcher, Names, hits_bytes, hits_digest, verify
+    out = []
+    for names, boundary, text in (([b"he", b"she", b"his", b"hers"], b"", b"ushers"),
+                                  ([b"a", b"ab", b"bab", b"bc", b"bca", b"c", b"caa"], b"", b"abccab"),
+                                  ([b"he", b"she"], bytes(range(97, 123)), b"he she ushers he"),
+                                  ([b"a", b"aa", b"aaa"], b"b", b"aaaabaa"), ([], b"x", b"anything")):
+        table = Names(names, 1 << 24)
+        matcher = Matcher(table, boundary)
+        state = matcher.start()
+        first, read = matcher.push(state, text[:3], matcher.most_at_once())
+        handed = matcher.read_state(matcher.state_bytes(state))
+        rest, more = matcher.push(handed, text[read:], 1000)
+        hits = first + rest + matcher.close(handed)
+        out.append((len(table), table.nodes(), table.digest(), [table.name(i) for i in range(len(table))],
+                    table.longest_prefix(text), table.number(text[:2]), Names.read(table.bytes(), 1 << 24) == table,
+                    matcher.digest(), matcher.boundary(), matcher.most_at_once(), read, more, handed.position(),
+                    matcher.state_digest(handed), hits, hits == matcher.find(text, 1000), hits_bytes(hits),
+                    hits_digest(hits), verify(table, boundary, text, hits), verify(table, boundary, text, hits[1:])))
+    return out
+
+
 # law
+
+@case("ground.lex.punkt_fold_bytes", "ground.lex.punkt_fold_digest", "ground.lex.punkt_fold_read",
+      "ground.lex.punkt_context_fold_bytes", "ground.lex.punkt_context_fold_digest",
+      "ground.lex.punkt_context_fold_read")
+def lex_fold_bytes():
+    from fastwsp.ground.lex import (PunktContextFold, PunktFold, Splitter, punkt_context_fold_bytes,
+                                    punkt_context_fold_digest, punkt_context_fold_read, punkt_fold_bytes,
+                                    punkt_fold_digest, punkt_fold_read)
+    s = Splitter.read(SPLITTER)
+    texts = ["Dr. Lee met Dr. Kay. It rained.", "We met İ. Kaya on 3. May. Then A. Lee left ...", "No ? Yes it is !"]
+    fold, context = PunktFold(s, F(1, 2), F(-7, 3)), PunktContextFold(s, ["dr", "inc"], F(5, 2), 30, False)
+    fold.add_counts("x", 0, 0)
+    for text in texts[:2]:
+        fold.add(text)
+        context.add(text)
+    carried, carried_context = punkt_fold_read(punkt_fold_bytes(fold)), punkt_context_fold_read(punkt_context_fold_bytes(context))
+    for f in (fold, context, carried, carried_context):
+        f.add(texts[2])
+    top = (1 << 64) - 1
+    far = PunktFold(s)
+    far.add_counts("a", top, 0)
+    head = b"record 10\npunkt-fold\nstop 1\n.\nalternative 6\n99/100\nthreshold 4\n3/10\n"
+    tail = b"abbreviations 0\n\ncollocation 6\n197/25\nstarter 2\n30\nordinals 2\nno\ntokens 1\n5\nsure 1\n1\n"
+    start = b"record 18\npunkt-context-fold\nstop 1\n.\nterminators 5\n! . ?\n" + tail
+    return [punkt_fold_bytes(fold).decode(), punkt_fold_digest(fold), punkt_fold_digest(carried),
+            punkt_context_fold_bytes(context).decode(), punkt_context_fold_digest(context),
+            punkt_context_fold_digest(carried_context), punkt_fold_bytes(far).decode(),
+            punkt_fold_digest(punkt_fold_read(punkt_fold_bytes(far))),
+            run(lambda: punkt_fold_read(b"record")), run(lambda: punkt_fold_read(punkt_context_fold_bytes(context))),
+            run(lambda: punkt_fold_read(head + b"tokens 1\n1\nperiods 1\n1\ntype 5\n1 1 a\n")),
+            run(lambda: punkt_fold_read(head + b"tokens 1\n1\nperiods 1\n0\ntype 5\n1 0 a\n")),
+            run(lambda: punkt_fold_read(head + b"tokens 1\n1\nperiods 1\n1\ntype 6\n1 0 Dr\n")),
+            punkt_fold_digest(punkt_fold_read(head + b"tokens 1\n1\nperiods 1\n1\ntype 6\n1 0 a.\n")),
+            run(lambda: punkt_fold_read(head + b"tokens 2\n00\nperiods 1\n0\n")),
+            run(lambda: punkt_fold_read(head + b"periods 1\n0\ntokens 1\n0\n")),
+            run(lambda: punkt_fold_read(head.replace(b"stop 1\n.", b"stop 1\na") + b"tokens 1\n0\nperiods 1\n0\n")),
+            run(lambda: punkt_context_fold_read(punkt_fold_bytes(fold))),
+            run(lambda: punkt_context_fold_read(start + b"number 5\n1 0 0\ntype 7\n1 0 2 a\ntype 9\n2 1 3 the\npair 16\n2 ##number## the\n")),
+            run(lambda: punkt_context_fold_read(start + b"number 5\n1 0 0\ntype 8\n1 0 16 a\n")),
+            run(lambda: punkt_context_fold_read(start + b"number 5\n1 0 0\ntype 7\n1 0 8 a\n")),
+            run(lambda: punkt_context_fold_read(start + b"number 5\n1 0 0\ntype 8\n1 0 2 12\n")),
+            run(lambda: punkt_context_fold_read(start.replace(b"! . ?", b". ! ?") + b"number 5\n0 0 0\n")),
+            run(lambda: punkt_context_fold_read(start.replace(b"tokens 1\n5", b"tokens 1\n0") + b"number 5\n1 0 0\n"))]
+
+
+@case("ground.graph.rows_record", "ground.graph.rows_digest", "ground.graph.rows_read")
+def graph_rows_record():
+    from fastwsp.ground.graph import Rows, rows_digest, rows_read, rows_record
+    top = (1 << 64) - 1
+    rows = Rows(5, [(0, 1, 3), (0, 2, 1), (1, 0, 1), (1, 3, 2), (2, 2, 1), (2, 4, 5), (3, 1, 7), (0, 1, 2)])
+    big = Rows(2, [(0, 0, top), (0, 1, top)])
+    halves = Rows.from_weights(2, [(0, 0, F(1, 3)), (0, 1, F(1, 6)), (0, 1, F(1, 6))])
+    read = rows_read(rows_record(rows))
+    head = b"record 4\nrows\n"
+    return [rows_record(rows).decode(), rows_digest(rows), rows_digest(read), read == rows, show(read),
+            rows_record(big).decode(), rows_digest(big), rows_record(halves).decode(), rows_digest(halves),
+            rows_record(Rows(0, [])).decode(), rows_digest(Rows(0, [])), read.bytes == rows.bytes,
+            run(lambda: rows_read(b"record")), run(lambda: rows_read(b"record 10\ncollection\n")),
+            run(lambda: rows_read(head + b"nodes 10\n4294967295\n")), run(lambda: rows_read(head + b"nodes 10\n4294967296\n")),
+            run(lambda: rows_read(head + b"nodes 1\n2\nrow 0\n\n")), run(lambda: rows_read(head + b"nodes 1\n1\nrow 3\n1 1\n")),
+            run(lambda: rows_read(head + b"nodes 1\n1\nrow 3\n0 0\n")),
+            run(lambda: rows_read(head + b"nodes 1\n2\nrow 7\n1 1 0 1\nrow 0\n\n")),
+            run(lambda: rows_read(head + b"nodes 1\n1\nrow 5\n0 1 1\n")), run(lambda: rows_read(head + b"nodes 2\n01\nrow 0\n\n")),
+            run(lambda: rows_read(head + b"nodes 1\n0\nx 1\ny\n"))]
+
 
 @case("law.count.compiled_size", "law.count.edit_share", "law.count.edit_size", "law.count.params")
 def count_sizes():
@@ -1434,6 +1523,36 @@ def shrink_moves():
 
 
 # search
+
+@case("measure.rank.collection_bytes", "measure.rank.collection_digest", "measure.rank.collection_read")
+def rank_collection_bytes():
+    from fastwsp.measure.rank import Collection, collection_bytes, collection_digest, collection_read
+    docs = [[0, 1, 2, 0], [1, 3, 4], [0, 4, 4, 4, 2], [5], [1, 2, 3, 6, 6], [], [6, 0, 0, 0, 1]]
+    c, begun = Collection(), Collection()
+    for d in docs:
+        c.add(d)
+    for d in docs[:3]:
+        begun.add(d)
+    carried = collection_read(collection_bytes(begun))
+    for d in docs[3:]:
+        carried.add(d)
+    top = str((1 << 64) - 1).encode()
+    far = b"record 10\ncollection\ndocuments 20\n" + top + b"\nlength 20\n" + top + b"\nterm 22\n7 " + top + b"\n"
+    head = b"record 10\ncollection\n"
+    return [collection_bytes(c).decode(), collection_digest(c), collection_digest(carried), carried == c,
+            collection_bytes(Collection()).decode(), collection_digest(Collection()),
+            collection_digest(collection_read(far)), run(lambda: collection_read(far).add([7])),
+            [carried.bm25([0, 4, 6], d, F(6, 5), F(3, 4), 16) for d in docs],
+            run(lambda: collection_read(b"record")), run(lambda: collection_read(b"record 4\nrows\nnodes 1\n0\n")),
+            run(lambda: collection_read(head + b"documents 1\n3\nterm 3\n0 1\n")),
+            run(lambda: collection_read(head + b"documents 1\n3\nlength 1\n8\nterm 3\n0 4\n")),
+            run(lambda: collection_read(head + b"documents 1\n3\nlength 1\n8\nterm 3\n1 2\nterm 3\n0 1\n")),
+            run(lambda: collection_read(head + b"documents 1\n3\nlength 1\n1\nterm 3\n0 1\nterm 3\n1 1\n")),
+            run(lambda: collection_read(head + b"documents 1\n0\nlength 1\n5\n")),
+            run(lambda: collection_read(head + b"documents 2\n00\nlength 1\n0\n")),
+            run(lambda: collection_read(head + b"documents 20\n18446744073709551616\nlength 1\n0\n")),
+            run(lambda: collection_read(head + b"documents 1\n0\nlength 1\n0\nx 1\ny\n"))]
+
 
 @case("search.arm.placebo", "search.arm.random_search", "search.arm.reference")
 def arm_runs():

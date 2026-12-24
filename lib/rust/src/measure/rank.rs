@@ -9,6 +9,7 @@
 //! - RANK-AVERAGE-PRECISION average precision, exact where it fits and always enclosed: [`average_precision`], [`AveragePrecision`], implemented
 //! - RANK-DCG cumulated gain, and discounted cumulated gain enclosed: [`cumulated_gain`], [`discounted_cumulated_gain`], implemented
 //! - RANK-NDCG cumulated gains over the ideal's, from a recall base: [`normalized_cumulated_gain`], [`normalized_discounted_cumulated_gain`], implemented
+//! - RANK-COLLECTION-BYTES a collection's counts as ledger fields: [`Collection::bytes`], [`Collection::read`], [`Collection::digest`], [`collection_bytes`], [`collection_digest`], [`collection_read`], implemented
 //!
 //! **Documents arrive as term indices.** A document is the indices of its terms, in any order,
 //! each once for each time it occurs. Which words are terms, which are stop words left out, and
@@ -75,9 +76,11 @@ use crate::ground::graph::{distribution, groups, Rows};
 use crate::ground::num::{
     enclose_quotient, log2_fixed, next_down, next_up, Interval, Rational, LOG2_FRAC_BITS,
 };
+use crate::ground::text::{field, hex, sha256, Fields};
 use crate::Error;
 
 const OP: &str = "BM25";
+const OP_BYTES: &str = "a collection read from bytes";
 
 fn refuse(reason: impl Into<String>) -> Error {
     Error::OutsideDomain {
@@ -188,6 +191,141 @@ impl Collection {
     /// The number of distinct terms in the collection.
     pub fn terms(&self) -> usize {
         self.containing.len()
+    }
+
+    /// The collection as ledger fields (RANK-COLLECTION-BYTES), each `<name> SP <byte length> LF
+    /// <value> LF`, in this order: `record collection`; `documents`, the number of documents;
+    /// `length`, their summed length; and one `term` for each term held, ascending by its index,
+    /// as `<index> SP <documents that contain it>`. Two collections are equal exactly when their
+    /// bytes are, so a collection begun in one place is written, carried and gone on with in
+    /// another: [`Collection::read`] reads the bytes back.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::measure::rank::Collection;
+    ///
+    /// let docs: [&[usize]; 3] = [&[0, 1, 1], &[1, 2], &[2, 2, 3]];
+    /// let mut whole = Collection::new();
+    /// for d in docs {
+    ///     whole.add(d)?;
+    /// }
+    /// assert_eq!(
+    ///     whole.bytes(),
+    ///     b"record 10\ncollection\ndocuments 1\n3\nlength 1\n8\n\
+    ///       term 3\n0 1\nterm 3\n1 2\nterm 3\n2 2\nterm 3\n3 1\n"
+    /// );
+    /// // Begun here, written, read elsewhere and gone on with: the same collection.
+    /// let mut begun = Collection::new();
+    /// begun.add(docs[0])?;
+    /// let mut carried = Collection::read(&begun.bytes())?;
+    /// carried.add(docs[1])?;
+    /// carried.add(docs[2])?;
+    /// assert_eq!(carried, whole);
+    /// assert_eq!(carried.digest(), whole.digest());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "collection");
+        out.extend(field("documents", &self.documents.to_string()));
+        out.extend(field("length", &self.length.to_string()));
+        for (term, documents) in &self.containing {
+            out.extend(field("term", &format!("{term} {documents}")));
+        }
+        out
+    }
+
+    /// The SHA-256 of [`Collection::bytes`], in lowercase hex: the collection's name in a
+    /// record.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::measure::rank::Collection;
+    ///
+    /// assert_eq!(
+    ///     Collection::new().digest(),
+    ///     "c77fa2969c5441642f5ad9f13d2843b3612f36dc6cdd5dba2e6feafcaaf66432"
+    /// );
+    /// ```
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A collection read back from [`Collection::bytes`]: the same collection, which writes the
+    /// same bytes and goes on taking documents. It reads the bytes alone and trusts none of
+    /// them: the fields in their order, each one's place, its numbers and the order of the
+    /// terms; then what a collection's own counting keeps across them; and last that the
+    /// collection read writes back to exactly these bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`], naming the first field that does not read: bytes that are not
+    /// ledger fields; a field missing, out of place or past the end; a number that does not
+    /// read, or a term's index past what the platform holds; terms out of order or twice; a
+    /// term in no document, or in more documents than there are; terms that hold more than the
+    /// summed length; a length where there is no document; and bytes that are not the one
+    /// canonical spelling.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::measure::rank::Collection;
+    ///
+    /// let bytes = b"record 10\ncollection\ndocuments 1\n3\nlength 1\n8\nterm 3\n0 1\nterm 3\n1 2\n";
+    /// let c = Collection::read(bytes)?;
+    /// assert_eq!((c.documents(), c.length(), c.containing(1)), (3, 8, 2));
+    /// // Four documents of three cannot hold a term: refused.
+    /// let forged = b"record 10\ncollection\ndocuments 1\n3\nlength 1\n8\nterm 3\n0 4\n";
+    /// assert!(Collection::read(forged).is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, OP_BYTES)?;
+        f.header("collection")?;
+        let documents: u64 = f.number("documents")?;
+        let length: u64 = f.number("length")?;
+        let mut containing: BTreeMap<usize, u64> = BTreeMap::new();
+        let mut held: u128 = 0;
+        while let Some(value) = f.maybe("term") {
+            let read = value
+                .split_once(' ')
+                .and_then(|(term, n)| term.parse::<usize>().ok().zip(n.parse::<u64>().ok()));
+            let Some((term, n)) = read else {
+                return Err(f.unread(format!(
+                    "`term` is not an index and a number of documents: {value:?}"
+                )));
+            };
+            if containing
+                .last_key_value()
+                .is_some_and(|(last, _)| *last >= term)
+            {
+                return Err(f.unread(format!("the term {term} is out of order or twice")));
+            }
+            held += u128::from(n);
+            containing.insert(term, n);
+        }
+        f.end()?;
+        if let Some((term, n)) = containing.iter().find(|(_, n)| **n == 0 || **n > documents) {
+            return Err(f.unread(format!(
+                "the term {term} is in {n} of {documents} documents"
+            )));
+        }
+        if held > u128::from(length) {
+            return Err(f.unread(format!(
+                "`length` is {length}; the terms' documents hold at least {held} terms"
+            )));
+        }
+        if documents == 0 && length != 0 {
+            return Err(f.unread(format!("`length` is {length} where there is no document")));
+        }
+        let collection = Self {
+            documents,
+            length,
+            containing,
+        };
+        f.written_back(&collection.bytes(), bytes)?;
+        Ok(collection)
     }
 
     /// The BM25 score of `document` for `query` (RANK-BM25), at `2^frac_bits`, both given as term
@@ -1131,6 +1269,37 @@ pub fn normalized_discounted_cumulated_gain(
     Ok(out)
 }
 
+/// [`Collection::bytes`] as a function of the module (RANK-COLLECTION-BYTES), under the name it
+/// has in Python, where a collection's bytes are a function of the collection; JavaScript's is
+/// its camel case.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::measure::rank::{collection_bytes, collection_digest, collection_read, Collection};
+///
+/// let mut c = Collection::new();
+/// c.add(&[0, 1, 1])?;
+/// let bytes = collection_bytes(&c);
+/// assert_eq!(bytes, c.bytes());
+/// assert_eq!(collection_read(&bytes)?, c);
+/// assert_eq!(collection_digest(&c), c.digest());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn collection_bytes(collection: &Collection) -> Vec<u8> {
+    collection.bytes()
+}
+
+/// [`Collection::digest`] as a function of the module (RANK-COLLECTION-BYTES).
+pub fn collection_digest(collection: &Collection) -> String {
+    collection.digest()
+}
+
+/// [`Collection::read`] as a function of the module (RANK-COLLECTION-BYTES), with its refusals.
+pub fn collection_read(bytes: &[u8]) -> Result<Collection, Error> {
+    Collection::read(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1984,5 +2153,352 @@ mod ranking_measure_tests {
             normalized_cumulated_gain(&[u64::MAX, 1], &[1]),
             Err(Error::Overflow { .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod collection_bytes_tests {
+    use super::*;
+    use crate::ground::text::{hex, sha256};
+
+    const E4: &[u8] = b"record 10\ncollection\ndocuments 1\n3\nlength 1\n8\n\
+                        term 3\n0 1\nterm 3\n1 2\nterm 3\n2 2\nterm 3\n3 1\n";
+    const E5: &[u8] = b"record 10\ncollection\ndocuments 1\n0\nlength 1\n0\n";
+    const E6: &[u8] = b"record 10\ncollection\ndocuments 20\n18446744073709551615\n\
+                        length 20\n18446744073709551615\n\
+                        term 41\n18446744073709551615 18446744073709551615\n";
+    const READ: &str = "a collection read from bytes";
+
+    /// A record written here, apart from the crate's writer.
+    fn rec(fields: &[(&str, &str)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (name, value) in fields {
+            out.extend(format!("{name} {}\n{value}\n", value.len()).into_bytes());
+        }
+        out
+    }
+
+    fn reason(read: Result<Collection, Error>) -> String {
+        match read {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, READ, "{reason}");
+                reason
+            }
+            other => panic!("not refused as outside the domain: {other:?}"),
+        }
+    }
+
+    fn of(documents: &[Vec<usize>]) -> Collection {
+        let mut c = Collection::new();
+        for d in documents {
+            c.add(d).expect("added");
+        }
+        c
+    }
+
+    fn seeded(seed: u64, documents: usize) -> Vec<Vec<usize>> {
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        (0..documents)
+            .map(|_| {
+                let n = (next() % 9) as usize;
+                (0..n)
+                    .map(|_| match next() % 11 {
+                        0 => usize::MAX,
+                        1 => 0,
+                        t => (next() % (t * 40)) as usize,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_examples_are_written_byte_for_byte_and_named_by_their_digests() {
+        let c = of(&[vec![0, 1, 1], vec![1, 2], vec![2, 2, 3]]);
+        assert_eq!(c.bytes(), E4);
+        assert_eq!(E4.len(), 90);
+        assert_eq!(
+            c.digest(),
+            "1dbc11a4c58b7ca3e538f582390d6be451bd0b1d1449d6679a393c68a6b73553"
+        );
+        assert_eq!(c.digest(), hex(&sha256(E4)));
+        assert_eq!(Collection::read(E4).expect("read"), c);
+        // The functions of the module are the methods, under the names the bindings carry.
+        assert_eq!(collection_bytes(&c), E4);
+        assert_eq!(collection_digest(&c), c.digest());
+        assert_eq!(collection_read(E4).expect("read"), c);
+        assert_eq!(collection_read(b"record"), Collection::read(b"record"));
+        let empty = Collection::new();
+        assert_eq!(empty.bytes(), E5);
+        assert_eq!(E5.len(), 46);
+        assert_eq!(
+            empty.digest(),
+            "c77fa2969c5441642f5ad9f13d2843b3612f36dc6cdd5dba2e6feafcaaf66432"
+        );
+        assert_eq!(Collection::read(E5).expect("read"), empty);
+        // Documents of no term: counted, and of no length.
+        let blank = of(&[vec![], vec![]]);
+        assert_eq!(
+            blank.bytes(),
+            rec(&[
+                ("record", "collection"),
+                ("documents", "2"),
+                ("length", "0")
+            ])
+        );
+        assert_eq!(Collection::read(&blank.bytes()).expect("read"), blank);
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn the_largest_counts_are_read_and_a_collection_that_was_read_is_safe_to_go_on_with() {
+        assert_eq!(E6.len(), 136);
+        let mut c = Collection::read(E6).expect("read");
+        assert_eq!(c.bytes(), E6);
+        assert_eq!(
+            c.digest(),
+            "581262e59bda3cea80c692e7ca9f79539de6d814b38ee56b3db738b5b75add42"
+        );
+        assert_eq!(
+            (
+                c.documents(),
+                c.length(),
+                c.containing(usize::MAX),
+                c.terms()
+            ),
+            (u64::MAX, u64::MAX, u64::MAX, 1)
+        );
+        let before = c.clone();
+        let one = of(&[vec![usize::MAX]]);
+        assert!(matches!(c.merge(&one), Err(Error::Overflow { .. })));
+        assert!(matches!(c.add(&[usize::MAX]), Err(Error::Overflow { .. })));
+        assert!(matches!(c.add(&[]), Err(Error::Overflow { .. })));
+        assert_eq!(c, before);
+        // Scored: a value or a typed refusal, never a panic.
+        let (k1, b) = (
+            Rational::new(6, 5).expect("6/5"),
+            Rational::new(3, 4).expect("3/4"),
+        );
+        for frac_bits in [0, 16, 62] {
+            let score = c.bm25(
+                &[usize::MAX, 0],
+                &[usize::MAX, usize::MAX, 0],
+                k1,
+                b,
+                frac_bits,
+            );
+            assert!(matches!(
+                score,
+                Ok(_) | Err(Error::Overflow { .. } | Error::OutsideDomain { .. })
+            ));
+            let docs: [&[usize]; 2] = [&[usize::MAX], &[0]];
+            let top = c.rank(&[usize::MAX], docs, k1, b, frac_bits, 2);
+            assert!(matches!(
+                top,
+                Ok(_) | Err(Error::Overflow { .. } | Error::OutsideDomain { .. })
+            ));
+        }
+        // The other end: one document short of the largest, and it takes one more.
+        let most = "18446744073709551614";
+        let mut c = Collection::read(&rec(&[
+            ("record", "collection"),
+            ("documents", most),
+            ("length", most),
+            ("term", "7 18446744073709551614"),
+        ]))
+        .expect("read");
+        c.add(&[7]).expect("the last document");
+        assert_eq!(c.bytes(), {
+            let most = "18446744073709551615";
+            rec(&[
+                ("record", "collection"),
+                ("documents", most),
+                ("length", most),
+                ("term", "7 18446744073709551615"),
+            ])
+        });
+    }
+
+    #[test]
+    fn a_collection_handed_over_at_any_cut_is_the_collection_made_in_one_piece() {
+        for seed in 0..60u64 {
+            let documents = seeded(seed, 6);
+            let whole = of(&documents);
+            assert_eq!(Collection::read(&whole.bytes()).expect("read"), whole);
+            for cut in 0..=documents.len() {
+                let first = of(&documents[..cut]);
+                let rest = of(&documents[cut..]);
+                let mut carried = Collection::read(&first.bytes()).expect("read");
+                assert_eq!(carried.bytes(), first.bytes());
+                for d in &documents[cut..] {
+                    carried.add(d).expect("added");
+                }
+                assert_eq!(
+                    carried.digest(),
+                    whole.digest(),
+                    "{documents:?} cut at {cut}"
+                );
+                let mut merged = Collection::read(&first.bytes()).expect("read");
+                merged
+                    .merge(&Collection::read(&rest.bytes()).expect("read"))
+                    .expect("merged");
+                assert_eq!(
+                    merged.digest(),
+                    whole.digest(),
+                    "{documents:?} cut at {cut}"
+                );
+                // Equal values, equal bytes; different values, different bytes.
+                assert_eq!(first == whole, first.bytes() == whole.bytes());
+                assert_eq!(first == whole, first.digest() == whole.digest());
+            }
+        }
+    }
+
+    #[test]
+    fn every_one_byte_change_and_every_truncation_is_refused_or_reads_to_those_bytes() {
+        let total = |bytes: &[u8]| match Collection::read(bytes) {
+            Ok(c) => assert_eq!(c.bytes(), bytes),
+            Err(Error::OutsideDomain { operation, .. }) => assert_eq!(operation, READ),
+            Err(e) => panic!("{e:?}"),
+        };
+        for example in [E4, E5, E6] {
+            for at in 0..example.len() {
+                total(&example[..at]);
+                let mut changed = example.to_vec();
+                for value in 0..=255u8 {
+                    if value != example[at] {
+                        changed[at] = value;
+                        total(&changed);
+                    }
+                }
+            }
+        }
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        for round in 0..2000 {
+            let mut bytes = if round % 2 == 0 {
+                Vec::new()
+            } else {
+                E4[..46].to_vec()
+            };
+            for _ in 0..(round % 61) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                bytes.push(b"term 3\n0 1record cl 2456789\n-+/x"[(state % 32) as usize]);
+            }
+            total(&bytes);
+        }
+    }
+
+    #[test]
+    fn what_a_collection_read_from_bytes_refuses() {
+        let head = |documents: &'static str, length: &'static str| {
+            vec![
+                ("record", "collection"),
+                ("documents", documents),
+                ("length", length),
+            ]
+        };
+        let with = |documents: &'static str, length: &'static str, terms: &[&'static str]| {
+            let mut fields = head(documents, length);
+            fields.extend(terms.iter().map(|t| ("term", *t)));
+            rec(&fields)
+        };
+        for bytes in [
+            &b"record"[..],
+            b"record 10\ncollection",
+            b"record 1\n\xff\n",
+        ] {
+            assert_eq!(
+                reason(Collection::read(bytes)),
+                "its bytes are not ledger fields"
+            );
+        }
+        // Another kind.
+        assert_eq!(
+            reason(Collection::read(b"record 10\npunkt-fold\nstop 1\n.\n")),
+            "its first field is not `record collection`"
+        );
+        assert_eq!(
+            reason(Collection::read(b"record 4\nrows\nnodes 1\n0\n")),
+            "its first field is not `record collection`"
+        );
+        // A field missing, out of place or past the end.
+        assert!(reason(Collection::read(&rec(&[
+            ("record", "collection"),
+            ("documents", "3"),
+            ("term", "0 1")
+        ])))
+        .contains("`length` belongs"));
+        assert!(reason(Collection::read(&rec(&[
+            ("record", "collection"),
+            ("length", "8"),
+            ("documents", "3")
+        ])))
+        .contains("`documents` belongs"));
+        let mut past = E4.to_vec();
+        past.extend(b"x 1\ny\n");
+        assert!(reason(Collection::read(&past)).contains("where the end belongs"));
+        // A number that does not read, and one that is not the one spelling.
+        assert!(
+            reason(Collection::read(&with("18446744073709551616", "0", &[])))
+                .contains("`documents` is not a whole number")
+        );
+        assert!(reason(Collection::read(&with("-1", "0", &[])))
+            .contains("`documents` is not a whole number"));
+        assert_eq!(
+            reason(Collection::read(&with("00", "0", &[]))),
+            "it does not write back to the same bytes"
+        );
+        assert_eq!(
+            reason(Collection::read(&with("3", "8", &["00 1"]))),
+            "it does not write back to the same bytes"
+        );
+        assert_eq!(
+            reason(Collection::read(&with("3", "8", &["0 +1"]))),
+            "it does not write back to the same bytes"
+        );
+        for term in [
+            "0",
+            "0  1",
+            "0 1 ",
+            "x 1",
+            "0 x",
+            "",
+            "340282366920938463463374607431768211456 1",
+            "0 18446744073709551616",
+        ] {
+            assert!(
+                reason(Collection::read(&with("3", "8", &[term])))
+                    .contains("`term` is not an index and a number of documents"),
+                "{term:?}"
+            );
+        }
+        // Out of order, or twice.
+        assert!(reason(Collection::read(&with("3", "8", &["1 2", "0 1"])))
+            .contains("the term 0 is out of order or twice"));
+        assert!(reason(Collection::read(&with("3", "8", &["1 2", "1 2"])))
+            .contains("the term 1 is out of order or twice"));
+        // What a collection's own counting keeps: one forged record for each relation.
+        assert!(reason(Collection::read(&with("3", "8", &["0 4"])))
+            .contains("the term 0 is in 4 of 3 documents"));
+        assert!(reason(Collection::read(&with("3", "8", &["0 0"])))
+            .contains("the term 0 is in 0 of 3 documents"));
+        assert!(reason(Collection::read(&with("3", "1", &["0 1", "1 1"])))
+            .contains("`length` is 1; the terms' documents hold at least 2 terms"));
+        assert!(reason(Collection::read(&with("0", "5", &[])))
+            .contains("`length` is 5 where there is no document"));
+        assert!(reason(Collection::read(&with("0", "0", &["0 1"])))
+            .contains("the term 0 is in 1 of 0 documents"));
+        // The controls.
+        assert!(Collection::read(&with("3", "8", &["0 3"])).is_ok());
+        assert!(Collection::read(&with("3", "2", &["0 1", "1 1"])).is_ok());
+        assert!(Collection::read(&with("3", "0", &[])).is_ok());
     }
 }

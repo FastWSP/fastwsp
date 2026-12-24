@@ -12,6 +12,7 @@
 //! - LEX-PUNKT Punkt's type stage, abbreviation types learnt from a text's counts: [`PunktFold`], [`PunktTypes`], [`PunktType`], [`PunktVerdict`], [`punkt_types`], implemented
 //! - LEX-DUNNING Dunning's log-likelihood ratio of two binomials, enclosed: [`log_likelihood`], [`pair_likelihood`], [`LogLikelihood`], implemented
 //! - LEX-PUNKT-TOKEN Punkt's token stage, each full stop decided from the token after it: [`PunktContextFold`], [`PunktContext`], [`PunktMark`], [`PunktTag`], [`PunktReason`], [`punkt_marks`], implemented
+//! - LEX-FOLD-BYTES the two Punkt folds as ledger fields: [`PunktFold::bytes`], [`PunktFold::read`], [`PunktContextFold::bytes`], [`PunktContextFold::read`], [`PunktFold::digest`], [`PunktContextFold::digest`], [`punkt_fold_bytes`], [`punkt_fold_digest`], [`punkt_fold_read`], [`punkt_context_fold_bytes`], [`punkt_context_fold_digest`], [`punkt_context_fold_read`], implemented
 //!
 //! **Nothing here knows a language.** The terminators, abbreviations and list markers of a
 //! [`Splitter`], the alphabet and suffix rules of [`SuffixRules`], a [`TermMap`] and a
@@ -39,7 +40,7 @@ use crate::ground::num::{
     log2_fixed, next_down, next_up, Interval, Rational, Scalar, LOG2_FRAC_BITS,
 };
 use crate::ground::seed::fnv1a;
-use crate::ground::text::{hex, sha256};
+use crate::ground::text::{field, hex, sha256, truth, Fields};
 use crate::Error;
 
 const OP_HASH: &str = "the hashing trick";
@@ -50,6 +51,8 @@ const OP_SPLITTER: &str = "a splitter's abbreviations";
 const OP_PUNKT: &str = "Punkt's type stage";
 const OP_DUNNING: &str = "the log-likelihood ratio";
 const OP_PUNKT_TOKEN: &str = "Punkt's token stage";
+const OP_PUNKT_BYTES: &str = "a Punkt fold read from bytes";
+const OP_PUNKT_TOKEN_BYTES: &str = "a Punkt context fold read from bytes";
 
 fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
     Error::OutsideDomain {
@@ -3809,6 +3812,604 @@ pub fn punkt_marks(splitter: &Splitter, text: &str) -> Result<Vec<PunktMark>, Er
     Ok(fold.result()?.marks(text))
 }
 
+// ---------------------------------------------------------------------------------------------
+// LEX-FOLD-BYTES
+// ---------------------------------------------------------------------------------------------
+
+/// The one character a field's value is.
+fn punkt_one(value: &str) -> Option<char> {
+    let mut cs = value.chars();
+    match (cs.next(), cs.next()) {
+        (Some(c), None) => Some(c),
+        _ => None,
+    }
+}
+
+/// The characters a field lists, joined by spaces, where a [`Splitter`] takes exactly them as its
+/// terminators: the splitter's own reading decides, so no second wording of its rule is kept.
+fn punkt_terminators(f: &Fields, name: &str, value: &str) -> Result<Vec<char>, Error> {
+    let listed: Option<Vec<char>> = value.split(' ').map(punkt_one).collect();
+    let text = format!(
+        "splitter\nterminators {value}\nclosers\nopeners\nabbreviations\ninitials no\n\
+         list-markers\napostrophes\njoiners\n"
+    );
+    match (listed, Splitter::read(&text)) {
+        (Some(listed), Ok(splitter)) if splitter.terminators == listed => Ok(listed),
+        _ => Err(f.unread(format!(
+            "`{name}` is not what a splitter takes as its terminators: {value:?}"
+        ))),
+    }
+}
+
+/// A type's counts as a field writes them, `<count> SP <after> SP <seen>`, where a fold could
+/// hold them: no more tokens after a sure boundary than tokens, the four facts and no other, an
+/// upper-case inside a sentence only where upper-case was seen, a lower-case after a sure
+/// boundary only where lower-case was seen and a token stood after one, and no fact of a type
+/// never counted.
+fn punkt_seen_read(count: &str, after: &str, seen: &str) -> Option<PunktSeen> {
+    let s = PunktSeen {
+        count: count.parse().ok()?,
+        after: after.parse().ok()?,
+        seen: seen.parse().ok()?,
+    };
+    let has = |bit: u8| s.seen & bit != 0;
+    let kept = s.after <= s.count
+        && s.seen < SEEN_STARTER
+        && (!has(SEEN_UPPER_INSIDE) || has(SEEN_UPPER))
+        && (!has(SEEN_LOWER_AFTER) || (has(SEEN_LOWER) && s.after >= 1))
+        && (s.count > 0 || s.seen == 0);
+    kept.then_some(s)
+}
+
+impl PunktFold {
+    /// The fold as ledger fields (LEX-FOLD-BYTES), each `<name> SP <byte length> LF <value> LF`,
+    /// in this order: `record punkt-fold`; `stop`, the full stop; `alternative` and `threshold`,
+    /// each an exact number `p` or `p/q` in lowest terms; `tokens`; `periods`, the tokens with
+    /// one final full stop; and one `type` for each type held, ascending by its word, as
+    /// `<with a full stop> SP <without> SP <word>`. Two folds are equal exactly when their bytes
+    /// are, so a fold begun in one place is written, carried and gone on with in another:
+    /// [`PunktFold::read`] reads the bytes back.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::lex::{PunktFold, Splitter};
+    ///
+    /// let splitter = Splitter::read(
+    ///     "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\ninitials no\n\
+    ///      list-markers\napostrophes '\njoiners . ,",
+    /// )?;
+    /// let mut whole = PunktFold::new(&splitter);
+    /// whole.add("Dr. Lee met Dr. Kay.")?;
+    /// whole.add("It rained.")?;
+    /// // Begun here, written, read elsewhere and gone on with: the same fold.
+    /// let mut begun = PunktFold::new(&splitter);
+    /// begun.add("Dr. Lee met Dr. Kay.")?;
+    /// let bytes = begun.bytes();
+    /// assert!(bytes.starts_with(b"record 10\npunkt-fold\nstop 1\n.\n"));
+    /// let mut carried = PunktFold::read(&bytes)?;
+    /// carried.add("It rained.")?;
+    /// assert_eq!(carried, whole);
+    /// assert_eq!(carried.digest(), whole.digest());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "punkt-fold");
+        out.extend(field("stop", &self.stop.to_string()));
+        out.extend(field("alternative", &self.alternative.to_string()));
+        out.extend(field("threshold", &self.threshold.to_string()));
+        out.extend(field("tokens", &self.tokens.to_string()));
+        out.extend(field("periods", &self.periods.to_string()));
+        for (word, (with, without)) in &self.types {
+            out.extend(field("type", &format!("{with} {without} {word}")));
+        }
+        out
+    }
+
+    /// The SHA-256 of [`PunktFold::bytes`], in lowercase hex: the fold's name in a record.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::lex::{PunktFold, Splitter};
+    ///
+    /// let splitter = Splitter::read(
+    ///     "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\ninitials no\n\
+    ///      list-markers\napostrophes '\njoiners . ,",
+    /// )?;
+    /// let fold = PunktFold::new(&splitter);
+    /// assert_eq!(fold.bytes().len(), 91);
+    /// assert_eq!(
+    ///     fold.digest(),
+    ///     "c86650f7735dd3719c1e7f5db426ca48e60f3386aecaa60cd3ef7f2a4a11694d"
+    /// );
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A fold read back from [`PunktFold::bytes`]: the same fold, which writes the same bytes
+    /// and goes on counting. It reads the bytes alone and trusts none of them: the fields in
+    /// their order, each one's place, its numbers and what it must keep by itself; then what a
+    /// fold's own counting keeps across them; and last that the fold read writes back to exactly
+    /// these bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`], naming the first field that does not read: bytes that are not
+    /// ledger fields; a field missing, out of place or past the end; a number that does not
+    /// read; a full stop that is not one character a [`Splitter`] takes as a terminator; an
+    /// alternative not between 0 and 1; a type that is empty, holds a space or is not
+    /// lower-cased, out of order or twice; `periods` that is not the sum of the types' tokens
+    /// with a full stop; `tokens` below the sum of the types' tokens; and bytes that are not the
+    /// one canonical spelling. A type that ends in the full stop is read: [`PunktFold::add`]
+    /// makes one where a letter's lower case ends in it, though [`PunktFold::add_counts`]
+    /// refuses to be given one.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::lex::PunktFold;
+    ///
+    /// let bytes = b"record 10\npunkt-fold\nstop 1\n.\nalternative 6\n99/100\nthreshold 4\n3/10\n\
+    ///               tokens 1\n2\nperiods 1\n1\ntype 6\n1 0 dr\n";
+    /// let fold = PunktFold::read(bytes)?;
+    /// assert_eq!((fold.tokens(), fold.distinct()), (2, 1));
+    /// assert_eq!(fold.bytes(), bytes);
+    /// // One token cannot hold two: refused, and nothing is built.
+    /// let forged = b"record 10\npunkt-fold\nstop 1\n.\nalternative 6\n99/100\nthreshold 4\n3/10\n\
+    ///                tokens 1\n1\nperiods 1\n1\ntype 5\n1 1 a\n";
+    /// assert!(PunktFold::read(forged).is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, OP_PUNKT_BYTES)?;
+        f.header("punkt-fold")?;
+        let stop = f.take("stop")?;
+        // One character, before a splitter is asked: a long list is never handed to it.
+        if punkt_one(&stop).is_none() {
+            return Err(f.unread(format!("`stop` is not one character: {stop:?}")));
+        }
+        let stop = match punkt_terminators(&f, "stop", &stop)?.as_slice() {
+            [c] => *c,
+            _ => return Err(f.unread(format!("`stop` is not one character: {stop:?}"))),
+        };
+        let alternative = f.rational("alternative")?;
+        let threshold = f.rational("threshold")?;
+        let tokens: u64 = f.number("tokens")?;
+        let periods: u64 = f.number("periods")?;
+        let mut types: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+        let (mut with_period, mut counted) = (0u128, 0u128);
+        while let Some(value) = f.maybe("type") {
+            let parts: Vec<&str> = value.splitn(3, ' ').collect();
+            let read = match parts.as_slice() {
+                [with, without, word] => with
+                    .parse::<u64>()
+                    .ok()
+                    .zip(without.parse::<u64>().ok())
+                    .map(|(with, without)| (with, without, *word)),
+                _ => None,
+            };
+            let Some((with, without, word)) = read else {
+                return Err(f.unread(format!(
+                    "`type` is not two whole numbers and a word: {value:?}"
+                )));
+            };
+            // A type as `add` makes one: the lower case of a run with no space. It may end in the
+            // full stop, where a letter's lower case does, so that is not asked of it.
+            if word.is_empty() || word.chars().any(char::is_whitespace) || lower(word) != word {
+                return Err(f.unread(format!(
+                    "the type `{word}` is not written as a fold holds a type"
+                )));
+            }
+            if types
+                .last_key_value()
+                .is_some_and(|(last, _)| last.as_str() >= word)
+            {
+                return Err(f.unread(format!("the type `{word}` is out of order or twice")));
+            }
+            with_period += u128::from(with);
+            counted += u128::from(with) + u128::from(without);
+            types.insert(word.to_string(), (with, without));
+        }
+        f.end()?;
+        if alternative <= Rational::ZERO || alternative >= Rational::ONE {
+            return Err(f.unread(format!(
+                "`alternative` is {alternative}, not between 0 and 1"
+            )));
+        }
+        if u128::from(periods) != with_period {
+            return Err(f.unread(format!(
+                "`periods` is {periods}; the types hold {with_period} tokens with a full stop"
+            )));
+        }
+        if u128::from(tokens) < counted {
+            return Err(f.unread(format!(
+                "`tokens` is {tokens}; the types hold {counted} tokens"
+            )));
+        }
+        let fold = Self {
+            stop,
+            alternative,
+            threshold,
+            tokens,
+            periods,
+            types,
+        };
+        f.written_back(&fold.bytes(), bytes)?;
+        Ok(fold)
+    }
+}
+
+impl PunktContextFold {
+    /// The fold as ledger fields (LEX-FOLD-BYTES), each `<name> SP <byte length> LF <value> LF`,
+    /// in this order: `record punkt-context-fold`; `stop`; `terminators`, in code-point order
+    /// and joined by spaces; `abbreviations`, ascending and joined by spaces, the empty value
+    /// when there are none; `collocation` and `starter`, the two thresholds, each an exact
+    /// number; `ordinals`, `yes` or `no`; `tokens`; `sure`; `number`, the counts of the one type
+    /// every number is, as `<count> SP <after a sure boundary> SP <seen>`; one `type` for each
+    /// type held, ascending by its word, as those three and the word; and one `pair` for each
+    /// pair, ascending by its first type and then its second, as `<count> SP <first> SP
+    /// <second>`, the number type written `##number##`. `seen` is the four facts of the
+    /// orthographic heuristic as a whole number: 1 upper-case, 2 lower-case, 4 upper-case inside
+    /// a sentence, 8 lower-case after a sure boundary. [`PunktContextFold::read`] reads the
+    /// bytes back.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::lex::{PunktContextFold, Splitter};
+    ///
+    /// let splitter = Splitter::read(
+    ///     "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\ninitials no\n\
+    ///      list-markers\napostrophes '\njoiners . ,",
+    /// )?;
+    /// let texts = ["We wrote to Acme Inc. about the bill.", "The bill was paid on 3. May."];
+    /// let mut whole = PunktContextFold::new(&splitter, &["inc"])?;
+    /// let mut begun = PunktContextFold::new(&splitter, &["inc"])?;
+    /// whole.add(texts[0])?;
+    /// whole.add(texts[1])?;
+    /// begun.add(texts[0])?;
+    /// // Written after the first text, read elsewhere, and gone on with.
+    /// let mut carried = PunktContextFold::read(&begun.bytes())?;
+    /// carried.add(texts[1])?;
+    /// assert_eq!(carried, whole);
+    /// assert_eq!(carried.digest(), whole.digest());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn bytes(&self) -> Vec<u8> {
+        let s = &self.settings;
+        let abbreviations: Vec<&str> = s.abbreviations.iter().map(String::as_str).collect();
+        let mut out = field("record", "punkt-context-fold");
+        out.extend(field("stop", &s.stop.to_string()));
+        out.extend(field("terminators", &joined(&s.terminators)));
+        out.extend(field("abbreviations", &abbreviations.join(" ")));
+        out.extend(field("collocation", &s.collocation.to_string()));
+        out.extend(field("starter", &s.starter.to_string()));
+        out.extend(field("ordinals", truth(s.ordinals)));
+        out.extend(field("tokens", &self.tokens.to_string()));
+        out.extend(field("sure", &self.sure.to_string()));
+        let counts = |seen: &PunktSeen| format!("{} {} {}", seen.count, seen.after, seen.seen);
+        out.extend(field("number", &counts(&self.number)));
+        for (word, seen) in &self.types {
+            out.extend(field("type", &format!("{} {word}", counts(seen))));
+        }
+        for (first, seconds) in &self.pairs {
+            for (second, count) in seconds {
+                out.extend(field("pair", &format!("{count} {first} {second}")));
+            }
+        }
+        out
+    }
+
+    /// The SHA-256 of [`PunktContextFold::bytes`], in lowercase hex: the fold's name in a record.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::lex::{PunktContextFold, Splitter};
+    ///
+    /// let splitter = Splitter::read(
+    ///     "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\ninitials no\n\
+    ///      list-markers\napostrophes '\njoiners . ,",
+    /// )?;
+    /// let fold = PunktContextFold::new(&splitter, &["inc"])?;
+    /// assert_eq!(fold.bytes().len(), 162);
+    /// assert_eq!(
+    ///     fold.digest(),
+    ///     "63204f22ac165494badc6204bf42cc1d7cf14f264152f7b3ef53054b15e0aab7"
+    /// );
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// A fold read back from [`PunktContextFold::bytes`]: the same fold, which writes the same
+    /// bytes and goes on counting. It reads the bytes alone and trusts none of them: the fields
+    /// in their order, each one's place, its numbers and what it must keep by itself; then what
+    /// a fold's own counting keeps across them; and last that the fold read writes back to
+    /// exactly these bytes. It does not prove that the counts are those of some text: only that
+    /// they keep those relations.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`], naming the first field that does not read: bytes that are not
+    /// ledger fields; a field missing, out of place or past the end; a number that does not
+    /// read; terminators a [`Splitter`] does not take, out of order, or without the full stop
+    /// among them; an abbreviation not written as [`PunktContextFold::new`] asks, out of order
+    /// or twice; a type that is empty, holds a space, is not lower-cased or is a number, out of
+    /// order or twice, or counted no times; counts with more tokens after a sure boundary than
+    /// tokens, a fact that is none of the four, a fact that needs another that is not there, or
+    /// a fact of a type never counted; types that count more tokens than `tokens`; more tokens
+    /// after a sure boundary than `sure`, or `sure` past `tokens`; a pair counted no times, out
+    /// of order or twice, naming a type the fold does not hold, or counted more often than its
+    /// first type or its second; and bytes that are not the one canonical spelling.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::lex::PunktContextFold;
+    ///
+    /// let bytes = b"record 18\npunkt-context-fold\nstop 1\n.\nterminators 5\n! . ?\n\
+    ///               abbreviations 0\n\ncollocation 6\n197/25\nstarter 2\n30\nordinals 2\nno\n\
+    ///               tokens 1\n5\nsure 1\n1\nnumber 5\n1 0 0\ntype 7\n1 0 2 a\ntype 9\n2 1 3 the\n\
+    ///               pair 16\n1 ##number## the\n";
+    /// let fold = PunktContextFold::read(bytes)?;
+    /// assert_eq!((fold.tokens(), fold.sure(), fold.distinct(), fold.pairs()), (5, 1, 2, 1));
+    /// assert_eq!(fold.counts("the"), (2, 1));
+    /// assert_eq!(fold.bytes(), bytes);
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut f = Fields::of(bytes, OP_PUNKT_TOKEN_BYTES)?;
+        f.header("punkt-context-fold")?;
+        let stop = f.take("stop")?;
+        let Some(stop) = punkt_one(&stop) else {
+            return Err(f.unread(format!("`stop` is not one character: {stop:?}")));
+        };
+        let value = f.take("terminators")?;
+        let terminators = punkt_terminators(&f, "terminators", &value)?;
+        let value = f.take("abbreviations")?;
+        let mut abbreviations: BTreeSet<String> = BTreeSet::new();
+        for word in value.split(' ').filter(|_| !value.is_empty()) {
+            punkt_written(OP_PUNKT_TOKEN_BYTES, "abbreviation", word, stop)?;
+            if abbreviations
+                .last()
+                .is_some_and(|last| last.as_str() >= word)
+            {
+                return Err(f.unread(format!(
+                    "the abbreviation `{word}` is out of order or twice"
+                )));
+            }
+            abbreviations.insert(word.to_string());
+        }
+        let collocation = f.rational("collocation")?;
+        let starter = f.rational("starter")?;
+        let ordinals = f.truth("ordinals")?;
+        let tokens: u64 = f.number("tokens")?;
+        let sure: u64 = f.number("sure")?;
+        let value = f.take("number")?;
+        // At most four parts are held, whatever the field holds: a fourth is one too many.
+        let parts: Vec<&str> = value.splitn(4, ' ').collect();
+        let number = match parts.as_slice() {
+            [count, after, seen] => punkt_seen_read(count, after, seen),
+            _ => None,
+        };
+        let Some(number) = number else {
+            return Err(f.unread(format!(
+                "`number` is not counts a fold could hold: {value:?}"
+            )));
+        };
+        let (mut counted, mut after) = (u128::from(number.count), u128::from(number.after));
+        let mut types: BTreeMap<String, PunktSeen> = BTreeMap::new();
+        while let Some(value) = f.maybe("type") {
+            let parts: Vec<&str> = value.splitn(4, ' ').collect();
+            let read = match parts.as_slice() {
+                [count, after, seen, word] => punkt_seen_read(count, after, seen)
+                    .filter(|seen| seen.count >= 1)
+                    .map(|seen| (seen, *word)),
+                _ => None,
+            };
+            let Some((seen, word)) = read else {
+                return Err(f.unread(format!(
+                    "`type` is not counts a fold could hold and a word: {value:?}"
+                )));
+            };
+            if word.is_empty()
+                || word.chars().any(char::is_whitespace)
+                || lower(word) != word
+                || punkt_is_number(word)
+                || word == PUNKT_NUMBER
+            {
+                return Err(f.unread(format!(
+                    "the type `{word}` is not written as a fold holds a type"
+                )));
+            }
+            if types
+                .last_key_value()
+                .is_some_and(|(last, _)| last.as_str() >= word)
+            {
+                return Err(f.unread(format!("the type `{word}` is out of order or twice")));
+            }
+            counted += u128::from(seen.count);
+            after += u128::from(seen.after);
+            types.insert(word.to_string(), seen);
+        }
+        let held = |word: &str| {
+            if word == PUNKT_NUMBER {
+                number.count
+            } else {
+                types.get(word).map_or(0, |seen| seen.count)
+            }
+        };
+        let mut pairs: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
+        // By its second type: how often every pair that ends in it was counted.
+        let mut ends: BTreeMap<String, u128> = BTreeMap::new();
+        let mut last: Option<(String, String)> = None;
+        while let Some(value) = f.maybe("pair") {
+            let parts: Vec<&str> = value.splitn(4, ' ').collect();
+            let read = match parts.as_slice() {
+                [count, first, second] => count
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|count| *count >= 1)
+                    .map(|count| (count, *first, *second)),
+                _ => None,
+            };
+            let Some((count, first, second)) = read else {
+                return Err(f.unread(format!(
+                    "`pair` is not a count of at least 1 and two types: {value:?}"
+                )));
+            };
+            if held(first) == 0 || held(second) == 0 {
+                return Err(f.unread(format!(
+                    "the pair `{first}` `{second}` names a type the fold does not hold"
+                )));
+            }
+            if last
+                .as_ref()
+                .is_some_and(|(a, b)| (a.as_str(), b.as_str()) >= (first, second))
+            {
+                return Err(f.unread(format!(
+                    "the pair `{first}` `{second}` is out of order or twice"
+                )));
+            }
+            last = Some((first.to_string(), second.to_string()));
+            *ends.entry(second.to_string()).or_insert(0) += u128::from(count);
+            pairs
+                .entry(first.to_string())
+                .or_default()
+                .insert(second.to_string(), count);
+        }
+        f.end()?;
+        if !terminators.windows(2).all(|w| w[0] < w[1]) {
+            return Err(f.unread("`terminators` is not in code-point order"));
+        }
+        if !terminators.contains(&stop) {
+            return Err(f.unread(format!("`stop` is `{stop}`, not among the terminators")));
+        }
+        if counted > u128::from(tokens) {
+            return Err(f.unread(format!(
+                "`tokens` is {tokens}; the types hold {counted} tokens"
+            )));
+        }
+        if after > u128::from(sure) || sure > tokens {
+            return Err(f.unread(format!(
+                "`sure` is {sure}; the types hold {after} tokens after a sure boundary, of {tokens} tokens"
+            )));
+        }
+        for (first, seconds) in &pairs {
+            let begun: u128 = seconds.values().map(|count| u128::from(*count)).sum();
+            if begun > u128::from(held(first)) {
+                return Err(f.unread(format!(
+                    "the pairs that begin with `{first}` are counted {begun} times; the type is counted {}",
+                    held(first)
+                )));
+            }
+        }
+        for (second, ended) in &ends {
+            if *ended > u128::from(held(second)) {
+                return Err(f.unread(format!(
+                    "the pairs that end in `{second}` are counted {ended} times; the type is counted {}",
+                    held(second)
+                )));
+            }
+        }
+        let fold = Self {
+            settings: PunktSettings {
+                stop,
+                terminators,
+                abbreviations,
+                collocation,
+                starter,
+                ordinals,
+            },
+            tokens,
+            sure,
+            types,
+            number,
+            pairs,
+        };
+        f.written_back(&fold.bytes(), bytes)?;
+        Ok(fold)
+    }
+}
+
+/// [`PunktFold::bytes`] as a function of the module (LEX-FOLD-BYTES), under the name it has in
+/// Python, where a fold's bytes are a function of the fold; JavaScript's is its camel case.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::{
+///     punkt_fold_bytes, punkt_fold_digest, punkt_fold_read, PunktFold, Splitter,
+/// };
+///
+/// let splitter = Splitter::read(
+///     "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\ninitials no\n\
+///      list-markers\napostrophes '\njoiners . ,",
+/// )?;
+/// let mut fold = PunktFold::new(&splitter);
+/// fold.add("Dr. Lee met Dr. Kay.")?;
+/// let bytes = punkt_fold_bytes(&fold);
+/// assert_eq!(bytes, fold.bytes());
+/// assert_eq!(punkt_fold_read(&bytes)?, fold);
+/// assert_eq!(punkt_fold_digest(&fold), fold.digest());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn punkt_fold_bytes(fold: &PunktFold) -> Vec<u8> {
+    fold.bytes()
+}
+
+/// [`PunktFold::digest`] as a function of the module (LEX-FOLD-BYTES).
+pub fn punkt_fold_digest(fold: &PunktFold) -> String {
+    fold.digest()
+}
+
+/// [`PunktFold::read`] as a function of the module (LEX-FOLD-BYTES), with its refusals.
+pub fn punkt_fold_read(bytes: &[u8]) -> Result<PunktFold, Error> {
+    PunktFold::read(bytes)
+}
+
+/// [`PunktContextFold::bytes`] as a function of the module (LEX-FOLD-BYTES), under the name it
+/// has in Python, where a fold's bytes are a function of the fold; JavaScript's is its camel case.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::{
+///     punkt_context_fold_bytes, punkt_context_fold_digest, punkt_context_fold_read,
+///     PunktContextFold, Splitter,
+/// };
+///
+/// let splitter = Splitter::read(
+///     "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\ninitials no\n\
+///      list-markers\napostrophes '\njoiners . ,",
+/// )?;
+/// let mut fold = PunktContextFold::new(&splitter, &["inc"])?;
+/// fold.add("We wrote to Acme Inc. about the bill.")?;
+/// let bytes = punkt_context_fold_bytes(&fold);
+/// assert_eq!(bytes, fold.bytes());
+/// assert_eq!(punkt_context_fold_read(&bytes)?, fold);
+/// assert_eq!(punkt_context_fold_digest(&fold), fold.digest());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn punkt_context_fold_bytes(fold: &PunktContextFold) -> Vec<u8> {
+    fold.bytes()
+}
+
+/// [`PunktContextFold::digest`] as a function of the module (LEX-FOLD-BYTES).
+pub fn punkt_context_fold_digest(fold: &PunktContextFold) -> String {
+    fold.digest()
+}
+
+/// [`PunktContextFold::read`] as a function of the module (LEX-FOLD-BYTES), with its refusals.
+pub fn punkt_context_fold_read(bytes: &[u8]) -> Result<PunktContextFold, Error> {
+    PunktContextFold::read(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6330,5 +6931,826 @@ mod punkt_token_tests {
         ] {
             assert!(seen.contains(&expected), "{expected:?} in {seen:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod fold_bytes_tests {
+    use super::*;
+
+    const SPLITTER: &str =
+        "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\n\
+                            initials no\nlist-markers\napostrophes '\njoiners . ,";
+
+    const E1: &[u8] =
+        b"record 10\npunkt-fold\nstop 1\n.\nalternative 6\n99/100\nthreshold 4\n3/10\n\
+                        tokens 1\n0\nperiods 1\n0\n";
+    const E2: &[u8] = b"record 10\npunkt-fold\nstop 1\n.\nalternative 6\n99/100\nthreshold 4\n3/10\n\
+                        tokens 1\n7\nperiods 1\n4\ntype 6\n2 0 dr\ntype 6\n0 1 it\ntype 7\n1 0 kay\n\
+                        type 7\n0 1 lee\ntype 7\n0 1 met\ntype 10\n1 0 rained\n";
+    const E10: &[u8] = b"record 18\npunkt-context-fold\nstop 1\n.\nterminators 5\n! . ?\n\
+                         abbreviations 3\ninc\ncollocation 6\n197/25\nstarter 2\n30\nordinals 3\nyes\n\
+                         tokens 1\n0\nsure 1\n0\nnumber 5\n0 0 0\n";
+    const E11: &[u8] = b"record 18\npunkt-context-fold\nstop 1\n.\nterminators 5\n! . ?\n\
+                         abbreviations 0\n\ncollocation 6\n197/25\nstarter 2\n30\nordinals 2\nno\n\
+                         tokens 1\n5\nsure 1\n1\nnumber 5\n1 0 0\ntype 7\n1 0 2 a\ntype 9\n2 1 3 the\n\
+                         pair 16\n1 ##number## the\n";
+
+    const TYPES: &str = "a Punkt fold read from bytes";
+    const TOKENS: &str = "a Punkt context fold read from bytes";
+
+    fn splitter() -> Splitter {
+        Splitter::read(SPLITTER).expect("a splitter")
+    }
+
+    /// A record written here, apart from the crate's writer: each field its name, its value's
+    /// length in bytes, and the value.
+    fn rec(fields: &[(&str, &str)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (name, value) in fields {
+            out.extend(format!("{name} {}\n{value}\n", value.len()).into_bytes());
+        }
+        out
+    }
+
+    fn e1() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("record", "punkt-fold"),
+            ("stop", "."),
+            ("alternative", "99/100"),
+            ("threshold", "3/10"),
+            ("tokens", "0"),
+            ("periods", "0"),
+        ]
+    }
+
+    fn e11() -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("record", "punkt-context-fold"),
+            ("stop", "."),
+            ("terminators", "! . ?"),
+            ("abbreviations", ""),
+            ("collocation", "197/25"),
+            ("starter", "30"),
+            ("ordinals", "no"),
+            ("tokens", "5"),
+            ("sure", "1"),
+            ("number", "1 0 0"),
+            ("type", "1 0 2 a"),
+            ("type", "2 1 3 the"),
+            ("pair", "1 ##number## the"),
+        ]
+    }
+
+    /// The reason of a refusal, which must be `OutsideDomain` of this operation.
+    fn reason<T: std::fmt::Debug>(read: Result<T, Error>, operation: &str) -> String {
+        match read {
+            Err(Error::OutsideDomain {
+                operation: op,
+                reason,
+            }) => {
+                assert_eq!(op, operation, "{reason}");
+                reason
+            }
+            other => panic!("not refused as outside the domain: {other:?}"),
+        }
+    }
+
+    fn sha(bytes: &[u8]) -> String {
+        hex(&sha256(bytes))
+    }
+
+    /// Texts drawn by a seed from tokens of several scripts, with every kind the two stages
+    /// tell apart.
+    fn seeded_texts(seed: u64, texts: usize, tokens: usize) -> Vec<String> {
+        const WORDS: [&str; 30] = [
+            "Dr.",
+            "Lee",
+            "met",
+            "a",
+            "B.",
+            "3.",
+            "12",
+            "x..",
+            "...",
+            "?",
+            "\u{130}.",
+            "\u{3a3}\u{3b1}\u{3c2}",
+            "\u{df}",
+            "\u{2167}.",
+            "\u{663}.",
+            "the",
+            "The",
+            "\u{e9}.",
+            "-",
+            "No!",
+            "(dr.)",
+            "U.S.A.",
+            "end.",
+            "\u{548c}",
+            "\u{1c5}",
+            "It",
+            "rained.",
+            "I.",
+            "7",
+            "inc.",
+        ];
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        (0..texts)
+            .map(|_| {
+                let n = (next() % (tokens as u64 + 1)) as usize;
+                let words: Vec<&str> = (0..n).map(|_| WORDS[(next() % 30) as usize]).collect();
+                words.join(" ")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_examples_are_written_byte_for_byte_and_named_by_their_digests() {
+        let mut fold = PunktFold::new(&splitter());
+        assert_eq!(fold.bytes(), E1);
+        assert_eq!(E1.len(), 91);
+        assert_eq!(
+            fold.digest(),
+            "c86650f7735dd3719c1e7f5db426ca48e60f3386aecaa60cd3ef7f2a4a11694d"
+        );
+        assert_eq!(fold.bytes(), rec(&e1()));
+        fold.add("Dr. Lee met Dr. Kay. It rained.")
+            .expect("counted");
+        assert_eq!(fold.bytes(), E2);
+        assert_eq!(E2.len(), 183);
+        assert_eq!(
+            fold.digest(),
+            "9e522283971f8053bd2bd8c7932fb5cdff26c42db150bc35c60fb0fa9600e319"
+        );
+        assert_eq!(PunktFold::read(E2).expect("read"), fold);
+        // The functions of the module are the methods, under the names the bindings carry.
+        assert_eq!(punkt_fold_bytes(&fold), E2);
+        assert_eq!(punkt_fold_digest(&fold), fold.digest());
+        assert_eq!(punkt_fold_read(E2).expect("read"), fold);
+        assert_eq!(punkt_fold_read(b"record"), PunktFold::read(b"record"));
+        // The digest is the SHA-256 of the bytes and of nothing else.
+        assert_eq!(fold.digest(), sha(E2));
+
+        let context = PunktContextFold::new(&splitter(), &["inc"]).expect("a fold");
+        assert_eq!(context.bytes(), E10);
+        assert_eq!(E10.len(), 162);
+        assert_eq!(
+            context.digest(),
+            "63204f22ac165494badc6204bf42cc1d7cf14f264152f7b3ef53054b15e0aab7"
+        );
+        assert_eq!(PunktContextFold::read(E10).expect("read"), context);
+        assert_eq!(punkt_context_fold_bytes(&context), E10);
+        assert_eq!(punkt_context_fold_digest(&context), context.digest());
+        assert_eq!(punkt_context_fold_read(E10).expect("read"), context);
+        assert_eq!(punkt_context_fold_read(E1), PunktContextFold::read(E1));
+
+        // A record that keeps every relation reads, writes back, and can be decided.
+        assert_eq!(E11.len(), 215);
+        assert_eq!(E11, rec(&e11()));
+        let read = PunktContextFold::read(E11).expect("read");
+        assert_eq!(read.bytes(), E11);
+        assert_eq!(
+            read.digest(),
+            "8a356ebb7e4730fed264b5e92b6b12248842868c9484fffa45db8115031f7b65"
+        );
+        assert_eq!((read.tokens(), read.sure(), read.pairs()), (5, 1, 1));
+        assert_eq!(read.counts("the"), (2, 1));
+        assert_eq!(read.counts("7"), (1, 0));
+        match read.result() {
+            Ok(context) => assert_eq!(context.tokens(), 5),
+            Err(e) => assert!(matches!(
+                e,
+                Error::Overflow { .. } | Error::OutsideDomain { .. }
+            )),
+        }
+    }
+
+    #[test]
+    fn the_largest_counts_and_the_longest_exact_numbers_are_written_and_read() {
+        let most = i128::MAX;
+        let alternative = Rational::new(1, most).expect("1/(2^127 - 1)");
+        let threshold = Rational::new(most, 1).expect("2^127 - 1");
+        let mut fold = PunktFold::with(&splitter(), alternative, threshold).expect("a fold");
+        fold.add_counts("a", u64::MAX, 0).expect("counted");
+        let bytes = fold.bytes();
+        assert_eq!(
+            bytes,
+            rec(&[
+                ("record", "punkt-fold"),
+                ("stop", "."),
+                ("alternative", "1/170141183460469231731687303715884105727"),
+                ("threshold", "170141183460469231731687303715884105727"),
+                ("tokens", "18446744073709551615"),
+                ("periods", "18446744073709551615"),
+                ("type", "18446744073709551615 0 a"),
+            ])
+        );
+        assert_eq!(bytes.len(), 236);
+        assert_eq!(
+            fold.digest(),
+            "fa1fed082be81ac86c27ac632d9e3328f9bbdd5dd340490b78ee7ecef4e3874f"
+        );
+        let mut read = PunktFold::read(&bytes).expect("read");
+        assert_eq!(read, fold);
+        // A fold that was read is safe to go on with: a count that would leave u64 is refused,
+        // and nothing is counted.
+        assert!(matches!(read.add("a."), Err(Error::Overflow { .. })));
+        assert!(matches!(
+            read.add_counts("b", 1, 0),
+            Err(Error::Overflow { .. })
+        ));
+        assert!(matches!(read.add_tokens(1), Err(Error::Overflow { .. })));
+        assert!(matches!(read.merge(&fold), Err(Error::Overflow { .. })));
+        assert_eq!(read, fold);
+        match read.result() {
+            Ok(types) => assert_eq!(types.tokens(), u64::MAX),
+            Err(e) => assert!(matches!(e, Error::Overflow { .. })),
+        }
+        // The least threshold the exact numbers hold, or their own refusal of it.
+        match Rational::new(i128::MIN, 1) {
+            Ok(least) => {
+                let fold = PunktFold::with(&splitter(), alternative, least).expect("a fold");
+                assert_eq!(PunktFold::read(&fold.bytes()).expect("read"), fold);
+            }
+            Err(e) => assert!(matches!(
+                e,
+                Error::Overflow { .. } | Error::OutsideDomain { .. }
+            )),
+        }
+        let least = Rational::new(i128::MIN + 1, 1).expect("-(2^127 - 1)");
+        let fold = PunktFold::with(&splitter(), alternative, least).expect("a fold");
+        assert_eq!(PunktFold::read(&fold.bytes()).expect("read"), fold);
+        assert_eq!(
+            fold.threshold().to_string(),
+            "-170141183460469231731687303715884105727"
+        );
+
+        // The token stage at the end of u64: every count the record's own relations allow.
+        let mut fields = e11();
+        fields[7] = ("tokens", "18446744073709551615");
+        fields[8] = ("sure", "18446744073709551615");
+        fields[9] = ("number", "9223372036854775807 9223372036854775807 0");
+        fields[10] = ("type", "1 0 2 a");
+        fields[11] = ("type", "9223372036854775807 9223372036854775807 15 the");
+        fields[12] = ("pair", "9223372036854775807 ##number## the");
+        let bytes = rec(&fields);
+        let mut read = PunktContextFold::read(&bytes).expect("read");
+        assert_eq!(read.bytes(), bytes);
+        let before = read.clone();
+        assert!(matches!(
+            read.add("a the. The"),
+            Err(Error::Overflow { .. })
+        ));
+        assert!(matches!(read.merge(&before), Err(Error::Overflow { .. })));
+        assert_eq!(read, before);
+        match read.result() {
+            Ok(context) => assert_eq!(context.tokens(), u64::MAX),
+            Err(e) => assert!(matches!(
+                e,
+                Error::Overflow { .. } | Error::OutsideDomain { .. }
+            )),
+        }
+    }
+
+    #[test]
+    fn a_fold_handed_over_at_any_cut_is_the_fold_made_in_one_piece() {
+        // The design's example, cut between its two texts.
+        let mut begun = PunktFold::new(&splitter());
+        begun.add("Dr. Lee met Dr. Kay.").expect("counted");
+        let mut carried = PunktFold::read(&begun.bytes()).expect("read");
+        carried.add("It rained.").expect("counted");
+        assert_eq!(carried.bytes(), E2);
+
+        for seed in 0..40u64 {
+            let texts = seeded_texts(seed, 5, 14);
+            let abbreviations = ["dr", "inc", "u.s.a"];
+            let mut whole = PunktFold::new(&splitter());
+            let mut whole_context =
+                PunktContextFold::new(&splitter(), &abbreviations).expect("a fold");
+            for text in &texts {
+                whole.add(text).expect("counted");
+                whole_context.add(text).expect("counted");
+            }
+            // Round trip, and one form: what was read writes the bytes it was read from.
+            assert_eq!(
+                PunktFold::read(&whole.bytes()).expect("read"),
+                whole,
+                "{texts:?}"
+            );
+            assert_eq!(
+                PunktContextFold::read(&whole_context.bytes()).expect("read"),
+                whole_context,
+                "{texts:?}"
+            );
+            for cut in 0..=texts.len() {
+                let mut first = PunktFold::new(&splitter());
+                let mut first_context =
+                    PunktContextFold::new(&splitter(), &abbreviations).expect("a fold");
+                for text in &texts[..cut] {
+                    first.add(text).expect("counted");
+                    first_context.add(text).expect("counted");
+                }
+                // Hand-over: written, read, and gone on with.
+                let mut carried = PunktFold::read(&first.bytes()).expect("read");
+                let mut carried_context =
+                    PunktContextFold::read(&first_context.bytes()).expect("read");
+                assert_eq!(carried.bytes(), first.bytes());
+                assert_eq!(carried_context.bytes(), first_context.bytes());
+                let mut rest = PunktFold::new(&splitter());
+                let mut rest_context =
+                    PunktContextFold::new(&splitter(), &abbreviations).expect("a fold");
+                for text in &texts[cut..] {
+                    carried.add(text).expect("counted");
+                    carried_context.add(text).expect("counted");
+                    rest.add(text).expect("counted");
+                    rest_context.add(text).expect("counted");
+                }
+                assert_eq!(carried.digest(), whole.digest(), "{texts:?} cut at {cut}");
+                assert_eq!(
+                    carried_context.digest(),
+                    whole_context.digest(),
+                    "{texts:?} cut at {cut}"
+                );
+                // Merge after hand-over: both parts read back, then merged.
+                let mut merged = PunktFold::read(&first.bytes()).expect("read");
+                merged
+                    .merge(&PunktFold::read(&rest.bytes()).expect("read"))
+                    .expect("merged");
+                assert_eq!(merged.digest(), whole.digest(), "{texts:?} cut at {cut}");
+                let mut merged = PunktContextFold::read(&first_context.bytes()).expect("read");
+                merged
+                    .merge(&PunktContextFold::read(&rest_context.bytes()).expect("read"))
+                    .expect("merged");
+                assert_eq!(
+                    merged.digest(),
+                    whole_context.digest(),
+                    "{texts:?} cut at {cut}"
+                );
+                // The result of a fold that was read is the result of the fold.
+                assert_eq!(
+                    carried_context
+                        .result()
+                        .expect("decided")
+                        .collocations()
+                        .len(),
+                    whole_context
+                        .result()
+                        .expect("decided")
+                        .collocations()
+                        .len()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn folds_that_differ_are_written_differently() {
+        let mut a = PunktFold::new(&splitter());
+        let mut b = PunktFold::new(&splitter());
+        a.add("Dr. Lee").expect("counted");
+        b.add("Dr Lee.").expect("counted");
+        assert_ne!(a, b);
+        assert_ne!(a.bytes(), b.bytes());
+        assert_ne!(a.digest(), b.digest());
+        // A type counted no times is held, written and read.
+        let mut c = PunktFold::new(&splitter());
+        c.add_counts("dr", 0, 0).expect("counted");
+        assert_ne!(c.bytes(), E1);
+        assert_eq!(PunktFold::read(&c.bytes()).expect("read"), c);
+        // The settings are part of the value.
+        let other = PunktFold::with(
+            &splitter(),
+            Rational::new(1, 2).expect("1/2"),
+            Rational::new(-3, 10).expect("-3/10"),
+        )
+        .expect("a fold");
+        assert_ne!(other.digest(), PunktFold::new(&splitter()).digest());
+        assert_eq!(PunktFold::read(&other.bytes()).expect("read"), other);
+        let plain = PunktContextFold::with(
+            &splitter(),
+            &[] as &[&str],
+            Rational::new(-1, 3).expect("-1/3"),
+            Rational::ZERO,
+            false,
+        )
+        .expect("a fold");
+        assert_eq!(PunktContextFold::read(&plain.bytes()).expect("read"), plain);
+        assert_ne!(
+            plain.digest(),
+            PunktContextFold::new(&splitter(), &[] as &[&str])
+                .expect("a fold")
+                .digest()
+        );
+    }
+
+    #[test]
+    fn a_type_whose_lower_case_ends_in_the_full_stop_is_read_back() {
+        // The lower case of `İ` is `i` and a combining dot. Where that dot is the splitter's full
+        // stop, a fold made by `add` holds a type that ends in the full stop: `add_counts` would
+        // refuse the type, and a read that asked the same refused the library's own fold.
+        let dotted =
+            Splitter::read(&SPLITTER.replace("terminators . ! ?", "terminators \u{307} . ! ?"))
+                .expect("a splitter");
+        let texts = [
+            "\u{130} met \u{130}\u{307} here.",
+            "It rained on \u{130}\u{307}",
+        ];
+        let mut whole = PunktFold::new(&dotted);
+        let mut begun = PunktFold::new(&dotted);
+        whole.add(texts[0]).expect("counted");
+        whole.add(texts[1]).expect("counted");
+        begun.add(texts[0]).expect("counted");
+        let type_field = "type 7\n2 1 i\u{307}\n".as_bytes();
+        assert!(whole
+            .bytes()
+            .windows(type_field.len())
+            .any(|w| w == type_field));
+        assert!(whole.add_counts("i\u{307}", 1, 0).is_err());
+        let mut carried = PunktFold::read(&begun.bytes()).expect("a fold the library made");
+        carried.add(texts[1]).expect("counted");
+        assert_eq!(carried, whole);
+        assert_eq!(PunktFold::read(&whole.bytes()).expect("read"), whole);
+        // The token stage's fold, of the same texts and with the same full stop.
+        let mut context = PunktContextFold::new(&dotted, &[] as &[&str]).expect("a fold");
+        context.add(texts[0]).expect("counted");
+        context.add(texts[1]).expect("counted");
+        assert_eq!(
+            PunktContextFold::read(&context.bytes()).expect("read"),
+            context
+        );
+    }
+
+    #[test]
+    fn lower_case_twice_is_lower_case_once_for_every_character() {
+        // A type is the lower case of a run of characters, and `read` asks that a type be
+        // lower-cased: so the lower case of every character must itself be lower-cased, or a
+        // fold could hold a type its own bytes are refused for.
+        for c in (0..=0x10_FFFF).filter_map(char::from_u32) {
+            let once: String = c.to_lowercase().collect();
+            assert_eq!(lower(&once), once, "U+{:04X}", c as u32);
+            assert!(!once.chars().any(char::is_whitespace) || c.is_whitespace());
+        }
+    }
+
+    /// A read of bytes that are not a fold's is a typed refusal; a read that succeeds gives a
+    /// fold that writes exactly those bytes.
+    fn total(bytes: &[u8]) {
+        match PunktFold::read(bytes) {
+            Ok(fold) => assert_eq!(fold.bytes(), bytes),
+            Err(Error::OutsideDomain { operation, .. }) => assert_eq!(operation, TYPES),
+            Err(e) => panic!("{e:?}"),
+        }
+        match PunktContextFold::read(bytes) {
+            Ok(fold) => assert_eq!(fold.bytes(), bytes),
+            Err(Error::OutsideDomain { operation, .. }) => assert_eq!(operation, TOKENS),
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+
+    #[test]
+    fn every_one_byte_change_and_every_truncation_is_refused_or_reads_to_those_bytes() {
+        for example in [E1, E2, E10, E11] {
+            total(example);
+            for at in 0..example.len() {
+                total(&example[..at]);
+                let mut changed = example.to_vec();
+                for value in 0..=255u8 {
+                    if value != example[at] {
+                        changed[at] = value;
+                        total(&changed);
+                    }
+                }
+            }
+        }
+        // Seeded bytes, and seeded bytes after a true beginning.
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        for round in 0..2000 {
+            let mut bytes = if round % 2 == 0 {
+                Vec::new()
+            } else {
+                E11[..120].to_vec()
+            };
+            for _ in 0..(round % 97) {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                bytes.push(b"record punkt-fo 0123456789\n./#ae"[(state % 32) as usize]);
+            }
+            total(&bytes);
+        }
+    }
+
+    #[test]
+    fn what_a_punkt_fold_read_from_bytes_refuses() {
+        let change = |at: usize, field: (&'static str, &'static str)| {
+            let mut fields = e1();
+            fields[at] = field;
+            rec(&fields)
+        };
+        let with =
+            |more: &[(&'static str, &'static str)], tokens: &'static str, periods: &'static str| {
+                let mut fields = e1();
+                fields[4] = ("tokens", tokens);
+                fields[5] = ("periods", periods);
+                fields.extend_from_slice(more);
+                rec(&fields)
+            };
+        // Not ledger fields.
+        for bytes in [
+            &b"record"[..],
+            b"record 10\npunkt-fold",
+            b"record 1\n\xff\n",
+            b"\n",
+        ] {
+            assert_eq!(
+                reason(PunktFold::read(bytes), TYPES),
+                "its bytes are not ledger fields"
+            );
+        }
+        // Another kind, and nothing at all.
+        assert_eq!(
+            reason(PunktFold::read(E10), TYPES),
+            "its first field is not `record punkt-fold`"
+        );
+        assert!(reason(PunktFold::read(b""), TYPES).contains("it ends where `record` belongs"));
+        // A field missing, out of place, or past the end.
+        let mut fields = e1();
+        fields.swap(4, 5);
+        assert!(reason(PunktFold::read(&rec(&fields)), TYPES).contains("`tokens` belongs"));
+        let mut fields = e1();
+        fields.remove(3);
+        assert!(reason(PunktFold::read(&rec(&fields)), TYPES).contains("`threshold` belongs"));
+        let mut fields = e1();
+        fields.push(("x", "y"));
+        assert!(reason(PunktFold::read(&rec(&fields)), TYPES).contains("where the end belongs"));
+        assert!(reason(PunktFold::read(&rec(&e1()[..5])), TYPES)
+            .contains("it ends where `periods` belongs"));
+        // A number that does not read.
+        for tokens in ["-1", "18446744073709551616", "", "1.5", "seven"] {
+            assert!(
+                reason(PunktFold::read(&change(4, ("tokens", tokens))), TYPES)
+                    .contains("`tokens` is not a whole number")
+            );
+        }
+        // Not the one spelling: read as a number, and refused as it is not what is written.
+        for (at, field) in [
+            (4, ("tokens", "00")),
+            (4, ("tokens", "+0")),
+            (3, ("threshold", "6/20")),
+            (3, ("threshold", "3/10 ")),
+            (2, ("alternative", "0.990")),
+            (2, ("alternative", "990/1000")),
+        ] {
+            let said = reason(PunktFold::read(&change(at, field)), TYPES);
+            assert!(
+                said == "it does not write back to the same bytes"
+                    || said.contains("is not an exact number"),
+                "{field:?}: {said}"
+            );
+        }
+        // The full stop: one character a splitter takes as a terminator.
+        for stop in ["", "..", "a", "7", " ", "\n", ". !"] {
+            let said = reason(PunktFold::read(&change(1, ("stop", stop))), TYPES);
+            assert!(said.contains("`stop` is not"), "{stop:?}: {said}");
+        }
+        // The alternative: between 0 and 1.
+        for alternative in ["1", "0", "-1/2", "3/2"] {
+            assert!(reason(
+                PunktFold::read(&change(2, ("alternative", alternative))),
+                TYPES
+            )
+            .contains("not between 0 and 1"));
+        }
+        // A type the fold could not hold.
+        for word in ["1 0 Dr", "1 0 ", "1 0 a b", "1 0  dr", "1 0 a\tb"] {
+            let said = reason(PunktFold::read(&with(&[("type", word)], "1", "1")), TYPES);
+            assert!(
+                said.contains("is not written as a fold holds a type"),
+                "{word:?}: {said}"
+            );
+        }
+        // A type that ends in the full stop is read: a fold can hold one (the test above).
+        assert!(PunktFold::read(&with(&[("type", "1 0 a.")], "1", "1")).is_ok());
+        for value in [
+            "1 dr",
+            "dr",
+            "1  0 dr",
+            "-1 0 dr",
+            "18446744073709551616 0 dr",
+            "1 x dr",
+            "",
+        ] {
+            let said = reason(PunktFold::read(&with(&[("type", value)], "1", "1")), TYPES);
+            assert!(
+                said.contains("`type` is not two whole numbers and a word"),
+                "{value:?}: {said}"
+            );
+        }
+        // Out of order, or twice.
+        for types in [
+            [("type", "1 0 dr"), ("type", "1 0 dr")],
+            [("type", "1 0 dr"), ("type", "1 0 a")],
+        ] {
+            assert!(reason(PunktFold::read(&with(&types, "2", "2")), TYPES)
+                .contains("is out of order or twice"));
+        }
+        // What a fold's own counting keeps: one forged record for each relation.
+        assert!(reason(
+            PunktFold::read(&with(&[("type", "1 1 a")], "1", "1")),
+            TYPES
+        )
+        .contains("`tokens` is 1; the types hold 2 tokens"));
+        assert!(reason(
+            PunktFold::read(&with(&[("type", "1 0 a")], "1", "0")),
+            TYPES
+        )
+        .contains("`periods` is 0; the types hold 1 tokens with a full stop"));
+        assert!(reason(
+            PunktFold::read(&with(&[("type", "0 1 a")], "1", "1")),
+            TYPES
+        )
+        .contains("`periods` is 1; the types hold 0 tokens with a full stop"));
+        let most = "18446744073709551615";
+        assert!(reason(
+            PunktFold::read(&with(
+                &[
+                    ("type", "18446744073709551615 0 a"),
+                    ("type", "18446744073709551615 0 b")
+                ],
+                most,
+                most
+            )),
+            TYPES
+        )
+        .contains("`periods` is 18446744073709551615; the types hold 36893488147419103230"));
+        // The controls: each of these reads.
+        assert!(PunktFold::read(&with(&[("type", "1 0 a")], "1", "1")).is_ok());
+        assert!(PunktFold::read(&with(&[("type", "0 0 a")], "0", "0")).is_ok());
+        assert!(PunktFold::read(&with(&[("type", "1 1 a"), ("type", "0 3 b")], "9", "1")).is_ok());
+    }
+
+    #[test]
+    fn what_a_punkt_context_fold_read_from_bytes_refuses() {
+        let change = |changes: &[(usize, (&'static str, &'static str))]| {
+            let mut fields = e11();
+            for (at, field) in changes {
+                fields[*at] = *field;
+            }
+            rec(&fields)
+        };
+        let said = |changes: &[(usize, (&'static str, &'static str))]| {
+            reason(PunktContextFold::read(&change(changes)), TOKENS)
+        };
+        assert!(PunktContextFold::read(&change(&[])).is_ok());
+        assert_eq!(
+            reason(PunktContextFold::read(E1), TOKENS),
+            "its first field is not `record punkt-context-fold`"
+        );
+        assert_eq!(
+            reason(PunktContextFold::read(&E11[..E11.len() - 1]), TOKENS),
+            "its bytes are not ledger fields"
+        );
+        // The full stop and the terminators.
+        assert!(said(&[(1, ("stop", ".."))]).contains("`stop` is not one character"));
+        assert!(said(&[(1, ("stop", ","))]).contains("not among the terminators"));
+        assert!(said(&[(2, ("terminators", ". ! ?"))]).contains("not in code-point order"));
+        for terminators in ["", "! . a", "! . 7", "! .  ?", "! . .", "!. ?", "! . ?\n"] {
+            assert!(
+                said(&[(2, ("terminators", terminators))])
+                    .contains("`terminators` is not what a splitter takes"),
+                "{terminators:?}"
+            );
+        }
+        // The abbreviations, as a fold is given them.
+        for abbreviations in ["Inc", "inc.", "inc  ltd", " inc"] {
+            assert!(
+                said(&[(3, ("abbreviations", abbreviations))]).contains("the abbreviation `"),
+                "{abbreviations:?}"
+            );
+        }
+        for abbreviations in ["ltd inc", "inc inc"] {
+            assert!(
+                said(&[(3, ("abbreviations", abbreviations))]).contains("is out of order or twice")
+            );
+        }
+        assert!(PunktContextFold::read(&change(&[(3, ("abbreviations", "inc ltd"))])).is_ok());
+        // The thresholds, the setting and the counts as fields.
+        assert!(
+            said(&[(4, ("collocation", "7.88x"))]).contains("`collocation` is not an exact number")
+        );
+        assert_eq!(
+            said(&[(5, ("starter", "60/2"))]),
+            "it does not write back to the same bytes"
+        );
+        assert!(said(&[(6, ("ordinals", "true"))]).contains("`ordinals` is not yes or no"));
+        assert!(said(&[(7, ("tokens", "-5"))]).contains("`tokens` is not a whole number"));
+        assert_eq!(
+            said(&[(8, ("sure", "01"))]),
+            "it does not write back to the same bytes"
+        );
+        // Counts no fold could hold: after past count, a fact that is none of the four, an
+        // upper-case inside a sentence with no upper-case, a lower-case after a boundary with no
+        // lower-case or with no token after one, a fact of a type never counted.
+        for number in [
+            "1 2 0", "1 0 16", "1 0 4", "1 0 8", "1 1 8", "0 0 1", "1 0", "1 0 0 0", "1 0 256",
+            "x 0 0",
+        ] {
+            assert!(
+                said(&[(9, ("number", number))])
+                    .contains("`number` is not counts a fold could hold"),
+                "{number:?}"
+            );
+        }
+        for value in [
+            "1 0 16 a", "1 0 8 a", "1 0 4 a", "1 2 2 a", "0 0 0 a", "1 0 a", "1 0 2",
+        ] {
+            assert!(
+                said(&[(10, ("type", value))])
+                    .contains("`type` is not counts a fold could hold and a word"),
+                "{value:?}"
+            );
+        }
+        // A lower-case after a sure boundary, with a token after one: read.
+        assert!(PunktContextFold::read(&change(&[(11, ("type", "2 1 10 the"))])).is_ok());
+        assert!(PunktContextFold::read(&change(&[(11, ("type", "2 1 15 the"))])).is_ok());
+        // A type as a fold holds one.
+        for value in [
+            "1 0 2 A",
+            "1 0 2 12",
+            "1 0 2 ##number##",
+            "1 0 2 ",
+            "1 0 2 a b",
+            "1 0 2 \u{663}",
+        ] {
+            assert!(
+                said(&[(10, ("type", value))]).contains("is not written as a fold holds a type"),
+                "{value:?}"
+            );
+        }
+        assert!(
+            said(&[(10, ("type", "1 0 2 the")), (11, ("type", "1 0 2 a"))])
+                .contains("is out of order or twice")
+        );
+        assert!(said(&[(10, ("type", "2 1 3 the"))]).contains("is out of order or twice"));
+        // The sums.
+        assert!(said(&[(7, ("tokens", "3"))]).contains("`tokens` is 3; the types hold 4 tokens"));
+        assert!(said(&[(8, ("sure", "0"))])
+            .contains("`sure` is 0; the types hold 1 tokens after a sure boundary"));
+        assert!(said(&[(8, ("sure", "6"))]).contains("`sure` is 6;"));
+        // The pairs.
+        for pair in [
+            "0 ##number## the",
+            "1 ##number##",
+            "1 ##number## the x",
+            "x ##number## the",
+        ] {
+            assert!(
+                said(&[(12, ("pair", pair))])
+                    .contains("`pair` is not a count of at least 1 and two types"),
+                "{pair:?}"
+            );
+        }
+        assert!(said(&[(12, ("pair", "1 ##number## an"))])
+            .contains("names a type the fold does not hold"));
+        assert!(said(&[(12, ("pair", "1 b the"))]).contains("names a type the fold does not hold"));
+        assert!(said(&[(12, ("pair", "1  the"))]).contains("names a type the fold does not hold"));
+        assert!(said(&[(9, ("number", "0 0 0"))]).contains("names a type the fold does not hold"));
+        assert!(said(&[(12, ("pair", "2 ##number## the"))])
+            .contains("the pairs that begin with `##number##` are counted 2 times"));
+        assert!(said(&[
+            (9, ("number", "3 0 0")),
+            (10, ("type", "1 0 2 a")),
+            (12, ("pair", "3 ##number## a")),
+            (7, ("tokens", "6"))
+        ])
+        .contains("the pairs that end in `a` are counted 3 times"));
+        let mut fields = e11();
+        fields.push(("pair", "1 ##number## the"));
+        assert!(reason(PunktContextFold::read(&rec(&fields)), TOKENS)
+            .contains("is out of order or twice"));
+        let mut fields = e11();
+        fields.push(("pair", "1 ##number## a"));
+        assert!(reason(PunktContextFold::read(&rec(&fields)), TOKENS)
+            .contains("is out of order or twice"));
+        let mut fields = e11();
+        fields.push(("type", "1 0 2 zed"));
+        assert!(
+            reason(PunktContextFold::read(&rec(&fields)), TOKENS).contains("where the end belongs")
+        );
+        // Two pairs of one first type, in order, each within its counts: read.
+        let mut fields = e11();
+        fields[7] = ("tokens", "9");
+        fields[9] = ("number", "2 0 0");
+        fields[12] = ("pair", "1 ##number## a");
+        fields.push(("pair", "1 ##number## the"));
+        fields.push(("pair", "1 a ##number##"));
+        assert!(PunktContextFold::read(&rec(&fields)).is_ok());
     }
 }
