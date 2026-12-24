@@ -331,6 +331,17 @@ class NaiveBayes(unittest.TestCase):
         with self.assertRaises(OutsideDomain):
             f.merge(NaiveBayesFold(4, 2))
 
+    def test_the_refusals_count_their_classes_in_plain_words(self):
+        one, two = NaiveBayesFold(3, 1), NaiveBayesFold(3, 2)
+        for call, words in ((lambda: one.add([0], 1), "class 1; the fold has 1 class"),
+                            (lambda: two.add([0], 2), "class 2; the fold has 2 classes"),
+                            (lambda: two.merge(NaiveBayesFold(1, 3)),
+                             "a fold of 1 term and 3 classes merged into one of 3 terms and 2 classes"),
+                            (lambda: two.merge(one), "a fold of 3 terms and 1 class merged into one of 3 terms and 2 classes")):
+            with self.assertRaises(OutsideDomain) as e:
+                call()
+            self.assertEqual(e.exception.reason, words)
+
 
 if __name__ == "__main__":
     unittest.main()

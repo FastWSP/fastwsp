@@ -78,6 +78,9 @@ BUILT = {
     "fastwsp.ground.vec.Int8Vectors.__array_interface__ ->": "dict[str, Any]",
     "fastwsp.ground.lp.maximize ->": LP,
     "fastwsp.ground.span.Run.labels ->": "tuple[int, ...]",
+    "fastwsp.ground.pattern.Pattern.parts ->": "tuple[{PyPattern}, ...]",
+    "fastwsp.ground.pattern.Pattern.ranges ->": "tuple[tuple[int, int], ...]",
+    "fastwsp.ground.pattern.Automaton.cuts ->": "tuple[int, ...]",
     "fastwsp.ground.graph.Rows.share ->": FRACTION,
     "fastwsp.ground.graph.Propagated.lower ->": FRACTION,
     "fastwsp.ground.graph.Propagated.upper ->": FRACTION,
@@ -169,6 +172,7 @@ BUILT = {
     "fastwsp.law.table.support(parts)": f"Sequence[{UNREAD}]",
     "fastwsp.law.table.support ->": f"tuple[list[tuple[{POINT}, list[Fraction], list[int]]], Fraction]",
     # fastwsp.make
+    "fastwsp.make.data.BayesPrefix.odds ->": FRACTION,
     "fastwsp.make.data.Draws.smallest_share ->": FRACTION,
     "fastwsp.make.data.Lookup.ceiling ->": FRACTION,
     "fastwsp.make.data.Lookup.slack ->": FRACTION,
@@ -292,6 +296,7 @@ CONVERSIONS = {
     "EditArg": "str | {PyEdit}",
     "Paths": "tuple[str, ...]",
     "FactIn": f"tuple[int, int, str, int, bool, int, {EXACT}]",
+    "PatternText": "bytes | bytearray | Sequence[int]",
     "FindingIn": (f"tuple[str, tuple[int, int, str, int, bool, int, {EXACT}],"
                   f" tuple[int, int, str, int, bool, int, {EXACT}]]"),
 }

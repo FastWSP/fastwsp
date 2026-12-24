@@ -15,12 +15,14 @@
 //! counts and indices as numbers.
 
 mod align;
+mod bayes_prefix;
 mod bytes;
 mod fact;
 mod graph_parts;
 mod infer;
 mod logic;
 mod lp_strict;
+mod pattern;
 mod pick;
 mod sample;
 mod scan;

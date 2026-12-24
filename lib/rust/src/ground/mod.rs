@@ -14,6 +14,7 @@ pub mod logic;
 pub mod lp;
 pub mod net;
 pub mod num;
+pub mod pattern;
 pub mod pick;
 pub mod scan;
 pub mod seed;

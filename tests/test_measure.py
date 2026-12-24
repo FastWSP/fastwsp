@@ -414,6 +414,16 @@ class InterCoderAgreement(unittest.TestCase):
         with self.assertRaises(OutsideDomain):
             f.add(-1, 0)
 
+    def test_the_refusals_count_their_categories_in_plain_words(self):
+        one, two = InterCoderFold(1), InterCoderFold(2)
+        for call, words in ((lambda: one.add(1, 0), "the label 1 is past the 1 category"),
+                            (lambda: two.add(0, 2), "the label 2 is past the 2 categories"),
+                            (lambda: two.merge(InterCoderFold(3)), "a fold of 3 categories merged into one of 2 categories"),
+                            (lambda: two.merge(one), "a fold of 1 category merged into one of 2 categories")):
+            with self.assertRaises(OutsideDomain) as e:
+                call()
+            self.assertEqual(e.exception.reason, words)
+
     def test_the_extreme_counts(self):
         def fold(cells):
             f = InterCoderFold(2)

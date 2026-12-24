@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge` and `match`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth` and `pattern-shared`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -36,7 +36,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
          "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match"]
+         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match", "bayes-prefix",
+         "pattern-growth", "pattern-shared"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -547,6 +548,36 @@ def case(name):
         found = best_match(collection, [1, 17, 300, 512, 996], documents, Fraction(6, 5), Fraction(3, 4), 16, wide)
         if len(found.decision.tied) != 1000:
             raise SystemExit("memory: match tied another group")
+    elif name == "bayes-prefix":
+        try:
+            from fastwsp.make.data import NaiveBayesFold, bayes_prefix, verify_bayes_prefix
+        except ImportError:
+            return None  # a release from before the fewest words that prove a class: no line
+        fold = NaiveBayesFold(16, 1 << 16)
+        for c in range(1 << 16):
+            fold.add([c % 16], c)
+        document = list(range(16))
+        before = peak_rss()
+        prefix = bayes_prefix(fold, document, 3, 16)
+        if verify_bayes_prefix(fold, document, prefix):
+            raise SystemExit("memory: bayes-prefix gave an answer its check refuses")
+    elif name in ("pattern-growth", "pattern-shared"):
+        try:
+            from fastwsp.ground import pattern
+        except ImportError:
+            return None  # a release from before the patterns: no line
+        if name == "pattern-growth":
+            ab = pattern.Pattern.symbols([(97, 98)])
+            p = pattern.Pattern.seq([ab.star(), pattern.Pattern.symbols([(97, 97)])] + [ab] * 10)
+            budget, want = 4096, (2049, 4)
+        else:
+            c = pattern.Pattern.symbols([(2 * i, 2 * i) for i in range(512)])
+            p = pattern.Pattern.seq([c.star()] + [c] * 15)
+            budget, want = 17, (17, 1024)
+        before = peak_rss()
+        machine = pattern.Automaton.compile(p, budget)
+        if (machine.states, len(machine.cuts)) != want:
+            raise SystemExit(f"memory: {name} built another automaton")
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

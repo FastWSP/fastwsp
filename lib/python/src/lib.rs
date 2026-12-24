@@ -7,12 +7,14 @@
 //! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
 mod align;
+mod bayes_prefix;
 mod bytes;
 mod fact;
 mod graph_parts;
 mod infer;
 mod logic;
 mod lp_strict;
+mod pattern;
 mod pick;
 mod sample;
 mod scan;
@@ -9036,5 +9038,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     sample::register(m)?;
     fact::register(m)?;
     rank_match::register(m)?;
+    bayes_prefix::register(m)?;
+    pattern::register(m)?;
     Ok(())
 }

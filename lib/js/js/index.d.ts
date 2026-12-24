@@ -148,6 +148,14 @@ export declare namespace ground {
     const floatError: typeof m.num_float_error;
     const log2Fixed: typeof m.num_log2_fixed;
   }
+  namespace pattern {
+    const Automaton: typeof m.pattern_Automaton;
+    type Automaton = m.pattern_Automaton;
+    const Pattern: typeof m.pattern_Pattern;
+    type Pattern = m.pattern_Pattern;
+    const checkSpans: typeof m.pattern_check_spans;
+    const simulate: typeof m.pattern_simulate;
+  }
   namespace scan {
     const Matcher: typeof m.scan_Matcher;
     type Matcher = m.scan_Matcher;
@@ -287,6 +295,8 @@ export declare namespace make {
     const xor: typeof m.build_xor;
   }
   namespace data {
+    const BayesPrefix: typeof m.BayesPrefix;
+    type BayesPrefix = m.BayesPrefix;
     const Draws: typeof m.Draws;
     type Draws = m.Draws;
     const Lookup: typeof m.Lookup;
@@ -303,6 +313,7 @@ export declare namespace make {
     type SplitGiven = m.SplitGiven;
     const Table: typeof m.Table;
     type Table = m.Table;
+    const bayesPrefix: typeof m.data_bayes_prefix;
     const checkEveryDraw: typeof m.data_check_every_draw;
     const featureTwin: typeof m.data_feature_twin;
     const fromPoints: typeof m.data_from_points;
@@ -310,6 +321,7 @@ export declare namespace make {
     const relabelTwin: typeof m.data_relabel_twin;
     const split: typeof m.data_split;
     const splitGiven: typeof m.data_split_given;
+    const verifyBayesPrefix: typeof m.data_verify_bayes_prefix;
   }
   namespace fault {
     const isInvisible: typeof m.fault_is_invisible;

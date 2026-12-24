@@ -1025,6 +1025,30 @@ def fact_store_and_merge():
     return out
 
 
+@case("ground.pattern.Pattern", "ground.pattern.Automaton", "ground.pattern.simulate", "ground.pattern.check_spans")
+def pattern_derivatives():
+    from fastwsp.ground.pattern import Automaton, Pattern, check_spans, simulate
+    a, b, c = (Pattern.symbols([(s, s)]) for s in (97, 98, 99))
+    every = Pattern.nothing().complement()
+    p = Pattern.both([Pattern.symbols([(97, 98)]).star(), Pattern.seq([every, b, b, every]).complement()])
+    words = Pattern.alt([a, Pattern.seq([a, b]), Pattern.seq([a, b, c])])
+    top = Pattern.seq([Pattern.symbols([(2**32 - 1, 2**32 - 1)]), Pattern.symbols([(0, 2**32 - 1)])])
+    out = []
+    for q in (p, words, top, Pattern.empty(), Pattern.seq([a, b]).star()):
+        m = Automaton.compile(q, 64)
+        out.append((q.text(), q.digest(), q.kind, q.nodes, q.nullable, q.parts, q.ranges, q.derivative(97).text(),
+                    Pattern.read(q.text()) == q, isinstance(m, Automaton), m.text(), m.digest(), m.states, m.cuts,
+                    m.pattern == q, [m.letter(s) for s in (0, 97, 98, 99, 2**32 - 1)], m.next(0, 0), m.accepts(0),
+                    m.alive(0), m.matches(b"abab"), m.dead_at(b"abba"), m.longest(b"abcab", 0),
+                    m.spans(b"xabcabx", 99), simulate(q, b"abab"), check_spans(q, b"xabcabx", m.spans(b"xabcabx", 99)),
+                    check_spans(q, b"ab", [(0, 1), (0, 1)]), len(q.bytes()), len(m.bytes())))
+    out += [run(lambda: Automaton.compile(Pattern.seq([a, b]).star(), 2)),
+            run(lambda: Automaton.compile(Pattern.seq([Pattern.seq([a] * 50).star()] * 2), 4096)),
+            run(lambda: Pattern.read("pattern\nclass 5-4\n")), run(lambda: simulate(a, b"a" * 2048)),
+            run(lambda: Automaton.compile(a, 3).spans(b"aaaa", 2))]
+    return out
+
+
 # law
 
 @case("ground.lex.punkt_fold_bytes", "ground.lex.punkt_fold_digest", "ground.lex.punkt_fold_read",
@@ -1319,6 +1343,29 @@ def data_naive_bayes():
             scores, show(net), decide(net, [0, 1, 1, 0, 2, 0]), run(lambda: NaiveBayesFold(0, 2)),
             run(lambda: f.add([0], 3)), run(lambda: f.scores([0], 49)), run(lambda: f.merge(NaiveBayesFold(5, 3))),
             run(lambda: NaiveBayesFold(2, 2).scores([0], 8))]
+
+
+@case("make.data.BayesPrefix", "make.data.bayes_prefix", "make.data.verify_bayes_prefix")
+def data_bayes_prefix():
+    from fastwsp.make.data import BayesPrefix, NaiveBayesFold, bayes_prefix, verify_bayes_prefix
+    e = NaiveBayesFold(4, 2)
+    e.add([0, 0, 0, 1], 0)
+    e.add([2, 2, 2, 3], 1)
+    f = NaiveBayesFold(6, 3)
+    for d, c in [([0, 1, 1, 2], 0), ([0, 0, 3], 0), ([2, 4, 4], 1), ([4, 5, 5, 2], 1), ([1, 4], 2), ([7, 3, 3], 2)]:
+        f.add(d, c)
+    found = [bayes_prefix(fold, d, odds, frac) for fold, d in ((e, [0, 0, 0, 0]), (e, [2, 9, 3, 0]), (f, [4, 4, 5, 1]),
+                                                                (f, [0, 0, 9, 1, 3]), (f, []))
+             for odds in (1, 3, 8, F(3, 2)) for frac in (0, 16, 48)]
+    one = found[7]
+    return ([p.text() for p in found], [p.digest() for p in found], [(p.at, p.width, p.proved_lead) for p in found],
+            [verify_bayes_prefix(e, [0, 0, 0, 0], p) for p in found[:12]],
+            BayesPrefix(one.odds, one.frac_bits, one.bar, one.total, one.words, one.known, one.leader, one.runner_up,
+                        one.leader_score, one.runner_up_score) == one,
+            run(lambda: bayes_prefix(e, [0], 1, 49)), run(lambda: bayes_prefix(e, [0], F(1, 2), 16)),
+            run(lambda: bayes_prefix(NaiveBayesFold(4, 1), [0], 1, 16)),
+            run(lambda: bayes_prefix(NaiveBayesFold(4, 2), [0], 1, 16)),
+            run(lambda: BayesPrefix(1, 16, -1, 0, None, 0, 0, 1, 0, 0)))
 
 
 @case("make.data.feature_twin", "make.data.relabel_twin")

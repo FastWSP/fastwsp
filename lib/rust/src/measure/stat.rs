@@ -2642,8 +2642,9 @@ impl InterCoderFold {
             Err(refuse(
                 INTER_CODER,
                 format!(
-                    "the label {label} is past the {}",
-                    amount(self.first.len(), "category")
+                    "the label {label} is past the {} categor{}",
+                    self.first.len(),
+                    if self.first.len() == 1 { "y" } else { "ies" }
                 ),
             ))
         }
@@ -2707,12 +2708,13 @@ impl InterCoderFold {
     /// `Overflow` past `u64::MAX` items; a refused merge leaves the fold unchanged.
     pub fn merge(&mut self, other: &InterCoderFold) -> Result<(), Error> {
         if other.first.len() != self.first.len() {
+            let kinds = |n: usize| format!("{n} categor{}", if n == 1 { "y" } else { "ies" });
             return Err(refuse(
                 INTER_CODER,
                 format!(
                     "a fold of {} merged into one of {}",
-                    amount(other.first.len(), "category"),
-                    amount(self.first.len(), "category")
+                    kinds(other.first.len()),
+                    kinds(self.first.len())
                 ),
             ));
         }
@@ -5942,6 +5944,37 @@ mod inter_coder_tests {
         }
         // One table in five has one category, which is always refused.
         assert!(checked > 2000, "{checked}");
+    }
+
+    #[test]
+    fn the_refusals_count_their_categories_in_plain_words() {
+        let reason = |r: Result<(), Error>| match r {
+            Err(Error::OutsideDomain { reason, .. }) => reason,
+            other => panic!("{other:?}"),
+        };
+        let mut one = InterCoderFold::new(1).unwrap();
+        let mut two = InterCoderFold::new(2).unwrap();
+        let three = InterCoderFold::new(3).unwrap();
+        let said = reason(one.add(1, 0));
+        assert!(
+            said.contains("the label 1 is past the 1 category"),
+            "{said}"
+        );
+        let said = reason(two.add(0, 2));
+        assert!(
+            said.contains("the label 2 is past the 2 categories"),
+            "{said}"
+        );
+        let said = reason(two.merge(&three));
+        assert!(
+            said.contains("a fold of 3 categories merged into one of 2 categories"),
+            "{said}"
+        );
+        let said = reason(two.merge(&one));
+        assert!(
+            said.contains("a fold of 1 category merged into one of 2 categories"),
+            "{said}"
+        );
     }
 
     #[test]

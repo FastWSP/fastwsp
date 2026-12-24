@@ -17,7 +17,8 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match"];
+  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match", "bayes-prefix",
+  "pattern-growth", "pattern-shared"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -568,6 +569,38 @@ if (isMainThread) {
       if (held.decision.tied.length !== 1000) throw new Error("memory: match tied another group");
     } else {
       line = false; // a release from before a match that can say nothing
+    }
+  } else if (name === "bayes-prefix") {
+    if (make.data.bayesPrefix) {
+      const fold = new make.data.NaiveBayesFold(16, 1 << 16);
+      for (let c = 0; c < 1 << 16; c++) fold.add([c % 16], c);
+      const document = Array.from({ length: 16 }, (_, t) => t);
+      before = memory();
+      held = make.data.bayesPrefix(fold, document, 3, 16);
+      if (make.data.verifyBayesPrefix(fold, document, held).length !== 0) {
+        throw new Error("memory: bayes-prefix gave an answer its check refuses");
+      }
+    } else {
+      line = false; // a release from before the fewest words that prove a class
+    }
+  } else if (name === "pattern-growth" || name === "pattern-shared") {
+    if (ground.pattern?.Automaton?.compile) {
+      const { Automaton, Pattern } = ground.pattern;
+      let p, budget, want;
+      if (name === "pattern-growth") {
+        const ab = Pattern.symbols([[97, 98]]);
+        p = Pattern.seq([ab.star(), Pattern.symbols([[97, 97]]), ...Array(10).fill(ab)]);
+        [budget, want] = [4096, "2049,4"];
+      } else {
+        const c = Pattern.symbols(Array.from({ length: 512 }, (_, i) => [2 * i, 2 * i]));
+        p = Pattern.seq([c.star(), ...Array(15).fill(c)]);
+        [budget, want] = [17, "17,1024"];
+      }
+      before = memory();
+      held = Automaton.compile(p, budget);
+      if ([held.states, held.cuts.length].join() !== want) throw new Error(`memory: ${name} built another automaton`);
+    } else {
+      line = false; // a release from before the patterns
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

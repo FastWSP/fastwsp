@@ -7,6 +7,83 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `make::data::bayes_prefix`, `verify_bayes_prefix`, `BayesPrefix`, `BAYES_PREFIX_MAX_CLASSES` and
+  `BAYES_PREFIX_MAX_WORK` (DATA-BAYES-PREFIX): the fewest words of a document that prove a naive Bayes fold's
+  leading class ahead of every other by given odds, or that no prefix does. It is the stopping rule of the
+  sequential probability ratio test, put on the fold's posterior: each score is held as an enclosure
+  `[score, score + 2(1 + m))` after `m` words of the vocabulary, and a position is counted only where the lead less
+  that width reaches the bar, `log2_fixed(odds)` at a whole power of two and 2 units more otherwise. So the leader's
+  real posterior is above the odds times every other's, strictly, and its share above `odds/(odds + K − 1)`. A
+  `BayesPrefix` holds the odds, the places, the bar, the document's length, the prefix or none, the words of the
+  vocabulary in it, the leader and the runner-up there and the lower end of each one's score, with a canonical
+  text, bytes and a SHA-256 digest; `verify_bayes_prefix` forms the scores again word by word from the fold's counts
+  and gives the reasons a value is not the answer. At most 2¹⁶ classes and 2²⁴ words times classes are read; past
+  these, or for a fold with a class of no documents, a call is refused. `NaiveBayesFold` is unchanged
+  ([§6.57 of the design](FASTWSP-SPEC-LLD.md#657-the-fewest-words-that-prove-the-leading-class-data-bayes-prefix)).
+- Python `fastwsp.make.data.BayesPrefix`, `bayes_prefix` and `verify_bayes_prefix`, the odds an `int` or a
+  `Fraction` and `words` an `int` or `None`; JavaScript `make.data.BayesPrefix`, `bayesPrefix` and
+  `verifyBayesPrefix`, the odds exact text, a score decimal text and `words` a number or `undefined`.
+- The memory run's case `bayes-prefix`, in Rust, Python and JavaScript: a fold of 2¹⁶ classes, the method held in
+  Rust to the `32K + 512` bytes of §6.57 (2,097,152 measured) and the checker to `16K + 512`.
+- `tests/reference/data.py` is a plain reference for the naive Bayes prefix, the slow and obvious method in
+  standard-library Python, written apart from the crate; `tests/test_data_reference.py` holds the built package to it
+  on every small fold and document, 2,824,640 answers to the byte, each prefix that clears checked against the odds in
+  exact fractions and each answer passing the checker, and gives the checker every field of an answer changed in
+  turn: each is refused, by the constructor or with a reason, unless it is the answer at its own odds and places,
+  and the true one passes beside it.
+- `ground::pattern`, regular patterns over numbered symbols with "or", "and" and "not", matched by derivatives
+  (PATTERN-DERIVATIVE). A `pattern::Pattern` is built by `Pattern::nothing()`, `Pattern::empty()`,
+  `Pattern::symbols(ranges)`, a class of symbols given as ranges of 32-bit numbers, `Pattern::seq(parts)`,
+  `Pattern::alt(parts)` and `Pattern::both(parts)`, each of any number of parts, `complement()` and `star()`, or read
+  from its own text by `Pattern::read(text)`; it is kept in one normal form, and `kind()` (`pattern::Kind`),
+  `parts()`, `ranges()`, `nodes()`, `nullable()`, `derivative(symbol)`, `text()`, `bytes()` and a SHA-256 `digest()`
+  read it. `pattern::Automaton::compile(pattern, budget)` takes the pattern's derivatives into an automaton of at
+  most `budget` states, a letter being a stretch of symbols that no class of the pattern tells apart, and refuses with
+  `BudgetSpent` a pattern that needs more; the automaton gives `states()`, `cuts()`, `letter`, `next`, `accepts`,
+  `alive`, `matches(text)`, `dead_at(text)`, the first position past which no continuation can match,
+  `longest(text, start)` and `spans(text, budget)`, the leftmost-longest non-empty matches, with its own text,
+  bytes and digest. `pattern::simulate(pattern, text)` decides a whole match by a second matcher that takes no
+  derivative and builds no automaton, and `pattern::check_spans(pattern, text, spans)` gives the reasons a list of
+  spans is not the leftmost-longest one, from that matcher alone. A pattern has at most 256 nodes (`MAX_NODES`), a
+  class is handed at most 512 ranges (`MAX_RANGES`), an automaton has at most 1,024 letters (`MAX_LETTERS`) and a
+  budget of at most 4,096 states (`MAX_STATES`), and the second matcher fills at most 2²² cells (`MAX_CELLS`); past
+  these a call is refused ([§6.58 of the design](FASTWSP-SPEC-LLD.md#658-regular-patterns-with-intersection-and-complement-matched-by-derivatives-pattern-derivative)).
+- Python `fastwsp.ground.pattern.Pattern`, `Automaton`, with `Automaton.compile`, `simulate` and `check_spans`, a
+  text being `bytes`, a `bytearray` or a sequence of ints and a `str` refused; JavaScript `ground.pattern.Pattern`,
+  `Automaton`, with `Automaton.compile`, `simulate` and `checkSpans`, a text being a `Uint8Array`, a `Uint32Array` or
+  an array of whole numbers, and a JavaScript `Pattern` having `copy()`. The bytes and digests of a pattern and of
+  its automaton are the same on the three.
+- The memory run's cases `pattern-growth`, an automaton of 2,049 states of 4 letters, and `pattern-shared`, one of
+  17 states of 1,024 letters whose states share one class's ranges, in Rust, Python and JavaScript, held in Rust to
+  the figure of §6.58 for an automaton; and the regression case `pattern_derivatives`.
+- `tests/reference/pattern.py` is a plain reference for the module, written apart from the crate in standard-library
+  Python, which means a pattern by the sets of places each node can end at and takes no derivative to do so;
+  `tests/test_pattern_reference.py` holds the built package to it on every small pattern, as written, against every
+  short text, with the bytes of each value and automaton, gives the checker every other list of spans, each refused
+  while the true one passes, and gives the reader every text one bit or one line away from a pattern's own.
+
+### Changed
+
+- The lowered estimate of WIDE-INTEGER's division, each digit of the quotient tested against the divisor's second
+  digit before the product is subtracted, is credited to step D3 of Knuth's Algorithm D (The Art of Computer
+  Programming, volume 2, §4.3.1), which has not yet been read here, in place of a source file, which was read only
+  to find where the step comes from. Brent & Zimmermann (2010) stay the book read, and leave that step as their
+  Exercise 1.20. The registry, the index, the attributions and the design say so; no code changed
+  ([§6.48 of the design](FASTWSP-SPEC-LLD.md#648-whole-numbers-and-fractions-of-any-size-under-a-budget-of-limbs-wide-integer-wide-rational)).
+
+### Fixed
+
+- The refusals of `make::data::NaiveBayesFold` and `measure::stat::InterCoderFold` counted their classes as
+  "classs" and their categories as "categorys", in `add`, `merge` and a label past the categories, in Rust, Python
+  and JavaScript. They now say "1 class" and "2 classes", "1 category" and "2 categories"; each is held by a test on
+  every surface. Nothing else in them changed
+  ([§6.27](FASTWSP-SPEC-LLD.md#627-naive-bayes-counted-then-compiled-data-naive-bayes) and
+  [§6.31 of the design](FASTWSP-SPEC-LLD.md#631-two-coders-agreement-beyond-chance-stat-cohen-kappa-stat-scott-pi)).
+
 ## 0.9.7
 
 ### Added

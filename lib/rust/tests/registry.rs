@@ -260,22 +260,22 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 165);
+    assert_eq!(CAPABILITIES.len(), 167);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [120, 25, 8, 6, 6],
+        [121, 26, 8, 6, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 89);
+    assert_eq!(count(Capability::is_extension), 91);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 72, 83], "as published, extended, own");
+    assert_eq!(by_relation, [10, 74, 83], "as published, extended, own");
     assert_eq!(mean_cds(CAPABILITIES.iter()), "87.9");
     let by_band: Vec<usize> = Band::ALL
         .iter()
@@ -283,7 +283,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_band,
-        [87, 53, 13, 6, 6],
+        [87, 54, 14, 6, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -291,9 +291,9 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
         .collect();
     let want = [
-        (53, "92.2"),
+        (54, "91.9"),
         (15, "92.2"),
-        (25, "91.6"),
+        (26, "91.4"),
         (16, "87.8"),
         (36, "90.6"),
         (12, "74.6"),
@@ -368,6 +368,7 @@ fn exactly_these_capabilities_are_implemented() {
             "GRAPH-COMPONENTS",
             "FACT-STORE",
             "FACT-MERGE",
+            "PATTERN-DERIVATIVE",
             "COUNT-PARAMS",
             "COUNT-EDIT",
             "COUNT-COMPILED",
@@ -406,6 +407,7 @@ fn exactly_these_capabilities_are_implemented() {
             "DATA-SPLIT",
             "DATA-TABLE-BYTES",
             "DATA-NAIVE-BAYES",
+            "DATA-BAYES-PREFIX",
             "FAULT-VARAM",
             "FAULT-INVISIBLE",
             "BOUND-INTERVAL",
@@ -728,6 +730,16 @@ const GUARANTEE_HELD_BY: &[(&str, &str, &str)] = &[
         "RANK-BM25",
         "a score's distance below the real one is the slack, and a lead is read only where it clears the margin and the slack",
     ),
+    (
+        "DATA-BAYES-PREFIX",
+        "NUM-LOG2-FIXED",
+        "its stated error is in the width, and a prefix is read only where the lead clears the bar and the width",
+    ),
+    (
+        "DATA-BAYES-PREFIX",
+        "DATA-NAIVE-BAYES",
+        "each score's distance below the real one is in the width, and a prefix is read only where the lead clears the bar and the width",
+    ),
 ];
 const COST_HELD_BY: &[(&str, &str, &str)] = &[
     (
@@ -842,7 +854,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [363, 119, 48]
+        [366, 119, 48]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));

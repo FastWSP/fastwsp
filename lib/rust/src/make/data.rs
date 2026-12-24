@@ -10,6 +10,7 @@
 //! - DATA-SPLIT aim, select, report split: [`split`], [`Split`], [`MINIMUM`], implemented
 //! - DATA-TABLE-BYTES a table and its parts as ledger fields: [`Table::bytes`], [`Table::read`], [`Split::bytes`], [`Split::read`], [`Observed::bytes`], [`Observed::read`], [`SplitGiven::bytes`], [`SplitGiven::read`], [`Table::digest`], [`Split::digest`], [`Observed::digest`], [`SplitGiven::digest`], implemented
 //! - DATA-NAIVE-BAYES multinomial naive Bayes, counted, then compiled to a network: [`NaiveBayesFold`], implemented
+//! - DATA-BAYES-PREFIX the fewest words that prove naive Bayes's leading class past given odds, or that none do: [`BayesPrefix`], [`bayes_prefix`], [`verify_bayes_prefix`], [`BAYES_PREFIX_MAX_CLASSES`], [`BAYES_PREFIX_MAX_WORK`], implemented
 //!
 //! A table is the whole table of a rule (NB §4.1): every point of its domain, first input
 //! slowest, with the answer the **rule** gives there, computed from the rule and never from a
@@ -2143,7 +2144,10 @@ impl NaiveBayesFold {
         if class >= classes {
             return Err(refuse(
                 BAYES,
-                format!("class {class}; the fold has {}", amount(classes, "class")),
+                format!(
+                    "class {class}; the fold has {classes} class{}",
+                    if classes == 1 { "" } else { "es" }
+                ),
             ));
         }
         let (counts, known, outside) = bayes_counts(document, self.terms);
@@ -2175,14 +2179,15 @@ impl NaiveBayesFold {
     /// [`Error::Overflow`] where a count leaves `u64`; then this one is unchanged.
     pub fn merge(&mut self, other: &NaiveBayesFold) -> Result<(), Error> {
         if other.terms != self.terms || other.documents.len() != self.documents.len() {
+            let kinds = |n: usize| format!("{n} class{}", if n == 1 { "" } else { "es" });
             return Err(refuse(
                 BAYES,
                 format!(
                     "a fold of {} and {} merged into one of {} and {}",
                     amount(other.terms, "term"),
-                    amount(other.documents.len(), "class"),
+                    kinds(other.documents.len()),
                     amount(self.terms, "term"),
-                    amount(self.documents.len(), "class")
+                    kinds(self.documents.len())
                 ),
             ));
         }
@@ -2348,6 +2353,530 @@ impl NaiveBayesFold {
         let layer = Layer::new("L1", classes, self.terms, w, b, Act::Linear)?;
         Network::new(vec![layer])
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The fewest words that prove naive Bayes's leading class past given odds (DATA-BAYES-PREFIX).
+//
+// The stopping rule of the sequential probability ratio test, read on the posterior odds of a
+// naive Bayes fold: after each word of a document the leading class is held against every other,
+// and the reading stops at the first word after which the leader's lower end, less the
+// runner-up's upper end, reaches a bar. Each score `S_c` is a sum of `log2_fixed` values at `2^f`,
+// so the real `R_c` lies in `[S_c, S_c + 2(1 + m))` for `m` tokens of the vocabulary; a lead of
+// `bar = log2_fixed(odds, f) + slack` beyond that width proves `P_leader > odds · P_c` for every
+// other class `c`, the `P` being the numerators of McCallum & Nigam's equation 7.
+// ---------------------------------------------------------------------------------------------
+const PREFIX: &str = "a naive Bayes prefix";
+
+/// The most classes a fold may have for [`bayes_prefix`] and [`verify_bayes_prefix`].
+pub const BAYES_PREFIX_MAX_CLASSES: usize = 1 << 16;
+
+/// The most words of a document times classes of the fold that [`bayes_prefix`] and
+/// [`verify_bayes_prefix`] read.
+pub const BAYES_PREFIX_MAX_WORK: u64 = 1 << 24;
+
+/// The largest size of the bar or of a score a [`BayesPrefix`] holds: `2^100`.
+const PREFIX_BOUND: i128 = 1 << 100;
+
+fn prefix_overflow() -> Error {
+    Error::Overflow { operation: PREFIX }
+}
+
+/// The least prefix of a document that proves naive Bayes's leading class past given odds, or
+/// that no prefix does (DATA-BAYES-PREFIX): what [`bayes_prefix`] returns and
+/// [`verify_bayes_prefix`] checks.
+///
+/// At position `at()` (the prefix where there is one, else the whole document) it names the
+/// leading class and the best of the others, with the lower end of each one's score; each
+/// enclosure is `[score, score + width())`, so `proved_lead() >= bar()` shows the clearing by one
+/// subtraction. Fields are read by their readers; [`BayesPrefix::new`] builds one from its fields.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::data::{bayes_prefix, verify_bayes_prefix, NaiveBayesFold};
+///
+/// // 4 terms, 2 classes: class 0 holds term 0 three times, class 1 term 2.
+/// let mut fold = NaiveBayesFold::new(4, 2)?;
+/// fold.add(&[0, 0, 0, 1], 0)?;
+/// fold.add(&[2, 2, 2, 3], 1)?;
+/// let odds = Rational::integer(8);
+/// let p = bayes_prefix(&fold, &[0, 0, 0, 0], &odds, 16)?;
+/// assert_eq!(p.words(), Some(2)); // two words prove class 0 past odds of 8
+/// assert_eq!((p.leader(), p.runner_up()), (0, 1));
+/// assert!(p.proved_lead() >= p.bar());
+/// assert!(verify_bayes_prefix(&fold, &[0, 0, 0, 0], &p)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BayesPrefix {
+    odds: Rational,
+    frac_bits: u32,
+    bar: i128,
+    total: usize,
+    words: Option<usize>,
+    known: usize,
+    leader: usize,
+    runner_up: usize,
+    leader_score: i128,
+    runner_up_score: i128,
+}
+
+impl BayesPrefix {
+    /// A value from its fields, in the order of its text. Refused with [`Error::OutsideDomain`]
+    /// where the odds are below 1, `frac_bits` passes [`LOG2_FRAC_BITS`], `bar` is negative or
+    /// past `2^100`, `total` passes [`BAYES_PREFIX_MAX_WORK`], `words` passes `total`, `known`
+    /// passes `at()`, the leader is the runner-up, a score lies outside `-2^100 ..= 2^100`, the
+    /// leader's score is below the runner-up's, or the two are equal and the leader is the higher
+    /// class.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        odds: Rational,
+        frac_bits: u32,
+        bar: i128,
+        total: usize,
+        words: Option<usize>,
+        known: usize,
+        leader: usize,
+        runner_up: usize,
+        leader_score: i128,
+        runner_up_score: i128,
+    ) -> Result<Self, Error> {
+        if odds < Rational::ONE {
+            return Err(refuse(PREFIX, format!("odds of {odds}; at least 1")));
+        }
+        if frac_bits > LOG2_FRAC_BITS {
+            return Err(refuse(
+                PREFIX,
+                format!("{frac_bits} binary places; at most {LOG2_FRAC_BITS}"),
+            ));
+        }
+        if !(0..=PREFIX_BOUND).contains(&bar) {
+            return Err(refuse(PREFIX, format!("a bar of {bar}; 0 to 2^100")));
+        }
+        if u64::try_from(total).map_or(true, |t| t > BAYES_PREFIX_MAX_WORK) {
+            return Err(refuse(
+                PREFIX,
+                format!("{total} words; at most {BAYES_PREFIX_MAX_WORK}"),
+            ));
+        }
+        if let Some(n) = words {
+            if n > total {
+                return Err(refuse(
+                    PREFIX,
+                    format!("a prefix of {n} words in a document of {total}"),
+                ));
+            }
+        }
+        let at = words.unwrap_or(total);
+        if known > at {
+            return Err(refuse(
+                PREFIX,
+                format!("{known} tokens of the vocabulary among {at} words"),
+            ));
+        }
+        if leader == runner_up {
+            return Err(refuse(
+                PREFIX,
+                format!("class {leader} both the leader and the runner-up"),
+            ));
+        }
+        for score in [leader_score, runner_up_score] {
+            if !(-PREFIX_BOUND..=PREFIX_BOUND).contains(&score) {
+                return Err(refuse(
+                    PREFIX,
+                    format!("a score of {score}; -2^100 to 2^100"),
+                ));
+            }
+        }
+        if leader_score < runner_up_score || (leader_score == runner_up_score && leader > runner_up)
+        {
+            return Err(refuse(
+                PREFIX,
+                format!(
+                    "class {leader} at {leader_score} leading class {runner_up} at {runner_up_score}"
+                ),
+            ));
+        }
+        Ok(Self {
+            odds,
+            frac_bits,
+            bar,
+            total,
+            words,
+            known,
+            leader,
+            runner_up,
+            leader_score,
+            runner_up_score,
+        })
+    }
+
+    /// The odds asked for, at least 1.
+    pub fn odds(&self) -> &Rational {
+        &self.odds
+    }
+
+    /// `f`: a unit is `2^-f` of a bit.
+    pub fn frac_bits(&self) -> u32 {
+        self.frac_bits
+    }
+
+    /// The odds as a lead in units: `log2_fixed(odds, f)`, plus 2 where the odds are not a whole
+    /// power of two.
+    pub fn bar(&self) -> i128 {
+        self.bar
+    }
+
+    /// The words of the document: all of them were read.
+    pub fn total(&self) -> usize {
+        self.total
+    }
+
+    /// The least prefix that clears, from 0 to `total()`; `None` where no prefix does.
+    pub fn words(&self) -> Option<usize> {
+        self.words
+    }
+
+    /// The tokens inside the vocabulary among the first `at()` words.
+    pub fn known(&self) -> usize {
+        self.known
+    }
+
+    /// The leading class after `at()` words: the lowest class of the largest score.
+    pub fn leader(&self) -> usize {
+        self.leader
+    }
+
+    /// The best of the other classes there, the lowest on a tie.
+    pub fn runner_up(&self) -> usize {
+        self.runner_up
+    }
+
+    /// The lower end of the leader's enclosure, in units.
+    pub fn leader_score(&self) -> i128 {
+        self.leader_score
+    }
+
+    /// The lower end of the runner-up's enclosure, in units.
+    pub fn runner_up_score(&self) -> i128 {
+        self.runner_up_score
+    }
+
+    /// `words()` where it is given, else `total()`.
+    pub fn at(&self) -> usize {
+        self.words.unwrap_or(self.total)
+    }
+
+    /// `2(1 + known())`: each enclosure is `[score, score + width())`.
+    pub fn width(&self) -> i128 {
+        // `known` is at most 2^24 by the constructor, so this cannot overflow.
+        2 * (1 + self.known as i128)
+    }
+
+    /// `leader_score() - runner_up_score() - width()`, the lead proved for the real scores.
+    pub fn proved_lead(&self) -> i128 {
+        self.leader_score - self.runner_up_score - self.width()
+    }
+
+    /// Its text, in the one canonical form: the word `bayes-prefix`, then one line a field.
+    pub fn text(&self) -> String {
+        let words = match self.words {
+            Some(n) => n.to_string(),
+            None => "none".to_string(),
+        };
+        format!(
+            "bayes-prefix\nodds {}\nplaces {}\nbar {}\ntotal {}\nwords {}\nknown {}\nleader {}\nrunner-up {}\nleader-score {}\nrunner-up-score {}\n",
+            self.odds,
+            self.frac_bits,
+            self.bar,
+            self.total,
+            words,
+            self.known,
+            self.leader,
+            self.runner_up,
+            self.leader_score,
+            self.runner_up_score
+        )
+    }
+
+    /// Its bytes: its text, UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.text().into_bytes()
+    }
+
+    /// The SHA-256 digest of its bytes, in lower-case hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// Refusals 3 to 6 of [`bayes_prefix`]: a fold of one class or of more than
+/// [`BAYES_PREFIX_MAX_CLASSES`], a document past [`BAYES_PREFIX_MAX_WORK`] words times classes, a
+/// fold of no documents or a class of none. The checker forms its own.
+fn prefix_admit(fold: &NaiveBayesFold, document: &[usize]) -> Result<(), Error> {
+    let classes = fold.classes();
+    if classes < 2 {
+        return Err(refuse(PREFIX, "a fold of one class: nothing to lead"));
+    }
+    // Here a fold has two classes or more, and a document past the cap more than 256 words.
+    if classes > BAYES_PREFIX_MAX_CLASSES {
+        return Err(refuse(
+            PREFIX,
+            format!("{classes} classes; at most {BAYES_PREFIX_MAX_CLASSES}"),
+        ));
+    }
+    if (document.len() as u128) * (classes as u128) > u128::from(BAYES_PREFIX_MAX_WORK) {
+        return Err(refuse(
+            PREFIX,
+            format!(
+                "{} words times {classes} classes; at most {BAYES_PREFIX_MAX_WORK}",
+                document.len()
+            ),
+        ));
+    }
+    if fold.documents().iter().all(|d| *d == 0) {
+        return Err(refuse(PREFIX, "a fold of no documents"));
+    }
+    if let Some(c) = fold.documents().iter().position(|d| *d == 0) {
+        return Err(refuse(
+            PREFIX,
+            format!("class {c} has no documents, so its prior is 0 and has no logarithm"),
+        ));
+    }
+    Ok(())
+}
+
+/// The least prefix of `document` that proves naive Bayes's leading class past `odds`, or that
+/// none does (DATA-BAYES-PREFIX).
+///
+/// After each word `j`, from 0, the scores `S_c(j)` of [`NaiveBayesFold::scores`] on the first
+/// `j` words are held: the leader is the lowest class of the largest, the runner-up the lowest of
+/// the largest of the rest, and with `m` the tokens of the vocabulary among them the position
+/// clears where `S_leader - S_runner_up - 2(1 + m) >= bar`, `bar` being `log2_fixed(odds, f)`, plus
+/// 2 where the odds are not a whole power of two. Clearing proves the leader's real posterior above
+/// `odds` times every other class's, so above `odds / (odds + K - 1)` for `K` classes. The value
+/// gives the least position that clears, or none and the scores after the whole document. A token
+/// outside the vocabulary counts as a word and moves no score. No error probability is claimed:
+/// the odds are a bar on the model's own posterior.
+///
+/// Refused with [`Error::OutsideDomain`] where `frac_bits` passes [`LOG2_FRAC_BITS`], the odds
+/// are below 1, the fold has one class or more than [`BAYES_PREFIX_MAX_CLASSES`], the words times
+/// the classes pass [`BAYES_PREFIX_MAX_WORK`], or the fold holds no documents or a class holds
+/// none; checked in that order.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::data::{bayes_prefix, NaiveBayesFold};
+///
+/// let mut fold = NaiveBayesFold::new(3, 2)?;
+/// fold.add(&[0, 0, 1], 0)?;
+/// fold.add(&[2, 2, 1], 1)?;
+/// let p = bayes_prefix(&fold, &[0, 0, 0, 0], &Rational::integer(19), 16)?;
+/// assert_eq!(p.words(), Some(3));
+/// // No prefix of a document of term 1 alone leads, at any odds.
+/// let none = bayes_prefix(&fold, &[1, 1, 1, 1], &Rational::ONE, 16)?;
+/// assert_eq!(none.words(), None);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn bayes_prefix(
+    fold: &NaiveBayesFold,
+    document: &[usize],
+    odds: &Rational,
+    frac_bits: u32,
+) -> Result<BayesPrefix, Error> {
+    if frac_bits > LOG2_FRAC_BITS {
+        return Err(refuse(
+            PREFIX,
+            format!("{frac_bits} binary places; at most {LOG2_FRAC_BITS}"),
+        ));
+    }
+    if *odds < Rational::ONE {
+        return Err(refuse(PREFIX, format!("odds of {odds}; at least 1")));
+    }
+    prefix_admit(fold, document)?;
+    let power = odds.is_integer() && (odds.numerator() as u128).is_power_of_two();
+    let bar = log2_fixed(odds, frac_bits)?
+        .checked_add(if power { 0 } else { 2 })
+        .ok_or_else(prefix_overflow)?;
+    let mut scores = fold.priors(frac_bits)?;
+    // The weight of a term a class never saw, the same for all of them.
+    let unseen = (0..fold.classes())
+        .map(|c| fold.weight(c, 0, frac_bits))
+        .collect::<Result<Vec<i128>, Error>>()?;
+    let (mut known, mut j) = (0usize, 0usize);
+    let (leader, runner_up, clears) = loop {
+        let (mut a, mut b) = (0usize, usize::MAX);
+        for c in 1..scores.len() {
+            if scores[c] > scores[a] {
+                a = c;
+            }
+        }
+        for c in 0..scores.len() {
+            if c != a && (b == usize::MAX || scores[c] > scores[b]) {
+                b = c;
+            }
+        }
+        let width = 2 * (1 + known as i128);
+        let lead = scores[a]
+            .checked_sub(scores[b])
+            .and_then(|l| l.checked_sub(width))
+            .ok_or_else(prefix_overflow)?;
+        if lead >= bar || j == document.len() {
+            break (a, b, lead >= bar);
+        }
+        let t = document[j];
+        if t < fold.terms() {
+            for (c, score) in scores.iter_mut().enumerate() {
+                let n = fold.count(c, t);
+                let w = if n == 0 {
+                    unseen[c]
+                } else {
+                    fold.weight(c, n, frac_bits)?
+                };
+                *score = score.checked_add(w).ok_or_else(prefix_overflow)?;
+            }
+            known += 1;
+        }
+        j += 1;
+    };
+    BayesPrefix::new(
+        *odds,
+        frac_bits,
+        bar,
+        document.len(),
+        clears.then_some(j),
+        known,
+        leader,
+        runner_up,
+        scores[leader],
+        scores[runner_up],
+    )
+}
+
+/// The reasons `prefix` is not exactly [`bayes_prefix`]'s answer on `fold` and `document` at its
+/// own odds and places; empty where it is (DATA-BAYES-PREFIX).
+///
+/// It reads the fold through its counts alone and forms every score again from the first word,
+/// with exact fractions and [`log2_fixed`]: no position below `at()` clears; at `at()` the tokens
+/// of the vocabulary, the leader, the runner-up and both scores are the value's, and the position
+/// clears exactly where `words()` is given. It calls neither [`bayes_prefix`] nor
+/// [`NaiveBayesFold::scores`]. A caller who asked for given odds and places also compares
+/// `odds()` and `frac_bits()` with them.
+///
+/// Refused as [`bayes_prefix`] is on the fold and the document (one class or too many, too many
+/// words, no documents or a class of none); anything else it finds is a reason.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::make::data::{bayes_prefix, verify_bayes_prefix, BayesPrefix, NaiveBayesFold};
+///
+/// let mut fold = NaiveBayesFold::new(3, 2)?;
+/// fold.add(&[0, 0, 1], 0)?;
+/// fold.add(&[2, 2, 1], 1)?;
+/// let p = bayes_prefix(&fold, &[0, 0, 0, 0], &Rational::integer(19), 16)?;
+/// assert!(verify_bayes_prefix(&fold, &[0, 0, 0, 0], &p)?.is_empty());
+/// // The same value claiming one word fewer is refused with a reason.
+/// let forged = BayesPrefix::new(*p.odds(), 16, p.bar(), 4, Some(2), 2, 0, 1,
+///     p.leader_score(), p.runner_up_score())?;
+/// assert!(!verify_bayes_prefix(&fold, &[0, 0, 0, 0], &forged)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn verify_bayes_prefix(
+    fold: &NaiveBayesFold,
+    document: &[usize],
+    prefix: &BayesPrefix,
+) -> Result<Vec<String>, Error> {
+    let (k, f, v, at) = (fold.classes(), prefix.frac_bits, fold.terms(), prefix.at());
+    let work = (document.len() as u128) * (k as u128);
+    let refused = match fold.documents().iter().position(|d| *d == 0) {
+        _ if k < 2 => Some("a fold of one class: nothing to lead".to_string()),
+        _ if k > BAYES_PREFIX_MAX_CLASSES => Some(format!("{k} classes; at most 65536")),
+        _ if work > u128::from(BAYES_PREFIX_MAX_WORK) => Some(format!("{work} word-classes")),
+        _ if fold.documents().iter().all(|d| *d == 0) => Some("a fold of no documents".into()),
+        empty => empty.map(|c| format!("class {c} has no documents")),
+    };
+    if let Some(reason) = refused {
+        return Err(refuse(PREFIX, reason));
+    }
+    let overflow = || Error::Overflow { operation: PREFIX };
+    let odds = &prefix.odds;
+    let whole = odds.is_integer() && (odds.numerator() as u128).is_power_of_two();
+    let bar = log2_fixed(odds, f).map(|l| l.checked_add(if whole { 0 } else { 2 }));
+    let (a, b, n) = (prefix.leader, prefix.runner_up, document.len());
+    let mut reasons = Vec::new();
+    if prefix.total != n {
+        reasons.push(format!("{} words read of {n}", prefix.total));
+    }
+    if a.max(b) >= k {
+        reasons.push(format!("classes {a} and {b} are not both of {k}"));
+    }
+    if bar != Ok(Some(prefix.bar)) {
+        let given = bar.ok().flatten().map_or("none".into(), |l| l.to_string());
+        reasons.push(format!(
+            "a bar of {}, where the odds give {given}",
+            prefix.bar
+        ));
+    }
+    if !reasons.is_empty() {
+        return Ok(reasons);
+    }
+    let all: i128 = fold.documents().iter().map(|d| i128::from(*d)).sum();
+    let size = i128::try_from(v).map_err(|_| overflow())?;
+    let mut s = Vec::with_capacity(k);
+    for d in fold.documents() {
+        s.push(log2_fixed(&Rational::new(i128::from(*d), all)?, f)?);
+    }
+    let mut m = 0usize;
+    for j in 0..=at {
+        let a = (0..k).fold(0, |a, c| if s[c] > s[a] { c } else { a });
+        let rest = (0..k).filter(|c| *c != a);
+        let b = rest
+            .reduce(|b, c| if s[c] > s[b] { c } else { b })
+            .unwrap_or(0);
+        let width = 2 * (1 + m as i128);
+        let lead = s[a].checked_sub(s[b]).and_then(|l| l.checked_sub(width));
+        let clears = lead.ok_or_else(overflow)? >= prefix.bar;
+        if j < at && clears {
+            reasons.push(format!("position {j}, below {at}, already clears"));
+            return Ok(reasons);
+        }
+        if j == at {
+            let found = [
+                ("known", m as i128, prefix.known as i128),
+                ("leader", a as i128, prefix.leader as i128),
+                ("runner-up", b as i128, prefix.runner_up as i128),
+                ("leader-score", s[a], prefix.leader_score),
+                ("runner-up-score", s[b], prefix.runner_up_score),
+            ];
+            for (name, seen, held) in found {
+                if seen != held {
+                    reasons.push(format!("{name} is {seen} at {j} words, not {held}"));
+                }
+            }
+            if clears != prefix.words.is_some() {
+                reasons.push(format!("position {j} clears: {clears}"));
+            }
+            break;
+        }
+        let Some(&t) = document.get(j) else { break };
+        if t < v {
+            for (c, score) in s.iter_mut().enumerate() {
+                let n = i128::from(fold.count(c, t));
+                let estimate = Rational::new(1 + n, size + i128::from(fold.tokens()[c]))?;
+                let w = log2_fixed(&estimate, f)?;
+                *score = score.checked_add(w).ok_or_else(overflow)?;
+            }
+            m += 1;
+        }
+    }
+    Ok(reasons)
 }
 
 #[cfg(test)]
@@ -3969,6 +4498,33 @@ mod naive_bayes_tests {
     }
 
     #[test]
+    fn the_refusals_count_their_classes_in_plain_words() {
+        let reason = |r: Result<(), Error>| match r {
+            Err(Error::OutsideDomain { reason, .. }) => reason,
+            other => panic!("{other:?}"),
+        };
+        let mut one = NaiveBayesFold::new(3, 1).unwrap();
+        let mut two = NaiveBayesFold::new(3, 2).unwrap();
+        let said = reason(one.add(&[0], 1));
+        assert!(said.contains("class 1; the fold has 1 class"), "{said}");
+        assert!(!said.contains("classs"), "{said}");
+        let said = reason(two.add(&[0], 2));
+        assert!(said.contains("class 2; the fold has 2 classes"), "{said}");
+        let said = reason(two.merge(&NaiveBayesFold::new(1, 3).unwrap()));
+        assert!(
+            said.contains(
+                "a fold of 1 term and 3 classes merged into one of 3 terms and 2 classes"
+            ),
+            "{said}"
+        );
+        let said = reason(two.merge(&one.clone()));
+        assert!(
+            said.contains("a fold of 3 terms and 1 class merged into one of 3 terms and 2 classes"),
+            "{said}"
+        );
+    }
+
+    #[test]
     fn refusals() {
         assert!(NaiveBayesFold::new(0, 2).is_err());
         assert!(NaiveBayesFold::new(2, 0).is_err());
@@ -4090,5 +4646,879 @@ mod naive_bayes_tests {
             }
         }
         assert!(answered > 100, "{answered} answers");
+    }
+}
+
+#[cfg(test)]
+mod bayes_prefix_tests {
+    use super::*;
+
+    fn r(n: i128) -> Rational {
+        Rational::integer(n)
+    }
+
+    /// E: every probability a power of two, so every logarithm exact.
+    fn e() -> NaiveBayesFold {
+        let mut f = NaiveBayesFold::new(4, 2).unwrap();
+        f.add(&[0, 0, 0, 1], 0).unwrap();
+        f.add(&[2, 2, 2, 3], 1).unwrap();
+        f
+    }
+
+    /// N: the fold of the naive Bayes doc example.
+    fn n() -> NaiveBayesFold {
+        let mut f = NaiveBayesFold::new(3, 2).unwrap();
+        f.add(&[0, 0, 1], 0).unwrap();
+        f.add(&[2, 2, 1], 1).unwrap();
+        f
+    }
+
+    /// Q: seven empty documents of class 0 and one of class 1.
+    fn q() -> NaiveBayesFold {
+        let mut f = NaiveBayesFold::new(2, 2).unwrap();
+        for _ in 0..7 {
+            f.add(&[], 0).unwrap();
+        }
+        f.add(&[], 1).unwrap();
+        f
+    }
+
+    /// T: three terms, three classes.
+    fn t() -> NaiveBayesFold {
+        let mut f = NaiveBayesFold::new(3, 3).unwrap();
+        f.add(&[0, 0, 1], 0).unwrap();
+        f.add(&[1, 1, 2], 1).unwrap();
+        f.add(&[2, 2, 0], 2).unwrap();
+        f
+    }
+
+    /// M: every count at `u64::MAX`, from 2^64 - 1 copies of two documents.
+    fn m() -> NaiveBayesFold {
+        let mut base = NaiveBayesFold::new(2, 2).unwrap();
+        base.add(&[0], 0).unwrap();
+        base.add(&[1], 1).unwrap();
+        let mut doubled = vec![base];
+        for i in 1..64 {
+            let mut g = doubled[i - 1].clone();
+            g.merge(&doubled[i - 1]).unwrap();
+            doubled.push(g);
+        }
+        let mut all = doubled[0].clone();
+        for g in &doubled[1..] {
+            all.merge(g).unwrap();
+        }
+        assert_eq!(all.documents(), [u64::MAX, u64::MAX]);
+        assert_eq!((all.count(0, 0), all.count(1, 1)), (u64::MAX, u64::MAX));
+        all
+    }
+
+    /// `(words, known, leader, runner_up, leader_score, runner_up_score)`.
+    type Row = (Option<usize>, usize, usize, usize, i128, i128);
+
+    fn row(p: &BayesPrefix) -> Row {
+        (
+            p.words(),
+            p.known(),
+            p.leader(),
+            p.runner_up(),
+            p.leader_score(),
+            p.runner_up_score(),
+        )
+    }
+
+    /// The answer, held to its row, bar, bytes and digest, and passed by the checker.
+    #[allow(clippy::too_many_arguments)]
+    fn holds(
+        fold: &NaiveBayesFold,
+        document: &[usize],
+        odds: Rational,
+        f: u32,
+        bar: i128,
+        want: Row,
+        size: usize,
+        digest: &str,
+    ) -> BayesPrefix {
+        let p = bayes_prefix(fold, document, &odds, f).unwrap();
+        assert_eq!(row(&p), want, "{document:?} at odds {odds}, {f} places");
+        assert_eq!(
+            (p.bar(), p.total(), p.frac_bits()),
+            (bar, document.len(), f)
+        );
+        assert_eq!(*p.odds(), odds);
+        if size > 0 {
+            assert_eq!(p.bytes().len(), size, "{}", p.text());
+        }
+        if !digest.is_empty() {
+            assert_eq!(p.digest(), digest, "{}", p.text());
+        }
+        assert_eq!(
+            verify_bayes_prefix(fold, document, &p).unwrap(),
+            Vec::<String>::new()
+        );
+        p
+    }
+
+    #[test]
+    fn the_worked_examples_of_two_classes_whose_logarithms_are_exact() {
+        let p = holds(
+            &e(),
+            &[0, 0, 0, 0],
+            r(8),
+            16,
+            196608,
+            (Some(2), 2, 0, 1, -196608, -458752),
+            131,
+            "8e656b67a401f2394106c874eb21ff29ed8460051254df493442bc79bcddf2ed",
+        );
+        assert_eq!(
+            p.text(),
+            "bayes-prefix\nodds 8\nplaces 16\nbar 196608\ntotal 4\nwords 2\nknown 2\nleader 0\nrunner-up 1\nleader-score -196608\nrunner-up-score -458752\n"
+        );
+        assert_eq!((p.at(), p.width(), p.proved_lead()), (2, 6, 262138));
+        // One word earlier the lead is 131072, short of the bar.
+        let one = bayes_prefix(&e(), &[0], &r(8), 16).unwrap();
+        assert_eq!(one.words(), None);
+        assert_eq!(one.leader_score() - one.runner_up_score(), 131072);
+        holds(
+            &e(),
+            &[0, 0, 0, 0],
+            r(16),
+            16,
+            262144,
+            (Some(3), 3, 0, 1, -262144, -655360),
+            0,
+            "cb8abf20e4497156e4fa465fc6626bcc715f6476da66e1eaa6d39fdd1a8c9a7d",
+        );
+        holds(
+            &e(),
+            &[0, 2, 0, 2],
+            r(1),
+            16,
+            0,
+            (Some(1), 1, 0, 1, -131072, -262144),
+            126,
+            "0af57e4feba9bfca8eb97131d71b53aeb5944c1e778a5d839457d84f2aff26e5",
+        );
+        // 9 lies outside the vocabulary: a word that moves no score.
+        holds(
+            &e(),
+            &[0, 9, 0, 0],
+            r(8),
+            16,
+            196608,
+            (Some(3), 2, 0, 1, -196608, -458752),
+            0,
+            "7cdc3c426c6a32b2304cd60e29f95b339e104af3e92a7e554f0eac481d308a9c",
+        );
+        holds(
+            &e(),
+            &[],
+            r(1),
+            16,
+            0,
+            (None, 0, 0, 1, -65536, -65536),
+            0,
+            "5afd31039b569f29f55d7f298899bde5bb1b73a2cfdbc0bc7c79aeab20e01f93",
+        );
+        holds(
+            &e(),
+            &[0],
+            r(1),
+            16,
+            0,
+            (Some(1), 1, 0, 1, -131072, -262144),
+            126,
+            "cd64dee961da8c537c21a53c1b70c8a3d1309db5cf5acf228813f5fb4ccb22f0",
+        );
+        // At 0 places the width outruns this fold's two bits a word.
+        holds(
+            &e(),
+            &[0],
+            r(1),
+            0,
+            0,
+            (None, 1, 0, 1, -2, -4),
+            118,
+            "f0bff613b9b905912e1b1df74461a593d98f7fcfc7e3a71737b71141af44e93d",
+        );
+        holds(
+            &e(),
+            &[0, 0, 0],
+            r(1),
+            0,
+            0,
+            (None, 3, 0, 1, -4, -10),
+            119,
+            "a049b8856a08630f125a55824f5096801125343893df0e809e018e8508f624ab",
+        );
+        // Odds of 9 and of a hair above 9 give the same bar and the same answer.
+        holds(
+            &e(),
+            &[0, 0, 0, 0],
+            r(9),
+            16,
+            207746,
+            (Some(2), 2, 0, 1, -196608, -458752),
+            131,
+            "a539e3665cbda236e707099b08319ee1fdc3c71fe1903b9d319e93e40a435f6d",
+        );
+        let hair = Rational::new(9 * (1i128 << 100) + 1, 1i128 << 100).unwrap();
+        let p = holds(
+            &e(),
+            &[0, 0, 0, 0],
+            hair,
+            16,
+            207746,
+            (Some(2), 2, 0, 1, -196608, -458752),
+            194,
+            "1e07e995231de999f9820c2db24c5fe0387fbc5ecabfefa47a0b1c93c1ac9ba7",
+        );
+        assert!(p
+            .text()
+            .contains("odds 11408855402054064613470328848385/1267650600228229401496703205376\n"));
+    }
+
+    #[test]
+    fn the_worked_examples_whose_logarithms_are_enclosed() {
+        let p = holds(
+            &n(),
+            &[0, 0, 0, 0],
+            r(19),
+            16,
+            278394,
+            (Some(3), 3, 0, 1, -262144, -573763),
+            132,
+            "82ea3313339213f59d009792f70ab7667d5a9db5ed68b0f1a1496f6b2ceab566",
+        );
+        assert_eq!(log2_fixed(&r(19), 16).unwrap(), 278392);
+        assert!(p.text().ends_with("runner-up-score -573763\n"));
+        holds(
+            &n(),
+            &[0, 0, 0, 0],
+            r(19),
+            48,
+            1195685297915090,
+            (Some(3), 3, 0, 1, -1125899906842624, -2464281755775877),
+            0,
+            "899026d117861965ebd0c71eb255fa0943fb47a441aeae45c77c5026dd7a211b",
+        );
+        // The two classes stay level, and the tie names class 0.
+        holds(
+            &n(),
+            &[1, 1, 1, 1],
+            r(1),
+            16,
+            0,
+            (None, 4, 0, 1, -481028, -481028),
+            129,
+            "5a60f1593f7e2d91acf7d653a1588cc31b7bdd5151e46eeb061c2830aad9284a",
+        );
+        holds(
+            &n(),
+            &[2, 0, 2, 2, 2],
+            Rational::new(3, 2).unwrap(),
+            16,
+            38338,
+            (Some(1), 1, 1, 0, -131072, -234945),
+            0,
+            "97d2c7e576b542548fef2e4c29ff1b843d4de54576ecd8e86a462b472f4fc839",
+        );
+        // The priors alone clear.
+        holds(
+            &q(),
+            &[],
+            r(4),
+            16,
+            131072,
+            (Some(0), 0, 0, 1, -12626, -196608),
+            130,
+            "ae8fa6f9653549a53b59e2bebf1ed8748f5b3891431f799d4dcf99fa8dfa09fe",
+        );
+        holds(
+            &q(),
+            &[1, 1],
+            r(4),
+            16,
+            131072,
+            (Some(0), 0, 0, 1, -12626, -196608),
+            130,
+            "155fdbea3689c7e22fedcbd1713724bdeb38e61f0c841ccfa90429bfb03e62fa",
+        );
+        // The ratio is 7, which is not above 7.
+        holds(
+            &q(),
+            &[],
+            r(7),
+            16,
+            183984,
+            (None, 0, 0, 1, -12626, -196608),
+            133,
+            "aca7b83a44809ad175e7c2415a131f4d456a22c7ad2fae4598b44dd8820f5a19",
+        );
+        holds(
+            &q(),
+            &[0, 1],
+            r(8),
+            16,
+            196608,
+            (None, 2, 0, 1, -143698, -327680),
+            134,
+            "b21fe7253e7782b436e089eb596ba607c31412463555fcda4aee2a50db0bb53d",
+        );
+        holds(
+            &t(),
+            &[0, 0, 0, 0, 0],
+            r(3),
+            16,
+            103874,
+            (Some(3), 3, 0, 2, -300481, -415492),
+            0,
+            "1dd68e15467e9f775bf3173b1d6f40a36acc7eb65acc7acda88a399d38f31196",
+        );
+        holds(
+            &t(),
+            &[0, 1, 2, 0, 1, 2],
+            r(1),
+            16,
+            0,
+            (Some(1), 1, 0, 2, -169409, -207746),
+            126,
+            "0d06cf46948ef8fa194625ebf603e584ca3ba8351f5f833da784e081eae88a6a",
+        );
+    }
+
+    #[test]
+    fn the_extreme_odds_and_counts_are_answered() {
+        holds(
+            &n(),
+            &[0, 0, 0, 0, 0],
+            r(i128::MAX),
+            48,
+            35747322042253313,
+            (None, 5, 0, 1, -1688849860263936, -3919486275152691),
+            203,
+            "f58b5fe57ba57e9c7bf89c8468b3fe54b7b99b9e99074e633dfeff2019bb54ca",
+        );
+        let near = Rational::new(i128::MAX, i128::MAX - 1).unwrap();
+        assert_eq!(log2_fixed(&near, 48).unwrap(), 0);
+        holds(
+            &n(),
+            &[0, 0, 0, 0, 0],
+            near,
+            48,
+            2,
+            (Some(1), 1, 0, 1, -562949953421312, -1009077236399063),
+            223,
+            "6ac48e2cb46340397e52f3757293e6bb2f94aa583df45689133096546bec23a6",
+        );
+        let m = m();
+        holds(
+            &m,
+            &[0, 0],
+            r(2),
+            48,
+            281474976710656,
+            (Some(1), 1, 0, 1, -281474976710657, -18295873486192641),
+            160,
+            "f90c20f3e2c7330ebd036bd00bd430abb2cd2c0bcf5f6bf60d98fd2a40745769",
+        );
+        holds(
+            &m,
+            &[0],
+            r(2),
+            48,
+            281474976710656,
+            (Some(1), 1, 0, 1, -281474976710657, -18295873486192641),
+            160,
+            "52c18eeddaaa6defc1e1da662330a6bebec3df0ddb5af5db2d4baab845294a62",
+        );
+        // A token at usize::MAX is a word outside the vocabulary.
+        let p = bayes_prefix(&e(), &[usize::MAX, 0, 0], &r(8), 16).unwrap();
+        assert_eq!((p.words(), p.known(), p.total()), (Some(3), 2, 3));
+        // 0 and 48 places are answered.
+        assert!(bayes_prefix(&e(), &[0], &r(2), 0).is_ok());
+        assert!(bayes_prefix(&e(), &[0], &r(2), 48).is_ok());
+    }
+
+    fn refused(result: Result<BayesPrefix, Error>) -> String {
+        match result {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, PREFIX);
+                reason
+            }
+            other => panic!("not refused as outside the domain: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_refusal_in_its_order() {
+        let (fold, doc) = (e(), [0usize, 0]);
+        // 1. too many places, before the odds are read.
+        for f in [49, u32::MAX] {
+            assert!(refused(bayes_prefix(&fold, &doc, &r(0), f)).contains("binary places"));
+        }
+        // 2. odds below 1.
+        for odds in [
+            r(0),
+            Rational::new(1, 2).unwrap(),
+            r(-3),
+            r(i128::MIN),
+            Rational::new(1, i128::MAX).unwrap(),
+        ] {
+            assert!(refused(bayes_prefix(&fold, &doc, &odds, 16)).contains("odds"));
+        }
+        // 3. a fold of one class, before its documents are looked at.
+        let one = NaiveBayesFold::new(3, 1).unwrap();
+        assert!(refused(bayes_prefix(&one, &doc, &r(2), 16)).contains("one class"));
+        assert!(
+            verify_bayes_prefix(&one, &doc, &bayes_prefix(&fold, &doc, &r(2), 16).unwrap())
+                .is_err()
+        );
+        // 4. more classes than the cap.
+        let wide = NaiveBayesFold::new(1, BAYES_PREFIX_MAX_CLASSES + 1).unwrap();
+        assert!(refused(bayes_prefix(&wide, &[], &r(2), 16)).contains("at most 65536"));
+        // 5. words times classes past the cap, formed without overflow.
+        let mut many = NaiveBayesFold::new(1, BAYES_PREFIX_MAX_CLASSES).unwrap();
+        for c in 0..BAYES_PREFIX_MAX_CLASSES {
+            many.add(&[], c).unwrap();
+        }
+        assert!(refused(bayes_prefix(&many, &[7; 257], &r(2), 16)).contains("at most 16777216"));
+        let long = vec![9usize; (1 << 23) + 1];
+        assert!(refused(bayes_prefix(&fold, &long, &r(2), 16)).contains("at most 16777216"));
+        // 6. a fold of no documents; then a class of none, the lowest such named.
+        let empty = NaiveBayesFold::new(3, 2).unwrap();
+        assert!(refused(bayes_prefix(&empty, &doc, &r(2), 16)).contains("no documents"));
+        let mut gap = NaiveBayesFold::new(3, 3).unwrap();
+        gap.add(&[0], 0).unwrap();
+        assert!(refused(bayes_prefix(&gap, &doc, &r(2), 16)).contains("class 1 has no documents"));
+        // The checker meets refusals 3 to 6 as refusals.
+        let p = bayes_prefix(&fold, &doc, &r(2), 16).unwrap();
+        for bad in [&wide, &empty, &gap] {
+            assert!(verify_bayes_prefix(bad, &doc, &p).is_err());
+        }
+        assert!(verify_bayes_prefix(&many, &[7; 257], &p).is_err());
+        assert!(verify_bayes_prefix(&fold, &long, &p).is_err());
+    }
+
+    #[test]
+    fn the_caps_themselves_are_answered() {
+        let mut many = NaiveBayesFold::new(1, BAYES_PREFIX_MAX_CLASSES).unwrap();
+        for c in 0..BAYES_PREFIX_MAX_CLASSES {
+            many.add(&[], c).unwrap();
+        }
+        let p = bayes_prefix(&many, &[7; 256], &r(1), 16).unwrap();
+        assert_eq!((p.words(), p.known(), p.total()), (None, 0, 256));
+        assert!(verify_bayes_prefix(&many, &[7; 256], &p)
+            .unwrap()
+            .is_empty());
+        let long = vec![9usize; 1 << 23];
+        let p = bayes_prefix(&e(), &long, &r(2), 16).unwrap();
+        assert_eq!((p.words(), p.known(), p.total()), (None, 0, 1 << 23));
+        assert!(verify_bayes_prefix(&e(), &long, &p).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_constructor_refuses_what_no_answer_holds() {
+        let ok = |odds: Rational,
+                  f: u32,
+                  bar: i128,
+                  total: usize,
+                  words: Option<usize>,
+                  known: usize,
+                  a: usize,
+                  b: usize,
+                  sa: i128,
+                  sb: i128| {
+            BayesPrefix::new(odds, f, bar, total, words, known, a, b, sa, sb)
+        };
+        assert!(ok(r(1), 16, 0, 4, Some(2), 2, 0, 1, -5, -9).is_ok());
+        let big = 1i128 << 100;
+        for bad in [
+            ok(Rational::new(1, 2).unwrap(), 16, 0, 4, None, 0, 0, 1, 0, 0),
+            ok(r(1), 49, 0, 4, None, 0, 0, 1, 0, 0),
+            ok(r(1), 16, -1, 4, None, 0, 0, 1, 0, 0),
+            ok(r(1), 16, big + 1, 4, None, 0, 0, 1, 0, 0),
+            ok(r(1), 16, 0, (1 << 24) + 1, None, 0, 0, 1, 0, 0),
+            ok(r(1), 16, 0, 4, Some(5), 0, 0, 1, 0, 0),
+            ok(r(1), 16, 0, 4, Some(2), 3, 0, 1, 0, 0),
+            ok(r(1), 16, 0, 4, None, 5, 0, 1, 0, 0),
+            ok(r(1), 16, 0, 4, None, 0, 1, 1, 0, 0),
+            ok(r(1), 16, 0, 4, None, 0, 0, 1, big + 1, 0),
+            ok(r(1), 16, 0, 4, None, 0, 0, 1, 0, -big - 1),
+            ok(r(1), 16, 0, 4, None, 0, 0, 1, -3, 2),
+            ok(r(1), 16, 0, 4, None, 0, 1, 0, 2, 2),
+        ] {
+            refused(bad);
+        }
+        assert!(ok(r(1), 16, big, 1 << 24, None, 1 << 24, 0, 1, big, -big).is_ok());
+        let p = ok(r(1), 48, big, 1 << 24, None, 1 << 24, 0, 1, big, -big).unwrap();
+        assert_eq!(p.proved_lead(), 2 * big - 2 * (1 + (1i128 << 24)));
+    }
+
+    /// The numerator of each class's exact posterior after `document`, as a fraction.
+    fn exact(fold: &NaiveBayesFold, document: &[usize]) -> Vec<Rational> {
+        let all: i128 = fold.documents().iter().map(|d| i128::from(*d)).sum();
+        let v = fold.terms() as i128;
+        (0..fold.classes())
+            .map(|c| {
+                let mut p = Rational::new(i128::from(fold.documents()[c]), all).unwrap();
+                for &t in document.iter().filter(|t| **t < fold.terms()) {
+                    let w = Rational::new(
+                        1 + i128::from(fold.count(c, t)),
+                        v + i128::from(fold.tokens()[c]),
+                    )
+                    .unwrap();
+                    p = p.checked_mul(&w).unwrap();
+                }
+                p
+            })
+            .collect()
+    }
+
+    /// Every fold of two classes with each class's term counts in 0 to 2 and documents in 1 to 2.
+    fn small_folds() -> Vec<NaiveBayesFold> {
+        let mut folds = Vec::new();
+        for code in 0..324u32 {
+            let mut f = NaiveBayesFold::new(2, 2).unwrap();
+            let mut x = code;
+            for c in 0..2 {
+                let (n0, n1, d) = ((x % 3) as usize, ((x / 3) % 3) as usize, (x / 9) % 2 + 1);
+                x /= 18;
+                let mut first = vec![0usize; n0];
+                first.extend(vec![1usize; n1]);
+                f.add(&first, c).unwrap();
+                if d == 2 {
+                    f.add(&[], c).unwrap();
+                }
+            }
+            folds.push(f);
+        }
+        folds
+    }
+
+    fn documents(longest: usize) -> Vec<Vec<usize>> {
+        let mut all = vec![vec![]];
+        let mut last = vec![vec![]];
+        for _ in 0..longest {
+            last = last
+                .iter()
+                .flat_map(|d: &Vec<usize>| (0..3).map(move |t| [d.clone(), vec![t]].concat()))
+                .collect();
+            all.extend(last.clone());
+        }
+        all
+    }
+
+    #[test]
+    fn a_prefix_that_clears_proves_the_odds_in_exact_fractions() {
+        let odds = [r(1), Rational::new(3, 2).unwrap(), r(2), r(3), r(19)];
+        let (mut cleared, mut read) = (0, 0);
+        for fold in small_folds() {
+            for d in documents(3) {
+                for o in &odds {
+                    for f in [0, 1, 16, 48] {
+                        let p = bayes_prefix(&fold, &d, o, f).unwrap();
+                        read += 1;
+                        // B1: the scores of the fold at the reported position.
+                        let s = fold.scores(&d[..p.at()], f).unwrap();
+                        assert_eq!(
+                            (s[p.leader()], s[p.runner_up()]),
+                            (p.leader_score(), p.runner_up_score())
+                        );
+                        // B3: the least position that clears.
+                        for j in 0..p.at() {
+                            assert_eq!(bayes_prefix(&fold, &d[..j], o, f).unwrap().words(), None);
+                        }
+                        assert_eq!(p.words().is_some(), p.proved_lead() >= p.bar());
+                        assert!(verify_bayes_prefix(&fold, &d, &p).unwrap().is_empty());
+                        if let Some(n) = p.words() {
+                            cleared += 1;
+                            // B4: P_leader > odds · P_c for the other class, and the share.
+                            let e = exact(&fold, &d[..n]);
+                            let (a, b) = (e[p.leader()], e[p.runner_up()]);
+                            assert!(a > o.checked_mul(&b).unwrap(), "{d:?} {o} {f}");
+                            let share = a.checked_div(&a.checked_add(&b).unwrap()).unwrap();
+                            let floor = o
+                                .checked_div(&o.checked_add(&Rational::ONE).unwrap())
+                                .unwrap();
+                            assert!(share > floor);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(read, 324 * 40 * 20);
+        assert!(cleared > 10_000, "{cleared} cleared of {read}");
+    }
+
+    #[test]
+    fn the_answer_rests_on_its_prefix_and_an_unknown_token_is_a_word() {
+        let (fold, d) = (n(), vec![0usize, 0, 0, 0, 1, 2]);
+        let p = bayes_prefix(&fold, &d, &r(19), 16).unwrap();
+        let n = p.words().unwrap();
+        for j in n..=d.len() {
+            let q = bayes_prefix(&fold, &d[..j], &r(19), 16).unwrap();
+            assert_eq!(row(&q), row(&p));
+            assert_eq!(q.total(), j);
+        }
+        // B6: a token outside the vocabulary before the answer moves it one word on.
+        let mut before = d.clone();
+        before.insert(1, 3);
+        let q = bayes_prefix(&fold, &before, &r(19), 16).unwrap();
+        assert_eq!(q.words(), Some(n + 1));
+        assert_eq!(
+            (q.known(), q.leader_score(), q.runner_up_score()),
+            (p.known(), p.leader_score(), p.runner_up_score())
+        );
+        let mut after = d.clone();
+        after.insert(n, usize::MAX);
+        let q = bayes_prefix(&fold, &after, &r(19), 16).unwrap();
+        assert_eq!(row(&q), row(&p));
+        assert_eq!(q.total(), d.len() + 1);
+        // B7: the classes renumbered change the leader and the runner-up only.
+        let mut swapped = NaiveBayesFold::new(3, 2).unwrap();
+        swapped.add(&[0, 0, 1], 1).unwrap();
+        swapped.add(&[2, 2, 1], 0).unwrap();
+        let q = bayes_prefix(&swapped, &d, &r(19), 16).unwrap();
+        assert_eq!(
+            (q.words(), q.known(), q.bar()),
+            (p.words(), p.known(), p.bar())
+        );
+        assert_eq!(
+            (q.leader_score(), q.runner_up_score()),
+            (p.leader_score(), p.runner_up_score())
+        );
+        assert_eq!((q.leader(), q.runner_up()), (1, 0));
+    }
+
+    #[test]
+    fn the_checker_refuses_every_field_changed_unless_it_is_the_answer_too() {
+        let cases: Vec<(NaiveBayesFold, Vec<usize>, Rational, u32)> = vec![
+            (e(), vec![0, 0, 0, 0], r(8), 16),
+            (n(), vec![0, 0, 0, 0], r(19), 16),
+            (n(), vec![1, 1, 1, 1], r(1), 16),
+            (q(), vec![], r(4), 16),
+            (t(), vec![0, 0, 0, 0, 0], r(3), 16),
+            (n(), vec![2, 0, 2, 2, 2], Rational::new(3, 2).unwrap(), 16),
+        ];
+        for (fold, d, odds, f) in cases {
+            let p = bayes_prefix(&fold, &d, &odds, f).unwrap();
+            // The control: the true value rebuilt from its own fields passes.
+            let again = BayesPrefix::new(
+                *p.odds(),
+                p.frac_bits(),
+                p.bar(),
+                p.total(),
+                p.words(),
+                p.known(),
+                p.leader(),
+                p.runner_up(),
+                p.leader_score(),
+                p.runner_up_score(),
+            )
+            .unwrap();
+            assert!(verify_bayes_prefix(&fold, &d, &again).unwrap().is_empty());
+            let twice = p.odds().checked_mul(&r(2)).unwrap();
+            let flip = match p.words() {
+                Some(_) => None,
+                None => Some(p.total()),
+            };
+            let forged = [
+                BayesPrefix::new(
+                    twice,
+                    p.frac_bits,
+                    p.bar,
+                    p.total,
+                    p.words,
+                    p.known,
+                    p.leader,
+                    p.runner_up,
+                    p.leader_score,
+                    p.runner_up_score,
+                ),
+                BayesPrefix::new(
+                    p.odds,
+                    p.frac_bits + 1,
+                    p.bar,
+                    p.total,
+                    p.words,
+                    p.known,
+                    p.leader,
+                    p.runner_up,
+                    p.leader_score,
+                    p.runner_up_score,
+                ),
+                BayesPrefix::new(
+                    p.odds,
+                    p.frac_bits,
+                    p.bar + 1,
+                    p.total,
+                    p.words,
+                    p.known,
+                    p.leader,
+                    p.runner_up,
+                    p.leader_score,
+                    p.runner_up_score,
+                ),
+                BayesPrefix::new(
+                    p.odds,
+                    p.frac_bits,
+                    p.bar,
+                    p.total + 1,
+                    p.words,
+                    p.known,
+                    p.leader,
+                    p.runner_up,
+                    p.leader_score,
+                    p.runner_up_score,
+                ),
+                BayesPrefix::new(
+                    p.odds,
+                    p.frac_bits,
+                    p.bar,
+                    p.total,
+                    flip,
+                    p.known,
+                    p.leader,
+                    p.runner_up,
+                    p.leader_score,
+                    p.runner_up_score,
+                ),
+                BayesPrefix::new(
+                    p.odds,
+                    p.frac_bits,
+                    p.bar,
+                    p.total,
+                    p.words,
+                    p.known + 1,
+                    p.leader,
+                    p.runner_up,
+                    p.leader_score,
+                    p.runner_up_score,
+                ),
+                BayesPrefix::new(
+                    p.odds,
+                    p.frac_bits,
+                    p.bar,
+                    p.total,
+                    p.words,
+                    p.known,
+                    p.runner_up,
+                    p.leader,
+                    p.leader_score,
+                    p.runner_up_score,
+                ),
+                BayesPrefix::new(
+                    p.odds,
+                    p.frac_bits,
+                    p.bar,
+                    p.total,
+                    p.words,
+                    p.known,
+                    p.leader,
+                    p.runner_up,
+                    p.leader_score + 1,
+                    p.runner_up_score,
+                ),
+                BayesPrefix::new(
+                    p.odds,
+                    p.frac_bits,
+                    p.bar,
+                    p.total,
+                    p.words,
+                    p.known,
+                    p.leader,
+                    p.runner_up,
+                    p.leader_score,
+                    p.runner_up_score - 1,
+                ),
+            ];
+            for v in forged.into_iter().flatten() {
+                let truth = bayes_prefix(&fold, &d, v.odds(), v.frac_bits()).unwrap();
+                let reasons = verify_bayes_prefix(&fold, &d, &v).unwrap();
+                assert_eq!(
+                    reasons.is_empty(),
+                    v == truth,
+                    "{} gave {reasons:?}",
+                    v.text()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_document_at_the_release_build() {
+        let mut fold = NaiveBayesFold::new(64, 2).unwrap();
+        let d: Vec<usize> = (0..4096).map(|i| (i * 7) % 64).collect();
+        fold.add(&d[..2048], 0).unwrap();
+        fold.add(&d[2048..], 1).unwrap();
+        let p = bayes_prefix(&fold, &d, &r(1 << 40), 48).unwrap();
+        assert!(verify_bayes_prefix(&fold, &d, &p).unwrap().is_empty());
+        assert_eq!(p.total(), 4096);
+    }
+
+    #[test]
+    fn the_refusals_and_the_reasons_are_plain_words_and_figures() {
+        // The caps name their classes in the plural, the method and the checker alike.
+        let wide = NaiveBayesFold::new(1, BAYES_PREFIX_MAX_CLASSES + 1).unwrap();
+        let method = refused(bayes_prefix(&wide, &[], &r(2), 16));
+        assert!(method.contains("65537 classes; at most 65536"), "{method}");
+        let mut many = NaiveBayesFold::new(1, BAYES_PREFIX_MAX_CLASSES).unwrap();
+        for c in 0..BAYES_PREFIX_MAX_CLASSES {
+            many.add(&[], c).unwrap();
+        }
+        let method = refused(bayes_prefix(&many, &[7; 257], &r(2), 16));
+        assert!(method.contains("257 words times 65536 classes"), "{method}");
+        let p = bayes_prefix(&e(), &[0, 0], &r(2), 16).unwrap();
+        for bad in [&wide, &many] {
+            match verify_bayes_prefix(bad, &[7; 257], &p) {
+                Err(Error::OutsideDomain { reason, .. }) => {
+                    assert!(!reason.contains("classs"), "{reason}")
+                }
+                other => panic!("not refused: {other:?}"),
+            }
+        }
+        // A bar that is not the odds' is named by its figures, not by a Rust value.
+        let (fold, d) = (e(), [0usize, 0, 0, 0]);
+        let p = bayes_prefix(&fold, &d, &r(8), 16).unwrap();
+        let forged = BayesPrefix::new(
+            r(8),
+            16,
+            p.bar() + 1,
+            4,
+            p.words(),
+            p.known(),
+            0,
+            1,
+            p.leader_score(),
+            p.runner_up_score(),
+        )
+        .unwrap();
+        let reasons = verify_bayes_prefix(&fold, &d, &forged).unwrap();
+        assert_eq!(
+            reasons,
+            vec!["a bar of 196609, where the odds give 196608".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_checker_calls_nothing_of_the_method() {
+        // T7: the checker writes its own refusals and calls nothing of the method, of the fold's
+        // scores or of the fold's private parts, beyond the number types.
+        let source = include_str!("data.rs");
+        let start = source
+            .find("pub fn verify_bayes_prefix(")
+            .expect("the checker");
+        let body = &source[start..start + source[start..].find("\n}\n").expect("its end")];
+        for name in [
+            "prefix_overflow",
+            "prefix_admit",
+            " bayes_prefix(",
+            ".scores(",
+            ".priors(",
+            ".weight(",
+        ] {
+            assert!(!body.contains(name), "the checker reaches {name}");
+        }
     }
 }

@@ -50,6 +50,9 @@ rust sample 4096
 rust fact-store 11535360
 rust fact-merge 30287872
 rust match 54272
+rust bayes-prefix 2307072
+rust pattern-growth 3635200
+rust pattern-shared 209920
 js load 1376256
 js forward 655360
 js stream 327680
@@ -96,3 +99,6 @@ js sample 11075584
 js fact-store 23527424
 js fact-merge 30474240
 js match 524288
+js bayes-prefix 3866624
+js pattern-growth 2621440
+js pattern-shared 196608

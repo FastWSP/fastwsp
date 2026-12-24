@@ -156,6 +156,38 @@ In order of publication. The notebook cites each one in the section that uses it
   to the lower-numbered; and the pairs that joined two trees kept, so that the witness's trees are made of edges of
   the graph, where theirs link a root to a root. The second author's name is printed "Fisher" on the paper and in its
   index record.
+- Brzozowski, J. A. (1964). [Derivatives of Regular
+  Expressions](https://doi.org/10.1145/321239.321249). Journal of the ACM, 11(4), 481–494. Regular expressions "which
+  can have any number of logical connectives" (p. 481), `f(P, Q)` being one "where f is any Boolean function of P and
+  Q" (Definition 2.1, p. 482); the derivative of a set of sequences `R` by a sequence `s`, `D_s R = {t | st ∈ R}`
+  (Definition 3.1, p. 482); `δ(R)`, which is λ where `R` contains the empty sequence λ and φ where it does not
+  (Definition 3.2, p. 482), with (3.1) to (3.3) for union, intersection and complement (p. 483); the derivative by
+  one symbol, `D_a a = λ`, `D_a b = φ` for any other `b`, `D_a(P*) = (D_a P)P*`, `D_a(PQ) = (D_a P)Q + δ(P)D_a Q`
+  and `D_a(f(P, Q)) = f(D_a P, D_a Q)` (Theorem 3.1, p. 483); a sequence `s` in `R` exactly when λ is in `D_s R`
+  (Theorem 4.2, p. 483); and the state diagram, one internal state for each characteristic derivative, the
+  derivatives found with the sequences in order of increasing length (§4, p. 484; §5, p. 486), two derivatives taken
+  as one where they are similar, by `R + R = R`, `P + Q = Q + P` and `(P + Q) + R = P + (Q + R)` (Definition 5.2,
+  pp. 487–488), of which there are finitely many (Theorem 5.2, p. 488), with the identities (5.1) to (5.3) (p. 488).
+  Its worked examples are held by the crate's tests, its alphabet {0, 1} with every symbol from 2 a third letter and
+  `I` every sequence: the two states of `(0 + 1)*1`, beside a third for the symbols from 2 (p. 486, Fig. 1(a));
+  `D_1 R = R` for `R = (0 + 1)*(01)` (p. 488); the six states of `(I00I) & (I01)′`, in the order the paper introduces
+  them, the output 1 only for `q_00` and `q_0011`, and `q_λ` and `q_01`, which it finds indistinguishable, kept apart
+  as its similarity keeps them (pp. 488–489, Fig. 3); `R = (I111I)&(I01+11*)′`, "the set of all sequences having
+  three consecutives 1's but not those ending in 01 or consisting of 1's only" (p. 482), against that description on
+  every sequence of up to ten symbols; and `d_φ = 1, d_λ = 2 and d_a = 3` (p. 493). Credited in
+  `PATTERN-DERIVATIVE`, extended: a symbol is any 32-bit number and a class a set of ranges, where the paper's
+  symbols are the k values of one input (p. 481); a product, a union and an intersection take any number of parts,
+  and with the complement they give every Boolean function, as "the connectives + and ′ form a complete set of
+  connectives" (p. 483); a pattern is kept in one normal form with canonical bytes, which holds its similarity, its
+  identities (5.1) to (5.3) and its `I + X = I` and `I & X = X` (p. 488), and, as it shows of similarity on p. 489,
+  does not give the fewest states; the table has a column for each letter, a stretch of symbols that no class of the
+  pattern tells apart; and the automaton is built under a stated budget of states and refused past it, so that it
+  ends by that budget, not by Theorem 5.2. The crate adds whether each state can still accept, where a text can no
+  longer be completed, the longest match at a position, leftmost-longest spans under a budget of steps, and a second
+  matcher that fills tables from the operators' definitions, takes no derivative, must agree and checks every span.
+  The paper says that the notion of a derivative of a set "(under different names) was introduced previously [10, 14,
+  15], but was not applied to regular expressions" (p. 482), its references being Rabin and Scott (1959), Raney (1958)
+  and Elgot and Rutledge (1961) (p. 494); none of them has been read here.
 - Moore, R. E. (1966). Interval Analysis. Prentice-Hall. Interval arithmetic, with outward rounding, for computing on
   a machine. Credited in `NUM-INTERVAL` and `BOUND-INTERVAL`.
 - Lovins, J. B. (1968). [Development of a stemming
@@ -277,16 +309,6 @@ In order of publication. The notebook cites each one in the section that uses it
   Journal of Cryptology, 3(2), 99–111. Records linked by hashes. Credited in `LEDGER-HASH-CHAIN`.
 - Sussmann, H. J. (1992). [Uniqueness of the weights for minimal feedforward nets with a given input-output
   map](https://doi.org/10.1016/S0893-6080(05)80037-1). Neural Networks, 5(4), 589–593. Credited in `SYM-SIGN-FLIP`.
-- The Regents of the University of California (1992). [qdivrem.c: Multiprecision
-  divide](https://cgit.freebsd.org/src/tree/sys/libkern/qdivrem.c?h=stable/13). A source file in FreeBSD's source
-  tree, under a notice dated 1992, 1993, which says it was "developed by the Computer Systems Engineering group at
-  Lawrence Berkeley Laboratory". The division of one number of several digits by another in steps D1 to D7, of
-  which step D3 lowers each estimated digit of the quotient against the divisor's second digit before the product
-  is subtracted. Credited in `WIDE-INTEGER` as the earliest record of that step that has been read: Brent &
-  Zimmermann (2010) give the division without it and leave the closer estimate as their Exercise 1.20. Extended:
-  each lowering is counted, and the digit size is a parameter, so the step is run on every dividend and divisor of
-  a few digits in a small base. It is not the origin: it says its algorithm "is from Knuth vol. 2 (2nd ed), section
-  4.3.1, pp. 257--259", which has not yet been read here.
 - Chen, A. M., Lu, H., & Hecht-Nielsen, R. (1993). [On the geometry of feedforward neural network error
   surfaces](https://doi.org/10.1162/neco.1993.5.6.910). Neural Computation, 5(6), 910–927. Permutations and sign flips
   as a group, and minimal search sets. Credited in `SYM-PERMUTE`, `SYM-SIGN-FLIP` and `SYM-CANONICAL`.
@@ -333,6 +355,13 @@ In order of publication. The notebook cites each one in the section that uses it
   engine](https://doi.org/10.1016/S0169-7552(98)00110-X). Computer Networks and ISDN Systems, 30(1–7), 107–117.
   PageRank with the damping factor d ("We usually set d to 0.85", §2.1.1), and the variation that adds it to a single
   page or a group of pages, for personalisation (§2.1.2). Credited in `RANK-PAGERANK`.
+- Knuth, D. E. (1998). The Art of Computer Programming, Volume 2: Seminumerical Algorithms, third edition.
+  Addison-Wesley. Algorithm D of §4.3.1, the division of one number of several digits by another, whose step D3
+  lowers each estimated digit of the quotient against the divisor's second digit before the product is subtracted.
+  Credited in `WIDE-INTEGER` for that step, which Brent & Zimmermann (2010), the book read for the rest of the
+  division, leave as their Exercise 1.20; they cite this volume for the bound on the add-back. Extended: each
+  lowering is counted, and the digit size is a parameter, so the step is run on every dividend and divisor of a few
+  digits in a small base. The book has not yet been read here, so this credit is not yet checked against it.
 - Hoffman, P., & Yergeau, F. (2000). [UTF-16, an encoding of ISO 10646](https://www.rfc-editor.org/rfc/rfc2781).
   RFC 2781. A character number below 0x10000 is one 16-bit unit, and one from 0x10000 to 0x10FFFF is two (§2.1).
   Credited in `SPAN-UNITS`, together with the entry for RFC 3629 below. It is the record read, not the origin of the
@@ -461,6 +490,17 @@ In order of publication. The notebook cites each one in the section that uses it
   multitask learning](https://doi.org/10.1145/1553374.1553516). ICML 2009, 1113–1120. Each feature is added, with a
   sign from a second hash, to the slot one hash gives. Credited in `LEX-HASHING`, extended: one 64-bit FNV-1a hash
   gives both the slot and the sign.
+- Owens, S., Reppy, J., & Turon, A. (2009). [Regular-expression derivatives
+  re-examined](https://doi.org/10.1017/S0956796808007090). Journal of Functional Programming, 19(2), 173–190.
+  Derivatives as "an old, but elegant, technique for compiling regular expressions to deterministic finite-state
+  machines", which "easily supports extending the regular-expression operators with boolean operations, such as
+  intersection and complement"; the authors say "we show how to extend it to handle large character sets (e.g.,
+  Unicode)", and that "the derivatives approach leads to smaller state machines than the traditional algorithm given
+  by McNaughton and Yamada". That much is its abstract, read on the publisher's page, which offers the paper as a PDF
+  only; the paper itself has not been read here, so its construction for large character sets is not claimed to be
+  the one built, and none of its measurements is a test. Credited in `PATTERN-DERIVATIVE` as a record, extended: the
+  letters, the stretches of symbols that no class of the pattern tells apart, are derived in the design and checked
+  by the tests.
 - El-Yaniv, R., & Wiener, Y. (2010). [On the foundations of noise-free selective
   classification](https://jmlr.org/papers/v11/el-yaniv10a.html). Journal of Machine Learning Research, 11, 1605–1641.
   Coverage, and the risk of a classifier that may reject, counted over the answers it gives (Definitions 1 and 2).
@@ -468,22 +508,21 @@ In order of publication. The notebook cites each one in the section that uses it
   those definitions count.
 - Brent, R. P., & Zimmermann, P. (2010). Modern Computer Arithmetic. Version 0.5.9 of 7 October 2010, the electronic
   version, cited by its printed pages. Chapter 1, whole numbers of several words in a fixed base, the sign held
-  apart: the sum with a carry from word to word and the difference with a borrow (Algorithm 1.1, IntegerAddition,
-  pp. 2–3); the product one word of the multiplier at a time (Algorithm 1.2, BasecaseMultiply, p. 4), which they
-  call "schoolbook multiplication" (p. 5); the division with remainder by a normalised divisor, each word of the
-  quotient estimated from the dividend's top two words and the divisor's top one, the product subtracted and the
-  divisor added back while the result is negative (Algorithm 1.6, BasecaseDivRem, p. 15); Euclid's algorithm for
-  the greatest common divisor (Algorithm 1.16, EuclidGcd, p. 30); and text read and written in another base
-  (Algorithms 1.23 and 1.24, IntegerInput and IntegerOutput, p. 38). Credited in `WIDE-INTEGER` and
-  `WIDE-RATIONAL`, extended: the digit size is a parameter of the one division kernel, so its rare steps are run on
-  every dividend and divisor of a few digits in a small base; the divisor is scaled by a multiplier where the book
-  multiplies by a power of two; each estimate is first lowered against the divisor's second digit, the closer
-  estimate the book leaves as its Exercise 1.20 (p. 42), whose steps are credited under The Regents of the
-  University of California (1992); that lowering and the add-back are each counted; every value carries a budget of
-  limbs and a result past it is refused; division is Euclidean; a fraction, which the chapter does not treat, is
-  divided once by the greatest common divisor of its two parts after every operation, so it is always in lowest
-  terms; and a quotient and a fraction are each checked by multiplication alone. Its worked numbers are among the
-  tests: the division of 766 970 544 842 443 844 by 862 664 913 (p. 16), two products (pp. 3 and 4) and the first
+  apart: the sum with a carry from word to word and the difference with a borrow (Algorithm 1.1, IntegerAddition, pp.
+  2–3); the product one word of the multiplier at a time (Algorithm 1.2, BasecaseMultiply, p. 4), which they call
+  "schoolbook multiplication" (p. 5); the division with remainder by a normalised divisor, each word of the quotient
+  estimated from the dividend's top two words and the divisor's top one, the product subtracted and the divisor added
+  back while the result is negative (Algorithm 1.6, BasecaseDivRem, p. 15); Euclid's algorithm for the greatest
+  common divisor (Algorithm 1.16, EuclidGcd, p. 30); and text read and written in another base (Algorithms 1.23 and
+  1.24, IntegerInput and IntegerOutput, p. 38). Credited in `WIDE-INTEGER` and `WIDE-RATIONAL`, extended: the digit
+  size is a parameter of the one division kernel, so its rare steps are run on every dividend and divisor of a few
+  digits in a small base; the divisor is scaled by a multiplier where the book multiplies by a power of two; each
+  estimate is first lowered against the divisor's second digit, the closer estimate the book leaves as its Exercise
+  1.20 (p. 42), credited under Knuth (1998); that lowering and the add-back are each counted; every value carries a
+  budget of limbs and a result past it is refused; division is Euclidean; a fraction, which the chapter does not
+  treat, is divided once by the greatest common divisor of its two parts after every operation, so it is always in
+  lowest terms; and a quotient and a fraction are each checked by multiplication alone. Its worked numbers are among
+  the tests: the division of 766 970 544 842 443 844 by 862 664 913 (p. 16), two products (pp. 3 and 4) and the first
   steps of Euclid's algorithm on 427 419 669 081 and 321 110 693 270 (p. 30). It is the record read, not the origin:
   it sets the product, the division and Euclid's algorithm under the headings "Naive multiplication", "Naive
   division" and "Naive GCD", and calls the division of its §1.4.1 "a classical division algorithm" (p. 23); for the
@@ -603,6 +642,15 @@ In order of publication. The notebook cites each one in the section that uses it
   satisfiability of propositional Horn formulae, Journal of Logic Programming, 1(3), 267–284, which has not yet been
   read here. Extended: rules with a head only, over numbered atoms; every atom with the least round in which it
   follows and the least rule that gives it there; and a separate check that accepts that one result and no other.
+- Encyclopedia of Mathematics (2026). [Sequential probability ratio test](https://encyclopediaofmath.org/wiki/Sequential_probability_ratio_test).
+  The page as last modified on 23 December 2026; it names no author. In place of a sample size fixed ahead,
+  "one chooses two positive constants A < B and sequentially computes the likelihood ratio after each
+  observation", and stops at the first observation after which the ratio is at most A or at least B. Credited
+  in `DATA-BAYES-PREFIX` as the earliest record of the sequential probability ratio test that has been read, and
+  not its origin, extended: the stopping rule alone, on the posterior odds of multinomial naive Bayes, the
+  leading class against every other, each score an enclosure, with a checker; no error probability is claimed.
+  The page says the test was "introduced by A. Wald" and cites Wald, A. (1947), Sequential Analysis, Wiley;
+  that book has not yet been read here.
 
 ### The methods the index's structure rests on
 

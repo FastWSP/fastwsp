@@ -1674,6 +1674,22 @@ test("naive Bayes counted as a fold scores as Python's, as decimal text, and its
   assert.throws(() => unseen.network(8), refusal("OutsideDomain"));
 });
 
+test("the refusals of two folds count their classes and categories in plain words", () => {
+  const { NaiveBayesFold } = make.data;
+  const { InterCoderFold } = measure.stat;
+  const said = (call, reason) => assert.throws(call, refusal("OutsideDomain", { reason }));
+  const [one, two] = [new NaiveBayesFold(3, 1), new NaiveBayesFold(3, 2)];
+  said(() => one.add([0], 1), "class 1; the fold has 1 class");
+  said(() => two.add([0], 2), "class 2; the fold has 2 classes");
+  said(() => two.merge(new NaiveBayesFold(1, 3)), "a fold of 1 term and 3 classes merged into one of 3 terms and 2 classes");
+  said(() => two.merge(one), "a fold of 3 terms and 1 class merged into one of 3 terms and 2 classes");
+  const [k1, k2] = [new InterCoderFold(1), new InterCoderFold(2)];
+  said(() => k1.add(1, 0), "the label 1 is past the 1 category");
+  said(() => k2.add(0, 2), "the label 2 is past the 2 categories");
+  said(() => k2.merge(new InterCoderFold(3)), "a fold of 3 categories merged into one of 2 categories");
+  said(() => k2.merge(k1), "a fold of 1 category merged into one of 2 categories");
+});
+
 test("a gain's intervals, an enclosure and a logarithm are pinned to the bit, as Python's are", () => {
   const { splitGain, informationGain } = measure.stat;
   const { Interval, Rational, log2Fixed } = ground.num;
@@ -2866,8 +2882,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 165);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 14509);
+  assert.equal(caps.length, 167);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 14672);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -2880,7 +2896,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 363);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 366);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);
@@ -2902,7 +2918,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
   const strata = registry.strata();
   assert.deepEqual(strata.map((s) => [s.name, s.rank]),
     [["ground", 1], ["law", 2], ["make", 3], ["know", 4], ["measure", 5], ["search", 6], ["host", 7]]);
-  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex", "vec", "lp", "graph", "bits", "align", "span", "scan", "pick", "tally", "wide", "token", "logic", "fact"],
+  assert.deepEqual(strata[0], { name: "ground", rank: 1, modules: ["num", "seed", "net", "text", "edit", "gate", "block", "lex", "vec", "lp", "graph", "bits", "align", "span", "scan", "pick", "tally", "wide", "token", "logic", "fact", "pattern"],
     question: "What is a number, a network, a text and an edit, and is a given value admissible?" });
   for (const c of caps) assert.ok(strata.find((s) => s.name === c.stratum).modules.includes(c.module), c.code);
   assert.deepEqual(registry.bands(), [{ name: "Law", low: 95 }, { name: "Proof", low: 80 }, { name: "Bound", low: 60 },

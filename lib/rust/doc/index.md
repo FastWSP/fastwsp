@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 165 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 167 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -63,6 +63,7 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`GRAPH-COMPONENTS`](crate::ground::graph::Components) | connected parts, online, each node with a parent edge and a depth | exact | 90 |
 | [`FACT-STORE`](crate::ground::fact::Store) | a set of typed statements over numbers, each with its source and sureness: one order, one digest | exact | 90 |
 | [`FACT-MERGE`](crate::ground::fact::merge) | two sets of statements joined, nothing overwritten: agreements and clashes with both witnesses | exact | 90 |
+| [`PATTERN-DERIVATIVE`](crate::ground::pattern::Pattern) | regular patterns with intersection and complement, matched by derivatives under a budget of states | exact | 76 |
 
 ## [`law`]
 
@@ -115,6 +116,7 @@ How is a network, a table or a broken network produced from a specification?
 | [`DATA-SPLIT`](crate::make::data::split) | aim, select, report split | exact | 95 |
 | [`DATA-TABLE-BYTES`](crate::make::data::Table::bytes) | a table and its parts as ledger fields | exact | 90 |
 | [`DATA-NAIVE-BAYES`](crate::make::data::NaiveBayesFold) | multinomial naive Bayes, counted, then compiled to a network | bounded | 79 |
+| [`DATA-BAYES-PREFIX`](crate::make::data::BayesPrefix) | the fewest words that prove naive Bayes's leading class past given odds, or that none do | certified | 87 |
 | [`FAULT-VARAM`](crate::make::fault::plant) | the four planted faults | exact | 100 |
 | [`FAULT-INVISIBLE`](crate::make::fault::is_invisible) | invisibility check | exact | 100 |
 

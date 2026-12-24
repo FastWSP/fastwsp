@@ -103,7 +103,13 @@
 //! denied and 100,000 two values) and a page of 65,536 of the two values listed;
 //! `match`, the BM25 case's 1,000 documents matched for its query of five terms in one call, under
 //! a margin that takes every document into the tie group: the match, with the sum each term
-//! carried for each document.
+//! carried for each document; `bayes-prefix`, a naive Bayes fold of 2^16 classes over 16 terms,
+//! class `c` given one document of the one word `c mod 16`, and a document of the 16 terms in
+//! order: the fewest words that prove its leading class at odds of 3, at 16 binary places, then
+//! the check of that answer; `pattern-growth`, the automaton of `seq[star(class 97-98), a, class
+//! 97-98 (10 times)]`, 2,049 states of 4 letters; `pattern-shared`, the automaton of
+//! `seq[star(C), C (15 times)]`, `C` the class of the 512 symbols 0, 2, ..., 1,022, 17 states of
+//! 1,024 letters, whose states share `C`'s ranges.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -131,6 +137,7 @@ use fastwsp::ground::logic::{self, Claims, Clauses, Formula};
 use fastwsp::ground::lp::{feasible, verify_feasible, Feasible, Row};
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
+use fastwsp::ground::pattern::{Automaton, Pattern, MAX_STATES};
 use fastwsp::ground::pick::{apportion, decide, Method, Rule};
 use fastwsp::ground::scan::{Matcher, Names, MAX_NODES};
 use fastwsp::ground::seed::Seed;
@@ -142,7 +149,9 @@ use fastwsp::ground::vec::Int8Vectors;
 use fastwsp::ground::wide::{WideInteger, WideRational};
 use fastwsp::know::infer::{horn_closure, HornRules};
 use fastwsp::law::table::{Keep, Point, Role};
-use fastwsp::make::data::{from_points, from_rule, NaiveBayesFold, ObservedFold, Points};
+use fastwsp::make::data::{
+    bayes_prefix, from_points, from_rule, verify_bayes_prefix, NaiveBayesFold, ObservedFold, Points,
+};
 use fastwsp::measure::rank::{
     average_precision, best_match, discounted_cumulated_gain, normalized_discounted_cumulated_gain,
     pagerank, Collection,
@@ -1123,6 +1132,64 @@ fn main() {
         measure(|| best_match(&collection, &long, &[&long], k1, b, 0, &wide).expect("a match"));
     assert_eq!(found.carried(), &[vec![]]);
     assert!(peak <= 32 + 96 * long.len() + 32 + 512);
+
+    let classes = 1_usize << 16;
+    let mut fold = NaiveBayesFold::new(16, classes).expect("a fold");
+    for c in 0..classes {
+        fold.add(&[c % 16], c).expect("a document");
+    }
+    let document: Vec<usize> = (0..16).collect();
+    let odds = Rational::integer(3);
+    let (peak, held, prefix) =
+        measure(|| bayes_prefix(&fold, &document, &odds, 16).expect("a prefix"));
+    // The design's formula: 16 bytes a class for the running scores and 16 for the weight of an
+    // unseen term, beyond the fold and the document; the checker 16 a class.
+    assert!(peak <= 32 * classes + 512);
+    print("bayes-prefix", (peak, held));
+    let (peak, _, reasons) =
+        measure(|| verify_bayes_prefix(&fold, &document, &prefix).expect("a check"));
+    assert!(reasons.is_empty());
+    assert!(peak <= 16 * classes + 512);
+
+    // The design's formula for an automaton: 64 bytes a node of the states' patterns together and
+    // of the one derivative in flight, 4 a cell of the table, 2 a state, 4 a letter, and 4 KiB;
+    // once built it keeps the table, the marks, the cuts and the pattern.
+    let bound = |states: usize, letters: usize, nodes: usize, flight: usize| {
+        64 * (nodes + flight) + 4 * states * letters + 2 * states + 4 * letters + 4096
+    };
+    let kept = |states: usize, letters: usize, pattern: &Pattern| {
+        4 * states * letters + 2 * states + 4 * letters + 64 * pattern.nodes() + 4096
+    };
+    let ab = Pattern::symbols(&[(97, 98)]).expect("a class");
+    let mut parts = vec![
+        ab.star().expect("a star"),
+        Pattern::symbols(&[(97, 97)]).expect("a class"),
+    ];
+    parts.extend(std::iter::repeat_n(ab, 10));
+    let growth = Pattern::seq(&parts).expect("the pattern");
+    let (peak, held, machine) =
+        measure(|| Automaton::compile(&growth, MAX_STATES).expect("the automaton"));
+    let (states, letters) = (machine.states() as usize, machine.cuts().len());
+    assert_eq!((states, letters), (2049, 4));
+    // The states' patterns hold 97,280 nodes together, the largest 80.
+    assert!(peak <= bound(states, letters, 97_280, 80 * 80));
+    assert!(held <= kept(states, letters, &growth));
+    print("pattern-growth", (peak, held));
+    drop(machine);
+    let ranges: Vec<(u32, u32)> = (0..512).map(|i| (2 * i, 2 * i)).collect();
+    let class = Pattern::symbols(&ranges).expect("the class");
+    let mut parts = vec![class.star().expect("a star")];
+    parts.extend(std::iter::repeat_n(class, 15));
+    let shared = Pattern::seq(&parts).expect("the pattern");
+    let (peak, held, machine) = measure(|| Automaton::compile(&shared, 17).expect("the automaton"));
+    let (states, letters) = (machine.states() as usize, machine.cuts().len());
+    assert_eq!((states, letters), (17, 1024));
+    // 1,542 nodes together, the largest 138; copied, the states' ranges alone would be 5,636,096
+    // bytes.
+    assert!(peak <= bound(states, letters, 1_542, 138 * 138));
+    assert!(peak < 5_636_096);
+    assert!(held <= kept(states, letters, &shared));
+    print("pattern-shared", (peak, held));
 }
 
 /// The tally cases' 100,000 tokens of so many names: token `i` is `w` followed by the top of
