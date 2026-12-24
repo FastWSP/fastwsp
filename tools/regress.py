@@ -469,6 +469,28 @@ def lp_simplex():
             run(lambda: maximize([([1], 1)], [1, 1])), run(lambda: maximize([([1 << 127], 1)], [1])))
 
 
+@case("ground.lp.feasible", "ground.lp.verify_feasible", "ground.lp.feasible_bytes", "ground.lp.feasible_read",
+      "ground.lp.feasible_digest")
+def lp_strict():
+    from fastwsp.ground.lp import feasible, feasible_bytes, feasible_digest, feasible_read, verify_feasible
+    top = (1 << 127) - 1
+    edge = [([1], 1), ([-1], -1)]
+    systems = [([([-1, 1], -2), ([1, -1], 1), ([-1, 0], 0), ([0, -1], 0)], [True] * 4), ([([1], 25), ([-1], -32)], [False, False]),
+               (edge, [False, False]), (edge, [True, False]), (edge, [True, True]), ([([1], 1), ([-1], 0)], [True, True]),
+               ([], []), ([([], 0)], [True]), ([([1, 1], 2), ([-1, 0], -1), ([0, -1], -1)], [True, False, False]),
+               ([([1], F(1, 3)), ([-1], F(-1, 4))], [True, True]), ([([top], top)], [True]), ([([1], -top - 1)], [False])]
+    answers = [feasible(rows, strict) for rows, strict in systems]
+    return (answers, [verify_feasible(r, s, a) for (r, s), a in zip(systems, answers)],
+            [feasible_bytes(a).hex() for a in answers], [feasible_digest(a) for a in answers],
+            [feasible_read(feasible_bytes(a)) for a in answers],
+            verify_feasible(edge, [False, False], ("none", [1, 1])), verify_feasible(edge, [True, False], ("point", [1], 1)),
+            verify_feasible(edge, [False, False], ("nope",)), run(lambda: feasible([([1], 1)], [])),
+            run(lambda: feasible([([1], 1), ([1, 1], 1)], [False, False])), run(lambda: feasible([([0] * 1021, 0)], [False])),
+            run(lambda: feasible([([-top - 1], 0)], [True])), run(lambda: verify_feasible([([top], 0)], [False], ("point", [2], 1))),
+            run(lambda: feasible_read(b"feasible none 1\n")), run(lambda: feasible_bytes(("nope",))),
+            run(lambda: feasible_digest(("point", [1]))))
+
+
 @case("ground.graph.Rows", "ground.graph.Propagated", "ground.graph.propagate")
 def graph_rows_and_propagate():
     from fastwsp.ground.graph import Rows, propagate
@@ -718,6 +740,56 @@ def align_diff():
     refused = [run(lambda: common_length([], [], 0)), run(lambda: diff_script(["a"], ["b"], 3)),
                run(lambda: diff_script(["a"] * 8192, ["a"] * 8192, 2 ** 64 - 1))]
     return values, lengths, refused
+
+
+@case("ground.span.UnitIndex", "ground.span.check_index")
+def span_units():
+    from fastwsp.ground.span import UnitIndex, check_index
+    text = "aé€😀z"
+    index = UnitIndex(text, 4)
+    units = ("byte", "scalar", "utf16")
+    converted = [[run(lambda o=offset, a=source, b=target: index.convert(text, o, a, b))
+                  for offset in range(13)] for source in units for target in units]
+    beside = [[run(lambda o=offset, a=unit: index.neighbours(text, o, a)) for offset in range(13)] for unit in units]
+    lengths = [index.length(unit) for unit in units]
+    read = UnitIndex.read(index.bytes())
+    return (converted, beside, lengths, index.stride, index.marks, index.bytes().hex(), index.digest(), read == index,
+            repr(index), check_index(text, index), check_index("😀€éaz", index), run(lambda: UnitIndex(text, 0)),
+            run(lambda: index.length("chars")), run(lambda: UnitIndex.read(index.bytes()[:-1])),
+            UnitIndex("", 1).digest(), [UnitIndex(text, stride).digest() for stride in (1, 5, 64)])
+
+
+@case("ground.span.Span", "ground.span.Run", "ground.span.Cover", "ground.span.cover", "ground.span.check_cover")
+def span_cover():
+    from fastwsp.ground.span import Cover, Run, Span, check_cover, cover
+    spans = [Span(2, 6, 7), Span(4, 9, 3), Span(6, 9, 7), Span(10, 10, 5)]
+    c = cover(12, spans)
+    runs = [(type(r) is Run, r.start, r.end, r.labels, repr(r)) for r in c.runs()]
+    return (runs, c.length, c.count, c.run(2) == c.runs()[2], c.run(4), c.bytes().hex(), c.digest(), repr(c),
+            Cover.read(c.bytes()) == c, check_cover(12, spans, c), check_cover(12, spans[:1], c),
+            [(s.start, s.end, s.label, repr(s), hash(s) == hash(Span(s.start, s.end, s.label))) for s in spans],
+            cover(0, []).digest(), cover(5, []).digest(), cover(2 ** 64 - 1, [Span(0, 2 ** 64 - 1, 2 ** 32 - 1)]).digest(),
+            run(lambda: Span(5, 4, 0)), run(lambda: cover(3, [Span(0, 4, 0)])), run(lambda: Cover.read(c.bytes()[:-1])),
+            run(lambda: Span(0, 1, 2 ** 32)), run(lambda: Span(-1, 1, 0)))
+
+
+@case("ground.span.Nesting", "ground.span.Forest", "ground.span.nest", "ground.span.check_nesting")
+def span_nest():
+    from fastwsp.ground.span import Forest, Nesting, Span, check_nesting, nest
+    spans = [Span(0, 10, 1), Span(2, 5, 2), Span(2, 5, 3), Span(6, 9, 2), Span(7, 8, 4), Span(12, 14, 1)]
+    nesting = nest(spans)
+    forest = nesting.forest
+    crossing = [Span(0, 4, 0), Span(2, 6, 0), Span(5, 9, 0), Span(1, 3, 0)]
+    crossed = nest(crossing)
+    return (type(nesting) is Nesting, type(forest) is Forest, nesting.kind, nesting.crossing, len(forest),
+            [(forest.parent(i), forest.depth(i), forest.span(i) == spans[i] if i < 6 else forest.span(i))
+             for i in range(7)],
+            [(forest.chain(p), forest.innermost(p)) for p in range(16)], nesting.bytes().hex(), nesting.digest(),
+            repr(nesting), repr(forest), Nesting.read(nesting.bytes()) == nesting, check_nesting(spans, nesting),
+            check_nesting(spans[:5], nesting), crossed.kind, crossed.crossing, crossed.forest, crossed.bytes().hex(),
+            crossed.digest(), repr(crossed), check_nesting(crossing, crossed), check_nesting(spans, crossed),
+            nest([]).digest(), run(lambda: nest([Span(0, 4, 0), Span(3, 3, 0)])),
+            run(lambda: Nesting.read(nesting.bytes()[:-1])))
 
 
 # law

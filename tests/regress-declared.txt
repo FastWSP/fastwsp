@@ -1,5 +1,5 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities ALIGN-EDIT and ALIGN-DIFF are added after BITS-SET: the fewest substitutions, deletions and insertions between two token sequences, in two rows, and the least script that reaches them, one byte a cell, the script checked against the two sequences in one pass and the table refused past a stated product; the longest common subsequence's length and a shortest script of deletions and insertions only, the same table with no substitution (LLD §6.41)
-registry_strata_bands_and_checks the ground stratum holds align
-registry_records the registry holds 139 capabilities, with ALIGN-EDIT and ALIGN-DIFF
+registry_capabilities LP-STRICT is added after LP-SIMPLEX, and SPAN-UNITS, SPAN-COVER and SPAN-NEST after ALIGN-DIFF: rows with strict ones decided by one exact linear program through `maximize`, the answer a point with its gap or multipliers that combine the rows to 0 ≤ a negative number or to 0 < 0, checked against the rows and the marks alone; an offset converted among bytes, scalar values and UTF-16 units exactly, labelled intervals as the one partition into maximal runs, and whether intervals nest, with the forest or a pair that crosses (LLD §6.43, §6.42)
+registry_strata_bands_and_checks the ground stratum holds span
+registry_records the registry holds 143 capabilities, with LP-STRICT, SPAN-UNITS, SPAN-COVER and SPAN-NEST

@@ -87,8 +87,13 @@ export declare namespace ground {
     const tile: typeof m.lex_tile;
   }
   namespace lp {
+    const feasible: typeof m.lp_feasible;
+    const feasibleBytes: typeof m.lp_feasible_bytes;
+    const feasibleDigest: typeof m.lp_feasible_digest;
+    const feasibleRead: typeof m.lp_feasible_read;
     const maximize: typeof m.lp_maximize;
     const verify: typeof m.lp_verify;
+    const verifyFeasible: typeof m.lp_verify_feasible;
   }
   namespace net {
     const Address: typeof m.Address;
@@ -115,6 +120,24 @@ export declare namespace ground {
   namespace seed {
     const Seed: typeof m.Seed;
     type Seed = m.Seed;
+  }
+  namespace span {
+    const Cover: typeof m.Cover;
+    type Cover = m.Cover;
+    const Forest: typeof m.Forest;
+    type Forest = m.Forest;
+    const Nesting: typeof m.Nesting;
+    type Nesting = m.Nesting;
+    type Run = m.span_Run;
+    const Span: typeof m.Span;
+    type Span = m.Span;
+    const UnitIndex: typeof m.UnitIndex;
+    type UnitIndex = m.UnitIndex;
+    const checkCover: typeof m.span_check_cover;
+    const checkIndex: typeof m.span_check_index;
+    const checkNesting: typeof m.span_check_nesting;
+    const cover: typeof m.span_cover;
+    const nest: typeof m.span_nest;
   }
   namespace text {
     const length: typeof m.text_length;

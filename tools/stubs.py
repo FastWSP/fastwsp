@@ -48,6 +48,8 @@ FRACTION = "Fraction"
 LP = ('tuple[Literal["optimal"], Fraction, list[Fraction], list[Fraction]]'
       ' | tuple[Literal["unbounded"], list[Fraction], list[Fraction]]'
       ' | tuple[Literal["infeasible"], list[Fraction]]')  # an answer of a linear program, with its certificate
+FEASIBLE = ('tuple[Literal["point"], list[Fraction], Fraction]'
+            ' | tuple[Literal["none"], list[Fraction]]')  # an answer for rows with strict ones: a point, or multipliers
 BUILT = {
     # the type aliases of the binding
     "Row": f"tuple[{POINT}, list[Fraction]]",
@@ -72,11 +74,17 @@ BUILT = {
     "fastwsp.ground.vec.Int8Vectors.bound ->": FRACTION,
     "fastwsp.ground.vec.Int8Vectors.__array_interface__ ->": "dict[str, Any]",
     "fastwsp.ground.lp.maximize ->": LP,
+    "fastwsp.ground.span.Run.labels ->": "tuple[int, ...]",
     "fastwsp.ground.graph.Rows.share ->": FRACTION,
     "fastwsp.ground.graph.Propagated.lower ->": FRACTION,
     "fastwsp.ground.graph.Propagated.upper ->": FRACTION,
     "fastwsp.ground.graph.Propagated.slack ->": FRACTION,
     "fastwsp.ground.lp.verify(solution)": "tuple[Any, ...]",
+    "fastwsp.ground.lp.feasible ->": FEASIBLE,
+    "fastwsp.ground.lp.feasible_read ->": FEASIBLE,
+    "fastwsp.ground.lp.verify_feasible(answer)": "tuple[Any, ...]",
+    "fastwsp.ground.lp.feasible_bytes(answer)": "tuple[Any, ...]",
+    "fastwsp.ground.lp.feasible_digest(answer)": "tuple[Any, ...]",
     "fastwsp.ground.lex.tile(cutoff)": f'Literal["liberal", "conservative"] | {EXACT}',
     "fastwsp.ground.lex.Tiling.smoothed ->": f"list[{FRACTION}]",
     "fastwsp.ground.lex.Tiling.depths ->": f"list[{FRACTION}]",
@@ -370,7 +378,7 @@ class Binding:
         for m in re.finditer(r"#\[pyclass\(", text):
             j = closing(text, m.start() + 1)
             head = re.sub(r"\s+", " ", src[m.start() + 10:j - 2])
-            s = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub )?struct (\w+)").match(text, j)
+            s = re.compile(r"\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\(crate\))? )?struct (\w+)").match(text, j)
             flags = {f.strip() for f in head.split(",") if "=" not in f}
             info = dict(re.findall(r'(\w+) = "([^"]*)"', head))
             fields = []

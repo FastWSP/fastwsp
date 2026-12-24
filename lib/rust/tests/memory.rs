@@ -50,7 +50,12 @@
 //! numeral `i mod 13` for the type: the fold of the text, its result, and the text's marks;
 //! `align`, two sequences of 1,000 tokens, token `i` of the first `t` followed by `i mod 97` and of
 //! the second by `7i mod 89`: their least edit script, dropped, then their least script of
-//! deletions and insertions only, a table of a byte a cell each time.
+//! deletions and insertions only, a table of a byte a cell each time;
+//! `span`, the unit index of a text of 1 MiB at a stride of 64, and the cover and the nesting of
+//! 100,000 spans, 50,000 nested pairs along a line of 1,000,000 positions;
+//! `strict`, rows with strict ones decided and the answer checked: 64 rows of 8 numbers, row `r`'s
+//! coefficient `j` being `7919·r·(j + 1) mod 7 − 3` and its right side `4 + r mod 5`, strict
+//! where `r mod 3` is 0.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -73,9 +78,11 @@ use fastwsp::ground::lex::{
     block_scores, hashed_counts, pair_likelihood, tile, Cutoff, PunktContextFold, PunktFold,
     Splitter, SuffixRules,
 };
+use fastwsp::ground::lp::{feasible, verify_feasible, Feasible, Row};
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
 use fastwsp::ground::seed::Seed;
+use fastwsp::ground::span::{cover, nest, Span, UnitIndex};
 use fastwsp::ground::text::parse;
 use fastwsp::ground::vec::Int8Vectors;
 use fastwsp::law::table::{Keep, Point, Role};
@@ -529,6 +536,97 @@ fn main() {
     });
     assert_eq!(costs, (985, 1_640, 180));
     print("align", (peak, held));
+    drop((splitter, text));
+
+    let mut text = "aé€😀z".repeat(95_325);
+    text.push('a');
+    let spans: Vec<Span> = (0..50_000_usize)
+        .flat_map(|i| {
+            let outer = Span::new(20 * i, 20 * i + 10, (i % 7) as u32).expect("a span");
+            let inner = Span::new(20 * i + 2, 20 * i + 5, 7 + (i % 3) as u32).expect("a span");
+            [outer, inner]
+        })
+        .collect();
+    let (peak, held, (index, runs, nesting)) = measure(|| {
+        let index = UnitIndex::new(&text, 64).expect("the index");
+        let runs = cover(1_000_000, &spans).expect("the cover");
+        let nesting = nest(&spans).expect("the nesting");
+        (index, runs, nesting)
+    });
+    assert_eq!(
+        (text.len(), index.marks(), runs.count()),
+        (1 << 20, 16_384, 200_000)
+    );
+    assert_eq!(nesting.forest().map(|forest| forest.len()), Some(100_000));
+    print("span", (peak, held));
+    drop((text, spans, index, runs, nesting));
+
+    let rows: Vec<Row> = (0..64_i128)
+        .map(|r| {
+            let a = (0..8_i128).map(|j| Rational::integer(r * (j + 1) * 7919 % 7 - 3));
+            (a.collect(), Rational::integer(4 + r % 5))
+        })
+        .collect();
+    let marks: Vec<bool> = (0..64).map(|r| r % 3 == 0).collect();
+    let (peak, held, answer) = measure(|| {
+        let answer = feasible(&rows, &marks).expect("the rows decided");
+        let reasons = verify_feasible(&rows, &marks, &answer).expect("the answer checked");
+        assert!(reasons.is_empty(), "{reasons:?}");
+        answer
+    });
+    assert!(matches!(&answer, Feasible::Point { gap, .. } if *gap == Rational::ONE));
+    // The bound the design states for the peak of m rows of n numbers: held here, and over
+    // every small shape with right sides that give a point and that give none.
+    let bound = |m: usize, n: usize| {
+        32 * (m + 1) * (n + 3) + 64 * (n + 1) * (m + n + 3) + 32 * (3 * m + 8 * n + 12)
+    };
+    assert!(peak <= bound(64, 8), "the peak {peak} is past the bound");
+    print("strict", (peak, held));
+    let mut kinds = [0_usize; 2];
+    for (m, n, shift) in (0..=12)
+        .flat_map(|m| (0..=6).map(move |n| (m, n)))
+        .flat_map(|(m, n)| [4_i128, 0, -4].map(|shift| (m, n, shift)))
+    {
+        let rows: Vec<Row> = (0..m as i128)
+            .map(|r| {
+                let a = (0..n as i128).map(|j| Rational::integer(r * (j + 1) * 7919 % 7 - 3));
+                (a.collect(), Rational::integer(shift + r % 5 - 2))
+            })
+            .collect();
+        let marks: Vec<bool> = (0..m).map(|r| r % 3 == 0).collect();
+        let (peak, _, answer) = measure(|| feasible(&rows, &marks).expect("the rows decided"));
+        assert!(
+            peak <= bound(m, n),
+            "{m} rows of {n}: {peak} is past the bound"
+        );
+        kinds[usize::from(matches!(answer, Feasible::Point { .. }))] += 1;
+    }
+    assert!(kinds.iter().all(|&k| k > 50), "{kinds:?}");
+    // The two corners of the limit of 1,048,576 numbers, where the bound is largest: the most
+    // rows there may be, of no variable, with a point and with none; and one row of the most
+    // numbers there may be.
+    for (m, n, side, point) in [
+        (349_523_usize, 0_usize, 1_i128, true),
+        (349_523, 0, 0, false),
+        (1, 1_020, 1, true),
+        (1, 1_020, 0, false),
+    ] {
+        let rows: Vec<Row> = (0..m)
+            .map(|_| (vec![Rational::ZERO; n], Rational::integer(side)))
+            .collect();
+        let marks = vec![true; m];
+        let (peak, _, answer) = measure(|| feasible(&rows, &marks).expect("the rows decided"));
+        assert_eq!(
+            matches!(answer, Feasible::Point { .. }),
+            point,
+            "{m} rows of {n}"
+        );
+        assert!(
+            peak <= bound(m, n),
+            "{m} rows of {n}: {peak} is past the bound {}",
+            bound(m, n)
+        );
+    }
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

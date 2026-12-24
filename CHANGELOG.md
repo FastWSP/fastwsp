@@ -7,6 +7,61 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::span`, a new module of three capabilities: offsets in three units, labelled intervals as a tiling, and
+  intervals as a forest ([§6.42 of the design](FASTWSP-SPEC-LLD.md#642-offsets-in-three-units-a-tiling-and-a-forest-of-spans-span-units-span-cover-span-nest)). Nothing in it knows a language or a script: it reads the
+  first byte of each character and nothing else.
+- `Unit`, `UnitIndex` and `check_index` (SPAN-UNITS): an offset counted in bytes of UTF-8, in scalar values or in
+  UTF-16 units is converted to another unit, exactly. `UnitIndex::new(text, stride)` keeps the text's three lengths
+  and a mark every `stride` bytes, 24 bytes a mark and no copy of the text; `convert(text, offset, from, to)` reads at
+  most `stride + 8` bytes of the text. An offset inside a character is refused, with the two boundaries beside it,
+  and `neighbours` gives those two. The widths are the ones RFC 3629 and RFC 2781 define, read from the first byte of
+  each character; nothing is encoded or decoded.
+- `Span`, `Run`, `Cover`, `cover` and `check_cover` (SPAN-COVER): any labelled intervals over a sequence, as its one
+  partition into maximal runs, each with the set of labels at its positions, the gaps included. Every position lies in
+  exactly one run, so the pieces of a byte sequence, joined, are the sequence. The intervals may overlap, repeat and
+  come in any order.
+- `Nesting`, `Forest`, `nest` and `check_nesting` (SPAN-NEST): whether intervals nest, any two being disjoint or one
+  inside the other. Where they do, the forest: each interval's parent and depth, the innermost interval at a position
+  and the chain of those that contain it. Where they do not, two that cross. Of two equal intervals the one given
+  later is the inner.
+- Each of the three answers is checked apart: `check_index`, `check_cover` and `check_nesting` read the input and the
+  answer and call nothing of the method that made it. Each value has one byte form with `bytes()`, `digest()` and
+  `read`, every offset 8 bytes wide on every platform; on a 32-bit platform a number past `2^32 − 1` is refused on
+  reading with `Overflow`.
+- Python `fastwsp.ground.span`: `UnitIndex`, `Span`, `Run`, `Cover`, `cover`, `Nesting`, `Forest`, `nest`,
+  `check_index`, `check_cover` and `check_nesting`, a unit by its name, `"byte"`, `"scalar"` or `"utf16"`.
+  JavaScript `ground.span`: the same, with `checkIndex`, `checkCover` and `checkNesting`, a run a plain frozen
+  record; spans are read from an array of `Span`s or of records and are not consumed.
+- `ground::lp::feasible`, `verify_feasible` and `Feasible` (LP-STRICT): rows `a · x ≤ β`, each with a mark that makes
+  it strict, `a · x < β`, decided with a proof either way. `feasible(rows, strict)` gives `Feasible::Point { x, gap }`,
+  a point that meets every row and every strict one by the gap, which is above zero and the largest there is up to 1;
+  or `Feasible::None { y }`, one multiplier a row, none negative, that combine the rows to `0 ≤ a negative number`, or
+  to `0 < 0` where a strict row is among those used. `verify_feasible(rows, strict, &answer)` checks either against
+  the rows and the marks alone and gives its reasons, without running the method. The decision is one exact linear
+  program through `maximize`, which keeps every result it had; it refuses past 1,048,576 numbers, counted as
+  `(m + 1)(n + 2) + (n + 1)(m + n + 3)` for `m` rows of `n`, and with `Overflow` where `maximize` does. An answer has
+  canonical bytes, `Feasible::bytes`, `read` and `digest`, also as the module's `feasible_bytes`, `feasible_read` and
+  `feasible_digest`, and `read` takes only bytes an answer writes
+  ([§6.43 of the design](FASTWSP-SPEC-LLD.md#643-rows-with-strict-ones-a-point-or-multipliers-that-refute-them-lp-strict)).
+- Python `fastwsp.ground.lp.feasible`, `verify_feasible`, `feasible_bytes`, `feasible_read` and `feasible_digest`, an
+  answer a tuple `("point", x, gap)` or `("none", y)` of `Fraction`s; JavaScript `ground.lp.feasible`,
+  `verifyFeasible`, `feasibleBytes`, `feasibleRead` and `feasibleDigest`, an answer an array of exact text.
+
+### Tests
+
+- `tests/test_span.py` and `tests/test_js_span.mjs` hold the module's cases on the two packages, with the same
+  digests as the crate's own tests. The memory run has a case `span`: the index of a text of 1 MiB at a stride of 64
+  and the cover and the nesting of 100,000 spans.
+- `tests/reference/span.py` is a plain reference for the module, the slow and obvious method in standard-library
+  Python, written apart from the crate; `tests/test_span_reference.py` holds the built package to it on every small
+  input, with the bytes of each answer, and gives each checker answers forged as bytes: each is refused, and a true
+  one passes beside it.
+- `tools/stubs.py` reads a class of the binding that another file of the binding reaches, `pub(crate) struct`.
+
 ## 0.9.1
 
 ### Added

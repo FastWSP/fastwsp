@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 139 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 143 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -38,11 +38,15 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`LEX-PUNKT-TOKEN`](crate::ground::lex::PunktContextFold) | Punkt's token stage: each full stop decided from the token after it | certified | 87 |
 | [`VEC-INT8`](crate::ground::vec::Int8Vectors) | int8 codes of vectors, with an exact similarity and a certified bound | certified | 87 |
 | [`LP-SIMPLEX`](crate::ground::lp::maximize) | linear programs, exact and certified | exact | 88 |
+| [`LP-STRICT`](crate::ground::lp::feasible) | rows, strict ones included: a point, or multipliers that refute them | exact | 83 |
 | [`GRAPH-ROWS`](crate::ground::graph::Rows) | weighted rows, held exactly and compactly | exact | 95 |
 | [`GRAPH-PROPAGATE`](crate::ground::graph::propagate) | a fixed number of propagation steps in integers, every floor counted | certified | 82 |
 | [`BITS-SET`](crate::ground::bits::Bits) | sets as bitsets, counted exactly | exact | 95 |
 | [`ALIGN-EDIT`](crate::ground::align::edit_distance) | the fewest substitutions, deletions and insertions between two token sequences, with the script | exact | 83 |
 | [`ALIGN-DIFF`](crate::ground::align::common_length) | the longest common subsequence's length and a shortest script of deletions and insertions only | exact | 83 |
+| [`SPAN-UNITS`](crate::ground::span::Unit) | an offset converted among bytes, scalar values and UTF-16 units, exactly | exact | 95 |
+| [`SPAN-COVER`](crate::ground::span::Span) | labelled intervals as the ordered partition into maximal runs, gaps included | exact | 90 |
+| [`SPAN-NEST`](crate::ground::span::Nesting) | whether intervals nest, with the forest or a crossing pair | exact | 95 |
 
 ## [`law`]
 

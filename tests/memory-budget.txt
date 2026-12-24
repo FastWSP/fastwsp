@@ -31,6 +31,8 @@ rust punkt 949248
 rust likelihood 1024
 rust punkt-token 1498112
 rust align 1129472
+rust span 10992640
+rust strict 72704
 js load 1376256
 js forward 655360
 js stream 327680
@@ -58,3 +60,5 @@ js punkt 983040
 js likelihood 65536
 js punkt-token 1310720
 js align 1179648
+js span 10813440
+js strict 131072

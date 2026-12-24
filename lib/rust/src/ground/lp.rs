@@ -3,6 +3,7 @@
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
 //! - LP-SIMPLEX linear programs, exact and certified: [`maximize`], [`verify`], [`Solution`], [`Row`], implemented
+//! - LP-STRICT rows, strict ones included: a point, or multipliers that refute them: [`feasible`], [`verify_feasible`], [`Feasible`], [`feasible_bytes`], [`feasible_read`], [`feasible_digest`], implemented
 //!
 //! A linear program here is `max g · x` subject to rows `a_r · x ≤ β_r`, with `x` free in Qⁿ.
 //! Its dual is `min Σ u_r β_r` subject to `Σ u_r a_r = g`, `u ≥ 0`. Each may be feasible or not,
@@ -27,8 +28,18 @@
 //! Every pivot is exact, so the ties are exact and the theorem holds as stated. The point `x`
 //! solves the rows the final basis holds tight; where they do not fix every coordinate, the free
 //! ones are 0, and every such point is optimal.
+//!
+//! **Rows with strict ones.** [`feasible`] takes rows and, beside each, a mark that makes it
+//! `a_r · x < β_r`, and says whether one point meets them all. The answer is proved either way:
+//! a point with the gap it keeps from every strict row, or multipliers `y ≥ 0` with
+//! `Σ y_r a_r = 0` that add the rows to `0 ≤ Σ y_r β_r < 0`, or to `0 < 0` where the sum is 0
+//! and a strict row is among those used. Dantzig (1963, §6-4) gives both alternatives in
+//! homogeneous form, as Theorems 6 and 8; the form with right sides and marks is derived from
+//! [`maximize`]'s certificates. [`verify_feasible`] checks an answer against the rows and the
+//! marks alone, and [`Feasible`] has canonical bytes and a digest.
 
 use crate::ground::num::Rational;
+use crate::ground::text::{hex, Sha256};
 use crate::Error;
 
 /// A row `a · x ≤ β`: its coefficients and its right side.
@@ -465,6 +476,465 @@ pub fn verify(rows: &[Row], g: &[Rational], solution: &Solution) -> Result<Vec<S
     Ok(reasons)
 }
 
+/// What rows `a_r · x ≤ β_r`, some of them marked strict (`a_r · x < β_r`), give: a point that
+/// meets them all, or multipliers that refute them. Either is its own proof, and
+/// [`verify_feasible`] checks it against the rows and the marks alone.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lp::{feasible, Feasible};
+/// use fastwsp::ground::num::Rational;
+///
+/// // x < 1 and x ≥ 1: the two rows, added, say 0 < 0.
+/// let r = Rational::integer;
+/// let rows = vec![(vec![r(1)], r(1)), (vec![r(-1)], r(-1))];
+/// let answer = feasible(&rows, &[true, false])?;
+/// assert_eq!(answer, Feasible::None { y: vec![r(1), r(1)] });
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Feasible {
+    /// Every row is met at `x`, the strict ones by at least `gap`, which is above zero.
+    Point {
+        /// A point that meets every row.
+        x: Vec<Rational>,
+        /// What every strict row keeps, `a_r · x + gap ≤ β_r`: above zero, and from [`feasible`]
+        /// the largest there is up to 1.
+        gap: Rational,
+    },
+    /// No point meets the rows: one multiplier a row, `y ≥ 0`, `Σ y_r a_r = 0`, and
+    /// `Σ y_r β_r < 0`, or `Σ y_r β_r = 0` with a strict row among those `y` uses.
+    None {
+        /// One multiplier for each row.
+        y: Vec<Rational>,
+    },
+}
+
+/// The header line of an answer's bytes, padded with spaces so that the line and its line feed
+/// fill a multiple of 8 bytes.
+fn feasible_header(word: &str, count: usize) -> String {
+    let mut head = format!("feasible {word} {count}");
+    while (head.len() + 1) % 8 != 0 {
+        head.push(' ');
+    }
+    head.push('\n');
+    head
+}
+
+impl Feasible {
+    /// The bytes, a piece at a time, so a digest hashes them as they are written.
+    fn write(&self, put: &mut impl FnMut(&[u8])) {
+        let (word, numbers, gap) = match self {
+            Feasible::Point { x, gap } => ("point", x.as_slice(), Some(gap)),
+            Feasible::None { y } => ("none", y.as_slice(), None),
+        };
+        put(feasible_header(word, numbers.len()).as_bytes());
+        for r in numbers.iter().chain(gap) {
+            put(&r.numerator().to_le_bytes());
+            put(&r.denominator().to_le_bytes());
+        }
+    }
+
+    /// The bytes: a text line, `feasible point <n>` or `feasible none <m>`, padded with spaces
+    /// so that the line and its line feed fill a multiple of 8 bytes; then each number in 32
+    /// bytes, its numerator and then its denominator, each an `i128`, little-endian, the
+    /// fraction in lowest terms with its denominator above zero. A point's numbers are `x` and
+    /// then the gap; the others are `y`.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::lp::Feasible;
+    /// use fastwsp::ground::num::Rational;
+    ///
+    /// let answer = Feasible::None { y: vec![Rational::ONE, Rational::ONE] };
+    /// let bytes = answer.bytes();
+    /// assert_eq!((&bytes[..16], bytes.len()), (&b"feasible none 2\n"[..], 80));
+    /// assert_eq!(Feasible::read(&bytes)?, answer);
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn bytes(&self) -> Vec<u8> {
+        let count = match self {
+            Feasible::Point { x, .. } => x.len() + 1,
+            Feasible::None { y } => y.len(),
+        };
+        let mut out = Vec::with_capacity(count.saturating_mul(32).saturating_add(40));
+        self.write(&mut |b| out.extend_from_slice(b));
+        out
+    }
+
+    /// The answer whose bytes these are. Refused with `OutsideDomain` unless they are exactly
+    /// what [`Feasible::bytes`] writes for the answer read: a header of another word or
+    /// padding, a count with a leading zero or too large to hold, a length that is not the
+    /// header's and 32 bytes for each number it promises, and a number not in lowest terms or
+    /// with a denominator not above zero are all refused. It does not judge the answer:
+    /// [`verify_feasible`] does.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::lp::Feasible;
+    /// use fastwsp::ground::num::Rational;
+    ///
+    /// let answer = Feasible::Point { x: vec![], gap: Rational::ONE };
+    /// assert_eq!(Feasible::read(&answer.bytes())?, answer);
+    /// assert!(Feasible::read(b"feasible none 1\n").is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn read(bytes: &[u8]) -> Result<Feasible, Error> {
+        let refuse = |reason: &str| Error::OutsideDomain {
+            operation: "reading an answer for rows with strict ones",
+            reason: reason.into(),
+        };
+        let lf = bytes
+            .iter()
+            .position(|&b| b == b'\n')
+            .ok_or_else(|| refuse("there is no header line"))?;
+        let line =
+            std::str::from_utf8(&bytes[..lf]).map_err(|_| refuse("the header is not text"))?;
+        let mut words = line.trim_end_matches(' ').split(' ');
+        let point = match (words.next(), words.next()) {
+            (Some("feasible"), Some("point")) => true,
+            (Some("feasible"), Some("none")) => false,
+            _ => return Err(refuse("the header names no answer")),
+        };
+        let count: usize = match (words.next().map(str::parse), words.next()) {
+            (Some(Ok(count)), None) => count,
+            _ => return Err(refuse("the header's count does not read")),
+        };
+        // The length is tested before anything is allocated, so a count is never trusted.
+        let numbers = if point {
+            count.checked_add(1)
+        } else {
+            Some(count)
+        };
+        let length = numbers
+            .and_then(|k| k.checked_mul(32))
+            .and_then(|k| k.checked_add(lf + 1));
+        let (Some(numbers), true) = (numbers, length == Some(bytes.len())) else {
+            return Err(refuse(
+                "the length is not the header's and 32 bytes for each number it promises",
+            ));
+        };
+        let mut values = Vec::with_capacity(numbers);
+        for chunk in bytes[lf + 1..].as_chunks::<32>().0 {
+            let part = |half: &[u8]| {
+                <[u8; 16]>::try_from(half)
+                    .map(i128::from_le_bytes)
+                    .map_err(|_| refuse("a number is not 32 bytes"))
+            };
+            let value = Rational::new(part(&chunk[..16])?, part(&chunk[16..])?)
+                .map_err(|_| refuse("a number is not a fraction"))?;
+            values.push(value);
+        }
+        let answer = if point {
+            let gap = values.pop().ok_or_else(|| refuse("a point has no gap"))?;
+            Feasible::Point { x: values, gap }
+        } else {
+            Feasible::None { y: values }
+        };
+        // One rule for everything else: what was read writes back these bytes, or is refused.
+        let (mut at, mut same) = (0usize, true);
+        answer.write(&mut |b| {
+            same &= bytes.get(at..at.saturating_add(b.len())) == Some(b);
+            at = at.saturating_add(b.len());
+        });
+        if !same || at != bytes.len() {
+            return Err(refuse(
+                "the bytes are not the ones the answer they read as is written in",
+            ));
+        }
+        Ok(answer)
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::lp::Feasible;
+    ///
+    /// let digest = Feasible::None { y: vec![] }.digest();
+    /// assert_eq!(digest, "99209302dd1bcae9d29bfd07cf8a64dd4519fea34dbfb12ea64bcaa9817c7b21");
+    /// ```
+    pub fn digest(&self) -> String {
+        let mut hasher = Sha256::new();
+        self.write(&mut |b| hasher.update(b));
+        hex(&hasher.finish())
+    }
+}
+
+/// The canonical bytes of an answer: [`Feasible::bytes`], as a function of the module, which is
+/// how the Python and JavaScript packages carry it.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lp::{feasible_bytes, Feasible};
+///
+/// assert_eq!(feasible_bytes(&Feasible::None { y: vec![] }), b"feasible none 0\n");
+/// ```
+pub fn feasible_bytes(answer: &Feasible) -> Vec<u8> {
+    answer.bytes()
+}
+
+/// The answer whose canonical bytes these are: [`Feasible::read`], as a function of the module,
+/// with its refusals.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lp::{feasible_read, Feasible};
+///
+/// assert_eq!(feasible_read(b"feasible none 0\n")?, Feasible::None { y: vec![] });
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn feasible_read(bytes: &[u8]) -> Result<Feasible, Error> {
+    Feasible::read(bytes)
+}
+
+/// The SHA-256 of an answer's canonical bytes, in lowercase hex: [`Feasible::digest`], as a
+/// function of the module.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lp::{feasible_bytes, feasible_digest, feasible_read, Feasible};
+/// use fastwsp::ground::num::Rational;
+///
+/// let answer = Feasible::Point { x: vec![], gap: Rational::ONE };
+/// assert_eq!(feasible_digest(&feasible_read(&feasible_bytes(&answer))?), answer.digest());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn feasible_digest(answer: &Feasible) -> String {
+    answer.digest()
+}
+
+/// The most numbers [`feasible`] lets its program and the tableau that solves it hold.
+const STRICT_CELLS: usize = 1_048_576;
+
+/// Whether one point meets rows `a_r · x ≤ β_r`, those marked in `strict` as `a_r · x < β_r`,
+/// with what proves the answer: [`Feasible::Point`], a point and the gap it keeps from every
+/// strict row, or [`Feasible::None`], multipliers that combine the rows to `0 ≤ a negative
+/// number` or to `0 < 0`.
+///
+/// The rows are decided by one linear program in exact rationals, which widens a gap `δ` that
+/// every strict row must keep, `a_r · x + δ ≤ β_r`, up to 1: a largest gap above zero gives the
+/// point, and otherwise the program's own certificate, cut to the rows, is the refutation. So
+/// the gap is the largest there is up to 1, and it is 1 where no row is strict.
+///
+/// Refused with `OutsideDomain` when the marks are not as many as the rows, when a row's width
+/// is not the first row's, and when `m` rows of `n` numbers need more than 1,048,576 numbers,
+/// counted as `(m + 1)(n + 2) + (n + 1)(m + n + 3)`; and with `Overflow` when a number of the
+/// program's solution, or of a step to it, needs more than 128 bits, as [`maximize`] refuses.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lp::{feasible, verify_feasible, Feasible};
+/// use fastwsp::ground::num::Rational;
+///
+/// // 0 < x < 1: the point half way, which keeps a half from both rows.
+/// let r = Rational::integer;
+/// let rows = vec![(vec![r(1)], r(1)), (vec![r(-1)], r(0))];
+/// let half = Rational::new(1, 2)?;
+/// let answer = feasible(&rows, &[true, true])?;
+/// assert_eq!(answer, Feasible::Point { x: vec![half], gap: half });
+/// assert!(verify_feasible(&rows, &[true, true], &answer)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn feasible(rows: &[Row], strict: &[bool]) -> Result<Feasible, Error> {
+    let refuse = |reason: String| Error::OutsideDomain {
+        operation: "rows with strict ones",
+        reason,
+    };
+    let m = rows.len();
+    if strict.len() != m {
+        return Err(refuse(format!("{m} rows and {} marks", strict.len())));
+    }
+    let n = rows.first().map_or(0, |(a, _)| a.len());
+    if let Some(r) = rows.iter().position(|(a, _)| a.len() != n) {
+        return Err(refuse(format!(
+            "row {r} has {} coefficients for {n} variables",
+            rows[r].0.len()
+        )));
+    }
+    let cells = || {
+        let program = m.checked_add(1)?.checked_mul(n.checked_add(2)?)?;
+        let tableau = n
+            .checked_add(1)?
+            .checked_mul(m.checked_add(n)?.checked_add(3)?)?;
+        program.checked_add(tableau)
+    };
+    if !matches!(cells(), Some(c) if c <= STRICT_CELLS) {
+        return Err(refuse(format!(
+            "{m} rows of {n} numbers need more than {STRICT_CELLS} cells"
+        )));
+    }
+    // The gap program: each row with the gap's column, 1 where it is strict; the cap δ ≤ 1;
+    // and the objective δ.
+    let mut program: Vec<Row> = Vec::with_capacity(m + 1);
+    for ((a, b), mark) in rows.iter().zip(strict) {
+        let mut wide = Vec::with_capacity(n + 1);
+        wide.extend_from_slice(a);
+        wide.push(if *mark { Rational::ONE } else { Rational::ZERO });
+        program.push((wide, *b));
+    }
+    let mut g = Vec::with_capacity(n + 1);
+    g.resize(n, Rational::ZERO);
+    g.push(Rational::ONE);
+    program.push((g.clone(), Rational::ONE));
+    match maximize(&program, &g)? {
+        // The gap's column of Σ y_r a_r = 0 leaves the cap and every strict row at 0.
+        Solution::Infeasible { mut y } => {
+            y.truncate(m);
+            Ok(Feasible::None { y })
+        }
+        Solution::Optimal { value, mut x, .. } if value > Rational::ZERO => {
+            x.truncate(n);
+            Ok(Feasible::Point { x, gap: value })
+        }
+        // No gap above zero: Σ u_r a_r = 0 over the rows, and Σ u_r β_r is the value less the
+        // cap's multiplier, so below zero, or zero with the strict multipliers summing to 1.
+        Solution::Optimal { mut u, .. } => {
+            u.truncate(m);
+            Ok(Feasible::None { y: u })
+        }
+        // The cap row forbids it: a ray would need δ ≤ 0 from the cap and δ > 0 from the objective.
+        Solution::Unbounded { .. } => Err(refuse(
+            "the gap is capped, so its program cannot be unbounded, which cannot happen".into(),
+        )),
+    }
+}
+
+/// The reasons `answer` does not hold for `rows` and the marks `strict`, checked exactly
+/// against them alone; empty when it holds. It never runs [`feasible`], nor anything that
+/// decides a program: it multiplies, adds and compares.
+///
+/// A [`Feasible::Point`] holds when `x` has one entry a variable, the gap is above zero, and
+/// every row is met at `x`, a strict one with the gap added. A [`Feasible::None`] holds when
+/// `y` has one entry a row, none negative, `Σ y_r a_r = 0`, and `Σ y_r β_r` is below zero, or
+/// is zero while a strict row has a multiplier above zero. A vector of the wrong length is a
+/// reason, given alone.
+///
+/// Refused with `OutsideDomain` when the marks are not as many as the rows or a row's width is
+/// not the first row's, and with `Overflow` when a sum or a product of its own needs more than
+/// 128 bits, the reasons found before it not given. Each `a_r · x` is added from the first
+/// coefficient on, the rows in order; `Σ y_r a_r` a column at a time, and then `Σ y_r β_r`. Two
+/// fractions are added over their common denominator, as [`Rational`] adds them, so a sum is
+/// refused there too where its lowest terms would fit 128 bits. So an answer [`feasible`] gave
+/// is passed, or the check ends in `Overflow`: it is never given a reason.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lp::{verify_feasible, Feasible};
+/// use fastwsp::ground::num::Rational;
+///
+/// // x ≤ 1 and x ≥ 1 have the point 1, so multipliers that only add them to 0 ≤ 0 prove nothing.
+/// let r = Rational::integer;
+/// let rows = vec![(vec![r(1)], r(1)), (vec![r(-1)], r(-1))];
+/// let forged = Feasible::None { y: vec![r(1), r(1)] };
+/// assert_eq!(
+///     verify_feasible(&rows, &[false, false], &forged)?,
+///     ["Σ y_r β_r = 0 and y uses no strict row"]
+/// );
+/// // With the first row strict the same multipliers say 0 < 0, and they hold.
+/// assert!(verify_feasible(&rows, &[true, false], &forged)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn verify_feasible(
+    rows: &[Row],
+    strict: &[bool],
+    answer: &Feasible,
+) -> Result<Vec<String>, Error> {
+    let refuse = |reason: String| Error::OutsideDomain {
+        operation: "rows with strict ones",
+        reason,
+    };
+    // A sum or a product past 128 bits ends the check: the reasons found before it are not given.
+    let past = |_: Error| Error::Overflow {
+        operation: "rows with strict ones",
+    };
+    let plus = |sum: Rational, a: &Rational, b: &Rational| {
+        sum.checked_add(&a.checked_mul(b).map_err(past)?)
+            .map_err(past)
+    };
+    let m = rows.len();
+    if strict.len() != m {
+        return Err(refuse(format!("{m} rows and {} marks", strict.len())));
+    }
+    let n = rows.first().map_or(0, |(a, _)| a.len());
+    if let Some(r) = rows.iter().position(|(a, _)| a.len() != n) {
+        let width = rows[r].0.len();
+        return Err(refuse(format!(
+            "row {r} has {width} coefficients for {n} variables"
+        )));
+    }
+    let mut reasons = Vec::new();
+    match answer {
+        Feasible::Point { x, gap } => {
+            if x.len() != n {
+                return Ok(vec![format!("x has {} entries for {n} variables", x.len())]);
+            }
+            if *gap <= Rational::ZERO {
+                reasons.push(format!("the gap {gap} is not above zero"));
+            }
+            for (r, ((a, b), mark)) in rows.iter().zip(strict).enumerate() {
+                let mut ax = Rational::ZERO;
+                for (c, v) in a.iter().zip(x) {
+                    ax = plus(ax, c, v)?;
+                }
+                if ax > *b {
+                    reasons.push(format!("x does not meet row {r}: a · x = {ax} > {b}"));
+                } else if *mark {
+                    let kept = ax.checked_add(gap).map_err(past)?;
+                    if kept > *b {
+                        reasons.push(format!(
+                            "x does not meet strict row {r} by the gap: a · x + gap = {kept} > {b}"
+                        ));
+                    }
+                }
+            }
+        }
+        Feasible::None { y } => {
+            if y.len() != m {
+                return Ok(vec![format!("y has {} entries for {m} rows", y.len())]);
+            }
+            for (r, v) in y.iter().enumerate() {
+                if *v < Rational::ZERO {
+                    reasons.push(format!("y[{r}] = {v} is negative"));
+                }
+            }
+            // Σ y_r a_r, a column at a time, and then Σ y_r β_r, the rows in order.
+            let mut cancels = true;
+            for j in 0..n {
+                let mut sum = Rational::ZERO;
+                for (v, (a, _)) in y.iter().zip(rows) {
+                    sum = plus(sum, v, &a[j])?;
+                }
+                cancels &= sum == Rational::ZERO;
+            }
+            if !cancels {
+                reasons.push("the rows combined by y are not 0".into());
+            }
+            let mut t = Rational::ZERO;
+            for (v, (_, b)) in y.iter().zip(rows) {
+                t = plus(t, v, b)?;
+            }
+            let used = |(v, mark): (&Rational, &bool)| *mark && *v > Rational::ZERO;
+            if t > Rational::ZERO {
+                reasons.push(format!("Σ y_r β_r = {t} is above zero"));
+            } else if t == Rational::ZERO && !y.iter().zip(strict).any(used) {
+                reasons.push("Σ y_r β_r = 0 and y uses no strict row".into());
+            }
+        }
+    }
+    Ok(reasons)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -726,5 +1196,758 @@ mod tests {
             ),
             Err(e) => assert!(matches!(e, Error::Overflow { .. }), "{e:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod strict_tests {
+    use super::*;
+    use crate::ground::seed::Seed;
+
+    const MAX: i128 = i128::MAX;
+    const MIN: i128 = i128::MIN;
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn ints(v: &[i128]) -> Vec<Rational> {
+        v.iter().map(|x| Rational::integer(*x)).collect()
+    }
+
+    fn rows(r: &[(&[i128], i128)]) -> Vec<Row> {
+        r.iter()
+            .map(|(a, b)| (ints(a), Rational::integer(*b)))
+            .collect()
+    }
+
+    fn point(x: Vec<Rational>, gap: Rational) -> Feasible {
+        Feasible::Point { x, gap }
+    }
+
+    fn none(y: Vec<Rational>) -> Feasible {
+        Feasible::None { y }
+    }
+
+    /// The answer, after the checker has passed it.
+    fn decided(r: &[Row], strict: &[bool]) -> Feasible {
+        let answer = feasible(r, strict).unwrap();
+        assert_eq!(
+            verify_feasible(r, strict, &answer).unwrap(),
+            Vec::<String>::new(),
+            "{r:?} {strict:?} {answer:?}"
+        );
+        answer
+    }
+
+    fn is_point(answer: &Feasible) -> bool {
+        matches!(answer, Feasible::Point { .. })
+    }
+
+    #[test]
+    fn the_one_system_the_source_states_has_no_point() {
+        // Dantzig 1963, p. 144, problem 7, asks the reader to show that x1 − x2 ≥ 2,
+        // −x1 + x2 ≥ −1, x1 ≥ 0, x2 ≥ 0 has no point. Each relation multiplied by −1 is a row here.
+        let r = rows(&[(&[-1, 1], -2), (&[1, -1], 1), (&[-1, 0], 0), (&[0, -1], 0)]);
+        assert_eq!(decided(&r, &[false; 4]), none(ints(&[1, 1, 0, 0])));
+        let half = q(1, 2);
+        assert_eq!(
+            decided(&r, &[true; 4]),
+            none(vec![half, half, Rational::ZERO, Rational::ZERO])
+        );
+    }
+
+    #[test]
+    fn small_systems_give_the_answers_worked_for_them() {
+        let (one, half) = (Rational::ONE, q(1, 2));
+        // Two rows that leave nothing between them: 0 ≤ −7.
+        let r = rows(&[(&[1], 25), (&[-1], -32)]);
+        assert_eq!(decided(&r, &[false, false]), none(ints(&[1, 1])));
+        // x ≤ 1 and x ≥ 1: a point; one row strict, or both: 0 < 0.
+        let r = rows(&[(&[1], 1), (&[-1], -1)]);
+        assert_eq!(decided(&r, &[false, false]), point(ints(&[1]), one));
+        assert_eq!(decided(&r, &[true, false]), none(ints(&[1, 1])));
+        assert_eq!(decided(&r, &[true, true]), none(vec![half, half]));
+        // 0 < x < 1: half way, a half from both.
+        let r = rows(&[(&[1], 1), (&[-1], 0)]);
+        assert_eq!(decided(&r, &[true, true]), point(vec![half], half));
+        // No rows, and rows of no variables: 0 ≤ 0 holds, 0 < 0 and 0 ≤ −1 do not.
+        assert_eq!(decided(&[], &[]), point(vec![], one));
+        assert_eq!(decided(&rows(&[(&[], 0)]), &[true]), none(ints(&[1])));
+        assert_eq!(decided(&rows(&[(&[], 0)]), &[false]), point(vec![], one));
+        assert_eq!(decided(&rows(&[(&[], -1)]), &[false]), none(ints(&[1])));
+        assert_eq!(decided(&rows(&[(&[0], 0)]), &[true]), none(ints(&[1])));
+        // x + y ≤ 2, x ≥ 1, y ≥ 1: the one point (1, 1), and none once the first row is strict.
+        let r = rows(&[(&[1, 1], 2), (&[-1, 0], -1), (&[0, -1], -1)]);
+        assert_eq!(decided(&r, &[false; 3]), point(ints(&[1, 1]), one));
+        assert_eq!(decided(&r, &[true, false, false]), none(ints(&[1, 1, 1])));
+        // x < 0 and x > 1: 0 ≤ −1/2 by halves.
+        let r = rows(&[(&[1], 0), (&[-1], -1)]);
+        assert_eq!(decided(&r, &[true, true]), none(vec![half, half]));
+        // 1/4 < x < 1/3: the middle, 7/24, a twenty-fourth from both.
+        let r: Vec<Row> = vec![(ints(&[1]), q(1, 3)), (ints(&[-1]), q(-1, 4))];
+        assert_eq!(decided(&r, &[true, true]), point(vec![q(7, 24)], q(1, 24)));
+    }
+
+    #[test]
+    fn the_gap_is_the_largest_up_to_one() {
+        // Above zero and at most 1; 1 where no row is strict; and where it is below 1,
+        // the strict rows lowered by a little more than it have no point.
+        let lowered = |r: &[Row], strict: &[bool], gap: Rational| -> Vec<Row> {
+            let by = gap.checked_add(&q(1, 1000)).unwrap();
+            r.iter()
+                .zip(strict)
+                .map(|((a, b), mark)| {
+                    let b = if *mark {
+                        b.checked_sub(&by).unwrap()
+                    } else {
+                        *b
+                    };
+                    (a.clone(), b)
+                })
+                .collect()
+        };
+        let cases: Vec<(Vec<Row>, Vec<bool>)> = vec![
+            (rows(&[(&[1], 1), (&[-1], 0)]), vec![true, true]),
+            (
+                vec![(ints(&[1]), q(1, 3)), (ints(&[-1]), q(-1, 4))],
+                vec![true, true],
+            ),
+        ];
+        for (r, strict) in cases {
+            let Feasible::Point { gap, .. } = decided(&r, &strict) else {
+                panic!("a point");
+            };
+            assert!(gap > Rational::ZERO && gap < Rational::ONE, "{gap}");
+            let none_strict = vec![false; r.len()];
+            assert_eq!(
+                decided(&lowered(&r, &strict, gap), &none_strict),
+                none(ints(&[1, 1]))
+            );
+        }
+    }
+
+    #[test]
+    fn a_forged_answer_is_given_its_reasons_word_for_word() {
+        let e1 = rows(&[(&[1], 25), (&[-1], -32)]);
+        let e3 = rows(&[(&[1], 1), (&[-1], -1)]);
+        let no = [false, false];
+        let first = [true, false];
+        let check = |r: &[Row], strict: &[bool], answer: Feasible| -> Vec<String> {
+            verify_feasible(r, strict, &answer).unwrap()
+        };
+        assert_eq!(
+            check(&e1, &no, none(ints(&[-1, -1]))),
+            [
+                "y[0] = -1 is negative",
+                "y[1] = -1 is negative",
+                "Σ y_r β_r = 7 is above zero"
+            ]
+        );
+        assert_eq!(
+            check(&e1, &no, none(ints(&[1, 2]))),
+            ["the rows combined by y are not 0"]
+        );
+        assert_eq!(
+            check(&rows(&[(&[1], 1), (&[-1], 0)]), &no, none(ints(&[1, 1]))),
+            ["Σ y_r β_r = 1 is above zero"]
+        );
+        // The same multipliers after the rows changed, and multipliers that use no row at all.
+        assert_eq!(
+            check(&e3, &no, none(ints(&[1, 1]))),
+            ["Σ y_r β_r = 0 and y uses no strict row"]
+        );
+        assert_eq!(
+            check(&e3, &first, none(ints(&[0, 0]))),
+            ["Σ y_r β_r = 0 and y uses no strict row"]
+        );
+        assert_eq!(
+            check(&e1, &no, point(ints(&[25]), Rational::ONE)),
+            ["x does not meet row 1: a · x = -25 > -32"]
+        );
+        assert_eq!(
+            check(&e3, &first, point(ints(&[1]), Rational::ONE)),
+            ["x does not meet strict row 0 by the gap: a · x + gap = 2 > 1"]
+        );
+        assert_eq!(
+            check(&e3, &no, point(ints(&[1]), Rational::ZERO)),
+            ["the gap 0 is not above zero"]
+        );
+        assert_eq!(
+            check(&e3, &no, point(ints(&[1]), q(-1, 2))),
+            ["the gap -1/2 is not above zero"]
+        );
+        // A vector of the wrong length is the one reason, before any arithmetic.
+        assert_eq!(
+            check(&e3, &no, point(ints(&[1, 1]), Rational::ZERO)),
+            ["x has 2 entries for 1 variables"]
+        );
+        assert_eq!(
+            check(&e3, &no, none(ints(&[1]))),
+            ["y has 1 entries for 2 rows"]
+        );
+        // Controls: multipliers scaled, and a point with a smaller gap, still hold.
+        assert_eq!(check(&e1, &no, none(ints(&[2, 2]))), Vec::<String>::new());
+        assert_eq!(
+            check(
+                &rows(&[(&[1], 1), (&[-1], 0)]),
+                &[true, true],
+                point(vec![q(1, 4)], q(1, 4))
+            ),
+            Vec::<String>::new()
+        );
+        // A mark flipped under a fixed answer: the point at the edge no longer keeps its gap.
+        assert_eq!(
+            check(&e3, &[false, true], point(ints(&[1]), Rational::ONE)),
+            ["x does not meet strict row 1 by the gap: a · x + gap = 0 > -1"]
+        );
+    }
+
+    #[test]
+    fn marks_and_rows_that_do_not_fit_are_refused_by_the_method_and_by_the_checker() {
+        let outside = |e: Error, words: &str| match e {
+            Error::OutsideDomain { operation, reason } => {
+                assert_eq!(
+                    (operation, reason.as_str()),
+                    ("rows with strict ones", words)
+                );
+            }
+            other => panic!("{other:?}"),
+        };
+        let answer = none(vec![]);
+        // The marks are not as many as the rows.
+        let r = rows(&[(&[1], 1)]);
+        outside(feasible(&r, &[]).unwrap_err(), "1 rows and 0 marks");
+        outside(
+            verify_feasible(&r, &[], &answer).unwrap_err(),
+            "1 rows and 0 marks",
+        );
+        outside(feasible(&[], &[true]).unwrap_err(), "0 rows and 1 marks");
+        outside(
+            verify_feasible(&[], &[true], &answer).unwrap_err(),
+            "0 rows and 1 marks",
+        );
+        // A row's width is not the first row's.
+        let r = rows(&[(&[1], 1), (&[1, 1], 1)]);
+        let words = "row 1 has 2 coefficients for 1 variables";
+        outside(feasible(&r, &[false, false]).unwrap_err(), words);
+        outside(
+            verify_feasible(&r, &[false, false], &answer).unwrap_err(),
+            words,
+        );
+        // The marks are counted before the widths.
+        outside(feasible(&r, &[false]).unwrap_err(), "2 rows and 1 marks");
+        outside(
+            verify_feasible(&r, &[false], &answer).unwrap_err(),
+            "2 rows and 1 marks",
+        );
+    }
+
+    #[test]
+    fn a_program_past_the_limit_is_refused_and_the_largest_under_it_is_decided() {
+        // One row of 1,021 zeros needs 1,049,596 numbers; one of 1,020 needs 1,047,548.
+        let wide = |n: usize| vec![(vec![Rational::ZERO; n], Rational::ZERO)];
+        match feasible(&wide(1021), &[false]).unwrap_err() {
+            Error::OutsideDomain { operation, reason } => assert_eq!(
+                (operation, reason.as_str()),
+                (
+                    "rows with strict ones",
+                    "1 rows of 1021 numbers need more than 1048576 cells"
+                )
+            ),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            decided(&wide(1020), &[false]),
+            point(vec![Rational::ZERO; 1020], Rational::ONE)
+        );
+        // The checker has no such limit: it holds one number a variable.
+        assert_eq!(
+            verify_feasible(
+                &wide(1021),
+                &[false],
+                &point(vec![Rational::ZERO; 1021], Rational::ONE)
+            )
+            .unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn extreme_numbers_are_exact_or_refused_as_overflow() {
+        let one = Rational::ONE;
+        let int = Rational::integer;
+        // Exact at the ends of i128.
+        let r: Vec<Row> = vec![(ints(&[MAX]), int(MAX))];
+        assert_eq!(decided(&r, &[true]), point(vec![q(MAX - 1, MAX)], one));
+        let r: Vec<Row> = vec![(ints(&[1]), int(MAX)), (ints(&[-1]), int(-MAX))];
+        assert_eq!(decided(&r, &[false, false]), point(ints(&[MAX]), one));
+        assert_eq!(decided(&r, &[true, false]), none(ints(&[1, 1])));
+        let r: Vec<Row> = vec![(ints(&[1]), int(MIN))];
+        assert_eq!(decided(&r, &[false]), point(ints(&[MIN]), one));
+        let r: Vec<Row> = vec![(ints(&[2]), int(MAX)), (ints(&[-2]), int(-MAX))];
+        assert_eq!(decided(&r, &[false, false]), point(vec![q(MAX, 2)], one));
+        // A step of the program past 128 bits is refused, never wrapped.
+        let overflow = |e: Error| assert!(matches!(e, Error::Overflow { .. }), "{e:?}");
+        let r: Vec<Row> = vec![(ints(&[MIN]), Rational::ZERO)];
+        overflow(feasible(&r, &[true]).unwrap_err());
+        let r = rows(&[(&[MAX, 0], 1), (&[0, MAX], 1), (&[-1, -1], -1)]);
+        overflow(feasible(&r, &[false, false, true]).unwrap_err());
+        // So is a sum or a product of the checker's, under its own name.
+        let own = |e: Error| match e {
+            Error::Overflow { operation } => assert_eq!(operation, "rows with strict ones"),
+            other => panic!("{other:?}"),
+        };
+        let r: Vec<Row> = vec![(ints(&[MAX]), Rational::ZERO)];
+        own(verify_feasible(&r, &[false], &point(ints(&[2]), one)).unwrap_err());
+        let r = rows(&[(&[MAX], 0), (&[MAX], 0)]);
+        own(verify_feasible(&r, &[false, false], &none(ints(&[1, 1]))).unwrap_err());
+        let r: Vec<Row> = vec![(ints(&[1]), int(MAX))];
+        own(verify_feasible(&r, &[true], &point(ints(&[MAX]), one)).unwrap_err());
+        // The sums are added in order, so a part may pass 128 bits where the whole would fit.
+        let r: Vec<Row> = vec![(ints(&[MAX, MAX, -MAX]), int(MAX))];
+        own(verify_feasible(&r, &[false], &point(ints(&[1, 1, 1]), one)).unwrap_err());
+        assert_eq!(
+            verify_feasible(&r, &[false], &point(ints(&[1, -1, 1]), one)).unwrap(),
+            Vec::<String>::new()
+        );
+        // It ends the check: the reasons found before it are not given.
+        let r = rows(&[(&[MAX], 0), (&[MAX], 0)]);
+        own(verify_feasible(&r, &[false, false], &none(ints(&[-1, -1]))).unwrap_err());
+        // The columns come before the right sides: here only the right sides pass 128 bits.
+        let r: Vec<Row> = vec![(ints(&[1]), int(MAX)), (ints(&[1]), int(MAX))];
+        own(verify_feasible(&r, &[false, false], &none(ints(&[1, 1]))).unwrap_err());
+    }
+
+    #[test]
+    fn the_bytes_and_digests_are_the_ones_stated() {
+        let half = q(1, 2);
+        let cases = [
+            (
+                none(ints(&[1, 1])),
+                80,
+                "feasible none 2\n",
+                "f4a52b0fb2b43aaad7ff344dd02c1cd624585dd13be1d69d09f9ba653703c76c",
+            ),
+            (
+                point(vec![half], half),
+                88,
+                "feasible point 1       \n",
+                "d42f7d5b353a9a950d47f8981253e23a8e03c6cdc452a3e7d802025cf5e3b7db",
+            ),
+            (
+                point(vec![], Rational::ONE),
+                56,
+                "feasible point 0       \n",
+                "c67006a67b6f584bd15ae8e84bf9589106e1db8d40c338a74ce6d47d602120cd",
+            ),
+            (
+                point(ints(&[MIN]), Rational::ONE),
+                88,
+                "feasible point 1       \n",
+                "3446534c41ceb30648cb9ef472e739a9b713e72cbf4e96e397fbe95a803edf69",
+            ),
+            (
+                none(vec![]),
+                16,
+                "feasible none 0\n",
+                "99209302dd1bcae9d29bfd07cf8a64dd4519fea34dbfb12ea64bcaa9817c7b21",
+            ),
+        ];
+        for (answer, length, header, digest) in cases {
+            let bytes = answer.bytes();
+            assert_eq!(bytes.len(), length, "{answer:?}");
+            assert_eq!(&bytes[..header.len()], header.as_bytes(), "{answer:?}");
+            assert_eq!(answer.digest(), digest, "{answer:?}");
+            assert_eq!(Feasible::read(&bytes).unwrap(), answer);
+            // The module's three functions are the value's own.
+            assert_eq!(feasible_bytes(&answer), bytes);
+            assert_eq!(feasible_digest(&answer), digest);
+            assert_eq!(feasible_read(&bytes).unwrap(), answer);
+        }
+        // The second, whole: the header, then 1, 2, 1, 2, each in 16 bytes, little-endian.
+        let mut whole = b"feasible point 1       \n".to_vec();
+        for v in [1u8, 2, 1, 2] {
+            whole.push(v);
+            whole.extend([0u8; 15]);
+        }
+        assert_eq!(point(vec![half], half).bytes(), whole);
+    }
+
+    #[test]
+    fn bytes_that_are_not_exactly_an_answers_are_refused() {
+        let refused = |bytes: &[u8]| match Feasible::read(bytes) {
+            Err(Error::OutsideDomain { operation, .. }) => {
+                assert_eq!(operation, "reading an answer for rows with strict ones")
+            }
+            other => panic!("{other:?}"),
+        };
+        refused(b"");
+        assert!(matches!(
+            feasible_read(b""),
+            Err(Error::OutsideDomain { .. })
+        ));
+        refused(b"feasible none 1\n");
+        refused(b"feasible none 99999999999999999999999\n");
+        refused(b"feasible none 18446744073709551615     \n");
+        refused(b"feasible point 18446744073709551615    \n");
+        refused(b"feasible none 0 \n");
+        refused(b"feasible none 00\n");
+        refused(b"feasible none +0\n");
+        refused(b"feasible some 0\n");
+        refused(b"feasible none 0 0      \n");
+        refused(b"feasible none\n");
+        refused(b"\xff\xfe\n");
+        // A number not in lowest terms, with a zero denominator, with a negative one, and one
+        // no fraction holds: each in the place of the first number of a true answer.
+        let half = q(1, 2);
+        let good = point(vec![half], half).bytes();
+        let with = |num: i128, den: i128| {
+            let mut b = good.clone();
+            b[24..40].copy_from_slice(&num.to_le_bytes());
+            b[40..56].copy_from_slice(&den.to_le_bytes());
+            b
+        };
+        assert_eq!(
+            Feasible::read(&with(1, 2)).unwrap(),
+            point(vec![half], half)
+        );
+        for (num, den) in [
+            (2, 4),
+            (1, 0),
+            (-1, -2),
+            (MIN, -1),
+            (MIN, MIN),
+            (0, 2),
+            (0, -1),
+        ] {
+            refused(&with(num, den));
+        }
+        // No single changed byte reads as an answer written in other bytes.
+        for at in 0..good.len() {
+            for value in 0..=255u8 {
+                let mut changed = good.clone();
+                if changed[at] == value {
+                    continue;
+                }
+                changed[at] = value;
+                if let Ok(answer) = Feasible::read(&changed) {
+                    assert_eq!(answer.bytes(), changed, "byte {at} as {value}");
+                }
+            }
+        }
+        // A byte cut off or added is a wrong length.
+        refused(&good[..good.len() - 1]);
+        refused(&[good.clone(), vec![0]].concat());
+    }
+
+    /// A bound on the one variable, and whether it is strict; none when no row sets one.
+    type Edge = Option<(Rational, bool)>;
+
+    /// Whether rows of one variable have a point, by the bounds they set and nothing else.
+    fn one_variable_has_a_point(r: &[Row], strict: &[bool]) -> bool {
+        // (the bound, whether it is strict): x below `hi`, above `lo`.
+        let (mut lo, mut hi): (Edge, Edge) = (None, None);
+        for ((a, b), mark) in r.iter().zip(strict) {
+            let c = a[0];
+            if c == Rational::ZERO {
+                if *b < Rational::ZERO || (*mark && *b == Rational::ZERO) {
+                    return false;
+                }
+                continue;
+            }
+            let bound = b.checked_div(&c).unwrap();
+            let side = if c > Rational::ZERO { &mut hi } else { &mut lo };
+            let tighter = match side {
+                None => true,
+                Some((old, was)) => {
+                    let inside = if c > Rational::ZERO {
+                        bound < *old
+                    } else {
+                        bound > *old
+                    };
+                    inside || (bound == *old && *mark && !*was)
+                }
+            };
+            if tighter {
+                *side = Some((bound, *mark));
+            }
+        }
+        match (lo, hi) {
+            (Some((l, ls)), Some((h, hs))) => l < h || (l == h && !ls && !hs),
+            _ => true,
+        }
+    }
+
+    #[test]
+    fn every_system_of_one_variable_and_up_to_three_small_rows_is_decided_rightly() {
+        // Every row (c, β, mark) with c and β in −1, 0, 1: 18 rows, so 18 + 18² + 18³ systems,
+        // each answer checked and its kind held to the bounds read directly.
+        let all: Vec<(Row, bool)> = (-1..=1)
+            .flat_map(|c| (-1..=1).map(move |b| (c, b)))
+            .flat_map(|(c, b)| [false, true].map(|mark| ((ints(&[c]), Rational::integer(b)), mark)))
+            .collect();
+        assert_eq!(all.len(), 18);
+        let mut seen = [0usize; 2];
+        for m in 1..=3u32 {
+            for code in 0..18usize.pow(m) {
+                let picked: Vec<&(Row, bool)> =
+                    (0..m).map(|k| &all[code / 18usize.pow(k) % 18]).collect();
+                let r: Vec<Row> = picked.iter().map(|(row, _)| row.clone()).collect();
+                let strict: Vec<bool> = picked.iter().map(|(_, mark)| *mark).collect();
+                let answer = decided(&r, &strict);
+                assert_eq!(
+                    is_point(&answer),
+                    one_variable_has_a_point(&r, &strict),
+                    "{r:?} {strict:?} {answer:?}"
+                );
+                seen[usize::from(is_point(&answer))] += 1;
+            }
+        }
+        assert_eq!(seen[0] + seen[1], 18 + 324 + 5832);
+        assert!(seen.iter().all(|&k| k > 1000), "{seen:?}");
+    }
+
+    #[test]
+    fn random_systems_keep_the_laws() {
+        // 1 to 3 variables, 0 to 6 rows, coefficients in −3..=3, right sides in −4..=4.
+        let mut s = Seed(20_261_224).stream("lp.strict");
+        let mut seen = [0usize; 2];
+        for _ in 0..2000 {
+            let n = 1 + s.below(3).unwrap() as usize;
+            let m = s.below(7).unwrap() as usize;
+            let mut draw = |k: u64, lo: i128| Rational::integer(s.below(k).unwrap() as i128 + lo);
+            let r: Vec<Row> = (0..m)
+                .map(|_| ((0..n).map(|_| draw(7, -3)).collect(), draw(9, -4)))
+                .collect();
+            let extra: Row = ((0..n).map(|_| draw(7, -3)).collect(), draw(9, -4));
+            let strict: Vec<bool> = (0..m).map(|_| s.below(2).unwrap() == 1).collect();
+            let answer = decided(&r, &strict);
+            seen[usize::from(is_point(&answer))] += 1;
+            match &answer {
+                // The gap is above zero and at most 1, and 1 where no row is strict.
+                Feasible::Point { x, gap } => {
+                    // With no row there is no variable: the width is the first row's.
+                    assert_eq!(x.len(), if m == 0 { 0 } else { n });
+                    assert!(*gap > Rational::ZERO && *gap <= Rational::ONE, "{gap}");
+                    if !strict.contains(&true) {
+                        assert_eq!(*gap, Rational::ONE);
+                    }
+                }
+                // One multiplier a row, none negative, not all zero.
+                Feasible::None { y } => {
+                    assert_eq!(y.len(), m);
+                    assert!(y.iter().all(|v| *v >= Rational::ZERO), "{y:?}");
+                    assert!(y.iter().any(|v| *v > Rational::ZERO), "{y:?}");
+                }
+            }
+            // The rows turned round with their marks, and each scaled, decide the same.
+            let turned: Vec<Row> = r.iter().rev().cloned().collect();
+            let marks: Vec<bool> = strict.iter().rev().copied().collect();
+            assert_eq!(is_point(&decided(&turned, &marks)), is_point(&answer));
+            let scaled: Vec<Row> = r
+                .iter()
+                .enumerate()
+                .map(|(i, (a, b))| {
+                    let by = q(i as i128 + 2, 3);
+                    let a = a.iter().map(|c| c.checked_mul(&by).unwrap()).collect();
+                    (a, b.checked_mul(&by).unwrap())
+                })
+                .collect();
+            assert_eq!(is_point(&decided(&scaled, &strict)), is_point(&answer));
+            // A row added, or a row marked strict, never turns no point into a point.
+            let more: Vec<Row> = r.iter().cloned().chain([extra]).collect();
+            let more_marks: Vec<bool> = strict.iter().copied().chain([false]).collect();
+            let all_strict = vec![true; m];
+            for other in [decided(&more, &more_marks), decided(&r, &all_strict)] {
+                assert!(is_point(&answer) || !is_point(&other), "{r:?} {strict:?}");
+            }
+            // The answer's bytes read back.
+            assert_eq!(Feasible::read(&answer.bytes()).unwrap(), answer);
+        }
+        assert!(seen.iter().all(|&k| k > 100), "{seen:?}");
+    }
+
+    #[test]
+    fn a_sum_is_refused_over_its_common_denominator_where_its_lowest_terms_would_fit() {
+        // x < MAX and x ≥ MAX. By a half and one, the right sides add to MAX/2 − MAX = −MAX/2,
+        // which fits; added over the common denominator 2 it is MAX − 2·MAX, which does not.
+        let r = rows(&[(&[1], MAX), (&[-1], -MAX)]);
+        let marks = [true, false];
+        let forged = none(vec![q(1, 2), Rational::ONE]);
+        assert!(matches!(
+            verify_feasible(&r, &marks, &forged),
+            Err(Error::Overflow {
+                operation: "rows with strict ones"
+            })
+        ));
+        // By two halves both sums fit both ways, and the rows are refuted: 0 < 0.
+        let halves = none(vec![q(1, 2), q(1, 2)]);
+        assert_eq!(
+            verify_feasible(&r, &marks, &halves).unwrap(),
+            Vec::<String>::new()
+        );
+        // A product is taken in lowest terms: (MAX/2) · (2/MAX) is 1, and is not refused.
+        let slope = vec![(vec![q(MAX, 2)], Rational::ONE)];
+        let at = point(vec![q(2, MAX)], Rational::ONE);
+        assert_eq!(
+            verify_feasible(&slope, &[false], &at).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    /// Whole numbers at and beside both ends of 128 bits, and around zero.
+    const ENDS: [i128; 7] = [MIN, MIN + 1, -1, 0, 1, MAX - 1, MAX];
+
+    /// The checker's result beside one worked apart: the same reasons, or `Overflow` where the
+    /// working apart met a whole number past 128 bits.
+    fn same(got: Result<Vec<String>, Error>, want: Option<Vec<String>>, what: &str) {
+        match (got, want) {
+            (Ok(reasons), Some(want)) => assert_eq!(reasons, want, "{what}"),
+            (Err(Error::Overflow { operation }), None) => {
+                assert_eq!(operation, "rows with strict ones", "{what}");
+            }
+            (got, want) => panic!("{what}: {got:?}, not {want:?}"),
+        }
+    }
+
+    #[test]
+    fn the_checker_at_the_ends_of_128_bits_says_what_checked_whole_numbers_say() {
+        // One row a · x ≤ β in one variable, every number from the ends, the row strict and not:
+        // what the checker must say is worked here in checked whole numbers, apart from it.
+        for (a, b, x, gap) in ENDS
+            .iter()
+            .flat_map(|&a| ENDS.iter().map(move |&b| (a, b)))
+            .flat_map(|(a, b)| ENDS.iter().map(move |&x| (a, b, x)))
+            .flat_map(|(a, b, x)| ENDS.iter().map(move |&gap| (a, b, x, gap)))
+        {
+            for mark in [false, true] {
+                let mut want = Some(Vec::new());
+                let mut say = |reason: String| {
+                    if let Some(reasons) = want.as_mut() {
+                        reasons.push(reason);
+                    }
+                };
+                if gap <= 0 {
+                    say(format!("the gap {gap} is not above zero"));
+                }
+                match (a.checked_mul(x), mark) {
+                    (None, _) => want = None,
+                    (Some(ax), _) if ax > b => {
+                        say(format!("x does not meet row 0: a · x = {ax} > {b}"));
+                    }
+                    (Some(ax), true) => match ax.checked_add(gap) {
+                        None => want = None,
+                        Some(kept) if kept > b => say(format!(
+                            "x does not meet strict row 0 by the gap: a · x + gap = {kept} > {b}"
+                        )),
+                        Some(_) => {}
+                    },
+                    (Some(_), false) => {}
+                }
+                let answer = point(ints(&[x]), Rational::integer(gap));
+                let got = verify_feasible(&rows(&[(&[a], b)]), &[mark], &answer);
+                same(
+                    got,
+                    want,
+                    &format!("{a} x ≤ {b}, strict {mark}, at {x} with {gap}"),
+                );
+            }
+        }
+        // Two rows in one variable and two multipliers, from the ends and around zero.
+        let few = [MIN, -1, 0, 1, MAX];
+        let pairs = || few.iter().flat_map(|&u| few.iter().map(move |&v| (u, v)));
+        for ((a0, a1), (b0, b1)) in pairs().flat_map(|a| pairs().map(move |b| (a, b))) {
+            for (y0, y1) in pairs() {
+                for marks in [[false, false], [true, false], [false, true]] {
+                    let mut want = Some(Vec::new());
+                    for (r, y) in [y0, y1].into_iter().enumerate() {
+                        if y < 0 {
+                            want = want.map(|mut reasons| {
+                                reasons.push(format!("y[{r}] = {y} is negative"));
+                                reasons
+                            });
+                        }
+                    }
+                    let sum = |u: i128, v: i128| y0.checked_mul(u)?.checked_add(y1.checked_mul(v)?);
+                    // The column first, and then the right sides: the first past 128 bits ends it.
+                    match (sum(a0, a1), sum(b0, b1)) {
+                        (Some(column), Some(t)) => {
+                            let used = (marks[0] && y0 > 0) || (marks[1] && y1 > 0);
+                            if let Some(reasons) = want.as_mut() {
+                                if column != 0 {
+                                    reasons.push("the rows combined by y are not 0".into());
+                                }
+                                if t > 0 {
+                                    reasons.push(format!("Σ y_r β_r = {t} is above zero"));
+                                } else if t == 0 && !used {
+                                    reasons.push("Σ y_r β_r = 0 and y uses no strict row".into());
+                                }
+                            }
+                        }
+                        _ => want = None,
+                    }
+                    let got = verify_feasible(
+                        &rows(&[(&[a0], b0), (&[a1], b1)]),
+                        &marks,
+                        &none(ints(&[y0, y1])),
+                    );
+                    same(
+                        got,
+                        want,
+                        &format!("{a0} x ≤ {b0}, {a1} x ≤ {b1}, {marks:?}, by {y0} and {y1}"),
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_method_at_the_ends_of_128_bits_gives_a_proved_answer_or_refuses_with_overflow() {
+        // Every system of one or two rows in one variable with its numbers from the ends, and of
+        // one or two rows in two variables from the ends and around zero: an answer that its
+        // checker passes or cannot add up, or `Overflow`; never another refusal, never a panic.
+        let few = [MIN, -1, 0, 1, MAX];
+        let ones: Vec<(Vec<i128>, i128, bool)> = ENDS
+            .iter()
+            .flat_map(|&a| ENDS.iter().map(move |&b| (a, b)))
+            .flat_map(|(a, b)| [false, true].map(|mark| (vec![a], b, mark)))
+            .collect();
+        let twos: Vec<(Vec<i128>, i128, bool)> = few
+            .iter()
+            .flat_map(|&a| few.iter().map(move |&c| (a, c)))
+            .flat_map(|(a, c)| few.iter().map(move |&b| (a, c, b)))
+            .flat_map(|(a, c, b)| [false, true].map(|mark| (vec![a, c], b, mark)))
+            .collect();
+        let (mut answered, mut refused) = (0_usize, 0_usize);
+        for width in [&ones, &twos] {
+            let singles = width.iter().map(|one| vec![one]);
+            let doubles = width
+                .iter()
+                .flat_map(|one| width.iter().map(move |two| vec![one, two]));
+            for system in singles.chain(doubles) {
+                let r: Vec<Row> = system
+                    .iter()
+                    .map(|(a, b, _)| (ints(a), Rational::integer(*b)))
+                    .collect();
+                let marks: Vec<bool> = system.iter().map(|(_, _, mark)| *mark).collect();
+                match feasible(&r, &marks) {
+                    Ok(answer) => {
+                        answered += 1;
+                        match verify_feasible(&r, &marks, &answer) {
+                            Ok(reasons) => {
+                                assert!(reasons.is_empty(), "{r:?} {marks:?} {answer:?}")
+                            }
+                            Err(Error::Overflow { .. }) => {}
+                            Err(other) => panic!("{r:?} {marks:?} {answer:?}: {other:?}"),
+                        }
+                        assert_eq!(Feasible::read(&answer.bytes()).unwrap(), answer);
+                    }
+                    Err(Error::Overflow { .. }) => refused += 1,
+                    Err(other) => panic!("{r:?} {marks:?}: {other:?}"),
+                }
+            }
+        }
+        assert!(answered > 10_000 && refused > 1_000, "{answered} {refused}");
     }
 }

@@ -133,6 +133,9 @@ SPELLED = {
     "host.socket.Outcome.form": "`Answer::form` of its `answer`",
     "host.task.Task.problem": "`Kind::problem` of its `kind()`",
     "ground.bits.Bits.copy": "`Clone`, as `bits.clone()`",
+    "ground.span.UnitIndex.length": "`UnitIndex::len`, which takes the unit",
+    "ground.span.Cover.length": "`Cover::len`",
+    "ground.span.Nesting.kind": "which variant it is, `Laminar` or `Crossing`",
 }
 
 

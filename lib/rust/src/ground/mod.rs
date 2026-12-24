@@ -13,5 +13,6 @@ pub mod lp;
 pub mod net;
 pub mod num;
 pub mod seed;
+pub mod span;
 pub mod text;
 pub mod vec;

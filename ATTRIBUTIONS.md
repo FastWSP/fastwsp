@@ -121,6 +121,14 @@ In order of publication. The notebook cites each one in the section that uses it
 - Dantzig, G. B. (1963). [Linear Programming and Extensions](http://www.rand.org/pubs/reports/R366.html). RAND
   Corporation, R-366-PR. The simplex method in two phases (§5-2), and a program and its dual, either of which may be
   infeasible, and both (§6-3). Credited in `LP-SIMPLEX`.
+  Its §6-4 gives the theorems of the alternative in homogeneous form: an inequality that holds wherever a system of
+  inequalities holds is a non-negative combination of them (Theorem 6, p. 137), and a subset of a system is met
+  strictly or else multipliers use one of that subset (Theorem 8, p. 139).
+  Credited in `LP-STRICT` as the earliest record of either that has been read, extended: rows with right sides, each
+  marked strict or not, decided by one linear program in exact rationals, the answer a point with its gap or
+  multipliers that combine the rows to `0 ≤ a negative number` or to `0 < 0`, checked against the rows alone. The
+  book attributes the first to Farkas (its reference "Farkas, 1902-1") and the second to Motzkin ("Motzkin's
+  Transposition Theorem [1936-1]"); neither has yet been read here.
 - Moore, R. E. (1966). Interval Analysis. Prentice-Hall. Interval arithmetic, with outward rounding, for computing on
   a machine. Credited in `NUM-INTERVAL` and `BOUND-INTERVAL`.
 - Lovins, J. B. (1968). [Development of a stemming
@@ -224,6 +232,11 @@ In order of publication. The notebook cites each one in the section that uses it
   engine](https://doi.org/10.1016/S0169-7552(98)00110-X). Computer Networks and ISDN Systems, 30(1–7), 107–117.
   PageRank with the damping factor d ("We usually set d to 0.85", §2.1.1), and the variation that adds it to a single
   page or a group of pages, for personalisation (§2.1.2). Credited in `RANK-PAGERANK`.
+- Hoffman, P., & Yergeau, F. (2000). [UTF-16, an encoding of ISO 10646](https://www.rfc-editor.org/rfc/rfc2781).
+  RFC 2781. A character number below 0x10000 is one 16-bit unit, and one from 0x10000 to 0x10FFFF is two (§2.1).
+  Credited in `SPAN-UNITS`, together with the entry for RFC 3629 below. It is the record read, not the origin of the
+  encoding: it says "UTF-16 is described in the Unicode Standard, version 3.0" and "The definitive reference is Annex Q
+  of ISO/IEC 10646-1", and neither has been read here.
 - Järvelin, K., & Kekäläinen, J. (2000). [IR evaluation methods for retrieving highly relevant
   documents](https://doi.org/10.1145/345508.345545). Proceedings of the 23rd Annual International ACM SIGIR
   Conference, 41–48, read in its reprint in ACM SIGIR Forum 51(2), 2017, which keeps the original pages. Cumulated
@@ -248,6 +261,14 @@ In order of publication. The notebook cites each one in the section that uses it
   the ranks below the base undiscounted (§2.2), the ideal vector, the recall base sorted by gain (eq. 4), and the
   normalized vectors, each over the ideal's component by component (§2.3, eq. 5). Credited in `RANK-DCG` and
   `RANK-NDCG`, extended: the cumulated gains exact, and the discounted ones enclosed in intervals of doubles.
+- Yergeau, F. (2003). [UTF-8, a transformation format of ISO 10646](https://www.rfc-editor.org/rfc/rfc3629).
+  RFC 3629, STD 63. A character number is one to four bytes, and the first byte says how many (§3, the table of
+  the definition). Credited in `SPAN-UNITS`, extended: nothing is encoded or decoded; an offset is converted among
+  bytes, scalar values and UTF-16 units from the first byte of each character alone, the counts kept at a sparse
+  set of marks, and an offset inside a character is refused with the two boundaries beside it. The examples of
+  its §7 and of RFC 2781's §5 are tests. This is the record read, not the origin: it says that "UTF-8 was devised in
+  September 1992 by Ken Thompson, guided by design criteria specified by Rob Pike", and that "UTF-8 is defined by
+  the Unicode Standard"; neither their text nor the Standard has been read here.
 - NIST (2007). [Common Evaluation Measures](https://trec.nist.gov/pubs/trec16/appendices/measures.pdf). An appendix of
   The Sixteenth Text REtrieval Conference (TREC 2007), on the measures trec_eval reports. The file names no author and
   carries no date; the year rests on the address it is published at. Average precision over all the relevant

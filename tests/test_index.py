@@ -83,7 +83,7 @@ class Edges(unittest.TestCase):
         self.assertEqual((winnow.rests_on, winnow.carries, winnow.checked_by),
                          (("NUM-RATIONAL", "NET-VALUE", "EDIT-DIFF"), ("TABLE-AGREEMENT", "REPAIR-PERCEPTRON"), ()))
         self.assertEqual(caps["SYM-CANONICAL"].checked_by, ("SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"))
-        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 333)
+        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 335)
         # A batch draws itself on the stream it is given, and the host rests on the batch.
         batch, host = caps["ORACLE-BATCH"], caps["ORACLE-HOST"]
         self.assertEqual((batch.entry, batch.rests_on), (("oracle::Batch", "oracle::Batch::draw"), ("SEED-STREAMS",)))
@@ -148,8 +148,8 @@ class SecondScoring(unittest.TestCase):
         rows = self.tool.second_scoring(self.ix)
         self.assertEqual([r["code"] for r in rows], [c.code for c in registry.capabilities()])
         ruled = [r["code"] for r in rows if any(r["settled_" + c] for c in "GKCS")]
-        self.assertEqual(len(ruled), 69)
-        self.assertEqual(sum(r["exposed"] == "yes" for r in rows), 16)
+        self.assertEqual(len(ruled), 71)
+        self.assertEqual(sum(r["exposed"] == "yes" for r in rows), 20)
 
     def test_a_disagreement_without_its_ruling_is_refused(self):
         self.assertIn("NUM-RATIONAL C", self.refusal(self.edit("NUM-RATIONAL", "settled_C", "")))

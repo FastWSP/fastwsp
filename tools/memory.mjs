@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align"];
+  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -335,6 +335,34 @@ if (isMainThread) {
       if (cost !== 985 || held.cost !== 1640 || held.kept !== 180) throw new Error("memory: align aligned other sequences");
     } else {
       line = false; // a release from before the alignment of two token sequences
+    }
+  } else if (name === "span") {
+    if (ground.span?.UnitIndex) {
+      const text = "aé€😀z".repeat(95325) + "a";
+      const spans = Array.from({ length: 50000 }, (_, i) => [{ start: 20 * i, end: 20 * i + 10, label: i % 7 },
+        { start: 20 * i + 2, end: 20 * i + 5, label: 7 + (i % 3) }]).flat();
+      before = memory();
+      const index = new ground.span.UnitIndex(text, 64);
+      const runs = ground.span.cover(1000000, spans);
+      held = ground.span.nest(spans);
+      const forest = held.forest;
+      if (index.marks !== 16384 || runs.count !== 200000 || forest.length !== 100000) throw new Error("memory: span built another answer");
+      held.alive = { free: () => [index, runs, forest].forEach((v) => v.free()) };
+    } else {
+      line = false; // a release from before spans
+    }
+  } else if (name === "strict") {
+    if (ground.lp?.feasible) {
+      const rows = Array.from({ length: 64 }, (_, r) =>
+        [Array.from({ length: 8 }, (_, j) => ((r * (j + 1) * 7919) % 7) - 3), 4 + (r % 5)]);
+      const marks = Array.from({ length: 64 }, (_, r) => r % 3 === 0);
+      before = memory();
+      const answer = ground.lp.feasible(rows, marks);
+      if (answer[0] !== "point" || answer[2] !== "1" || ground.lp.verifyFeasible(rows, marks, answer).length !== 0) {
+        throw new Error("memory: strict decided another system");
+      }
+    } else {
+      line = false; // a release from before rows with strict ones
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every
