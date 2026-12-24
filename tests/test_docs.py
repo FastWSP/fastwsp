@@ -117,8 +117,9 @@ class Docs(unittest.TestCase):
 
     def test_the_changelog_holds_each_version_once_newest_first(self):
         # An Unreleased section, being written for the next version, comes first if there is one; then one section a
-        # version, newest first, a candidate before its release. The version the packages carry has its section, unless
-        # an Unreleased one is being written above it: tools/bump.py names that one after the version it sets.
+        # version, newest first, a candidate before its release. The version the packages carry has its section, with or
+        # without an Unreleased one above it: tools/bump.py names that one after the version it sets, and the version
+        # before keeps its own.
         sections = SECTION.findall(FENCE.sub("", read("CHANGELOG.md")))
         self.assertNotIn("Unreleased", sections[1:], "an Unreleased section comes first, and only once")
         versions = [s for s in sections if s != "Unreleased"]
@@ -130,8 +131,7 @@ class Docs(unittest.TestCase):
             return int(x), int(y), int(z), rc is None, int(rc or 0)
 
         self.assertEqual(versions, sorted(set(versions), key=order, reverse=True), "each version once, newest first")
-        if sections[:1] != ["Unreleased"]:
-            self.assertIn(fastwsp.__version__, versions, "the version the packages carry has its entry")
+        self.assertIn(fastwsp.__version__, versions, "the version the packages carry has its entry")
 
     def test_nothing_points_outside_the_repository(self):
         for name in present():

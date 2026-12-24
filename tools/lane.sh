@@ -8,7 +8,8 @@
 # the npm package in lib/js/pkg and lib/js/dist. It never builds into the Python environment tools/gate.sh uses, so
 # two trees of one clone do not disturb each other. tools/gate.sh remains the whole gate.
 #
-#   a. lib/rust: fmt, clippy (warnings denied), the module's tests, the registry test, the module's doc tests
+#   a. lib/rust: fmt, clippy (warnings denied), the module's tests (it must have one), the registry test, the module's
+#      doc tests
 #   b. the dependency laws (tools/deps.py check)
 #   c. lib/python: fmt, clippy (warnings denied); a release wheel built from this tree (maturin build) and installed
 #      into .lane/venv; then, with that Python: the README's generated index (tools/cds.py), tests/test_<module>.py,
@@ -19,7 +20,8 @@
 #
 #   --rust    a and b only
 #   --no-js   leave d out
-#   --all     every test: the core's whole suite, every file of tests/ and every Node test, not only the module's
+#   --all     every test: the core's whole suite, its documentation with warnings denied and its memory run, every file of
+#             tests/ and every Node test, not only the module's
 #
 # Each step is timed. The last line is "lane: green", or names the step that failed.
 # What a change makes stale is rewritten with the lane's own Python, which reads this tree's build:
@@ -75,10 +77,20 @@ step() {  # step <name> <command> [<argument>...]: run it and time it; the first
 
 rust_lints() { (cd lib/rust && cargo fmt --check && cargo clippy --all-targets --all-features --locked -q -- -D warnings); }
 rust_tests() {
-  if [ -n "$all" ]; then (cd lib/rust && cargo test --all-features --locked -q); return; fi
+  if [ -n "$all" ]; then
+    (cd lib/rust && cargo clippy --test seeds --test identity --test timing --test memory --all-features --locked -q -- -D warnings \
+      && cargo test --all-features --locked -q \
+      && RUSTDOCFLAGS='-D warnings' cargo doc --no-deps --all-features --locked -q \
+      && cargo test --release --all-features --locked -q --test memory)
+    return
+  fi
   (cd lib/rust && cargo test --all-features --locked -q --lib "$path" \
     && cargo test --all-features --locked -q --test registry \
-    && cargo test --all-features --locked -q --doc "$path")
+    && cargo test --all-features --locked -q --doc "$path") || return 1
+  # A filter that names no test passes: the module has at least one test of its own.
+  local named
+  named=$(cd lib/rust && cargo test --all-features --locked -q --lib "$path" -- --list 2>/dev/null | grep -c ': test$')
+  [ "${named:-0}" -gt 0 ] || { echo "lane: lib/rust has no test named $path" >&2; return 1; }
 }
 python_lints() { (cd lib/python && cargo fmt --check && cargo clippy --all-targets --locked -q -- -D warnings); }
 wheel() {

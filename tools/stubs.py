@@ -353,7 +353,8 @@ def sources(src):
 
 
 class Binding:
-    """lib/python/src/ as the stubs need it: every source file of the binding, read as one text."""
+    """lib/python/src/ as the stubs need it: every source file of the binding, read as one text. Rust keeps the private
+    names of two files apart and one text cannot, so a type alias, a class or a flat function written twice is refused."""
 
     def __init__(self, path):
         src = sources(path)
@@ -361,6 +362,8 @@ class Binding:
         self.aliases = {}
         for m in re.finditer(r"^type (\w+)(<[^=]*>)? = ", text, re.M):
             end = text.index(";", m.end())
+            if m.group(1) in self.aliases:
+                raise ValueError(f"the binding writes the type alias {m.group(1)} twice: its files are read as one text")
             self.aliases[m.group(1)] = re.sub(r"\s+", " ", src[m.end():end]).strip()
         self.classes = {}  # Rust struct: dict(module=, name=, flags=set, fields=[(name, type)])
         for m in re.finditer(r"#\[pyclass\(", text):
@@ -380,6 +383,8 @@ class Binding:
                     if part and gets:
                         name, ty = part.split(":", 1)
                         fields.append((name.strip(), re.sub(r"\s+", " ", ty).strip()))
+            if s.group(1) in self.classes:
+                raise ValueError(f"the binding writes the class {s.group(1)} twice: its files are read as one text")
             self.classes[s.group(1)] = {"module": info["module"], "name": info["name"], "flags": flags,
                                         "fields": fields}
         self.functions = {}  # Python flat name: Fn
@@ -410,6 +415,9 @@ class Binding:
             ret = re.sub(r"\bwhere\b.*", "", ret).strip().removeprefix("->").strip() or "()"
             fn = Fn(m.group(2), attrs, params, ret)
             if owner is None:
+                if fn.python_name() in self.functions:
+                    raise ValueError(
+                        f"the binding writes the function {fn.python_name()} twice: its files are read as one text")
                 self.functions[fn.python_name()] = fn
             else:
                 self.methods.setdefault(owner, {})[fn.python_name()] = fn

@@ -93,6 +93,16 @@ class Stubs(unittest.TestCase):
             self.assertEqual(list(binding.functions), ["total"])
             self.assertEqual(binding.functions["total"].params, [("a", "Pair"), ("b", "i64")])
             self.assertEqual(binding.functions["total"].ret, "PyResult<i64>")
+            # Rust keeps the private names of two files apart, and the stubs read the files as one text: a type alias, a
+            # class or a flat function written a second time is refused, never taken in place of the first.
+            thing = '#[pyclass(module = "fastwsp.ground.sum", name = "Thing")]\nstruct PyThing {}\n'
+            (src / "thing.rs").write_text(thing, encoding="utf-8")
+            self.assertEqual(list(tool.Binding(src).classes), ["PyThing"])
+            total = '#[pyfunction]\n#[pyo3(name = "total")]\nfn other_total(a: i64) -> PyResult<i64> {\n    Ok(a)\n}\n'
+            for again in ("type Pair = (u8, u8);\n", thing, total):
+                (src / "twice.rs").write_text(again, encoding="utf-8")
+                with self.subTest(again=again), self.assertRaises(ValueError):
+                    tool.Binding(src)
 
 
 if __name__ == "__main__":

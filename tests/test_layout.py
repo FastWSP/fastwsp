@@ -520,6 +520,7 @@ class Layout(unittest.TestCase):
         self.assertIn(".lane/", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
         self.assertTrue(code.rstrip().endswith("finish"))
         self.assertIn("printf '\\nlane: green\\n'", code)
+        self.assertIn("-- --list 2>/dev/null | grep -c ': test$'", code)
 
 
 if __name__ == "__main__":
