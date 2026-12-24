@@ -816,6 +816,190 @@ def scan_names_and_hits():
     return out
 
 
+@case("ground.pick.Rule", "ground.pick.Decision", "ground.pick.decide", "ground.pick.verify_decision")
+def pick_decide():
+    from fastwsp.ground.pick import Decision, Rule, decide, verify_decision
+    rules = [Rule(), Rule(F(1, 2)), Rule(1, above=0), Rule(0, at_least=F(1, 2)), Rule(2, above=-1, at_least=1)]
+    lists = [[], [0], [3, 5, 5, 1], [F(1, 2), F(1, 3)], [0, 0], [10, 9, 7], [-1, F(-1, 2), -2], [2**127 - 1, 2**127 - 2]]
+    out = []
+    for rule in rules:
+        for scores in lists:
+            d = decide(scores, rule)
+            out.append((d.text(), d.digest(), d.options, d.best, d.tied, d.gap, d.verdict, d.choice,
+                        d.rule.text(), verify_decision(scores, d)))
+    forged = Decision(rules[1], 3, 10, [0], 3)
+    return ([(r.text(), r.digest(), r.margin, r.above, r.at_least, r.bytes()) for r in rules], out,
+            forged.text(), verify_decision([10, 9, 7], forged), forged == decide([10, 9, 7], rules[1]))
+
+
+@case("ground.pick.Shares", "ground.pick.apportion", "ground.pick.verify_shares")
+def pick_apportion():
+    from fastwsp.ground.pick import Shares, apportion, verify_shares
+    tables = [([1500, 1500, 900, 500, 500, 200], (25, 26)), ([46000, 25100, 12210, 8350, 8340], (21,)),
+              ([F(1, 2), F(1, 3), F(1, 6)], (0, 5, 6)), ([1, 1, 1], (1, 2, 2**20)), ([0, 5], (3,)), ([2, 1], (2,)),
+              ([3, 1], (2,)), ([2**100 - 1, 1], (2**20,)), ([], (0,))]
+    out = []
+    for claims, sizes in tables:
+        for seats in sizes:
+            for method in ("hamilton", "jefferson", "webster"):
+                s = apportion(claims, seats, method)
+                out.append((s.text(), s.digest(), s.method, s.seats, s.sure, s.tied, s.open, s.only,
+                            s.answer(s.tied[:s.open]), s.contains(s.sure), verify_shares(claims, s), s.bytes()))
+    forged = Shares("jefferson", 2, [1, 1], [], 0)
+    return out, forged.text(), verify_shares([3, 1], forged), forged == apportion([3, 1], 2, "jefferson")
+
+
+@case("ground.tally.PairFold", "ground.tally.check_pairs")
+def tally_pairs():
+    from fastwsp.ground.tally import PairFold, check_pairs
+    marks = ["a", "b", "a", "b", None, "c", "a", "b", "c"]
+    out = []
+    for reach in (1, 2, 5):
+        fold = PairFold(reach, 100)
+        fold.push(["a", "b", "a", "b"])
+        fold.cut()
+        fold.push(["c", "a"])
+        other = PairFold(reach, 100)
+        other.push(["b", "c"])
+        fold.merge(other)
+        out.append((fold.reach(), fold.budget(), fold.tokens(), fold.cuts(), fold.entries(), fold.head(), fold.tail(),
+                    fold.ones(), fold.pairs(), fold.count("a"), fold.pair("a", "b"), fold.digest(), fold.bytes(),
+                    check_pairs(marks, reach, fold), check_pairs(marks[:-1], reach, fold),
+                    PairFold.read(fold.bytes(), 100).digest() == fold.digest()))
+    small = PairFold(1, 3)
+    small.push(["a", "b"])
+    return (out, run(lambda: small.push(["c"])), small.entries(), run(lambda: PairFold(0, 1)),
+            run(lambda: PairFold(1025, 1)), run(lambda: PairFold.read(b"x", 1)), run(lambda: small.merge(PairFold(2, 3))),
+            run(lambda: PairFold.read(small.bytes(), 2)), run(lambda: small.push(["x" * 65536])))
+
+
+@case("ground.tally.HeavyFold", "ground.tally.check_heavy")
+def tally_heavy():
+    from fastwsp.ground.tally import HeavyFold, check_heavy
+    tokens = list("abacabdaabcccd")
+    out = []
+    for counters in (1, 2, 3):
+        fold = HeavyFold(counters)
+        fold.push(tokens[:7])
+        other = HeavyFold(counters)
+        other.push(tokens[7:])
+        fold.merge(other)
+        out.append((fold.counters(), fold.seen(), fold.kept(), fold.slack(), fold.items(), fold.floor("a"),
+                    fold.ceiling("a"), fold.ceiling("z"), fold.digest(), fold.bytes(), check_heavy(tokens, fold),
+                    check_heavy(tokens[:-1], fold), HeavyFold.read(fold.bytes()).digest() == fold.digest()))
+    return (out, run(lambda: HeavyFold(0)), run(lambda: HeavyFold(1048577)), run(lambda: HeavyFold.read(b"x")),
+            run(lambda: HeavyFold(2).merge(HeavyFold(3))), run(lambda: HeavyFold(1).push(["x" * 65536])))
+
+
+@case("ground.wide.WideInteger", "ground.wide.Division", "ground.wide.DigitDivision", "ground.wide.check_division",
+      "ground.wide.divide_digits")
+def wide_integer():
+    from fastwsp.ground.wide import Division, WideInteger, check_division, divide_digits
+
+    def refused(call):
+        try:
+            return call()
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}: {e}"
+
+    ends = [-2**127, -2**64, -7, 0, 7, 2**64, 2**127 - 1]
+    out = []
+    for a in ends:
+        x = WideInteger(a, 5)
+        out.append((str(x), x.limbs, x.bits, x.signum, x.budget, x.digest(), x.bytes().hex(), int(-x)))
+        for b in ends:
+            y = WideInteger(b, 4)
+            d = x.div_rem(y) if b else None
+            out.append((str(x + y), str(x - y), str(x * y), str(x.gcd(y)), x < y, x == y,
+                        d and (str(d.quotient), str(d.remainder), check_division(x, y, d),
+                               check_division(x, y, Division(d.quotient, d.remainder + 1)))))
+    digit = [divide_digits(u, v, bits) for u, v, bits in (([3, 0, 8], [1, 0, 2], 4), ([0, 0, 0, 1], [2, 0, 1], 4),
+                                                         ([3, 0, 1 << 63], [1, 0, 1 << 61], 64), ([5, 1], [3], 3))]
+    refusals = [refused(lambda: WideInteger(1, 0)), refused(lambda: WideInteger(2**127, 1)),
+                refused(lambda: WideInteger.parse("1.5")), refused(lambda: WideInteger(1).div_rem(0)),
+                refused(lambda: WideInteger.read(b"wide integer + 1       \n")),
+                refused(lambda: divide_digits([4], [1], 2)), refused(lambda: divide_digits([1], [], 4))]
+    return (out, [(d.quotient, d.remainder, d.corrections, d.add_backs) for d in digit], refusals,
+            str(WideInteger.read(WideInteger("-12345678901234567890123456789").bytes()).with_budget(2)))
+
+
+@case("ground.wide.WideRational", "ground.wide.check_fraction")
+def wide_rational():
+    from fastwsp.ground.num import Rational
+    from fastwsp.ground.wide import WideInteger, WideRational, check_fraction
+
+    def refused(call):
+        try:
+            return call()
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}: {e}"
+
+    values = [WideRational(n, d, 4) for n, d in ((-2**127, 3), (-3, 2), (0, 1), (7, 8), (2**127 - 1, 2**64))]
+    out = []
+    for x in values:
+        out.append((str(x), str(x.numerator), str(x.denominator), x.budget, x.digest(), x.bytes().hex(), str(-x)))
+        for y in values:
+            out.append((str(x + y), str(x - y), str(x * y), refused(lambda: str(x / y)), x < y, x == y))
+    power = WideRational(1)
+    for _ in range(48):
+        power = power * F(7, 8)
+    checks = [check_fraction(WideInteger(6), WideInteger(-4), values[1]), check_fraction(WideInteger(6), WideInteger(4), values[1])]
+    refusals = [refused(lambda: WideRational(1, 0)), refused(lambda: WideRational.parse("1/-2")),
+                refused(lambda: power.to_rational()), refused(lambda: power.with_budget(2)),
+                refused(lambda: WideRational.read(b"")), refused(lambda: WideRational.from_rational(2**127 - 1, 1))]
+    return (out, str(power), power.digest(), checks, refusals, str(WideRational.from_rational(Rational(-3, 2)).to_rational()),
+            str(WideRational.parse("-12.5", 3)), str(WideRational.read(values[3].bytes(), 2)))
+
+
+@case("ground.token.Tokens", "ground.token.words", "ground.token.sentences", "ground.token.check_words",
+      "ground.token.check_sentences")
+def token_spans():
+    from fastwsp.ground.lex import Splitter
+    from fastwsp.ground.span import Span, UnitIndex
+    from fastwsp.ground.token import Tokens, check_sentences, check_words, sentences, words
+    s = Splitter.read(SPLITTER)
+    text = "Dr. Lee's 2.5 cafés came. It rained!\nDid it?\n\n- one item. Two 😀.\n"
+    index = UnitIndex(text, 8)
+    w, t = words(s, text), sentences(s, text)
+    shown = [[(p.start, p.end, p.label) for p in v.pieces()] for v in (w, t)]
+    there = [[(u, [(p.start, p.end) for p in v.convert(text, index, u).tokens()]) for u in ("scalar", "utf16", "byte")]
+             for v in (w, t)]
+    made = Tokens("scalar", 5, [Span(0, 2, 2), Span(2, 3, 1), Span(3, 4, 0), Span(4, 5, 7)])
+    return (shown, there, [(v.unit, v.length, v.count, v.bytes().hex(), v.digest(), repr(v)) for v in (w, t, made)],
+            [(w.at(o), t.at(o)) for o in range(0, w.length + 2, 5)], [w.piece(i) == w.pieces()[i] for i in range(3)],
+            w.piece(w.count), Tokens.read(w.bytes()) == w, Tokens.read(made.bytes()) == made,
+            check_words(s, text, w), check_sentences(s, text, t), check_words(s, text, t), check_sentences(s, text, w),
+            check_words(s, text + " ", w), words(s, "").digest(), sentences(s, " \n ").digest(),
+            run(lambda: Tokens("byte", 5, [Span(0, 2, 1), Span(3, 5, 1)])),
+            run(lambda: Tokens("byte", 5, [Span(0, 2, 0), Span(2, 5, 0)])), run(lambda: Tokens("chars", 0, [])),
+            run(lambda: Tokens.read(w.bytes()[:-1])), run(lambda: w.convert(text + "!", index, "scalar")),
+            run(lambda: Tokens("byte", 4, [Span(0, 2, 1), Span(2, 4, 0)]).convert("a😀", UnitIndex("a😀", 1), "utf16")),
+            run(lambda: w.at(-1)), run(lambda: w.piece(2 ** 64)))
+
+
+@case("ground.token.NameRules", "ground.token.name", "ground.token.name_words", "ground.token.check_name")
+def token_names():
+    from fastwsp.ground.span import Span, UnitIndex
+    from fastwsp.ground.token import NameRules, Tokens, check_name, name, name_words
+    rules = NameRules.read("names\nseparators _ - .\ncuts l|U U|Ul a|9 9|a")
+    names = ["fooBar", "HTTPServer2Go", "foo_bar", "FOO__BAR", "_", "x86_64", "report.final.PDF", "étéChaud", "",
+             "parseHTTPHeader_v2", "İx"]
+    cut = [name(rules, n) for n in names]
+    bare = NameRules.read(" names\nseparators\ncuts \n")
+    scalars = cut[7].convert(names[7], UnitIndex(names[7], 4), "scalar")
+    return ([[(p.start, p.end, p.label) for p in c.pieces()] for c in cut], [c.digest() for c in cut],
+            [name_words(n, c) for n, c in zip(names, cut)], [check_name(rules, n, c) for n, c in zip(names, cut)],
+            check_name(rules, "fooBar", Tokens("byte", 6, [Span(0, 6, 1)])), check_name(bare, "fooBar", cut[0]),
+            [(p.start, p.end, p.label) for p in name(bare, "foo_Bar").pieces()],
+            rules.text(), rules.bytes(), rules.digest(), rules.separators(), rules.cuts, [rules.cut(k) for k in range(5)],
+            repr(rules), NameRules.read(rules.text()) == rules, hash(NameRules.read(rules.text())) == hash(rules),
+            bare.text(), bare.digest(), bare.cuts, run(lambda: NameRules.read("names\nseparators _ _\ncuts q|U")),
+            run(lambda: NameRules.read("names\nseparators _")), run(lambda: NameRules.read("")),
+            run(lambda: name_words("fooBa", cut[0])), run(lambda: name_words(names[7], scalars)),
+            run(lambda: name_words("étéChaud", Tokens("byte", 10, [Span(0, 1, 1), Span(1, 10, 1)]))),
+            run(lambda: rules.cut(-1)))
+
+
 # law
 
 @case("ground.lex.punkt_fold_bytes", "ground.lex.punkt_fold_digest", "ground.lex.punkt_fold_read",
@@ -881,6 +1065,25 @@ def graph_rows_record():
             run(lambda: rows_read(head + b"nodes 1\n2\nrow 7\n1 1 0 1\nrow 0\n\n")),
             run(lambda: rows_read(head + b"nodes 1\n1\nrow 5\n0 1 1\n")), run(lambda: rows_read(head + b"nodes 2\n01\nrow 0\n\n")),
             run(lambda: rows_read(head + b"nodes 1\n0\nx 1\ny\n"))]
+
+
+
+@case("ground.logic.canonical", "ground.logic.digest", "ground.logic.value", "ground.logic.clauses", "ground.logic.rows")
+def logic_formula():
+    from fastwsp.ground.logic import canonical, clauses, digest, rows, value
+    top = (1 << 127) - 1
+    worked = "whole n\nreal x\nstatement p\nc1: n <= 25\nc2: n >= 32\nc3: p implies x < 100\nc4: not (2 n - 3 x = 1 or p)\n"
+    texts = [worked, "", "whole n\nc1: n <= 25\nc2: n >= 32\n", "real x\nreal y\n\na:  ((1 x+ 2/4 y>=0.50))",
+             "real x\nreal y\na: -1/2 x + 1/3 y < 1/4\nb: x + 1 <= x + 2\nc: x = y iff not 2 x != 2 y\n",
+             f"real x\na: {top} x <= 0\n", "statement p\nstatement q\nc: (p and q) and not (p or q implies p)\n"]
+    ends = f"real x\na: {-top - 1} x <= 0\n"
+    return ([canonical(t) for t in texts], [digest(t) for t in texts], [clauses(t) for t in texts],
+            value(worked, [True], [30, 50]), value(worked, [False], [2, F(1, 2)]), value(texts[6], [True, False], []),
+            rows(texts[2], [1, -2]), rows(worked, [6, -5, 2, -4]), canonical(ends), digest(ends),
+            run(lambda: canonical("real x\nc: y <= 1\nreal x\nd: x <\n")), run(lambda: digest(" " * ((1 << 20) + 1))),
+            run(lambda: clauses(ends)), run(lambda: value(ends, [], [2])), run(lambda: value(worked, [True], [F(1, 2), 0])),
+            run(lambda: value(worked, [], [1, 0])), run(lambda: rows(texts[2], [3])), run(lambda: rows(texts[2], [1 << 40])),
+            run(lambda: canonical("statement p\nc: " + "not " * 64 + "p\n")))
 
 
 @case("law.count.compiled_size", "law.count.edit_share", "law.count.edit_size", "law.count.params")
@@ -1520,6 +1723,61 @@ def shrink_moves():
     return (text(drop_dead(dead, CUBE)), text(drop_identity_layers(add_identity_layer(net, "L1"))),
             text(drop_unheard(add_silent_unit(net, "L1", [1, 1, 1], 0))),
             text(drop_unheard_input(add_silent_input(net), 3)), text(merge_duplicates(split_unit(net, "L2", 2))))
+
+
+@case("know.infer.HornRules", "know.infer.HornClosure", "know.infer.horn_closure", "know.infer.horn_check")
+def infer_horn():
+    from fastwsp.know.infer import HornClosure, HornRules, horn_check, horn_closure
+    tables = [(0, []), (3, []), (4, [([], 0), ([0], 1), ([1], 2)]),
+              (5, [([], 0), ([], 1), ([0, 1], 2), ([0], 3), ([3], 2), ([0], 4), ([1], 4)]), (2, [([0], 1), ([1], 0)]),
+              (2, [([0, 0], 1), ([0], 1), ([], 0), ([1], 1)]), (1, [([], 0)]),
+              (300, [([], 0)] + [([i - 1], i) for i in range(1, 300)]), (2**22, [([], 2**22 - 1), ([2**22 - 1], 0)])]
+    out = []
+    for atoms, given in tables:
+        rules = HornRules(atoms, given)
+        closure = horn_closure(rules)
+        shown = range(min(atoms, 8))
+        out.append((rules.atoms(), len(rules), [rules.rule(i) for i in range(min(len(rules), 8) + 1)], rules.digest(),
+                    closure.atoms(), closure.count(), closure.derived()[:8], closure.digest(),
+                    [(closure.follows(a), closure.stage(a), closure.reason(a), closure.derivation(rules, a)) for a in shown],
+                    horn_check(rules, closure), HornRules.read(rules.bytes()) == rules,
+                    HornClosure.read(closure.bytes()) == closure))
+    small = HornRules(4, tables[2][1])
+    data = bytearray(horn_closure(small).bytes())
+    data[40] = 4  # the stage of atom 2, which is 3
+    forged = HornClosure.read(bytes(data))
+    try:
+        refusal = horn_check(small, forged)
+    except Exception as e:  # the refusal, by its name and its words
+        refusal = (type(e).__name__, str(e))
+    return out, small.bytes(), horn_closure(small).bytes(), forged.digest(), refusal
+
+
+@case("measure.score.Confusion", "measure.score.ClassCounts", "measure.score.ClassMean", "measure.score.confusion",
+      "measure.score.check_confusion")
+def score_confusion():
+    from fastwsp.measure.score import ClassCounts, Confusion, check_confusion, confusion
+    inputs = [([], [], 1), ([0, 0, 1, 1], [0, 1, 1, 1], 2), ([0, 0, 0, 1, 1, 1, 2, 2], [0, 0, 1, 1, 1, 1, 0, 1], 3),
+              ([0, 1, 2, 3], [3, 2, 1, 0], 4), ([0] * 5 + [1] * 25, [0] * 5 + [1] * 5 + [0] * 10 + [1] * 10, 2),
+              ([i * 7 % 5 for i in range(60)], [i * 3 % 5 for i in range(60)], 6)]
+    out = []
+    for truth, given, k in inputs:
+        t = confusion(truth, given, k)
+        classes = [(c.both, c.given_only, c.true_only, c.precision, c.recall, c.f1) for c in map(t.class_, range(k))]
+        means = [(m.sum, m.defined, m.classes, m.over_defined, m.over_all)
+                 for m in (t.mean_precision(), t.mean_recall(), t.mean_f1())]
+        out.append((t.classes, t.items, t.agreed, t.counts, t.count(0, 0), t.pooled, classes, means, t.bytes(),
+                    t.digest(), Confusion.read(t.bytes()) == t, check_confusion(truth, given, t),
+                    check_confusion(given, truth, t)))
+    fold, other = Confusion(2), Confusion(2)
+    fold.add(0, 1)
+    fold.add_count(1, 1, 2**64 - 4)
+    fold.add_all([0, 1], [0, 0])
+    other.add(1, 0)
+    fold.merge(other)
+    counts = ClassCounts(2**63, 2**63 - 1, 0)
+    return (out, (fold.items, fold.counts, fold.pooled, fold.mean_recall().over_all, fold.digest()),
+            (counts.both, counts.given_only, counts.true_only, counts.precision, counts.recall, counts.f1))
 
 
 # search

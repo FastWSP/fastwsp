@@ -63,7 +63,31 @@
 //! one of 50,000 terminators, one of 100,000 abbreviations, and four forged records;
 //! `scan-names`, the table of 20,000 names, `n` and the number `(7919 i + 104729) mod 1000003`;
 //! `scan-matcher`, the matcher of that table under the class of `n` and the ten digits, and the
-//! 20,000 hits of the names joined by spaces.
+//! 20,000 hits of the names joined by spaces;
+//! `pick`, a decision over 100,000 scores, score `i` being `(i mod 97)/7`, under a margin of 1,
+//! then 100,000 seats shared out by 10,000 claims, claim `i` being `1 + i mod 89`, by each of the
+//! three methods, the decision and the three shares kept;
+//! `tally-pairs`, the pairs at reach 5 under a budget of 8,192 entries over 100,000 tokens of 64
+//! names, pushed 1,000 at a time, token `i` the name `w` followed by `⌊64 h / 2^32⌋` with
+//! `h = 2654435761 i mod 2^32`; `tally-heavy`, the frequent tokens under 64 counters over 100,000
+//! tokens of 1,000 names made the same way. Each of the two is run over the first 10,000 tokens
+//! too, and may not peak at half as much again over the whole: a fold that held its input would;
+//! `wide-64` and `wide-4096`, wide numbers under a budget of that many limbs: `h`, 2^64 − 59 raised
+//! to half that many, a whole number of half the budget's limbs, got by squaring the fraction
+//! 1/(2^64 − 59); then `h × h`, which fills the budget, divided by `h`, and its greatest common
+//! divisor with `h`; the fraction `1/h` squared, taken from 1, and the two added to 1 again, a sum
+//! whose working parts hold twice the budget;
+//! `token`, the words and the sentences, as offsets, of a text of 1 MiB, the sentence
+//! `Ab cd ef gh ij.` and a space 65,536 times, under the splitter of `tests/lex-splitter.txt`;
+//! `claims`, a text of 50 declared numbers and 2,000 claims of ten nodes read, its
+//! digest taken and its normal form of rows and clauses made, claim `i` being `not (xa <= k and
+//! xb > k) or (xc = k implies xd != k) or not xe + xf < k` with `k = i mod 9` and the six numbers
+//! `(i·m + m) mod 50` for `m` = 7, 11, 13, 17, 19, 23;
+//! `horn`, a chain of 65,536 atoms, a fact for atom 0 and a rule from each atom to the next: the
+//! rules, then what follows from them, both kept;
+//! `score-confusion`, the table of true against given classes at the largest number of classes,
+//! 1,024, over 100,000 items, item `i` of true class `7919i mod 1,024` given `i mod 1,024`: the
+//! table, then its mean F1.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -86,20 +110,27 @@ use fastwsp::ground::lex::{
     block_scores, hashed_counts, pair_likelihood, tile, Cutoff, PunktContextFold, PunktFold,
     Splitter, SuffixRules,
 };
+use fastwsp::ground::logic::{self, Claims, Clauses, Formula};
 use fastwsp::ground::lp::{feasible, verify_feasible, Feasible, Row};
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
+use fastwsp::ground::pick::{apportion, decide, Method, Rule};
 use fastwsp::ground::scan::{Matcher, Names, MAX_NODES};
 use fastwsp::ground::seed::Seed;
 use fastwsp::ground::span::{cover, nest, Span, UnitIndex};
+use fastwsp::ground::tally::{HeavyFold, PairFold};
 use fastwsp::ground::text::parse;
+use fastwsp::ground::token::{sentences, words};
 use fastwsp::ground::vec::Int8Vectors;
+use fastwsp::ground::wide::{WideInteger, WideRational};
+use fastwsp::know::infer::{horn_closure, HornRules};
 use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::data::{from_points, from_rule, NaiveBayesFold, ObservedFold, Points};
 use fastwsp::measure::rank::{
     average_precision, discounted_cumulated_gain, normalized_discounted_cumulated_gain, pagerank,
     Collection,
 };
+use fastwsp::measure::score::{Confusion, MAX_CLASSES};
 use fastwsp::measure::stat::{mcnemar, split_gain, ChoiceFold, Permutations, TwoWayFold};
 use fastwsp::search::repair::{averaged_perceptron, perceptron, winnow, Winnow};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -783,6 +814,219 @@ fn main() {
     });
     assert_eq!((matcher.names().len(), hits.len()), (20_000, 20_000));
     print("scan-matcher", (peak, held));
+    drop((text, context));
+
+    let scores: Vec<Rational> = (0..100_000)
+        .map(|i| Rational::new(i % 97, 7).expect("a score"))
+        .collect();
+    let claims: Vec<Rational> = (0..10_000).map(|i| Rational::integer(1 + i % 89)).collect();
+    let rule = Rule::new(None, None, Rational::ONE).expect("the rule");
+    let (peak, held, (decision, shares)) = measure(|| {
+        let decision = decide(&scores, &rule).expect("the decision");
+        let shares = Method::ALL.map(|m| apportion(&claims, 100_000, m).expect("the shares"));
+        (decision, shares)
+    });
+    assert_eq!((decision.tied().len(), shares[2].seats()), (8241, 100_000));
+    print("pick", (peak, held));
+
+    let tokens = tally_tokens(64);
+    let pairs = |n: usize| {
+        measure(|| {
+            let mut fold = PairFold::new(5, 8192).expect("the fold");
+            for chunk in tokens[..n].chunks(1000) {
+                fold.push(chunk).expect("the tokens pushed");
+            }
+            fold
+        })
+    };
+    let (short, _, part) = pairs(10_000);
+    assert_eq!(part.tokens(), 10_000);
+    drop(part);
+    let (peak, held, fold) = pairs(100_000);
+    assert_eq!(fold.tokens(), 100_000);
+    assert!(fold.entries() <= 64 + 64 * 64 && peak * 2 <= short * 3);
+    print("tally-pairs", (peak, held));
+    drop((tokens, fold));
+
+    let tokens = tally_tokens(1000);
+    let heavy = |n: usize| {
+        measure(|| {
+            let mut fold = HeavyFold::new(64).expect("the fold");
+            for chunk in tokens[..n].chunks(1000) {
+                fold.push(chunk).expect("the tokens pushed");
+            }
+            fold
+        })
+    };
+    let (short, _, part) = heavy(10_000);
+    assert_eq!(part.seen(), 10_000);
+    drop(part);
+    let (peak, held, fold) = heavy(100_000);
+    assert_eq!(fold.seen(), 100_000);
+    assert!(fold.items().len() <= 64 && peak * 2 <= short * 3);
+    print("tally-heavy", (peak, held));
+
+    for limbs in [64_u32, 4096] {
+        let one = WideInteger::new(1, limbs).expect("one");
+        let unit = WideRational::integer(&one);
+        let limb = WideInteger::new((1 << 64) - 59, limbs).expect("a number of one limb");
+        let mut root = WideRational::new(&one, &limb).expect("the fraction");
+        while root.denominator().limbs() < limbs / 2 {
+            root = root.checked_mul(&root).expect("the square");
+        }
+        let half = root.denominator().clone();
+        let (peak, held, (whole, sum)) = measure(|| {
+            let whole = half.checked_mul(&half).expect("the product");
+            let division = whole.div_rem(&half).expect("the division");
+            assert!(division.quotient == half && division.remainder.signum() == 0);
+            assert!(whole.gcd(&half).expect("the divisor") == half);
+            let small = root.checked_mul(&root).expect("the small fraction");
+            assert!(*small.denominator() == whole);
+            let rest = unit.checked_sub(&small).expect("the rest");
+            let sum = rest.checked_add(&small).expect("the sum");
+            (whole, sum)
+        });
+        assert!(whole.limbs() == limbs && sum == unit);
+        // The bound the sizes in the code give for a budget of L limbs. When the last sum runs
+        // the case holds 5 L limbs of its own: the product, the quotient with the list its
+        // remainder was cut from, and the two fractions. The sum holds 14 L: its two working
+        // parts of 2 L, the two copies Euclid's steps divide, the two scaled copies the division
+        // makes, and its remainder. 16 limbs cover the ones over.
+        let bound = 8 * (19 * limbs as usize + 16);
+        assert!(peak <= bound, "the peak {peak} is past the bound {bound}");
+        print(&format!("wide-{limbs}"), (peak, held));
+    }
+
+    let splitter =
+        std::fs::read_to_string(tests.join("lex-splitter.txt")).expect("a text of tests/");
+    let splitter = Splitter::read(&splitter).expect("the splitter");
+    let text = "Ab cd ef gh ij. ".repeat(65_536);
+    // The words alone: what stays is 12 bytes a piece, and the peak is at most 24 a piece and the
+    // splitter's text read once.
+    let (peak, held, found) = measure(|| words(&splitter, &text).expect("the words"));
+    assert_eq!((text.len(), found.count()), (1 << 20, 655_360));
+    assert_eq!(held, 12 * found.count());
+    assert!(peak <= 24 * found.count() + 4096, "{peak}");
+    drop(found);
+    let (peak, held, (found, parted)) = measure(|| {
+        let found = words(&splitter, &text).expect("the words");
+        let parted = sentences(&splitter, &text).expect("the sentences");
+        (found, parted)
+    });
+    assert_eq!((found.count(), parted.count()), (655_360, 131_072));
+    assert_eq!(held, 12 * (found.count() + parted.count()));
+    print("token", (peak, held));
+
+    let text = {
+        let mut text: String = (0..50).map(|j| format!("real x{j}\n")).collect();
+        for i in 0..2_000_usize {
+            let x = |m: usize| (i * m + m) % 50;
+            let k = i % 9;
+            text.push_str(&format!(
+                "c{i}: not (x{} <= {k} and x{} > {k}) or (x{} = {k} implies x{} != {k}) or not x{} + x{} < {k}\n",
+                x(7), x(11), x(13), x(17), x(19), x(23)
+            ));
+        }
+        text
+    };
+    let (peak, held, (claims, found)) = measure(|| {
+        let claims = logic::parse(&text).expect("the claims read");
+        assert_eq!(claims.digest().len(), 64);
+        let found = logic::clauses(&claims).expect("their normal form");
+        (claims, found)
+    });
+    assert_eq!((claims.claims().len(), found.tops.len()), (2_000, 2_000));
+    let bound = claims_bound(&text, &claims, &found);
+    assert!(peak <= bound, "the peak {peak} is past the bound {bound}");
+    print("claims", (peak, held));
+    drop((claims, found));
+    // The bound holds over other shapes too: one wide join, one long sum, many equalities.
+    for text in [
+        format!("statement p\nc: {}p\n", "p and ".repeat(5_000)),
+        format!("real x\nc: {}x <= 1\n", "x + ".repeat(5_000)),
+        (0..300)
+            .map(|j| format!("real x{j}\n"))
+            .chain((0..300).map(|j| format!("c{j}: 2 x{j} = {j}\n")))
+            .collect(),
+        (0..40)
+            .map(|j| format!("statement p{j}\n"))
+            .chain((0..400).map(|j| format!("c{j}: not (p{} iff not p{})\n", j % 40, j * 7 % 40)))
+            .collect(),
+    ] {
+        let (peak, _, (claims, found)) = measure(|| {
+            let claims = logic::parse(&text).expect("the claims read");
+            let found = logic::clauses(&claims).expect("their normal form");
+            (claims, found)
+        });
+        let bound = claims_bound(&text, &claims, &found);
+        assert!(peak <= bound, "the peak {peak} is past the bound {bound}");
+    }
+
+    let chain: Vec<(Vec<u32>, u32)> = std::iter::once((vec![], 0))
+        .chain((1..65_536u32).map(|i| (vec![i - 1], i)))
+        .collect();
+    let (peak, held, (rules, closure)) = measure(|| {
+        let rules = HornRules::new(65_536, &chain).expect("the rules");
+        let closure = horn_closure(&rules);
+        (rules, closure)
+    });
+    assert_eq!((rules.len(), closure.count()), (65_536, 65_536));
+    print("horn", (peak, held));
+    drop((context, text));
+
+    let (peak, held, (table, mean)) = measure(|| {
+        let mut table = Confusion::new(MAX_CLASSES).expect("the table");
+        for i in 0..100_000_usize {
+            table
+                .add(i * 7919 % MAX_CLASSES, i % MAX_CLASSES)
+                .expect("an item counted");
+        }
+        let mean = table.mean_f1().expect("the mean");
+        (table, mean)
+    });
+    assert_eq!((table.items(), mean.classes()), (100_000, 1024));
+    print("score-confusion", (peak, held));
+}
+
+/// The tally cases' 100,000 tokens of so many names: token `i` is `w` followed by the top of
+/// `2654435761 i mod 2^32` scaled to the names.
+fn tally_tokens(names: u64) -> Vec<String> {
+    (0..100_000_u64)
+        .map(|i| format!("w{}", ((i * 2_654_435_761 % 4_294_967_296) * names) >> 32))
+        .collect()
+}
+
+/// The bound the design states for reading a text of claims and making its normal form, from
+/// the sizes of the text, the value and the normal form.
+fn claims_bound(text: &str, claims: &Claims, found: &Clauses) -> usize {
+    let (mut nodes, mut terms, mut comparisons) = (0, 0, 0);
+    let mut stack: Vec<&Formula> = claims.claims().iter().map(|(_, f)| f).collect();
+    while let Some(formula) = stack.pop() {
+        nodes += 1;
+        match formula {
+            Formula::Compare(left, _, right) => {
+                terms += left.len() + right.len();
+                comparisons += 1;
+            }
+            Formula::Not(part) => stack.push(part),
+            Formula::And(parts) | Formula::Or(parts) => stack.extend(parts),
+            Formula::Implies(first, second) | Formula::Iff(first, second) => {
+                stack.push(first);
+                stack.push(second);
+            }
+            _ => {}
+        }
+    }
+    let (declared, named) = (claims.declarations().len(), claims.claims().len());
+    let numbers = found.rows.first().map_or(0, |((a, _), _)| a.len());
+    let literals: usize = found.clauses.iter().map(Vec::len).sum();
+    let read = 168 * nodes + 144 * terms + 336 * named + 192 * declared + text.len();
+    let made = found.rows.len() * (32 * numbers + 400)
+        + 64 * numbers
+        + 36 * comparisons
+        + 76 * found.clauses.len()
+        + 4 * (literals + nodes + named);
+    read + made
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

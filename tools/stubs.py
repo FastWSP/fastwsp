@@ -50,6 +50,8 @@ LP = ('tuple[Literal["optimal"], Fraction, list[Fraction], list[Fraction]]'
       ' | tuple[Literal["infeasible"], list[Fraction]]')  # an answer of a linear program, with its certificate
 FEASIBLE = ('tuple[Literal["point"], list[Fraction], Fraction]'
             ' | tuple[Literal["none"], list[Fraction]]')  # an answer for rows with strict ones: a point, or multipliers
+CLAUSES = ("tuple[int, list[tuple[list[Fraction], Fraction, bool]], int, list[list[int]],"
+           " list[int]]")  # the normal form of claims: statements, base rows, definitions, clauses, tops
 BUILT = {
     # the type aliases of the binding
     "Row": f"tuple[{POINT}, list[Fraction]]",
@@ -85,6 +87,8 @@ BUILT = {
     "fastwsp.ground.lp.verify_feasible(answer)": "tuple[Any, ...]",
     "fastwsp.ground.lp.feasible_bytes(answer)": "tuple[Any, ...]",
     "fastwsp.ground.lp.feasible_digest(answer)": "tuple[Any, ...]",
+    "fastwsp.ground.logic.clauses ->": CLAUSES,
+    "fastwsp.ground.logic.rows ->": "tuple[list[tuple[list[Fraction], Fraction]], list[bool]]",
     "fastwsp.ground.lex.tile(cutoff)": f'Literal["liberal", "conservative"] | {EXACT}',
     "fastwsp.ground.lex.Tiling.smoothed ->": f"list[{FRACTION}]",
     "fastwsp.ground.lex.Tiling.depths ->": f"list[{FRACTION}]",
@@ -107,6 +111,41 @@ BUILT = {
         ({"ndigits": "int"}, "{PyRational}"),
     ],
     "fastwsp.ground.num.Rational.__richcmp__(o)": EXACT,
+    "fastwsp.ground.pick.Rule.above ->": "Fraction | None",
+    "fastwsp.ground.pick.Rule.at_least ->": "Fraction | None",
+    "fastwsp.ground.pick.Rule.margin ->": FRACTION,
+    "fastwsp.ground.pick.Decision.best ->": "Fraction | None",
+    "fastwsp.ground.pick.Decision.tied ->": "tuple[int, ...]",
+    "fastwsp.ground.pick.Decision.gap ->": "Fraction | None",
+    "fastwsp.ground.pick.Shares.sure ->": "tuple[int, ...]",
+    "fastwsp.ground.pick.Shares.tied ->": "tuple[int, ...]",
+    "fastwsp.ground.pick.Shares.only ->": "tuple[int, ...] | None",
+    "fastwsp.ground.pick.Shares.answer ->": "tuple[int, ...]",
+    "fastwsp.ground.wide.WideInteger.__new__(value)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideInteger.div_rem(divisor)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideInteger.gcd(o)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideInteger.__int__ ->": "int",
+    "fastwsp.ground.wide.WideInteger.__add__(o)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideInteger.__add__ ->": "{PyWideInteger}",
+    "fastwsp.ground.wide.WideInteger.__radd__(o)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideInteger.__sub__(o)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideInteger.__sub__ ->": "{PyWideInteger}",
+    "fastwsp.ground.wide.WideInteger.__rsub__(o)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideInteger.__mul__(o)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideInteger.__mul__ ->": "{PyWideInteger}",
+    "fastwsp.ground.wide.WideInteger.__rmul__(o)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideInteger.__richcmp__(o)": "{PyWideInteger}",
+    "fastwsp.ground.wide.WideRational.__new__(numerator)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideRational.__new__(denominator)": "{PyWideInteger} | int | str",
+    "fastwsp.ground.wide.WideRational.__add__(o)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction | str",
+    "fastwsp.ground.wide.WideRational.__radd__(o)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction | str",
+    "fastwsp.ground.wide.WideRational.__sub__(o)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction | str",
+    "fastwsp.ground.wide.WideRational.__rsub__(o)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction | str",
+    "fastwsp.ground.wide.WideRational.__mul__(o)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction | str",
+    "fastwsp.ground.wide.WideRational.__rmul__(o)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction | str",
+    "fastwsp.ground.wide.WideRational.__truediv__(o)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction | str",
+    "fastwsp.ground.wide.WideRational.__rtruediv__(o)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction | str",
+    "fastwsp.ground.wide.WideRational.__richcmp__(o)": "{PyWideRational}",
     # fastwsp.law
     "fastwsp.law.count.edit_share ->": FRACTION,
     "fastwsp.law.count.rounding_shift ->": FRACTION,
@@ -147,6 +186,7 @@ BUILT = {
     "fastwsp.know.bound.query ->": ("tuple[Literal[\"proven\"], Fraction]"
                                      " | tuple[Literal[\"counterexample\"], list[Fraction]]"),
     "fastwsp.know.bound.verify(certificate)": "dict[str, Any]",
+    "fastwsp.know.infer.HornRules.__new__(rules)": "Iterable[tuple[Iterable[int], int]]",
     "fastwsp.know.read.grade ->": "tuple[Fraction, int]",
     # fastwsp.search
     "fastwsp.search.repair.invisible_candidates ->": ("list[tuple[{PyNetwork}, "
@@ -207,6 +247,13 @@ BUILT = {
     "fastwsp.measure.rank.AveragePrecision.exact ->": "Fraction | None",
     "fastwsp.measure.rank.normalized_cumulated_gain ->": "list[Fraction]",
     "fastwsp.measure.rank.precision_at_k ->": FRACTION,
+    "fastwsp.measure.score.ClassCounts.precision ->": "Fraction | None",
+    "fastwsp.measure.score.ClassCounts.recall ->": "Fraction | None",
+    "fastwsp.measure.score.ClassCounts.f1 ->": "Fraction | None",
+    "fastwsp.measure.score.ClassMean.sum ->": FRACTION,
+    "fastwsp.measure.score.ClassMean.over_defined ->": "Fraction | None",
+    "fastwsp.measure.score.ClassMean.over_all ->": FRACTION,
+    "fastwsp.measure.score.Confusion.pooled ->": "Fraction | None",
     # fastwsp.host
     "fastwsp.host.protocol.Record.judgements ->": "list[tuple[str, tuple[Any, ...]]]",  # a tally, members or a verdict
     "fastwsp.host.protocol.replay ->": "tuple[Literal[\"yes\"], int] | tuple[Literal[\"no\"], str]",

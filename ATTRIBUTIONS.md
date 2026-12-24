@@ -100,8 +100,8 @@ In order of publication. The notebook cites each one in the section that uses it
 - Chow, C. K. (1957). [An optimum character recognition system using decision
   functions](https://doi.org/10.1109/TEC.1957.5222035). IRE Transactions on Electronic Computers, EC-6(4), 247–254.
   The decision to reject, and a test that rejects when the second-highest output comes within a set fraction of the
-  highest (p. 248). Credited in `NET-REJECT-OPTION`, and in `STAT-SELECTIVE-LEAN`, whose lean is the highest output
-  such a test turns down.
+  highest (p. 248). Credited in `NET-REJECT-OPTION`, in `STAT-SELECTIVE-LEAN`, whose lean is the highest output
+  such a test turns down, and in `PICK-DECIDE`, whose decision may likewise say nothing.
 - Brooks, S. H. (1958). [A discussion of random methods for seeking maxima](https://doi.org/10.1287/opre.6.2.244).
   Operations Research, 6(2), 244–251. Random search with a stated number of trials. Credited in `ARM-RANDOM-SEARCH`.
 - Sunaga, T. (1958). Theory of an interval algebra and its application to numerical analysis. RAAG Memoirs, 2,
@@ -167,6 +167,16 @@ In order of publication. The notebook cites each one in the section that uses it
   Mathematics of Operations Research, 2(2), 103–107. Rule I: the entering variable is the first whose reduced cost is
   negative, and among the rows tied for leaving, the one whose basic variable has the least index; under it the
   simplex method cannot cycle. Credited in `LP-SIMPLEX`.
+- van Rijsbergen, C. J. (1979). [Information Retrieval](http://www.dcs.gla.ac.uk/Keith/Chapter.7/Ch.7.html) (2nd
+  ed.). London: Butterworths. Chapter 7, Evaluation. Recall is "the proportion of relevant material actually
+  retrieved in answer to a search request" and precision "the proportion of retrieved material that is actually
+  relevant" (pp. 112–113). The effectiveness measure is E = 1 − 1/(α(1/P) + (1 − α)(1/R)), its weight α set by how
+  much more a user values recall than precision, and at α = 1/2 it is |A Δ B| / (|A| + |B|), "a normalised symmetric
+  difference between sets A and B", the relevant and the retrieved, which "corresponds to a user who attaches equal
+  importance to precision and recall" (p. 134). Credited in `SCORE-CONFUSION`, extended: F1 is one less E at equal
+  weight, taken from the three counts of a class, exact, and none where its denominator is 0; no weight other than
+  equal is given. Van Rijsbergen gives recall and precision as two of six quantities Cleverdon listed in 1966, a list
+  which has not yet been read here.
 - Porter, M. F. (1980). [An algorithm for suffix stripping](https://doi.org/10.1108/eb046814). Program, 14(3),
   130–137. Suffix rules in steps, each written `(condition) S1 -> S2` over the measure m of the stem, the longest
   matching suffix tried in each step. Credited in `LEX-PORTER`, extended: the rules, their alphabet and the shortest
@@ -175,7 +185,7 @@ In order of publication. The notebook cites each one in the section that uses it
   of Computer Programming, 2(2), 143–152. The k-reduced bag of algorithm (3): k distinct elements are deleted
   together whenever there are k, so that at most k − 1 remain. Theorem 1 shows that a value occurring more than N ÷ k
   times in a bag of N items is still among them. Credited in `TABLE-KEEP`, whose k commonest are their algorithm
-  with k + 1 for their k.
+  with k + 1 for their k, and in `TALLY-HEAVY`, the same summary over the tokens of a text.
 - Rumelhart, D. E., Hinton, G. E., & Williams, R. J. (1986). Learning internal representations by error propagation.
   In D. E. Rumelhart & J. L. McClelland (Eds.), Parallel Distributed Processing, Vol. 1 (pp. 318–362). MIT Press.
   Reports the staircase solution for parity (pp. 334–335), as one found by learning. Credited in `BUILD-PARITY`.
@@ -187,6 +197,16 @@ In order of publication. The notebook cites each one in the section that uses it
 - Rivest, R. L. (1987). [Learning decision lists](https://doi.org/10.1007/BF00058680). Machine Learning, 2(3),
   229–246. The decision list, the form of a rule list and of a reading. Credited in `BUILD-DECISION-LIST` and
   `READ-DECISION-LIST`, named after the method.
+- Church, K. W., & Hanks, P. (1990). [Word Association Norms, Mutual Information, and
+  Lexicography](https://aclanthology.org/J90-1003/). Computational Linguistics, 16(1), 22–29. The association ratio,
+  a measure of how strongly one word is tied to another, estimated from a corpus by three counts (§4): f(x) and
+  f(y), the observations of each word, and f(x, y), "the number of times that x is followed by y in a window of w
+  words", each normalised by N, the size of the corpus. The pair is ordered, x before y, and the window is set to
+  five words (p. 24). Its sentence of twelve words (p. 24), where f(prohibited) = 1 and f(prohibited, from) = 2,
+  shows that a pair's count may pass a word's. Credited in `TALLY-PAIRS`, extended: the three counts alone, as exact
+  whole numbers, with no ratio and no estimate; a reach of w − 1 places for their window of w words; a cut that no
+  pair crosses; and the counts as a fold that merges, so that a text cut anywhere and merged gives the counts of the
+  whole. The paper takes its measure from the mutual information of Fano (1961), which has not been read here.
 - Hecht-Nielsen, R. (1990). On the algebraic structure of feedforward network weight spaces. In Advanced Neural
   Computers (pp. 129–135). Elsevier. Credited in `SYM-PERMUTE`.
 - LeCun, Y., Boser, B., Denker, J. S., Henderson, D., Howard, R. E., Hubbard, W., & Jackel, L. D. (1990).
@@ -194,7 +214,8 @@ In order of publication. The notebook cites each one in the section that uses it
   network](https://proceedings.neurips.cc/paper/1989/hash/53c3bce66e43be4f209556518c2fcb54-Abstract.html). In
   D. Touretzky (Ed.), Advances in Neural Information Processing Systems 2 (pp. 396–404). Morgan Kaufmann. Rejects
   unless the two most active outputs differ by more than a threshold, one of three conditions (p. 402). Credited in
-  `NET-REJECT-OPTION`, and in `STAT-SELECTIVE-LEAN`, whose lean is the most active output such a test turns down.
+  `NET-REJECT-OPTION`, in `STAT-SELECTIVE-LEAN`, whose lean is the most active output such a test turns down, and in
+  `PICK-DECIDE`, which makes that test over any exact scores and names the options it leaves within the threshold.
 - Fowler, G., Noll, L. C., & Vo, P. (1991). [The FNV hash](http://www.isthe.com/chongo/tech/comp/fnv/index.html).
   Glenn Fowler and Phong Vo sent the idea as reviewer comments to the IEEE POSIX P1003.2 committee in 1991, and
   Landon Curt Noll improved it. FNV-1a names a stream, and hashes a token to its slot and sign.
@@ -203,6 +224,16 @@ In order of publication. The notebook cites each one in the section that uses it
   Journal of Cryptology, 3(2), 99–111. Records linked by hashes. Credited in `LEDGER-HASH-CHAIN`.
 - Sussmann, H. J. (1992). [Uniqueness of the weights for minimal feedforward nets with a given input-output
   map](https://doi.org/10.1016/S0893-6080(05)80037-1). Neural Networks, 5(4), 589–593. Credited in `SYM-SIGN-FLIP`.
+- The Regents of the University of California (1992). [qdivrem.c: Multiprecision
+  divide](https://cgit.freebsd.org/src/tree/sys/libkern/qdivrem.c?h=stable/13). A source file in FreeBSD's source
+  tree, under a notice dated 1992, 1993, which says it was "developed by the Computer Systems Engineering group at
+  Lawrence Berkeley Laboratory". The division of one number of several digits by another in steps D1 to D7, of
+  which step D3 lowers each estimated digit of the quotient against the divisor's second digit before the product
+  is subtracted. Credited in `WIDE-INTEGER` as the earliest record of that step that has been read: Brent &
+  Zimmermann (2010) give the division without it and leave the closer estimate as their Exercise 1.20. Extended:
+  each lowering is counted, and the digit size is a parameter, so the step is run on every dividend and divisor of
+  a few digits in a small base. It is not the origin: it says its algorithm "is from Knuth vol. 2 (2nd ed), section
+  4.3.1, pp. 257--259", which has not yet been read here.
 - Chen, A. M., Lu, H., & Hecht-Nielsen, R. (1993). [On the geometry of feedforward neural network error
   surfaces](https://doi.org/10.1162/neco.1993.5.6.910). Neural Computation, 5(6), 910–927. Permutations and sign flips
   as a group, and minimal search sets. Credited in `SYM-PERMUTE`, `SYM-SIGN-FLIP` and `SYM-CANONICAL`.
@@ -360,6 +391,30 @@ In order of publication. The notebook cites each one in the section that uses it
   Coverage, and the risk of a classifier that may reject, counted over the answers it gives (Definitions 1 and 2).
   Credited in `STAT-SELECTIVE`, and in `STAT-SELECTIVE-LEAN`, whose lean is the classifier f of the pair (f, g) that
   those definitions count.
+- Brent, R. P., & Zimmermann, P. (2010). Modern Computer Arithmetic. Version 0.5.9 of 7 October 2010, the electronic
+  version, cited by its printed pages. Chapter 1, whole numbers of several words in a fixed base, the sign held
+  apart: the sum with a carry from word to word and the difference with a borrow (Algorithm 1.1, IntegerAddition,
+  pp. 2–3); the product one word of the multiplier at a time (Algorithm 1.2, BasecaseMultiply, p. 4), which they
+  call "schoolbook multiplication" (p. 5); the division with remainder by a normalised divisor, each word of the
+  quotient estimated from the dividend's top two words and the divisor's top one, the product subtracted and the
+  divisor added back while the result is negative (Algorithm 1.6, BasecaseDivRem, p. 15); Euclid's algorithm for
+  the greatest common divisor (Algorithm 1.16, EuclidGcd, p. 30); and text read and written in another base
+  (Algorithms 1.23 and 1.24, IntegerInput and IntegerOutput, p. 38). Credited in `WIDE-INTEGER` and
+  `WIDE-RATIONAL`, extended: the digit size is a parameter of the one division kernel, so its rare steps are run on
+  every dividend and divisor of a few digits in a small base; the divisor is scaled by a multiplier where the book
+  multiplies by a power of two; each estimate is first lowered against the divisor's second digit, the closer
+  estimate the book leaves as its Exercise 1.20 (p. 42), whose steps are credited under The Regents of the
+  University of California (1992); that lowering and the add-back are each counted; every value carries a budget of
+  limbs and a result past it is refused; division is Euclidean; a fraction, which the chapter does not treat, is
+  divided once by the greatest common divisor of its two parts after every operation, so it is always in lowest
+  terms; and a quotient and a fraction are each checked by multiplication alone. Its worked numbers are among the
+  tests: the division of 766 970 544 842 443 844 by 862 664 913 (p. 16), two products (pp. 3 and 4) and the first
+  steps of Euclid's algorithm on 427 419 669 081 and 321 110 693 270 (p. 30). It is the record read, not the origin:
+  it sets the product, the division and Euclid's algorithm under the headings "Naive multiplication", "Naive
+  division" and "Naive GCD", and calls the division of its §1.4.1 "a classical division algorithm" (p. 23); for the
+  bound on the add-back it cites Theorem 4.3.1.B of Knuth, D. E. (1998), The Art of Computer Programming, third
+  edition, volume 2, Seminumerical Algorithms, Addison-Wesley, and it calls the same book "a good reference" for the
+  Euclidean algorithm (p. 45). Knuth's book has not yet been read here.
 - Stafford, D. (2011, September 28). [Better Bit Mixing - Improving on MurmurHash3's 64-bit
   Finalizer](http://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html). Twiddling the Bits (blog). The
   Mix13 finalizer. Credited in `SEED-STREAMS`.
@@ -367,7 +422,9 @@ In order of publication. The notebook cites each one in the section that uses it
   summaries](https://doi.org/10.1145/2213556.2213562). PODS 2012, 23–34. A summary is mergeable when two summaries
   merged are a summary of the union, within the same error and size. Theorem 1 (§2) shows that Misra and Gries's
   summaries are: add the counters, take the (k + 1)-th largest from every one, and remove the ones not left positive.
-  Credited in `TABLE-KEEP`, whose k commonest merge this way.
+  Lemma 1 (§2) bounds each count: never above the true one, and below it by at most (n − n̂) / (k + 1), n̂ the sum of
+  the counters. Credited in `TABLE-KEEP`, whose k commonest merge this way, and in `TALLY-HEAVY`, which gives every
+  count with that bound.
 - Fagerland, M. W., Lydersen, S., & Laake, P. (2013). [The McNemar test for binary matched-pairs data: mid-p and
   asymptotic are better than exact conditional](https://doi.org/10.1186/1471-2288-13-91). BMC Medical Research
   Methodology, 13, 91; open access, CC BY 2.0. Given the n discordant pairs, the count of one kind is binomial
@@ -427,10 +484,44 @@ In order of publication. The notebook cites each one in the section that uses it
   Conference, 15, 295–298, and Fredkin (1960), [Trie memory](https://doi.org/10.1145/367390.367400), Communications
   of the ACM, 3(9), 490–499, and it prints a note Fredkin wrote in 2008 on the name he gave it: "As defined by me,
   nearly 50 years ago". Neither paper has yet been read here.
+- Opitz, J., & Burst, S. (2019). [Macro F1 and Macro F1](https://arxiv.org/abs/1911.03347). arXiv:1911.03347. Two
+  formulas both called macro F1, the mean of the per-class F1 ("Averaged F1") and the F1 of the mean precision and
+  the mean recall ("F1 of averages"), the second never the smaller (the theorem of their §2), and a share with a
+  zero denominator set to 0. Credited in `SCORE-CONFUSION`, extended: the mean over the classes is given both over
+  the classes where the share is defined and over all with none counted as 0, and only the first of the two
+  formulas is given; their four printed tables are among its tests.
+- U.S. Census Bureau (2021). [Historical Perspective](https://www.census.gov/topics/public-sector/congressional-apportionment/about/historical-perspective.html).
+  Congressional apportionment pages, last revised 22 November 2021. The earliest record read here of three ways
+  to share whole seats out by claims, and not their origin: a "Jefferson method" in which "Fractional remainders
+  were not considered, no matter how large"; a "Webster method" in which a remainder "greater than one-half"
+  earns another seat; and a "'Vinton' or 'Hamilton' method" that assigns each whole number and then one more
+  seat at a time "to the states with the largest fractional remainders". The page names the methods after
+  Jefferson, Webster, Vinton and Hamilton; their own texts have not yet been read. Credited in `PICK-APPORTION`,
+  extended: the seats are given and the ratio is whatever fills them, where the page selects a ratio for the
+  first two; a tie is given as the whole set of fair answers, with a checker; and the conditions that make an
+  answer fair under a tie are the crate's own derivation.
 - Dettmers, T., Lewis, M., Belkada, Y., & Zettlemoyer, L. (2022). [LLM.int8(): 8-bit Matrix Multiplication for
   Transformers at Scale](https://arxiv.org/abs/2208.07339). NeurIPS 2022. Absmax quantization into [−127, 127], with a
   scale for each vector. Credited in `VEC-INT8`, extended: the scale is the least 24-bit dyadic number that holds the
   vector's peak, so the codes, the similarity of two vectors and its bound are exact numbers.
+- Wikipedia contributors (2026). [Tseytin transformation](https://en.wikipedia.org/wiki/Tseytin_transformation).
+  Wikipedia, The Free Encyclopedia, as read on 2026-12-24. The clause form in which each joined part of a formula takes
+  a new variable and a few clauses say the two are equal, given there for a circuit's gates: for `C = A·B`,
+  "(A‾∨B‾∨C)∧(A∨C‾)∧(B∨C‾)", and for `C = A+B`, "(A∨B∨C‾)∧(A‾∨C)∧(B‾∨C)". Credited in `LOGIC-FORMULA` as the earliest
+  record of that form that has been read, extended: the parts are declared statements and the base rows of linear
+  comparisons, `and` and `or` take any number of parts, and the clauses for `implies`, `iff`, `=` and `≠` are derived
+  in the design and proved by the tests. The article is a later account and not the origin. It says the transformation
+  "was discovered by the Russian scientist Grigori Tseitin" and names as its source a paper by Tseytin, G. S., which
+  it dates 1966 as a seminar's text, 1968 in Russian and 1970 in English; that paper has not yet been read here, and
+  its title is not given until it is read at the source or in the publisher's or an index's record.
+- Wikipedia contributors. (2026). [Horn-satisfiability](https://en.wikipedia.org/wiki/Horn-satisfiability).
+  Wikipedia, as edited 20 May 2026. Unit propagation over Horn clauses, where "the literal l is set to true, all the
+  clauses containing l are removed", with the remark that "The resulting assignment is the minimal model of the Horn
+  formula". Credited in `INFER-HORN` as the earliest record of the method that has been read; it is not the origin.
+  For the linear bound it cites Dowling, W. F., & Gallier, J. H. (1984), Linear-time algorithms for testing the
+  satisfiability of propositional Horn formulae, Journal of Logic Programming, 1(3), 267–284, which has not yet been
+  read here. Extended: rules with a head only, over numbered atoms; every atom with the least round in which it
+  follows and the least rule that gives it there; and a separate check that accepts that one result and no other.
 
 ### The methods the index's structure rests on
 

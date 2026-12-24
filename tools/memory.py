@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names` and `scan-matcher`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn` and `score-confusion`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
          "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher"]
+         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -400,6 +400,93 @@ def case(name):
             before = peak_rss()
             matcher = Matcher(table, b"n0123456789")
             hits = matcher.find(text, 2**32 - 1)  # noqa: F841
+    elif name == "pick":
+        from fractions import Fraction
+        try:
+            from fastwsp.ground.pick import Rule, apportion, decide
+        except ImportError:
+            return None  # a release from before choosing and sharing out: no line
+        scores = [Fraction(i % 97, 7) for i in range(100000)]
+        claims = [1 + i % 89 for i in range(10000)]
+        before = peak_rss()
+        decision = decide(scores, Rule(1))  # noqa: F841
+        shares = [apportion(claims, 100000, method) for method in ("hamilton", "jefferson", "webster")]  # noqa: F841
+    elif name in ("tally-pairs", "tally-heavy"):
+        try:
+            from fastwsp.ground.tally import HeavyFold, PairFold
+        except ImportError:
+            return None  # a release from before the tallies: no line
+        names = 64 if name == "tally-pairs" else 1000
+        tokens = [f"w{(i * 2654435761 % 4294967296) * names >> 32}" for i in range(100000)]
+        before = peak_rss()
+        fold = PairFold(5, 8192) if name == "tally-pairs" else HeavyFold(64)
+        for at in range(0, 100000, 1000):
+            fold.push(tokens[at:at + 1000])
+    elif name in ("wide-64", "wide-4096"):
+        try:
+            from fastwsp.ground.wide import WideRational
+        except ImportError:
+            return None  # a release from before wide numbers: no line
+        limbs = int(name[5:])
+        unit = WideRational(1, 1, limbs)
+        root = WideRational(1, (1 << 64) - 59, limbs)
+        while root.denominator.limbs < limbs // 2:
+            root = root * root
+        half = root.denominator
+        before = peak_rss()
+        whole = half * half
+        division = whole.div_rem(half)
+        divisor = whole.gcd(half)
+        small = root * root
+        rest = unit - small
+        total = rest + small
+        if not (division.quotient == half and division.remainder.signum == 0 and divisor == half
+                and small.denominator == whole and total == unit):
+            raise SystemExit("memory: wide summed to another number")
+    elif name == "token":
+        try:
+            from fastwsp.ground.lex import Splitter
+            from fastwsp.ground.token import sentences, words
+        except ImportError:
+            return None  # a release from before tokens as offsets: no line
+        splitter = Splitter.read((ROOT / "tests" / "lex-splitter.txt").read_text(encoding="utf-8"))
+        text = "Ab cd ef gh ij. " * 65536
+        before = peak_rss()
+        found = words(splitter, text)  # noqa: F841
+        parted = sentences(splitter, text)  # noqa: F841
+    elif name == "claims":
+        try:
+            from fastwsp.ground.logic import clauses, digest
+        except ImportError:
+            return None  # a release from before formulas over linear comparisons: no line
+        lines = [f"real x{j}\n" for j in range(50)]
+        for i in range(2000):
+            a, b, c, d, e, f = ((i * m + m) % 50 for m in (7, 11, 13, 17, 19, 23))
+            k = i % 9
+            lines.append(f"c{i}: not (x{a} <= {k} and x{b} > {k}) or (x{c} = {k} implies x{d} != {k}) or not x{e} + x{f} < {k}\n")
+        text = "".join(lines)
+        before = peak_rss()
+        pinned = digest(text)  # noqa: F841
+        found = clauses(text)  # noqa: F841
+    elif name == "horn":
+        try:
+            from fastwsp.know.infer import HornRules, horn_closure
+        except ImportError:
+            return None  # a release from before what follows from rules: no line
+        chain = [([], 0)] + [([i - 1], i) for i in range(1, 65536)]
+        before = peak_rss()
+        rules = HornRules(65536, chain)
+        closure = horn_closure(rules)  # noqa: F841
+    elif name == "score-confusion":
+        try:
+            from fastwsp.measure.score import Confusion
+        except ImportError:
+            return None  # a release from before the table of true against given classes: no line
+        before = peak_rss()
+        table = Confusion(1024)
+        for i in range(100000):
+            table.add(i * 7919 % 1024, i % 1024)
+        mean = table.mean_f1()  # noqa: F841
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

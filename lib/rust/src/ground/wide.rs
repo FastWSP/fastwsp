@@ -1,0 +1,2487 @@
+//! `wide`: whole numbers and fractions of any size, under a stated budget of 64-bit limbs.
+//!
+//! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
+//!
+//! - WIDE-INTEGER whole numbers of any size, under a stated budget of 64-bit limbs: [`WideInteger`], [`Division`], [`check_division`], [`DigitDivision`], [`divide_digits`], [`DEFAULT_LIMBS`], [`MAX_LIMBS`], [`MAX_DIGITS`], implemented
+//! - WIDE-RATIONAL fractions of two wide whole numbers, in lowest terms, under the same budget: [`WideRational`], [`check_fraction`], implemented
+//!
+//! A [`Rational`] holds two `i128` and refuses what passes them. A [`WideInteger`] holds as many
+//! 64-bit limbs as its value needs, up to the budget it was made with, and refuses a result that
+//! would need more with [`Error::BudgetSpent`]: nothing partial is returned and the operands are
+//! untouched. A result's budget is the smaller of its operands'. No value passes [`MAX_LIMBS`].
+//!
+//! Division is Euclidean: the remainder is never negative. Its one kernel, [`divide_digits`], takes
+//! the digit size as a parameter, so the code that runs on 64-bit limbs is the code tested on every
+//! dividend and divisor of a small base. A [`Division`] is checked by [`check_division`] and a
+//! fraction by [`check_fraction`], each by multiplication alone.
+//!
+//! A [`WideRational`] is a fraction of two wide integers in lowest terms with a positive
+//! denominator, and it implements [`Scalar`], the one numeric trait.
+
+use crate::ground::num::{Rational, Scalar};
+use crate::ground::text::{hex, Sha256};
+use crate::Error;
+use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::fmt;
+use std::hash::{Hash, Hasher};
+
+/// The budget a binding gives where none is stated: 64 limbs, 4,096 bits.
+pub const DEFAULT_LIMBS: u32 = 64;
+
+/// The ceiling no value passes: 4,096 limbs, 262,144 bits.
+pub const MAX_LIMBS: u32 = 4096;
+
+/// The longest digit list [`divide_digits`] takes.
+pub const MAX_DIGITS: usize = 262_144;
+
+/// What a part of a fraction may hold while it is worked on, before the fraction is reduced:
+/// twice the ceiling, the size of a product of two parts.
+const WORKING_LIMBS: u32 = 2 * MAX_LIMBS;
+
+/// Ten to the nineteenth, the largest power of ten below 2^64: decimal text goes 19 digits at a time.
+const TEN_19: u64 = 10_000_000_000_000_000_000;
+
+/// The digits without the zeros on top.
+fn trim(mut digits: Vec<u64>) -> Vec<u64> {
+    while digits.last() == Some(&0) {
+        digits.pop();
+    }
+    digits
+}
+
+/// The order of two magnitudes, neither with a zero on top.
+fn mag_cmp(a: &[u64], b: &[u64]) -> Ordering {
+    a.len()
+        .cmp(&b.len())
+        .then_with(|| a.iter().rev().cmp(b.iter().rev()))
+}
+
+/// The sum of two magnitudes: a carry of 0 or 1 a limb.
+fn mag_add(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    let mut out = Vec::with_capacity(long.len() + 1);
+    let mut carry = false;
+    for (i, &x) in long.iter().enumerate() {
+        let (s, first) = x.overflowing_add(short.get(i).copied().unwrap_or(0));
+        let (s, second) = s.overflowing_add(u64::from(carry));
+        out.push(s);
+        carry = first || second;
+    }
+    if carry {
+        out.push(1);
+    }
+    out
+}
+
+/// `a − b` for magnitudes with `a ≥ b`: a borrow of 0 or 1 a limb.
+fn mag_sub(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let mut out = Vec::with_capacity(a.len());
+    let mut borrow = false;
+    for (i, &x) in a.iter().enumerate() {
+        let (d, first) = x.overflowing_sub(b.get(i).copied().unwrap_or(0));
+        let (d, second) = d.overflowing_sub(u64::from(borrow));
+        out.push(d);
+        borrow = first || second;
+    }
+    trim(out)
+}
+
+/// The schoolbook product of two magnitudes, one `u128` product a pair of limbs.
+fn mag_mul(a: &[u64], b: &[u64]) -> Vec<u64> {
+    if a.is_empty() || b.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![0u64; a.len() + b.len()];
+    for (i, &x) in a.iter().enumerate() {
+        let mut carry = 0u128;
+        for (j, &y) in b.iter().enumerate() {
+            // (2^64 − 1)² + 2(2^64 − 1) = 2^128 − 1: it never passes a u128.
+            let t = u128::from(x) * u128::from(y) + u128::from(out[i + j]) + carry;
+            out[i + j] = t as u64;
+            carry = t >> 64;
+        }
+        out[i + b.len()] = carry as u64;
+    }
+    trim(out)
+}
+
+/// The sum of two signed magnitudes.
+fn signed_add(a_negative: bool, a: &[u64], b_negative: bool, b: &[u64]) -> (bool, Vec<u64>) {
+    if a_negative == b_negative {
+        (a_negative, mag_add(a, b))
+    } else if mag_cmp(a, b) == Ordering::Less {
+        (b_negative, mag_sub(b, a))
+    } else {
+        (a_negative, mag_sub(a, b))
+    }
+}
+
+/// Division of a digit list by one digit of the same base: the quotient and the remainder.
+fn short_division(digits: &[u64], divisor: u64, bits: u32) -> (Vec<u64>, u64) {
+    let mut quotient = vec![0u64; digits.len()];
+    let mut rest = 0u128;
+    for (q, &d) in quotient.iter_mut().zip(digits).rev() {
+        // rest < divisor < 2^bits, so rest·2^bits + d < 2^(2·bits) ≤ 2^128.
+        let t = (rest << bits) | u128::from(d);
+        *q = (t / u128::from(divisor)) as u64;
+        rest = t % u128::from(divisor);
+    }
+    (trim(quotient), rest as u64)
+}
+
+/// Long division in base `2^bits`, for digits below the base and a divisor that is not zero.
+fn long_division(dividend: &[u64], divisor: &[u64], bits: u32) -> DigitDivision {
+    let held = |d: &[u64]| d.iter().rposition(|&x| x != 0).map_or(0, |i| i + 1);
+    // K0: the zeros on top are dropped.
+    let (u, v) = (&dividend[..held(dividend)], &divisor[..held(divisor)]);
+    let n = v.len();
+    let mut out = DigitDivision {
+        quotient: Vec::new(),
+        remainder: Vec::new(),
+        corrections: 0,
+        add_backs: 0,
+    };
+    let Some(&top) = v.last() else {
+        return out;
+    };
+    if u.len() < n {
+        out.remainder = u.to_vec();
+        return out;
+    }
+    if n == 1 {
+        let (quotient, rest) = short_division(u, top, bits);
+        out.quotient = quotient;
+        out.remainder = trim(vec![rest]);
+        return out;
+    }
+    let base = 1u128 << bits;
+    let mask = base - 1;
+    let m = u.len() - n;
+    // K1: scale by f = ⌊b / (v[n−1] + 1)⌋, so that the divisor's top digit is at least ⌊b/2⌋ and
+    // f·V still has n digits. The dividend takes one digit more, even where f is 1.
+    let f = base / (u128::from(top) + 1);
+    let scaled = |digits: &[u64], extra: bool| {
+        let mut out = Vec::with_capacity(digits.len() + 1);
+        let mut carry = 0u128;
+        for &d in digits {
+            let t = u128::from(d) * f + carry;
+            out.push((t & mask) as u64);
+            carry = t >> bits;
+        }
+        if extra {
+            out.push(carry as u64);
+        }
+        out
+    };
+    let (mut un, vn) = (scaled(u, true), scaled(v, false));
+    let (v1, v2) = (u128::from(vn[n - 1]), u128::from(vn[n - 2]));
+    let mut quotient = vec![0u64; m + 1];
+    for j in (0..=m).rev() {
+        // K2: the estimate from the window's top two digits and the divisor's top digit.
+        let t = (u128::from(un[j + n]) << bits) | u128::from(un[j + n - 1]);
+        let (mut qhat, mut rhat) = (t / v1, t % v1);
+        // K3: the estimate lowered while it is not a digit, or while its product with the divisor's
+        // top two digits passes the window's top three. The product is formed only where the
+        // estimate is below the base, and r̂·b only where r̂ is, so neither passes a u128.
+        while qhat >= base || qhat * v2 > ((rhat << bits) | u128::from(un[j + n - 2])) {
+            qhat -= 1;
+            rhat += v1;
+            out.corrections += 1;
+            if rhat >= base {
+                break;
+            }
+        }
+        // K4: q̂·V taken from the window, digit by digit with carry and borrow.
+        let (mut carry, mut borrow) = (0u128, 0u128);
+        for i in 0..n {
+            let product = qhat * u128::from(vn[i]) + carry;
+            carry = product >> bits;
+            let take = (product & mask) + borrow;
+            let have = u128::from(un[j + i]);
+            borrow = u128::from(have < take);
+            un[j + i] = (have + borrow * base - take) as u64;
+        }
+        let (take, have) = (carry + borrow, u128::from(un[j + n]));
+        let mut negative = have < take;
+        un[j + n] = (have + u128::from(negative) * base - take) as u64;
+        // K5: the divisor added back while the window is negative; the carry out of its top digit
+        // ends it and is dropped.
+        while negative {
+            let mut carry = 0u128;
+            for i in 0..n {
+                let sum = u128::from(un[j + i]) + u128::from(vn[i]) + carry;
+                un[j + i] = (sum & mask) as u64;
+                carry = sum >> bits;
+            }
+            let sum = u128::from(un[j + n]) + carry;
+            un[j + n] = (sum & mask) as u64;
+            negative = sum >> bits == 0;
+            qhat -= 1;
+            out.add_backs += 1;
+        }
+        // K6: the quotient's digit.
+        quotient[j] = qhat as u64;
+    }
+    out.quotient = trim(quotient);
+    // The remainder is the low n digits, unscaled: an exact short division by f.
+    out.remainder = short_division(&un[..n], f as u64, bits).0;
+    out
+}
+
+/// Euclid's steps on two magnitudes: gcd(a, b) = gcd(b, a mod b), and gcd(a, 0) = a.
+fn mag_gcd(a: &[u64], b: &[u64]) -> Vec<u64> {
+    let (mut x, mut y) = (a.to_vec(), b.to_vec());
+    while !y.is_empty() {
+        let rest = long_division(&x, &y, 64).remainder;
+        x = std::mem::replace(&mut y, rest);
+    }
+    x
+}
+
+/// The magnitude a run of decimal digits names, read 19 digits at a time, or `None` once it holds
+/// more than `cap` limbs.
+fn decimal(digits: &str, cap: usize) -> Option<Vec<u64>> {
+    let mut out: Vec<u64> = Vec::new();
+    for chunk in digits.as_bytes().chunks(19) {
+        let (mut value, mut scale) = (0u64, 1u64);
+        for b in chunk {
+            value = value * 10 + u64::from(b - b'0');
+            scale *= 10;
+        }
+        let mut carry = u128::from(value);
+        for limb in &mut out {
+            let t = u128::from(*limb) * u128::from(scale) + carry;
+            *limb = t as u64;
+            carry = t >> 64;
+        }
+        if carry != 0 {
+            out.push(carry as u64);
+        }
+        if out.len() > cap {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+/// Whether a text is one decimal digit or more.
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A header line, padded with spaces so that it and its line feed fill a multiple of 8 bytes.
+fn head(mut line: String) -> String {
+    while !(line.len() + 1).is_multiple_of(8) {
+        line.push(' ');
+    }
+    line.push('\n');
+    line
+}
+
+/// The header line of canonical bytes that begin with `name`, and the limb counts it states;
+/// `None` where there is no such line within 32 bytes, where it does not state `parts` counts, or
+/// where a count passes [`MAX_LIMBS`]. Nothing is allocated for the limbs here.
+fn unhead<'a>(bytes: &'a [u8], name: &str, parts: usize) -> Option<(&'a str, Vec<usize>)> {
+    let end = bytes.iter().take(32).position(|&b| b == b'\n')?;
+    let line = std::str::from_utf8(&bytes[..=end]).ok()?;
+    let mut words = line.strip_prefix(name)?.trim_end().split(' ');
+    words.next()?;
+    let counts = words
+        .map(|word| {
+            word.parse::<usize>()
+                .ok()
+                .filter(|&n| n <= MAX_LIMBS as usize)
+        })
+        .collect::<Option<Vec<usize>>>()?;
+    (counts.len() == parts).then_some((line, counts))
+}
+
+/// The limbs of a body of whole limbs, each little-endian.
+fn limbs_of(body: &[u8]) -> Vec<u64> {
+    body.as_chunks::<8>()
+        .0
+        .iter()
+        .map(|&c| u64::from_le_bytes(c))
+        .collect()
+}
+
+/// The budget, where it is 1 to [`MAX_LIMBS`].
+fn budget_checked(budget: u32) -> Result<u32, Error> {
+    if (1..=MAX_LIMBS).contains(&budget) {
+        Ok(budget)
+    } else {
+        Err(Error::OutsideDomain {
+            operation: "wide budget",
+            reason: format!("a budget is 1 to {MAX_LIMBS} limbs, and {budget} was given"),
+        })
+    }
+}
+
+/// A whole number of any size, under a budget of 64-bit limbs.
+///
+/// It is a sign and a magnitude in limbs, with the number of limbs it may hold: `1 ..=`
+/// [`MAX_LIMBS`]. A result's budget is the smaller of its operands', and a result that needs more
+/// limbs than that is refused with [`Error::BudgetSpent`], the budget in limbs. Equality, order
+/// and hashing go by the number alone; the budget is not part of the value, nor of its bytes.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::WideInteger;
+/// use fastwsp::Error;
+///
+/// let two_64 = WideInteger::parse("18446744073709551616", 3)?;
+/// let square = two_64.checked_mul(&two_64)?;
+/// assert_eq!(square.to_string(), "340282366920938463463374607431768211456");
+/// assert_eq!((square.limbs(), square.bits(), square.budget()), (3, 129, 3));
+/// // The same product under a budget of two limbs is refused, never cut short.
+/// let narrow = two_64.with_budget(2)?;
+/// assert_eq!(narrow.checked_mul(&narrow), Err(Error::BudgetSpent { budget: 2 }));
+/// // Division is Euclidean: the remainder is never negative.
+/// let d = WideInteger::new(-7, 64)?.div_rem(&WideInteger::new(2, 64)?)?;
+/// assert_eq!((d.quotient.to_i128()?, d.remainder.to_i128()?), (-4, 1));
+/// assert_eq!(WideInteger::read(&square.bytes(), 3)?, square);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct WideInteger {
+    negative: bool,
+    limbs: Vec<u64>,
+    budget: u32,
+}
+
+impl WideInteger {
+    /// The value of a magnitude with no zero on top, or `BudgetSpent` where it passes the budget.
+    fn from_parts(negative: bool, limbs: Vec<u64>, budget: u32) -> Result<Self, Error> {
+        if limbs.len() > budget as usize {
+            return Err(Error::BudgetSpent { budget });
+        }
+        Ok(Self {
+            negative: negative && !limbs.is_empty(),
+            limbs,
+            budget,
+        })
+    }
+
+    /// A number below 2^64 at a budget already checked.
+    fn small(value: u64, budget: u32) -> Self {
+        Self {
+            negative: false,
+            limbs: trim(vec![value]),
+            budget,
+        }
+    }
+
+    /// The whole number `value` under `budget` limbs. Refused: a budget outside `1 ..=`
+    /// [`MAX_LIMBS`] with `OutsideDomain`, and a value that needs more limbs than the budget with
+    /// `BudgetSpent`.
+    pub fn new(value: i128, budget: u32) -> Result<Self, Error> {
+        let budget = budget_checked(budget)?;
+        let magnitude = value.unsigned_abs();
+        let limbs = trim(vec![magnitude as u64, (magnitude >> 64) as u64]);
+        Self::from_parts(value < 0, limbs, budget)
+    }
+
+    /// Reads decimal text, `-?\d+`. Leading zeros and `-0` are read. Text outside the grammar is a
+    /// `GrammarError`, and a number that needs more limbs than the budget is `BudgetSpent`.
+    pub fn parse(text: &str, budget: u32) -> Result<Self, Error> {
+        let budget = budget_checked(budget)?;
+        let body = text.strip_prefix('-').unwrap_or(text);
+        if !is_digits(body) {
+            return Err(Error::GrammarError {
+                errors: vec![(1, format!("{text:?} is not a whole number"))],
+            });
+        }
+        let limbs = decimal(body, budget as usize).ok_or(Error::BudgetSpent { budget })?;
+        Self::from_parts(body.len() < text.len(), limbs, budget)
+    }
+
+    /// The value whose canonical bytes these are, under `budget` limbs. Bytes that are not exactly
+    /// as [`WideInteger::bytes`] writes them are refused with `OutsideDomain`, and a value of more
+    /// limbs than the budget with `BudgetSpent`. The tests run in one order and the first refusal
+    /// is returned: the budget; the line, with a count above [`MAX_LIMBS`]; the length, before
+    /// anything is allocated; the canonical form; and last the count against the budget.
+    pub fn read(bytes: &[u8], budget: u32) -> Result<Self, Error> {
+        let budget = budget_checked(budget)?;
+        let refuse = |reason: &str| Error::OutsideDomain {
+            operation: "reading a wide integer",
+            reason: reason.into(),
+        };
+        let (line, counts) = unhead(bytes, "wide integer ", 1).ok_or_else(|| {
+            refuse("the bytes do not begin with a line `wide integer <sign> <limbs>` within the ceiling")
+        })?;
+        let body = &bytes[line.len()..];
+        if body.len() != 8 * counts[0] {
+            return Err(refuse("the length is not the line's and 8 bytes a limb"));
+        }
+        let limbs = limbs_of(body);
+        let negative = line.as_bytes().get(13) == Some(&b'-');
+        if limbs.last() == Some(&0) {
+            return Err(refuse("the top limb is zero"));
+        }
+        let value = Self {
+            negative: negative && !limbs.is_empty(),
+            limbs,
+            budget,
+        };
+        if value.head() != line {
+            return Err(refuse(
+                "the header is not the one these limbs are written with",
+            ));
+        }
+        if value.limbs.len() > budget as usize {
+            return Err(Error::BudgetSpent { budget });
+        }
+        Ok(value)
+    }
+
+    /// The header line: `wide integer <sign> <limbs>`, the sign `-`, `0` or `+`.
+    fn head(&self) -> String {
+        let sign = match self.signum() {
+            -1 => '-',
+            0 => '0',
+            _ => '+',
+        };
+        head(format!("wide integer {sign} {}", self.limbs.len()))
+    }
+
+    /// The canonical bytes: the line `wide integer <sign> <limbs>`, padded with spaces so that it
+    /// and its line feed fill 24 bytes, then the limbs of the magnitude, least significant first,
+    /// each little-endian. The budget is not in the bytes.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = self.head().into_bytes();
+        out.reserve(8 * self.limbs.len());
+        for limb in &self.limbs {
+            out.extend_from_slice(&limb.to_le_bytes());
+        }
+        out
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    pub fn digest(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(self.head().as_bytes());
+        for limb in &self.limbs {
+            hasher.update(&limb.to_le_bytes());
+        }
+        hex(&hasher.finish())
+    }
+
+    /// The number of limbs this value may hold.
+    pub fn budget(&self) -> u32 {
+        self.budget
+    }
+
+    /// The same number under another budget, or `BudgetSpent` where it holds more limbs than that.
+    pub fn with_budget(&self, budget: u32) -> Result<Self, Error> {
+        Self::from_parts(self.negative, self.limbs.clone(), budget_checked(budget)?)
+    }
+
+    /// The limbs held: 0 for zero.
+    pub fn limbs(&self) -> u32 {
+        self.limbs.len() as u32
+    }
+
+    /// The bit length of the magnitude: 0 for zero.
+    pub fn bits(&self) -> u64 {
+        self.limbs.last().map_or(0, |top| {
+            64 * self.limbs.len() as u64 - u64::from(top.leading_zeros())
+        })
+    }
+
+    /// −1, 0 or 1.
+    pub fn signum(&self) -> i32 {
+        match (self.limbs.is_empty(), self.negative) {
+            (true, _) => 0,
+            (false, true) => -1,
+            (false, false) => 1,
+        }
+    }
+
+    /// The number as an `i128`, or `Overflow` where it does not fit one.
+    pub fn to_i128(&self) -> Result<i128, Error> {
+        let narrow = Error::Overflow {
+            operation: "narrowing a wide integer",
+        };
+        if self.limbs.len() > 2 {
+            return Err(narrow);
+        }
+        let limb = |i: usize| u128::from(self.limbs.get(i).copied().unwrap_or(0));
+        let magnitude = limb(0) | (limb(1) << 64);
+        if self.negative {
+            0i128.checked_sub_unsigned(magnitude)
+        } else {
+            i128::try_from(magnitude).ok()
+        }
+        .ok_or(narrow)
+    }
+
+    /// The number with its sign turned; zero stays zero.
+    pub fn negated(&self) -> Self {
+        Self {
+            negative: !self.negative && !self.limbs.is_empty(),
+            limbs: self.limbs.clone(),
+            budget: self.budget,
+        }
+    }
+
+    /// `self + o`, or `BudgetSpent` where the sum needs more limbs than the smaller budget.
+    pub fn checked_add(&self, o: &Self) -> Result<Self, Error> {
+        let (negative, limbs) = signed_add(self.negative, &self.limbs, o.negative, &o.limbs);
+        Self::from_parts(negative, limbs, self.budget.min(o.budget))
+    }
+
+    /// `self − o`, or `BudgetSpent` where the difference needs more limbs than the smaller budget.
+    pub fn checked_sub(&self, o: &Self) -> Result<Self, Error> {
+        let (negative, limbs) = signed_add(self.negative, &self.limbs, !o.negative, &o.limbs);
+        Self::from_parts(negative, limbs, self.budget.min(o.budget))
+    }
+
+    /// `self × o`, or `BudgetSpent` where the product needs more limbs than the smaller budget. A
+    /// product that cannot fit is refused from the limb counts, before anything is allocated.
+    pub fn checked_mul(&self, o: &Self) -> Result<Self, Error> {
+        let budget = self.budget.min(o.budget);
+        let (a, b) = (self.limbs.len(), o.limbs.len());
+        if a > 0 && b > 0 && a + b - 1 > budget as usize {
+            return Err(Error::BudgetSpent { budget });
+        }
+        Self::from_parts(
+            self.negative != o.negative,
+            mag_mul(&self.limbs, &o.limbs),
+            budget,
+        )
+    }
+
+    /// Euclidean division: the one pair with `self = quotient × divisor + remainder` and
+    /// `0 ≤ remainder < |divisor|`. A divisor of zero is `OutsideDomain`; a quotient or a remainder
+    /// of more limbs than the smaller budget is `BudgetSpent`.
+    pub fn div_rem(&self, divisor: &Self) -> Result<Division, Error> {
+        if divisor.limbs.is_empty() {
+            return Err(Error::OutsideDomain {
+                operation: "wide division",
+                reason: "division by zero".into(),
+            });
+        }
+        let budget = self.budget.min(divisor.budget);
+        let DigitDivision {
+            mut quotient,
+            mut remainder,
+            ..
+        } = long_division(&self.limbs, &divisor.limbs, 64);
+        // Below zero with a remainder left: one more divisor is taken, so the remainder turns
+        // positive. |n| = q·|d| + r becomes n = −(q + 1)·|d| + (|d| − r).
+        if self.negative && !remainder.is_empty() {
+            quotient = mag_add(&quotient, &[1]);
+            remainder = mag_sub(&divisor.limbs, &remainder);
+        }
+        Ok(Division {
+            quotient: Self::from_parts(self.negative != divisor.negative, quotient, budget)?,
+            remainder: Self::from_parts(false, remainder, budget)?,
+        })
+    }
+
+    /// The greatest common divisor, never negative: `gcd(a, 0)` is `|a|`, and `gcd(0, 0)` is 0 by
+    /// declaration. `BudgetSpent` where it holds more limbs than the smaller budget.
+    pub fn gcd(&self, o: &Self) -> Result<Self, Error> {
+        Self::from_parts(
+            false,
+            mag_gcd(&self.limbs, &o.limbs),
+            self.budget.min(o.budget),
+        )
+    }
+}
+
+impl PartialEq for WideInteger {
+    fn eq(&self, o: &Self) -> bool {
+        self.negative == o.negative && self.limbs == o.limbs
+    }
+}
+
+impl Eq for WideInteger {}
+
+impl Ord for WideInteger {
+    fn cmp(&self, o: &Self) -> Ordering {
+        match (self.negative, o.negative) {
+            (false, true) => Ordering::Greater,
+            (true, false) => Ordering::Less,
+            (false, false) => mag_cmp(&self.limbs, &o.limbs),
+            (true, true) => mag_cmp(&o.limbs, &self.limbs),
+        }
+    }
+}
+
+impl PartialOrd for WideInteger {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+impl Hash for WideInteger {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.negative.hash(state);
+        self.limbs.hash(state);
+    }
+}
+
+impl fmt::Display for WideInteger {
+    /// Decimal, with no leading zero and no `-0`: the magnitude divided by 10^19 at a time.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // One piece takes more than 63 bits, so the pieces are at most a 64th more than the limbs.
+        let mut rest = self.limbs.clone();
+        let mut pieces = Vec::with_capacity(rest.len() + rest.len() / 64 + 1);
+        while !rest.is_empty() {
+            // The magnitude is divided where it stands: no second copy is held.
+            let mut piece = 0u128;
+            for limb in rest.iter_mut().rev() {
+                let t = (piece << 64) | u128::from(*limb);
+                *limb = (t / u128::from(TEN_19)) as u64;
+                piece = t % u128::from(TEN_19);
+            }
+            pieces.push(piece as u64);
+            while rest.last() == Some(&0) {
+                rest.pop();
+            }
+        }
+        if self.negative {
+            f.write_str("-")?;
+        }
+        write!(f, "{}", pieces.last().copied().unwrap_or(0))?;
+        pieces
+            .iter()
+            .rev()
+            .skip(1)
+            .try_for_each(|piece| write!(f, "{piece:019}"))
+    }
+}
+
+/// A quotient and a remainder: what [`WideInteger::div_rem`] returns and [`check_division`] checks.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_division, Division, WideInteger};
+///
+/// let (n, d) = (WideInteger::new(7, 64)?, WideInteger::new(-2, 64)?);
+/// let claimed = Division::new(WideInteger::new(-3, 64)?, WideInteger::new(1, 64)?);
+/// assert_eq!(n.div_rem(&d)?, claimed);
+/// assert!(check_division(&n, &d, &claimed)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Division {
+    /// The quotient.
+    pub quotient: WideInteger,
+    /// The remainder: never negative, and below the divisor's magnitude.
+    pub remainder: WideInteger,
+}
+
+impl Division {
+    /// A claimed quotient and remainder, as given: [`check_division`] says whether it is right.
+    pub fn new(quotient: WideInteger, remainder: WideInteger) -> Self {
+        Self {
+            quotient,
+            remainder,
+        }
+    }
+}
+
+/// Whether `claimed` is the Euclidean division of `dividend` by `divisor`: its remainder is not
+/// negative and lies below `|divisor|`, and `quotient × divisor + remainder` is the dividend.
+///
+/// It multiplies and adds; it never divides. The sign and the range are tested before the
+/// arithmetic, on copies restated at [`MAX_LIMBS`], so no operand's own budget decides the answer.
+/// A divisor of zero is `OutsideDomain`. Where the product the check needs passes the ceiling, the
+/// answer is `BudgetSpent { budget: 4096 }`: nothing is accepted unchecked.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_division, Division, WideInteger};
+///
+/// let w = |n: i128| WideInteger::new(n, 64);
+/// assert!(check_division(&w(-7)?, &w(2)?, &Division::new(w(-4)?, w(1)?))?);
+/// // −7 = −3·2 − 1 holds as arithmetic, and is refused: a remainder is never negative.
+/// assert!(!check_division(&w(-7)?, &w(2)?, &Division::new(w(-3)?, w(-1)?))?);
+/// assert!(check_division(&w(1)?, &w(0)?, &Division::new(w(0)?, w(1)?)).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_division(
+    dividend: &WideInteger,
+    divisor: &WideInteger,
+    claimed: &Division,
+) -> Result<bool, Error> {
+    if divisor.signum() == 0 {
+        return Err(Error::OutsideDomain {
+            operation: "wide division",
+            reason: "division by zero".into(),
+        });
+    }
+    let divisor = divisor.with_budget(MAX_LIMBS)?;
+    let remainder = claimed.remainder.with_budget(MAX_LIMBS)?;
+    // 0 ≤ r < |d| with no copy of the divisor: r below d where d is positive, −r above d where not.
+    let below = if divisor.signum() > 0 {
+        remainder < divisor
+    } else {
+        remainder.negated() > divisor
+    };
+    if remainder.signum() < 0 || !below {
+        return Ok(false);
+    }
+    let product = claimed
+        .quotient
+        .with_budget(MAX_LIMBS)?
+        .checked_mul(&divisor)?;
+    Ok(product.checked_add(&remainder)? == *dividend)
+}
+
+/// The quotient and remainder of two digit lists, with the count of the two rare steps.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::divide_digits;
+///
+/// // 2051 by 513 in base 16, digits least significant first: 3, remainder 512.
+/// let d = divide_digits(&[3, 0, 8], &[1, 0, 2], 4)?;
+/// assert_eq!((d.quotient, d.remainder), (vec![3], vec![0, 0, 2]));
+/// assert_eq!((d.corrections, d.add_backs), (0, 1));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DigitDivision {
+    /// The digits of the quotient, least significant first, with no zero on top: empty for zero.
+    pub quotient: Vec<u64>,
+    /// The digits of the remainder, in the same form.
+    pub remainder: Vec<u64>,
+    /// How many times an estimated digit was lowered before the subtraction.
+    pub corrections: u32,
+    /// How many times the divisor was added back after a subtraction went below zero.
+    pub add_backs: u32,
+}
+
+impl DigitDivision {
+    /// A digit division of the four parts given: it places them and checks nothing.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::wide::{divide_digits, DigitDivision};
+    ///
+    /// let d = divide_digits(&[3, 0, 8], &[1, 0, 2], 4)?;
+    /// assert_eq!(d, DigitDivision::new(vec![3], vec![0, 0, 2], 0, 1));
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn new(quotient: Vec<u64>, remainder: Vec<u64>, corrections: u32, add_backs: u32) -> Self {
+        Self {
+            quotient,
+            remainder,
+            corrections,
+            add_backs,
+        }
+    }
+}
+
+/// Long division of two digit lists in base `2^bits`, digits least significant first: the digits
+/// of `⌊U/V⌋` and of `U mod V`.
+///
+/// The steps are fixed, so the two counts are part of the value. Zeros on top are dropped; a
+/// dividend shorter than the divisor is its own remainder; a divisor of one digit is divided a
+/// digit at a time. Otherwise both are scaled by `f = ⌊b / (v + 1)⌋`, `v` the divisor's top digit,
+/// and each digit of the quotient is estimated from the top two digits of what is left and the
+/// divisor's top digit, lowered while its product with the divisor's top two digits passes the top
+/// three (a correction), the product subtracted, and the divisor added back while the difference
+/// is negative (an add-back). The digit size is the one parameter, so the code that runs at 64
+/// bits is the code tested on every case of a small base.
+///
+/// Refused with `OutsideDomain`: `bits` of 0 or above 64, a digit not below `2^bits`, a divisor
+/// that is zero or empty. A list longer than [`MAX_DIGITS`] is `BudgetSpent`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::divide_digits;
+///
+/// // 4096 by 257 in base 16: 15, remainder 241, after one correction and one add-back.
+/// let d = divide_digits(&[0, 0, 0, 1], &[1, 0, 1], 4)?;
+/// assert_eq!((d.quotient, d.remainder), (vec![15], vec![1, 15]));
+/// assert_eq!((d.corrections, d.add_backs), (1, 1));
+/// // The same step on 64-bit digits.
+/// let d = divide_digits(&[3, 0, 1 << 63], &[1, 0, 1 << 61], 64)?;
+/// assert_eq!((d.quotient, d.remainder, d.add_backs), (vec![3], vec![0, 0, 1 << 61], 1));
+/// assert!(divide_digits(&[4], &[1], 2).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn divide_digits(dividend: &[u64], divisor: &[u64], bits: u32) -> Result<DigitDivision, Error> {
+    let refuse = |reason: String| Error::OutsideDomain {
+        operation: "digit division",
+        reason,
+    };
+    if !(1..=64).contains(&bits) {
+        return Err(refuse(format!(
+            "a digit holds 1 to 64 bits, and {bits} were given"
+        )));
+    }
+    if dividend.len() > MAX_DIGITS || divisor.len() > MAX_DIGITS {
+        return Err(Error::BudgetSpent {
+            budget: MAX_DIGITS as u32,
+        });
+    }
+    if let Some(digit) = dividend
+        .iter()
+        .chain(divisor)
+        .find(|&&d| bits < 64 && d >> bits != 0)
+    {
+        return Err(refuse(format!("the digit {digit} is not below 2^{bits}")));
+    }
+    if divisor.iter().all(|&d| d == 0) {
+        return Err(refuse("the divisor is zero".into()));
+    }
+    Ok(long_division(dividend, divisor, bits))
+}
+
+/// A fraction of two wide whole numbers, in lowest terms, with a positive denominator.
+///
+/// Both parts stand at one budget, and the budget holds for the numerator and for the denominator
+/// of each reduced result: a result either part of which needs more limbs is refused with
+/// [`Error::BudgetSpent`]. Each result is formed by cross-multiplication and divided once by the
+/// greatest common divisor of its two parts. Equality, order and hashing go by the number alone.
+/// It is a [`Scalar`]: `zero` and `one` stand at [`MAX_LIMBS`], so in code generic over the trait
+/// the caller's own values set the budget.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::wide::{WideInteger, WideRational};
+/// use fastwsp::Error;
+///
+/// let a = WideRational::new(&WideInteger::new(6, 64)?, &WideInteger::new(-4, 64)?)?;
+/// assert_eq!(a.to_string(), "-3/2");
+/// assert_eq!(a, WideRational::parse("-1.5", 64)?);
+/// // (7/8)^48 passes what a Rational holds, and stays exact here.
+/// let step = WideRational::parse("7/8", 64)?;
+/// let mut power = WideRational::parse("1", 64)?;
+/// for _ in 0..48 {
+///     power = power.checked_mul(&step)?;
+/// }
+/// assert_eq!(power.denominator().bits(), 145);
+/// assert!(matches!(power.to_rational(), Err(Error::Overflow { .. })));
+/// assert_eq!(a.to_rational()?, Rational::new(-3, 2)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct WideRational {
+    numerator: WideInteger,
+    denominator: WideInteger,
+}
+
+/// The fraction of a signed numerator and a denominator that is not zero, in lowest terms, or
+/// `BudgetSpent` where a reduced part needs more limbs than the budget.
+fn lowest(
+    negative: bool,
+    numerator: Vec<u64>,
+    denominator: Vec<u64>,
+    budget: u32,
+) -> Result<WideRational, Error> {
+    let common = mag_gcd(&numerator, &denominator);
+    let (numerator, denominator) = if common == [1] {
+        (numerator, denominator)
+    } else {
+        (
+            long_division(&numerator, &common, 64).quotient,
+            long_division(&denominator, &common, 64).quotient,
+        )
+    };
+    Ok(WideRational {
+        numerator: WideInteger::from_parts(negative, numerator, budget)?,
+        denominator: WideInteger::from_parts(false, denominator, budget)?,
+    })
+}
+
+/// The refusal of a zero denominator.
+fn zero_denominator() -> Error {
+    Error::OutsideDomain {
+        operation: "wide rational",
+        reason: "a denominator of zero".into(),
+    }
+}
+
+impl WideRational {
+    /// `numerator / denominator` in lowest terms, at the smaller of the two budgets. A denominator
+    /// of zero is `OutsideDomain`; a reduced part of more limbs than the budget is `BudgetSpent`.
+    pub fn new(numerator: &WideInteger, denominator: &WideInteger) -> Result<Self, Error> {
+        if denominator.limbs.is_empty() {
+            return Err(zero_denominator());
+        }
+        lowest(
+            numerator.negative != denominator.negative,
+            numerator.limbs.clone(),
+            denominator.limbs.clone(),
+            numerator.budget.min(denominator.budget),
+        )
+    }
+
+    /// The whole number `n` as a fraction, at its budget.
+    pub fn integer(n: &WideInteger) -> Self {
+        Self {
+            numerator: n.clone(),
+            denominator: WideInteger::small(1, n.budget),
+        }
+    }
+
+    /// A [`Rational`] under `budget` limbs, or `BudgetSpent` where a part needs more.
+    pub fn from_rational(r: &Rational, budget: u32) -> Result<Self, Error> {
+        Ok(Self {
+            numerator: WideInteger::new(r.numerator(), budget)?,
+            denominator: WideInteger::new(r.denominator(), budget)?,
+        })
+    }
+
+    /// The fraction as a [`Rational`], or `Overflow` where a part does not fit an `i128`.
+    pub fn to_rational(&self) -> Result<Rational, Error> {
+        let narrow = |part: &WideInteger| {
+            part.to_i128().map_err(|_| Error::Overflow {
+                operation: "narrowing a wide rational",
+            })
+        };
+        Rational::new(narrow(&self.numerator)?, narrow(&self.denominator)?)
+    }
+
+    /// Reads the library's number grammar, `-?\d+(/\d+|\.\d+)?`: a decimal is the fraction it
+    /// names. Text outside the grammar is a `GrammarError`, a denominator of zero `OutsideDomain`,
+    /// and a reduced part of more limbs than the budget `BudgetSpent`.
+    ///
+    /// Each part is read whole before the fraction is reduced, so `6/4` is read at any budget that
+    /// holds `3/2`. A part that as written holds more than twice [`MAX_LIMBS`] limbs, which takes
+    /// more than 157,826 digits, is refused with `BudgetSpent { budget: 8192 }` before anything is
+    /// reduced, whatever the fraction would reduce to. Zeros in front hold no limb.
+    pub fn parse(text: &str, budget: u32) -> Result<Self, Error> {
+        let budget = budget_checked(budget)?;
+        let refuse = || Error::GrammarError {
+            errors: vec![(1, format!("{text:?} is not a rational number"))],
+        };
+        let body = text.strip_prefix('-').unwrap_or(text);
+        // The digits of the numerator and of the denominator, as written.
+        let (numerator, denominator) = if let Some((p, q)) = body.split_once('/') {
+            if !is_digits(p) || !is_digits(q) {
+                return Err(refuse());
+            }
+            (Cow::Borrowed(p), Cow::Borrowed(q))
+        } else if let Some((whole, places)) = body.split_once('.') {
+            if !is_digits(whole) || !is_digits(places) {
+                return Err(refuse());
+            }
+            // w.ddd is the whole number wddd over ten to the number of places.
+            let scale = format!("1{}", "0".repeat(places.len()));
+            (Cow::Owned(format!("{whole}{places}")), Cow::Owned(scale))
+        } else {
+            if !is_digits(body) {
+                return Err(refuse());
+            }
+            (Cow::Borrowed(body), Cow::Borrowed("1"))
+        };
+        if denominator.bytes().all(|b| b == b'0') {
+            return Err(zero_denominator());
+        }
+        // A part is read up to what a working product holds, and no further.
+        let read = |digits: &str| {
+            decimal(digits, WORKING_LIMBS as usize).ok_or(Error::BudgetSpent {
+                budget: WORKING_LIMBS,
+            })
+        };
+        lowest(
+            body.len() < text.len(),
+            read(&numerator)?,
+            read(&denominator)?,
+            budget,
+        )
+    }
+
+    /// The value whose canonical bytes these are, under `budget` limbs. Bytes that are not exactly
+    /// as [`WideRational::bytes`] writes them, or that hold a fraction not in lowest terms, are
+    /// refused with `OutsideDomain`, and a part of more limbs than the budget with `BudgetSpent`,
+    /// in the order of [`WideInteger::read`].
+    pub fn read(bytes: &[u8], budget: u32) -> Result<Self, Error> {
+        let budget = budget_checked(budget)?;
+        let refuse = |reason: &str| Error::OutsideDomain {
+            operation: "reading a wide rational",
+            reason: reason.into(),
+        };
+        let (line, counts) = unhead(bytes, "wide rational ", 2).ok_or_else(|| {
+            refuse(
+                "the bytes do not begin with a line `wide rational <sign> <limbs> <limbs>` within the ceiling",
+            )
+        })?;
+        let body = &bytes[line.len()..];
+        if body.len() != 8 * (counts[0] + counts[1]) {
+            return Err(refuse("the length is not the line's and 8 bytes a limb"));
+        }
+        let mut limbs = limbs_of(body);
+        let denominator = limbs.split_off(counts[0]);
+        let negative = line.as_bytes().get(14) == Some(&b'-');
+        if limbs.last() == Some(&0) || denominator.last().copied().unwrap_or(0) == 0 {
+            return Err(refuse("a top limb is zero, or the denominator is"));
+        }
+        let value = Self {
+            numerator: WideInteger {
+                negative: negative && !limbs.is_empty(),
+                limbs,
+                budget,
+            },
+            denominator: WideInteger {
+                negative: false,
+                limbs: denominator,
+                budget,
+            },
+        };
+        if value.head() != line {
+            return Err(refuse(
+                "the header is not the one these limbs are written with",
+            ));
+        }
+        if mag_gcd(&value.numerator.limbs, &value.denominator.limbs) != [1] {
+            return Err(refuse("the fraction is not in lowest terms"));
+        }
+        if value
+            .numerator
+            .limbs
+            .len()
+            .max(value.denominator.limbs.len())
+            > budget as usize
+        {
+            return Err(Error::BudgetSpent { budget });
+        }
+        Ok(value)
+    }
+
+    /// The header line: `wide rational <sign> <limbs> <limbs>`.
+    fn head(&self) -> String {
+        let sign = match self.numerator.signum() {
+            -1 => '-',
+            0 => '0',
+            _ => '+',
+        };
+        head(format!(
+            "wide rational {sign} {} {}",
+            self.numerator.limbs.len(),
+            self.denominator.limbs.len()
+        ))
+    }
+
+    /// The canonical bytes: the line `wide rational <sign> <n> <d>`, the numerator's sign and the
+    /// two limb counts, padded with spaces so that it and its line feed fill a multiple of 8
+    /// bytes; then the numerator's limbs and the denominator's, least significant first, each
+    /// little-endian. The budget is not in the bytes.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = self.head().into_bytes();
+        out.reserve(8 * (self.numerator.limbs.len() + self.denominator.limbs.len()));
+        for limb in self.numerator.limbs.iter().chain(&self.denominator.limbs) {
+            out.extend_from_slice(&limb.to_le_bytes());
+        }
+        out
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    pub fn digest(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(self.head().as_bytes());
+        for limb in self.numerator.limbs.iter().chain(&self.denominator.limbs) {
+            hasher.update(&limb.to_le_bytes());
+        }
+        hex(&hasher.finish())
+    }
+
+    /// The numerator: it carries the sign.
+    pub fn numerator(&self) -> &WideInteger {
+        &self.numerator
+    }
+
+    /// The denominator: always positive.
+    pub fn denominator(&self) -> &WideInteger {
+        &self.denominator
+    }
+
+    /// The number of limbs each part may hold.
+    pub fn budget(&self) -> u32 {
+        self.numerator.budget
+    }
+
+    /// The same fraction under another budget, or `BudgetSpent` where a part holds more limbs.
+    pub fn with_budget(&self, budget: u32) -> Result<Self, Error> {
+        Ok(Self {
+            numerator: self.numerator.with_budget(budget)?,
+            denominator: self.denominator.with_budget(budget)?,
+        })
+    }
+
+    /// The fraction with its sign turned.
+    pub fn negated(&self) -> Self {
+        Self {
+            numerator: self.numerator.negated(),
+            denominator: self.denominator.clone(),
+        }
+    }
+
+    /// `(a·d ± c·b) / (b·d)` for `a/b` and `c/d`, in lowest terms.
+    fn sum(&self, o: &Self, o_negative: bool) -> Result<Self, Error> {
+        let (numerator_negative, numerator) = {
+            let left = mag_mul(&self.numerator.limbs, &o.denominator.limbs);
+            let right = mag_mul(&o.numerator.limbs, &self.denominator.limbs);
+            signed_add(self.numerator.negative, &left, o_negative, &right)
+        };
+        let denominator = mag_mul(&self.denominator.limbs, &o.denominator.limbs);
+        lowest(
+            numerator_negative,
+            numerator,
+            denominator,
+            self.budget().min(o.budget()),
+        )
+    }
+
+    /// `self + o`, or `BudgetSpent` where a reduced part needs more limbs than the smaller budget.
+    pub fn checked_add(&self, o: &Self) -> Result<Self, Error> {
+        self.sum(o, o.numerator.negative)
+    }
+
+    /// `self − o`, or `BudgetSpent` where a reduced part needs more limbs than the smaller budget.
+    pub fn checked_sub(&self, o: &Self) -> Result<Self, Error> {
+        self.sum(o, !o.numerator.negative)
+    }
+
+    /// `self × o`, or `BudgetSpent` where a reduced part needs more limbs than the smaller budget.
+    pub fn checked_mul(&self, o: &Self) -> Result<Self, Error> {
+        lowest(
+            self.numerator.negative != o.numerator.negative,
+            mag_mul(&self.numerator.limbs, &o.numerator.limbs),
+            mag_mul(&self.denominator.limbs, &o.denominator.limbs),
+            self.budget().min(o.budget()),
+        )
+    }
+
+    /// `self ÷ o`. Division by zero is `OutsideDomain`; a reduced part of more limbs than the
+    /// smaller budget is `BudgetSpent`.
+    pub fn checked_div(&self, o: &Self) -> Result<Self, Error> {
+        if o.numerator.limbs.is_empty() {
+            return Err(zero_denominator());
+        }
+        lowest(
+            self.numerator.negative != o.numerator.negative,
+            mag_mul(&self.numerator.limbs, &o.denominator.limbs),
+            mag_mul(&self.denominator.limbs, &o.numerator.limbs),
+            self.budget().min(o.budget()),
+        )
+    }
+}
+
+impl PartialEq for WideRational {
+    fn eq(&self, o: &Self) -> bool {
+        self.numerator == o.numerator && self.denominator == o.denominator
+    }
+}
+
+impl Eq for WideRational {}
+
+impl Ord for WideRational {
+    /// By cross-multiplication: the denominators are positive.
+    fn cmp(&self, o: &Self) -> Ordering {
+        let signs = self.numerator.signum().cmp(&o.numerator.signum());
+        if signs != Ordering::Equal {
+            return signs;
+        }
+        let left = mag_mul(&self.numerator.limbs, &o.denominator.limbs);
+        let right = mag_mul(&o.numerator.limbs, &self.denominator.limbs);
+        if self.numerator.negative {
+            mag_cmp(&right, &left)
+        } else {
+            mag_cmp(&left, &right)
+        }
+    }
+}
+
+impl PartialOrd for WideRational {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+impl Hash for WideRational {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.numerator.hash(state);
+        self.denominator.hash(state);
+    }
+}
+
+impl fmt::Display for WideRational {
+    /// `p` where the denominator is 1, otherwise `p/q`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.denominator.limbs == [1] {
+            write!(f, "{}", self.numerator)
+        } else {
+            write!(f, "{}/{}", self.numerator, self.denominator)
+        }
+    }
+}
+
+impl Scalar for WideRational {
+    fn zero() -> Self {
+        Self::integer(&WideInteger::small(0, MAX_LIMBS))
+    }
+
+    fn one() -> Self {
+        Self::integer(&WideInteger::small(1, MAX_LIMBS))
+    }
+
+    fn add(&self, o: &Self) -> Result<Self, Error> {
+        self.checked_add(o)
+    }
+
+    fn mul(&self, o: &Self) -> Result<Self, Error> {
+        self.checked_mul(o)
+    }
+
+    /// The value where it is positive, otherwise zero at the value's budget.
+    fn relu(&self) -> Self {
+        if self.numerator.signum() > 0 {
+            self.clone()
+        } else {
+            Self::integer(&WideInteger::small(0, self.budget()))
+        }
+    }
+
+    /// tanh of a fraction is irrational except at 0, so it is refused.
+    fn tanh(&self) -> Result<Self, Error> {
+        Err(Error::InexactRefused { operation: "tanh" })
+    }
+}
+
+/// Whether `claimed` is the fraction `numerator / denominator`: the denominator is not zero and
+/// `numerator × claimed.denominator` equals `claimed.numerator × denominator`.
+///
+/// It multiplies; it never divides and never takes a greatest common divisor. It proves the value,
+/// not the lowest terms: those are the type's own invariant. The products are formed on copies
+/// restated at [`MAX_LIMBS`]. A denominator of zero is `OutsideDomain`; a product past the ceiling
+/// is `BudgetSpent { budget: 4096 }`: nothing is accepted unchecked.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_fraction, WideInteger, WideRational};
+///
+/// let w = |n: i128| WideInteger::new(n, 64);
+/// let claimed = WideRational::parse("-3/2", 64)?;
+/// assert!(check_fraction(&w(6)?, &w(-4)?, &claimed)?);
+/// assert!(!check_fraction(&w(6)?, &w(4)?, &claimed)?);
+/// assert!(check_fraction(&w(6)?, &w(0)?, &claimed).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_fraction(
+    numerator: &WideInteger,
+    denominator: &WideInteger,
+    claimed: &WideRational,
+) -> Result<bool, Error> {
+    if denominator.signum() == 0 {
+        return Err(zero_denominator());
+    }
+    let wide = |x: &WideInteger| x.with_budget(MAX_LIMBS);
+    let left = wide(numerator)?.checked_mul(&wide(claimed.denominator())?)?;
+    let right = wide(claimed.numerator())?.checked_mul(&wide(denominator)?)?;
+    Ok(left == right)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::hash_map::DefaultHasher;
+
+    const EXTREMES: [i128; 9] = [
+        i128::MIN,
+        i128::MIN + 1,
+        -(1 << 64),
+        -1,
+        0,
+        1,
+        1 << 64,
+        i128::MAX - 1,
+        i128::MAX,
+    ];
+
+    fn w(n: i128) -> WideInteger {
+        WideInteger::new(n, DEFAULT_LIMBS).unwrap()
+    }
+
+    fn p(text: &str) -> WideInteger {
+        WideInteger::parse(text, MAX_LIMBS).unwrap()
+    }
+
+    fn r(text: &str) -> WideRational {
+        WideRational::parse(text, MAX_LIMBS).unwrap()
+    }
+
+    fn spent(budget: u32) -> Error {
+        Error::BudgetSpent { budget }
+    }
+
+    fn outside<T: std::fmt::Debug>(result: Result<T, Error>, operation: &str) {
+        match result {
+            Err(Error::OutsideDomain { operation: o, .. }) => assert_eq!(o, operation),
+            other => panic!("expected OutsideDomain({operation}), got {other:?}"),
+        }
+    }
+
+    /// Two to the `k`, by doubling.
+    fn two_to(k: u32) -> WideInteger {
+        let two = WideInteger::new(2, MAX_LIMBS).unwrap();
+        (0..k).fold(WideInteger::new(1, MAX_LIMBS).unwrap(), |x, _| {
+            x.checked_mul(&two).unwrap()
+        })
+    }
+
+    /// A fixed sequence of 64-bit words, for the seeded cases: the same on every run.
+    struct Words(u64);
+
+    impl Words {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
+        /// A number of at most `limbs` limbs, of either sign, at the ceiling's budget.
+        fn wide(&mut self, limbs: usize) -> WideInteger {
+            let held = 1 + (self.next() as usize) % limbs;
+            let limbs = trim((0..held).map(|_| self.next()).collect());
+            WideInteger::from_parts(self.next() & 1 == 1, limbs, MAX_LIMBS).unwrap()
+        }
+    }
+
+    /// The digits of `n` in base `2^bits`, least significant first.
+    fn digits(mut n: u64, bits: u32) -> Vec<u64> {
+        let mut out = Vec::new();
+        while n > 0 {
+            out.push(n & ((1 << bits) - 1));
+            n >>= bits;
+        }
+        out
+    }
+
+    /// Every dividend below `dividends` by every divisor of `divisors` at `bits`: each quotient
+    /// and remainder against the machine's, and the counts of the two rare steps as
+    /// (divisions with an add-back, divisions with a correction, most add-backs, most corrections).
+    fn exhaustive(bits: u32, dividends: u64, divisors: std::ops::RangeInclusive<u64>) -> [u32; 4] {
+        let mut seen = [0u32; 4];
+        for v in divisors {
+            for u in 0..dividends {
+                let d = divide_digits(&digits(u, bits), &digits(v, bits), bits).unwrap();
+                assert_eq!(d.quotient, digits(u / v, bits), "{u} by {v}");
+                assert_eq!(d.remainder, digits(u % v, bits), "{u} by {v}");
+                seen[0] += u32::from(d.add_backs > 0);
+                seen[1] += u32::from(d.corrections > 0);
+                seen[2] = seen[2].max(d.add_backs);
+                seen[3] = seen[3].max(d.corrections);
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn every_pair_of_8_bit_values_agrees_with_i128() {
+        for a in -128i128..=127 {
+            for b in -128i128..=127 {
+                let (x, y) = (w(a), w(b));
+                assert_eq!(x.checked_add(&y).unwrap().to_i128().unwrap(), a + b);
+                assert_eq!(x.checked_sub(&y).unwrap().to_i128().unwrap(), a - b);
+                assert_eq!(x.checked_mul(&y).unwrap().to_i128().unwrap(), a * b);
+                assert_eq!(x.cmp(&y), a.cmp(&b));
+                assert_eq!(x == y, a == b);
+                assert_eq!(x.to_string(), a.to_string());
+                let g = x.gcd(&y).unwrap();
+                let mut e = (a.unsigned_abs(), b.unsigned_abs());
+                while e.1 != 0 {
+                    e = (e.1, e.0 % e.1);
+                }
+                assert_eq!(g.to_i128().unwrap(), e.0 as i128, "gcd({a}, {b})");
+                assert_eq!(g, y.gcd(&x).unwrap());
+                assert_eq!(g, x.negated().gcd(&y).unwrap());
+                if g.signum() != 0 {
+                    let (xa, yb) = (x.div_rem(&g).unwrap(), y.div_rem(&g).unwrap());
+                    assert_eq!((xa.remainder.signum(), yb.remainder.signum()), (0, 0));
+                    assert_eq!(xa.quotient.gcd(&yb.quotient).unwrap(), w(1));
+                }
+                if b == 0 {
+                    outside(x.div_rem(&y), "wide division");
+                    outside(
+                        check_division(&x, &y, &Division::new(w(0), w(0))),
+                        "wide division",
+                    );
+                    continue;
+                }
+                let d = x.div_rem(&y).unwrap();
+                assert_eq!(d.quotient.to_i128().unwrap(), a.div_euclid(b), "{a} by {b}");
+                assert_eq!(
+                    d.remainder.to_i128().unwrap(),
+                    a.rem_euclid(b),
+                    "{a} by {b}"
+                );
+                assert!(check_division(&x, &y, &d).unwrap());
+                let one = w(1);
+                for wrong in [
+                    Division::new(d.quotient.checked_add(&one).unwrap(), d.remainder.clone()),
+                    Division::new(d.quotient.clone(), d.remainder.checked_add(&one).unwrap()),
+                    // The same arithmetic with a remainder out of range.
+                    Division::new(
+                        d.quotient.checked_add(&one).unwrap(),
+                        d.remainder.checked_sub(&y).unwrap(),
+                    ),
+                    Division::new(
+                        d.quotient.checked_sub(&one).unwrap(),
+                        d.remainder.checked_add(&y).unwrap(),
+                    ),
+                ] {
+                    assert!(
+                        !check_division(&x, &y, &wrong).unwrap(),
+                        "{a} by {b}: {wrong:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_extremes_of_i128_are_held_and_narrowed_exactly() {
+        for a in EXTREMES {
+            let x = w(a);
+            assert_eq!(x.to_i128().unwrap(), a);
+            assert_eq!(x.to_string(), a.to_string());
+            assert_eq!(WideInteger::parse(&a.to_string(), 2).unwrap(), x);
+            assert_eq!(x.signum() as i128, a.signum());
+            assert_eq!(
+                u128::from(x.bits()),
+                128 - u128::from(a.unsigned_abs().leading_zeros())
+            );
+            for b in EXTREMES {
+                let y = w(b);
+                assert_eq!(x.cmp(&y), a.cmp(&b));
+                assert_eq!(x.checked_add(&y).unwrap().to_i128().ok(), a.checked_add(b));
+                assert_eq!(x.checked_sub(&y).unwrap().to_i128().ok(), a.checked_sub(b));
+                assert_eq!(x.checked_mul(&y).unwrap().to_i128().ok(), a.checked_mul(b));
+                if b != 0 {
+                    let d = x.div_rem(&y).unwrap();
+                    assert_eq!(d.quotient.to_i128().ok(), a.checked_div_euclid(b));
+                    assert_eq!(
+                        d.remainder.to_i128().ok(),
+                        a.checked_rem_euclid(b).or(Some(0))
+                    );
+                    assert!(check_division(&x, &y, &d).unwrap());
+                }
+            }
+        }
+        let (min, max) = (w(i128::MIN), w(i128::MAX));
+        assert_eq!(
+            min.checked_mul(&min).unwrap().to_string(),
+            "28948022309329048855892746252171976963317496166410141009864396001978282409984"
+        );
+        assert_eq!(
+            max.checked_mul(&max).unwrap().to_string(),
+            "28948022309329048855892746252171976962977213799489202546401021394546514198529"
+        );
+        let square = min.checked_mul(&min).unwrap();
+        assert_eq!((square.bits(), square.limbs()), (255, 4));
+        // −2^127 by −1: a quotient an i128 does not hold.
+        let d = min.div_rem(&w(-1)).unwrap();
+        assert_eq!(
+            d.quotient.to_string(),
+            "170141183460469231731687303715884105728"
+        );
+        assert_eq!(d.remainder, w(0));
+        let narrow = Error::Overflow {
+            operation: "narrowing a wide integer",
+        };
+        assert_eq!(d.quotient.to_i128(), Err(narrow.clone()));
+        assert_eq!(min.negated().to_i128(), Err(narrow.clone()));
+        assert_eq!(two_to(200).to_i128(), Err(narrow));
+        assert_eq!(w(0).negated(), w(0));
+        assert_eq!((w(0).limbs(), w(0).bits(), w(0).signum()), (0, 0, 0));
+    }
+
+    #[test]
+    fn euclidean_division_takes_both_signs() {
+        for (n, d, q, rest) in [
+            (-7, 2, -4, 1),
+            (7, -2, -3, 1),
+            (-7, -2, 4, 1),
+            (7, 2, 3, 1),
+            (-8, 2, -4, 0),
+        ] {
+            assert_eq!(w(n).div_rem(&w(d)).unwrap(), Division::new(w(q), w(rest)));
+        }
+    }
+
+    #[test]
+    fn every_division_of_base_4_is_right_and_the_rare_steps_are_counted() {
+        // 61,440 divisions: every dividend of five digits by every divisor of two and three.
+        assert_eq!(exhaustive(2, 1024, 4..=63), [5_321, 26_551, 2, 7]);
+    }
+
+    #[test]
+    fn every_division_of_base_8_is_right() {
+        // 2,064,384 divisions in a release build; the divisors of two digits in a debug build.
+        if cfg!(debug_assertions) {
+            exhaustive(3, 4096, 8..=63);
+        } else {
+            assert_eq!(exhaustive(3, 4096, 8..=511), [68_032, 676_325, 1, 5]);
+        }
+    }
+
+    #[test]
+    fn the_add_back_runs_at_every_digit_size() {
+        let run = |u: &[u64], v: &[u64], bits| {
+            let d = divide_digits(u, v, bits).unwrap();
+            (d.quotient, d.remainder, d.corrections, d.add_backs)
+        };
+        assert_eq!(
+            run(&[3, 0, 1 << 63], &[1, 0, 1 << 61], 64),
+            (vec![3], vec![0, 0, 1 << 61], 0, 1)
+        );
+        assert_eq!(
+            run(&[3, 0, 8], &[1, 0, 2], 4),
+            (vec![3], vec![0, 0, 2], 0, 1)
+        );
+        assert_eq!(
+            run(&[3, 0, 4], &[1, 0, 1], 3),
+            (vec![3], vec![0, 0, 1], 0, 1)
+        );
+        assert_eq!(
+            run(&[0, 0, 2], &[1, 0, 1], 4),
+            (vec![1], vec![15, 15], 0, 1)
+        );
+        assert_eq!(
+            run(&[0, 0, 0, 1], &[1, 0, 1], 4),
+            (vec![15], vec![1, 15], 1, 1)
+        );
+        assert_eq!(
+            run(&[0, 0, 0, 1], &[2, 0, 1], 4),
+            (vec![15], vec![2, 14], 2, 0)
+        );
+        assert_eq!(
+            run(&[0, 0, 1, 1], &[1, 1, 1], 4),
+            (vec![15], vec![1, 0, 1], 2, 1)
+        );
+        // The 64-bit case as numbers, through the type.
+        let n = p("3138550867693340381917894711603833208051177722232017256451");
+        let d = n
+            .div_rem(&p(
+                "784637716923335095479473677900958302012794430558004314113",
+            ))
+            .unwrap();
+        assert_eq!(d.quotient, w(3));
+        assert_eq!(
+            d.remainder,
+            p("784637716923335095479473677900958302012794430558004314112")
+        );
+        // Zeros on top are dropped, a short dividend is its own remainder, one digit divides by itself.
+        assert_eq!(run(&[5, 0, 0], &[3, 0], 4), (vec![1], vec![2], 0, 0));
+        assert_eq!(run(&[5, 1], &[0, 0, 1], 4), (vec![], vec![5, 1], 0, 0));
+        assert_eq!(run(&[], &[7], 4), (vec![], vec![], 0, 0));
+        assert_eq!(
+            run(&[u64::MAX, u64::MAX], &[u64::MAX], 64),
+            (vec![1, 1], vec![], 0, 0)
+        );
+    }
+
+    #[test]
+    fn digit_division_refuses_what_is_not_a_digit_list() {
+        outside(divide_digits(&[1], &[1], 0), "digit division");
+        outside(divide_digits(&[1], &[1], 65), "digit division");
+        outside(divide_digits(&[4], &[1], 2), "digit division");
+        outside(divide_digits(&[1], &[4], 2), "digit division");
+        outside(divide_digits(&[1], &[0, 0], 4), "digit division");
+        outside(divide_digits(&[1], &[], 4), "digit division");
+        let long = vec![0u64; MAX_DIGITS + 1];
+        assert_eq!(divide_digits(&long, &[1], 4), Err(spent(262_144)));
+        assert_eq!(divide_digits(&[1], &long, 4), Err(spent(262_144)));
+        let d = divide_digits(&long[1..], &[1], 4).unwrap();
+        assert!(d.quotient.is_empty() && d.remainder.is_empty());
+        assert_eq!(
+            divide_digits(&[u64::MAX], &[u64::MAX], 64)
+                .unwrap()
+                .quotient,
+            [1]
+        );
+    }
+
+    #[test]
+    fn seeded_pairs_keep_the_laws_at_256_and_4096_bits() {
+        let mut words = Words(1);
+        for limbs in [4usize, 64] {
+            for case in 0..1000 {
+                let (a, b, c) = (words.wide(limbs), words.wide(limbs), words.wide(limbs));
+                // Law 8: the ring's laws.
+                assert_eq!(a.checked_add(&b).unwrap(), b.checked_add(&a).unwrap());
+                assert_eq!(a.checked_mul(&b).unwrap(), b.checked_mul(&a).unwrap());
+                let (ab, bc) = (a.checked_add(&b).unwrap(), b.checked_add(&c).unwrap());
+                assert_eq!(ab.checked_add(&c).unwrap(), a.checked_add(&bc).unwrap());
+                let (ab, bc) = (a.checked_mul(&b).unwrap(), b.checked_mul(&c).unwrap());
+                assert_eq!(ab.checked_mul(&c).unwrap(), a.checked_mul(&bc).unwrap());
+                let spread = a
+                    .checked_mul(&b)
+                    .unwrap()
+                    .checked_add(&a.checked_mul(&c).unwrap());
+                assert_eq!(
+                    a.checked_mul(&b.checked_add(&c).unwrap()).unwrap(),
+                    spread.unwrap()
+                );
+                assert_eq!(a.checked_sub(&a).unwrap().signum(), 0);
+                // Law 6: text and bytes.
+                assert_eq!(WideInteger::parse(&a.to_string(), MAX_LIMBS).unwrap(), a);
+                let read = WideInteger::read(&a.bytes(), MAX_LIMBS).unwrap();
+                assert_eq!((&read, read.digest()), (&a, a.digest()));
+                if b.signum() == 0 {
+                    continue;
+                }
+                // Laws 2, 3 and 4: the division, its check, and the kernel on the magnitudes.
+                let d = ab.div_rem(&b).unwrap();
+                assert_eq!(
+                    d.quotient
+                        .checked_mul(&b)
+                        .unwrap()
+                        .checked_add(&d.remainder)
+                        .unwrap(),
+                    ab
+                );
+                assert_eq!(
+                    (d.quotient.clone(), d.remainder.signum()),
+                    (a.clone(), 0),
+                    "case {case}"
+                );
+                let d = a.div_rem(&b).unwrap();
+                assert!(d.remainder.signum() >= 0);
+                assert_eq!(mag_cmp(&d.remainder.limbs, &b.limbs), Ordering::Less);
+                assert!(check_division(&a, &b, &d).unwrap());
+                let off = Division::new(d.quotient.clone(), d.remainder.checked_add(&b).unwrap());
+                assert!(!check_division(&a, &b, &off).unwrap());
+                let kernel = divide_digits(&a.limbs, &b.limbs, 64).unwrap();
+                let unsigned = WideInteger::from_parts(false, a.limbs.clone(), MAX_LIMBS).unwrap();
+                let size = WideInteger::from_parts(false, b.limbs.clone(), MAX_LIMBS).unwrap();
+                let plain = unsigned.div_rem(&size).unwrap();
+                assert_eq!(
+                    (plain.quotient.limbs, plain.remainder.limbs),
+                    (kernel.quotient, kernel.remainder)
+                );
+                // Law 5: the greatest common divisor, on a tenth of the wide cases.
+                if limbs == 64 && case % 10 != 0 {
+                    continue;
+                }
+                let g = ab.gcd(&bc).unwrap();
+                let (x, y) = (ab.div_rem(&g).unwrap(), bc.div_rem(&g).unwrap());
+                assert_eq!((x.remainder.signum(), y.remainder.signum()), (0, 0));
+                assert_eq!(x.quotient.gcd(&y.quotient).unwrap(), w(1));
+                assert_eq!(g, bc.gcd(&ab.negated()).unwrap());
+                assert!(g.signum() > 0 && g.div_rem(&b).unwrap().remainder.signum() == 0);
+            }
+        }
+    }
+
+    #[test]
+    fn known_numbers_come_out_digit_for_digit() {
+        // 2^64 squared, at three limbs and refused at two.
+        let two_64 = WideInteger::parse("18446744073709551616", 3).unwrap();
+        assert_eq!(
+            two_64.checked_mul(&two_64).unwrap().to_string(),
+            "340282366920938463463374607431768211456"
+        );
+        let narrow = two_64.with_budget(2).unwrap();
+        assert_eq!(narrow.checked_mul(&narrow), Err(spent(2)));
+        // gcd(2^200 − 1, 2^120 − 1) = 2^40 − 1.
+        let one = w(1);
+        let (a, b) = (
+            two_to(200).checked_sub(&one).unwrap(),
+            two_to(120).checked_sub(&one).unwrap(),
+        );
+        assert_eq!(a.gcd(&b).unwrap().to_string(), "1099511627775");
+        assert_eq!(w(0).gcd(&w(0)).unwrap(), w(0));
+        assert_eq!(w(0).gcd(&w(-6)).unwrap(), w(6));
+        // C(7785, 30), each step an exact division.
+        let mut c = w(1);
+        for i in 0..30 {
+            let d = c
+                .checked_mul(&w(7785 - i))
+                .unwrap()
+                .div_rem(&w(i + 1))
+                .unwrap();
+            assert_eq!(d.remainder.signum(), 0);
+            c = d.quotient;
+        }
+        assert_eq!(
+            c.to_string(),
+            "1948950396057842392681500460678181161040496324591323594173385667839390036805507218352"
+        );
+        assert_eq!((c.to_string().len(), c.bits(), c.limbs()), (85, 281, 5));
+        // (7/8)^48 and a third beside 2^-130.
+        let step = r("7/8");
+        let power = (0..48).fold(r("1"), |x, _| x.checked_mul(&step).unwrap());
+        assert_eq!(
+            power.to_string(),
+            "36703368217294125441230211032033660188801/22300745198530623141535718272648361505980416"
+        );
+        assert_eq!(
+            (power.numerator().limbs(), power.denominator().limbs()),
+            (3, 3)
+        );
+        assert_eq!(
+            power.to_rational(),
+            Err(Error::Overflow {
+                operation: "narrowing a wide rational"
+            })
+        );
+        let tiny = WideRational::new(&w(1), &two_to(130)).unwrap();
+        assert_eq!(
+            r("1/3").checked_add(&tiny).unwrap().to_string(),
+            "1361129467683753853853498429727072845827/4083388403051261561560495289181218537472"
+        );
+    }
+
+    #[test]
+    fn text_is_read_strictly_and_written_one_way() {
+        assert_eq!(p("-0"), w(0));
+        assert_eq!(p("-0").to_string(), "0");
+        assert_eq!(p("0007"), w(7));
+        assert_eq!(
+            p("-00012345678901234567890123456789").to_string(),
+            "-12345678901234567890123456789"
+        );
+        assert_eq!(
+            p("10000000000000000000").to_string(),
+            "10000000000000000000"
+        );
+        assert_eq!(
+            p("100000000000000000000000000000000000000")
+                .to_string()
+                .len(),
+            39
+        );
+        for text in ["", "+1", "1.5", " 1", "1 ", "-", "--1", "1/2", "0x10", "١"] {
+            let refused = Error::GrammarError {
+                errors: vec![(1, format!("{text:?} is not a whole number"))],
+            };
+            assert_eq!(WideInteger::parse(text, 64), Err(refused));
+        }
+        for text in [
+            "", "1/-2", "+1/2", "1/", "/2", "1.", ".5", "1/2/3", "1.5/2", " 1/2",
+        ] {
+            let refused = Error::GrammarError {
+                errors: vec![(1, format!("{text:?} is not a rational number"))],
+            };
+            assert_eq!(WideRational::parse(text, 64), Err(refused));
+        }
+        outside(WideRational::parse("1/0", 64), "wide rational");
+        outside(WideRational::parse("1/000", 64), "wide rational");
+        assert_eq!(r("6/4").to_string(), "3/2");
+        assert_eq!(r("-6/3").to_string(), "-2");
+        assert_eq!(r("-0.50").to_string(), "-1/2");
+        assert_eq!(r("0/5").to_string(), "0");
+        assert_eq!(r("-0"), r("0.000"));
+        assert_eq!(r("12.345"), r("2469/200"));
+        for text in ["3/2", "-3/2", "0", "-7", "123456789012345678901234567891/7"] {
+            assert_eq!(r(text).to_string(), text);
+            assert_eq!(r(&r(text).to_string()), r(text));
+        }
+        // A number of 40 digits needs three limbs: read at three, refused at two.
+        let wide = "1000000000000000000000000000000000000000";
+        assert_eq!(WideInteger::parse(wide, 2), Err(spent(2)));
+        assert_eq!(WideInteger::parse(wide, 3).unwrap().limbs(), 3);
+        assert_eq!(WideRational::parse(wide, 2), Err(spent(2)));
+        assert_eq!(
+            WideRational::parse(&format!("{wide}/{wide}"), 1)
+                .unwrap()
+                .to_string(),
+            "1"
+        );
+    }
+
+    #[test]
+    fn the_bytes_are_canonical_and_the_digests_are_fixed() {
+        let line = |text: &str| {
+            let mut bytes = text.as_bytes().to_vec();
+            while !(bytes.len() + 1).is_multiple_of(8) {
+                bytes.push(b' ');
+            }
+            bytes.push(b'\n');
+            bytes
+        };
+        let with = |text: &str, limbs: &[u64]| {
+            let mut bytes = line(text);
+            limbs
+                .iter()
+                .for_each(|l| bytes.extend_from_slice(&l.to_le_bytes()));
+            bytes
+        };
+        for (n, head, limbs, digest) in [
+            (
+                0,
+                "wide integer 0 0",
+                vec![],
+                "06fa855ad1466571f9e8611b84ebeeb0f38d1020c06b0a3d62140353bc526e0e",
+            ),
+            (
+                -1,
+                "wide integer - 1",
+                vec![1],
+                "da267325386de507e6485c934a62073e6abfdbeb3681ce4adc8c4ec949a061b0",
+            ),
+            (
+                i128::MIN,
+                "wide integer - 2",
+                vec![0, 1 << 63],
+                "7ff8bb302c89684623f36bf361e58bebb696441e8d83b6311681b14ffe3d2a3d",
+            ),
+            (
+                i128::MAX,
+                "wide integer + 2",
+                vec![u64::MAX, u64::MAX >> 1],
+                "8753dff40f8621cf6a611ecb7e237f15e4a502ef7a593b73271ce8317861a5fc",
+            ),
+        ] {
+            let x = w(n);
+            assert_eq!(x.bytes(), with(head, &limbs));
+            assert_eq!(x.bytes().len(), 24 + 8 * limbs.len());
+            assert_eq!(x.digest(), digest);
+            let read = WideInteger::read(&x.bytes(), 2).unwrap();
+            assert_eq!((&read, read.budget(), read.digest()), (&x, 2, x.digest()));
+        }
+        let half = WideRational::new(&w(6), &w(-4)).unwrap();
+        assert_eq!(half, r("-3/2"));
+        assert_eq!(half.bytes(), with("wide rational - 1 1", &[3, 2]));
+        assert_eq!(half.bytes().len(), 40);
+        assert_eq!(
+            half.digest(),
+            "9c1ce996c82ffa3eb2c18f8d183b6489b55fe3daec535081e46523984da2b65a"
+        );
+        assert_eq!(r("0").bytes(), with("wide rational 0 0 1", &[1]));
+        assert_eq!(
+            r("0").digest(),
+            "67b4c00dbabddf259026ca974a514d7b5fb362c50659419128f01ad2d1142747"
+        );
+        let step = r("7/8");
+        let power = (0..48).fold(r("1"), |x, _| x.checked_mul(&step).unwrap());
+        assert_eq!(power.bytes().len(), 72);
+        assert!(power.bytes().starts_with(b"wide rational + 3 3    \n"));
+        assert_eq!(
+            power.digest(),
+            "1e6ce6fbf9806bccaa4afeae876117a274f61aeb6ed39bec8ea3047d84d9098a"
+        );
+        for x in [&half, &r("0"), &power] {
+            let read = WideRational::read(&x.bytes(), 3).unwrap();
+            assert_eq!((&read, read.budget(), read.digest()), (x, 3, x.digest()));
+        }
+        assert_eq!(WideRational::read(&power.bytes(), 2), Err(spent(2)));
+        assert_eq!(WideInteger::read(&w(i128::MAX).bytes(), 1), Err(spent(1)));
+        // A header of 32 bytes: the two counts hold seven digits together.
+        let big = WideInteger::read(&with("wide integer + 1000", &[1; 1000]), MAX_LIMBS).unwrap();
+        let wide = WideRational::new(&big, &two_to(64 * 999 + 1)).unwrap();
+        assert_eq!(wide.bytes().len(), 32 + 8 * 2000);
+        assert!(wide
+            .bytes()
+            .starts_with(b"wide rational + 1000 1000      \n"));
+        assert_eq!(WideRational::read(&wide.bytes(), 1000).unwrap(), wide);
+
+        // What is not exactly as written is refused.
+        let integer = "reading a wide integer";
+        outside(
+            WideInteger::read(&with("wide integer + 2", &[5, 0]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&with("wide integer 0 1", &[5]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&with("wide integer + 0", &[]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&with("wide integer - 0", &[]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&with("wide integer + 2", &[5]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&with("wide integer + 1", &[5, 6]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&with("wide integer + 01", &[5]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&with("wide integer + +1", &[5]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&with("wide integer  + 1", &[5]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&with("wide integer x 1", &[5]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&with("wide rational + 1 1", &[5, 1]), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(b"wide integer + 1\n\x05\0\0\0\0\0\0\0", 64),
+            integer,
+        );
+        outside(WideInteger::read(b"", 64), integer);
+        outside(WideInteger::read(&[0xff; 40], 64), integer);
+        let seven = w(7).bytes();
+        outside(WideInteger::read(&seven[..seven.len() - 1], 64), integer);
+        outside(
+            WideInteger::read(&[seven.clone(), vec![0]].concat(), 64),
+            integer,
+        );
+        outside(
+            WideInteger::read(&[seven.clone(), vec![0; 8]].concat(), 64),
+            integer,
+        );
+        let rational = "reading a wide rational";
+        outside(
+            WideRational::read(&with("wide rational + 1 1", &[2, 4]), 64),
+            rational,
+        );
+        outside(
+            WideRational::read(&with("wide rational + 1 0", &[2]), 64),
+            rational,
+        );
+        outside(
+            WideRational::read(&with("wide rational + 1 1", &[2, 0]), 64),
+            rational,
+        );
+        outside(
+            WideRational::read(&with("wide rational 0 0 1", &[2]), 64),
+            rational,
+        );
+        outside(
+            WideRational::read(&with("wide rational 0 1 1", &[0, 1]), 64),
+            rational,
+        );
+        outside(
+            WideRational::read(&with("wide rational + 2 1", &[3, 0, 2]), 64),
+            rational,
+        );
+        outside(
+            WideRational::read(&with("wide rational + 1 2", &[3, 2, 0]), 64),
+            rational,
+        );
+        outside(
+            WideRational::read(&with("wide rational + 9 1", &[3, 2]), 64),
+            rational,
+        );
+        outside(
+            WideRational::read(&with("wide rational + 1", &[3, 2]), 64),
+            rational,
+        );
+        outside(
+            WideRational::read(&with("wide integer + 1", &[3]), 64),
+            rational,
+        );
+        let bytes = half.bytes();
+        outside(WideRational::read(&bytes[..bytes.len() - 1], 64), rational);
+        outside(
+            WideRational::read(&[bytes, vec![0; 8]].concat(), 64),
+            rational,
+        );
+    }
+
+    #[test]
+    fn a_budget_is_stated_kept_and_never_passed() {
+        for budget in [0, MAX_LIMBS + 1, u32::MAX] {
+            outside(WideInteger::new(1, budget), "wide budget");
+            outside(WideInteger::parse("1", budget), "wide budget");
+            outside(WideInteger::read(&w(1).bytes(), budget), "wide budget");
+            outside(w(1).with_budget(budget), "wide budget");
+            outside(WideRational::parse("1", budget), "wide budget");
+            outside(WideRational::read(&r("1").bytes(), budget), "wide budget");
+            outside(r("1").with_budget(budget), "wide budget");
+            outside(
+                WideRational::from_rational(&Rational::ONE, budget),
+                "wide budget",
+            );
+        }
+        assert_eq!(WideInteger::new(i128::MAX, 1), Err(spent(1)));
+        assert_eq!(
+            WideInteger::new(i128::MAX, 2).unwrap().with_budget(1),
+            Err(spent(1))
+        );
+        assert_eq!(WideInteger::new(i128::MIN, 2).unwrap().limbs(), 2);
+        assert_eq!(WideInteger::new(0, 1).unwrap().limbs(), 0);
+        assert_eq!(
+            WideRational::from_rational(&Rational::integer(i128::MAX), 1),
+            Err(spent(1))
+        );
+        // A result stands at the smaller budget, and holds no more limbs than it.
+        let (a, b) = (
+            WideInteger::new(u64::MAX.into(), 5).unwrap(),
+            WideInteger::new(u64::MAX.into(), 1).unwrap(),
+        );
+        assert_eq!(a.checked_add(&b), Err(spent(1)));
+        assert_eq!(a.checked_mul(&b), Err(spent(1)));
+        assert_eq!(a.negated().checked_sub(&b), Err(spent(1)));
+        assert_eq!(a.checked_sub(&b).unwrap().budget(), 1);
+        assert_eq!(b.checked_sub(&a).unwrap().budget(), 1);
+        assert_eq!(a.div_rem(&b).unwrap().quotient.budget(), 1);
+        assert_eq!(a.gcd(&b).unwrap().budget(), 1);
+        let wide = two_to(64).with_budget(5).unwrap();
+        assert_eq!(wide.gcd(&WideInteger::new(0, 1).unwrap()), Err(spent(1)));
+        assert_eq!(
+            wide.div_rem(&WideInteger::new(1, 1).unwrap()),
+            Err(spent(1))
+        );
+        assert_eq!(
+            WideInteger::new(-1, 1).unwrap().div_rem(&two_to(65)),
+            Err(spent(1))
+        );
+        assert_eq!((a.budget(), a.negated().budget(), b.budget()), (5, 5, 1));
+        // (7/8)^42 stands in two limbs a part; one step more needs three for 2^129.
+        let step = WideRational::parse("7/8", 2).unwrap();
+        let power = (0..42).fold(WideRational::parse("1", 2).unwrap(), |x, _| {
+            x.checked_mul(&step).unwrap()
+        });
+        assert_eq!((power.denominator().bits(), power.budget()), (127, 2));
+        assert_eq!(power.checked_mul(&step), Err(spent(2)));
+        assert_eq!(
+            power.checked_add(&WideRational::parse("1/5", 2).unwrap()),
+            Err(spent(2))
+        );
+        assert_eq!(power.with_budget(1), Err(spent(1)));
+        // What is computed on the way may pass the budget; only the reduced result is held to it.
+        let back = power.checked_div(&power).unwrap();
+        assert_eq!((back.to_string().as_str(), back.budget()), ("1", 2));
+        assert_eq!(power.checked_sub(&power).unwrap().to_string(), "0");
+        let one = <WideRational as Scalar>::one();
+        assert_eq!(
+            Scalar::add(&<WideRational as Scalar>::zero(), &power)
+                .unwrap()
+                .budget(),
+            2
+        );
+        assert_eq!(Scalar::mul(&one, &power).unwrap().budget(), 2);
+        assert_eq!(WideRational::integer(&b).budget(), 1);
+    }
+
+    #[test]
+    fn a_wide_rational_is_a_scalar() {
+        let (zero, one) = (
+            <WideRational as Scalar>::zero(),
+            <WideRational as Scalar>::one(),
+        );
+        assert_eq!((zero.to_string().as_str(), zero.budget()), ("0", MAX_LIMBS));
+        assert_eq!((one.to_string().as_str(), one.budget()), ("1", MAX_LIMBS));
+        let x = WideRational::parse("-5/3", 7).unwrap();
+        assert_eq!(Scalar::add(&x, &one).unwrap(), r("-2/3"));
+        assert_eq!(Scalar::mul(&x, &x).unwrap(), r("25/9"));
+        assert_eq!(
+            (
+                Scalar::relu(&x).to_string().as_str(),
+                Scalar::relu(&x).budget()
+            ),
+            ("0", 7)
+        );
+        assert_eq!(Scalar::relu(&x.negated()), r("5/3"));
+        assert_eq!(Scalar::relu(&zero), zero);
+        assert_eq!(
+            Scalar::tanh(&x),
+            Err(Error::InexactRefused { operation: "tanh" })
+        );
+        assert_eq!(
+            Scalar::tanh(&zero),
+            Err(Error::InexactRefused { operation: "tanh" })
+        );
+    }
+
+    #[test]
+    fn fractions_of_8_bit_values_agree_with_rational() {
+        let others = ["-5/3", "0", "7/128", "127", "-1/127"];
+        for a in -128i128..=127 {
+            for b in -128i128..=127 {
+                if b == 0 {
+                    outside(WideRational::new(&w(a), &w(b)), "wide rational");
+                    outside(check_fraction(&w(a), &w(b), &r("1")), "wide rational");
+                    continue;
+                }
+                let (x, exact) = (
+                    WideRational::new(&w(a), &w(b)).unwrap(),
+                    Rational::new(a, b).unwrap(),
+                );
+                assert_eq!(x.to_rational().unwrap(), exact);
+                assert_eq!(WideRational::from_rational(&exact, 64).unwrap(), x);
+                assert_eq!(x.to_string(), exact.to_string());
+                // Law 7: a positive denominator, lowest terms, and the value by cross-multiplication.
+                assert_eq!(x.denominator().signum(), 1);
+                assert_eq!(x.numerator().gcd(x.denominator()).unwrap(), w(1));
+                assert!(check_fraction(&w(a), &w(b), &x).unwrap());
+                assert!(!check_fraction(&w(a + 1), &w(b), &x).unwrap());
+                for other in others {
+                    let (y, e) = (r(other), other.parse::<Rational>().unwrap());
+                    assert_eq!(
+                        x.checked_add(&y).unwrap().to_rational().unwrap(),
+                        exact.checked_add(&e).unwrap()
+                    );
+                    assert_eq!(
+                        x.checked_sub(&y).unwrap().to_rational().unwrap(),
+                        exact.checked_sub(&e).unwrap()
+                    );
+                    assert_eq!(
+                        x.checked_mul(&y).unwrap().to_rational().unwrap(),
+                        exact.checked_mul(&e).unwrap()
+                    );
+                    assert_eq!(x.cmp(&y), exact.cmp(&e));
+                    assert_eq!(x == y, exact == e);
+                    if e != Rational::ZERO {
+                        assert_eq!(
+                            x.checked_div(&y).unwrap().to_rational().unwrap(),
+                            exact.checked_div(&e).unwrap()
+                        );
+                    } else {
+                        outside(x.checked_div(&y), "wide rational");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_rational_goes_wide_and_back_at_its_ends() {
+        for n in EXTREMES {
+            for d in [1, 2, 3, i128::MAX, i128::MAX - 1] {
+                let exact = Rational::new(n, d).unwrap();
+                let wide = WideRational::from_rational(&exact, 2).unwrap();
+                assert_eq!(wide.to_rational().unwrap(), exact);
+                assert_eq!(wide.to_string(), exact.to_string());
+                assert_eq!(wide.negated().negated(), wide);
+            }
+        }
+        let top = WideRational::from_rational(&Rational::integer(i128::MAX), 2).unwrap();
+        let sum = top.checked_add(&top).unwrap();
+        assert_eq!(sum.to_string(), "340282366920938463463374607431768211454");
+        assert_eq!(sum.checked_add(&sum), Err(spent(2)));
+        let wider = sum.with_budget(3).unwrap();
+        assert_eq!(wider.checked_add(&wider).unwrap().numerator().bits(), 129);
+        assert_eq!(
+            sum.to_rational(),
+            Err(Error::Overflow {
+                operation: "narrowing a wide rational"
+            })
+        );
+    }
+
+    #[test]
+    fn seeded_fractions_keep_the_field_laws() {
+        let mut words = Words(2);
+        let mut next = |limbs: usize| loop {
+            let (n, d) = (words.wide(limbs), words.wide(limbs));
+            if d.signum() != 0 {
+                return WideRational::new(&n, &d).unwrap();
+            }
+        };
+        for case in 0..300 {
+            let limbs = if case % 3 == 0 { 4 } else { 1 };
+            let (a, b, c) = (next(limbs), next(limbs), next(limbs));
+            assert_eq!(a.checked_add(&b).unwrap(), b.checked_add(&a).unwrap());
+            assert_eq!(a.checked_mul(&b).unwrap(), b.checked_mul(&a).unwrap());
+            let (ab, bc) = (a.checked_add(&b).unwrap(), b.checked_add(&c).unwrap());
+            assert_eq!(ab.checked_add(&c).unwrap(), a.checked_add(&bc).unwrap());
+            let (ab, bc) = (a.checked_mul(&b).unwrap(), b.checked_mul(&c).unwrap());
+            assert_eq!(ab.checked_mul(&c).unwrap(), a.checked_mul(&bc).unwrap());
+            let spread = a
+                .checked_mul(&b)
+                .unwrap()
+                .checked_add(&a.checked_mul(&c).unwrap())
+                .unwrap();
+            assert_eq!(a.checked_mul(&b.checked_add(&c).unwrap()).unwrap(), spread);
+            assert_eq!(a.checked_sub(&a).unwrap().to_string(), "0");
+            assert_eq!(a.checked_add(&b).unwrap().checked_sub(&b).unwrap(), a);
+            if a.numerator().signum() != 0 {
+                assert_eq!(a.checked_div(&a).unwrap().to_string(), "1");
+                assert_eq!(b.checked_div(&a).unwrap().checked_mul(&a).unwrap(), b);
+            }
+            // Law 7: order and equality by cross-multiplication.
+            let left = a.numerator().checked_mul(b.denominator()).unwrap();
+            let right = b.numerator().checked_mul(a.denominator()).unwrap();
+            assert_eq!(a.cmp(&b), left.cmp(&right));
+            assert_eq!(a == b, left == right);
+            assert_eq!(a.denominator().signum(), 1);
+            assert_eq!(a.numerator().gcd(a.denominator()).unwrap(), w(1));
+            // Law 6: text and bytes.
+            assert_eq!(WideRational::parse(&a.to_string(), MAX_LIMBS).unwrap(), a);
+            let read = WideRational::read(&a.bytes(), MAX_LIMBS).unwrap();
+            assert_eq!((&read, read.digest()), (&a, a.digest()));
+            assert!(check_fraction(ab.numerator(), ab.denominator(), &ab).unwrap());
+            assert!(!check_fraction(
+                ab.numerator(),
+                ab.denominator(),
+                &ab.checked_add(&r("1")).unwrap()
+            )
+            .unwrap());
+        }
+    }
+
+    #[test]
+    fn a_check_past_the_ceiling_is_refused_never_passed() {
+        let ones = |limbs: usize, sign: char| {
+            let mut bytes = head(format!("wide integer {sign} {limbs}")).into_bytes();
+            bytes.resize(bytes.len() + 8 * limbs, 0xff);
+            WideInteger::read(&bytes, MAX_LIMBS).unwrap()
+        };
+        let top = ones(MAX_LIMBS as usize, '+');
+        assert_eq!((top.limbs(), top.bits()), (4096, 262_144));
+        assert_eq!(top.checked_add(&w(1)), Err(spent(64)));
+        assert_eq!(
+            top.checked_add(&WideInteger::new(1, MAX_LIMBS).unwrap()),
+            Err(spent(4096))
+        );
+        assert_eq!(top.checked_mul(&top), Err(spent(4096)));
+        assert_eq!(top.checked_sub(&top).unwrap().signum(), 0);
+        // A true division whose check needs a product of 4,097 limbs.
+        let (n, two) = (
+            ones(MAX_LIMBS as usize, '-'),
+            WideInteger::new(2, MAX_LIMBS).unwrap(),
+        );
+        let d = n.div_rem(&two).unwrap();
+        assert_eq!(
+            (d.quotient.limbs(), d.remainder.to_string().as_str()),
+            (4096, "1")
+        );
+        assert_eq!(check_division(&n, &two, &d), Err(spent(4096)));
+        assert!(check_division(&top, &two, &top.div_rem(&two).unwrap()).unwrap());
+        // A fraction of two numbers of 4,096 limbs against one of three limbs a part.
+        let step = r("7/8");
+        let power = (0..48).fold(r("1"), |x, _| x.checked_mul(&step).unwrap());
+        assert_eq!(check_fraction(&top, &top, &power), Err(spent(4096)));
+        assert!(check_fraction(&top, &top, &r("1")).unwrap());
+        assert_eq!(WideRational::new(&top, &top).unwrap().to_string(), "1");
+        // A check does not go by an operand's own budget.
+        let (small, big) = (
+            WideInteger::new(6, 1).unwrap(),
+            two_to(100).with_budget(2).unwrap(),
+        );
+        let d = Division::new(small.clone(), WideInteger::new(0, 1).unwrap());
+        assert!(check_division(&big.checked_mul(&w(6)).unwrap(), &big, &d).unwrap());
+    }
+
+    #[test]
+    fn equal_numbers_hash_alike_whatever_their_budget() {
+        let hash = |x: &dyn Fn(&mut DefaultHasher)| {
+            let mut hasher = DefaultHasher::new();
+            x(&mut hasher);
+            hasher.finish()
+        };
+        let (a, b) = (
+            WideInteger::new(-5, 1).unwrap(),
+            WideInteger::new(-5, 9).unwrap(),
+        );
+        assert_eq!(a, b);
+        assert_eq!(hash(&|h| a.hash(h)), hash(&|h| b.hash(h)));
+        assert_ne!(hash(&|h| a.hash(h)), hash(&|h| a.negated().hash(h)));
+        let (x, y) = (
+            WideRational::parse("2/4", 1).unwrap(),
+            WideRational::parse("0.5", 9).unwrap(),
+        );
+        assert_eq!(x, y);
+        assert_eq!(hash(&|h| x.hash(h)), hash(&|h| y.hash(h)));
+        assert!(a < WideInteger::new(-4, 3).unwrap() && x > WideRational::parse("1/3", 2).unwrap());
+        assert!(r("-1/2") < r("-1/3") && r("-1/3") < r("0") && r("0") < r("1/3"));
+    }
+
+    #[test]
+    fn read_refuses_in_one_order() {
+        // The budget first of all.
+        outside(WideInteger::read(b"nothing", 0), "wide budget");
+        outside(WideRational::read(b"nothing", 4097), "wide budget");
+        // A count above the ceiling is outside the domain at every budget, whatever follows it.
+        let mut over = head("wide integer + 4097".to_string()).into_bytes();
+        over.extend_from_slice(&vec![1u8; 8 * 4097]);
+        outside(
+            WideInteger::read(&over, MAX_LIMBS),
+            "reading a wide integer",
+        );
+        outside(WideInteger::read(&over[..40], 1), "reading a wide integer");
+        let mut over = head("wide rational + 4097 1".to_string()).into_bytes();
+        over.extend_from_slice(&vec![1u8; 8 * 4098]);
+        outside(
+            WideRational::read(&over, MAX_LIMBS),
+            "reading a wide rational",
+        );
+        // Three limbs under a budget of two: the length, then the form, and the budget last.
+        let three = two_to(130);
+        let bytes = three.bytes();
+        assert_eq!(WideInteger::read(&bytes, 2), Err(spent(2)));
+        assert_eq!(WideInteger::read(&bytes, 3), Ok(three.clone()));
+        let end = bytes.len();
+        outside(
+            WideInteger::read(&bytes[..end - 8], 2),
+            "reading a wide integer",
+        );
+        let mut longer = bytes.clone();
+        longer.extend_from_slice(&[0u8; 8]);
+        outside(WideInteger::read(&longer, 2), "reading a wide integer");
+        let mut zero_on_top = bytes.clone();
+        zero_on_top[end - 8..].fill(0);
+        outside(WideInteger::read(&zero_on_top, 2), "reading a wide integer");
+        let mut wrong_sign = bytes.clone();
+        wrong_sign[13] = b'0';
+        outside(WideInteger::read(&wrong_sign, 2), "reading a wide integer");
+        // A fraction not in lowest terms is told before the budget is.
+        let third = WideRational::new(&three, &WideInteger::new(3, MAX_LIMBS).unwrap()).unwrap();
+        let bytes = third.bytes();
+        assert_eq!(WideRational::read(&bytes, 2), Err(spent(2)));
+        assert_eq!(WideRational::read(&bytes, 3), Ok(third));
+        let end = bytes.len();
+        let mut unreduced = bytes.clone();
+        unreduced[end - 8] = 4;
+        outside(WideRational::read(&unreduced, 2), "reading a wide rational");
+        outside(
+            WideRational::read(&bytes[..end - 8], 2),
+            "reading a wide rational",
+        );
+    }
+
+    #[test]
+    fn a_digit_is_one_of_the_ten_ascii_digits() {
+        let refused =
+            |result: Result<WideRational, Error>| matches!(result, Err(Error::GrammarError { .. }));
+        for text in ["\u{ff11}", "1\u{ff11}", "-\u{ff11}", "\u{0661}"] {
+            assert!(
+                matches!(WideInteger::parse(text, 8), Err(Error::GrammarError { .. })),
+                "{text}"
+            );
+            assert!(refused(WideRational::parse(text, 8)), "{text}");
+        }
+        for text in ["1/\u{ff11}", "\u{ff11}/2", "1.\u{ff11}", "\u{ff11}.5"] {
+            assert!(refused(WideRational::parse(text, 8)), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_working_product_passes_the_ceiling_where_the_result_does_not() {
+        let three = WideInteger::new(3, MAX_LIMBS).unwrap();
+        // 2^262080 and 2^262143 each hold 4,096 limbs, the ceiling. Three times the first still
+        // fits; three times the second holds 4,097 limbs, and only as a working product.
+        for (top_limb, bits, fits) in [(1u64, 262_081u64, true), (1 << 63, 262_144, false)] {
+            let mut bytes = head("wide integer + 4096".to_string()).into_bytes();
+            bytes.resize(bytes.len() + 8 * 4095, 0);
+            bytes.extend_from_slice(&top_limb.to_le_bytes());
+            let top = WideInteger::read(&bytes, MAX_LIMBS).unwrap();
+            assert_eq!((top.limbs(), top.bits()), (MAX_LIMBS, bits));
+            assert_eq!(top.checked_mul(&three).is_ok(), fits);
+            let x = WideRational::new(&top, &three).unwrap();
+            let y = WideRational::new(&three, &top).unwrap();
+            assert_eq!(x.checked_mul(&y), Ok(WideRational::one()));
+            assert_eq!(x.checked_div(&x), Ok(WideRational::one()));
+            assert_eq!(y.checked_div(&y), Ok(WideRational::one()));
+            assert_eq!(x.checked_sub(&x), Ok(WideRational::zero()));
+            // The order is taken through the working products, with no refusal.
+            assert!(y < x && x > y && x.cmp(&x) == Ordering::Equal);
+            // A result that does not fit is still refused.
+            assert_eq!(x.checked_mul(&x), Err(spent(MAX_LIMBS)));
+        }
+    }
+
+    #[test]
+    fn a_part_written_past_twice_the_ceiling_is_refused_before_it_is_reduced() {
+        // 2^524288, the first number of 8,193 limbs, has 157,827 digits: 157,826 nines still fit
+        // the 8,192 limbs a working product may hold, and 157,828 nines do not.
+        let (fits, past) = ("9".repeat(157_826), "9".repeat(157_828));
+        let one = Ok(WideRational::one());
+        assert_eq!(WideRational::parse(&format!("{fits}/{fits}"), 1), one);
+        let working = Err(spent(2 * MAX_LIMBS));
+        assert_eq!(WideRational::parse(&format!("{past}/{past}"), 1), working);
+        assert_eq!(
+            WideRational::parse(&format!("1/{past}"), MAX_LIMBS),
+            working
+        );
+        assert_eq!(
+            WideRational::parse(&format!("0.{past}"), MAX_LIMBS),
+            working
+        );
+        // Zeros in front hold no limb, so they are read whatever their number.
+        let zeros = "0".repeat(200_000);
+        assert_eq!(
+            WideRational::parse(&format!("{zeros}6/{zeros}4"), 1),
+            Ok(r("3/2"))
+        );
+        // A zero denominator is refused as one, however long the numerator.
+        outside(
+            WideRational::parse(&format!("{past}/0"), 1),
+            "wide rational",
+        );
+        // What fits the working size and not the budget is refused with the budget.
+        assert_eq!(
+            WideRational::parse(&format!("{fits}/7"), MAX_LIMBS),
+            Err(spent(MAX_LIMBS))
+        );
+    }
+
+    /// The worked numbers of Brent & Zimmermann's Modern Computer Arithmetic (2010, version 0.5.9),
+    /// each by its printed page.
+    #[test]
+    fn the_worked_numbers_of_brent_and_zimmermann_come_out() {
+        // Page 16, the example of Algorithm 1.6 (BasecaseDivRem): A = 766 970 544 842 443 844 by
+        // B = 862 664 913 gives the quotient 889 071 217 and the remainder 778 334 723.
+        let (a, b) = (766_970_544_842_443_844_u64, 862_664_913_u64);
+        let (q, r) = (889_071_217_u64, 778_334_723_u64);
+        let division = w(a.into()).div_rem(&w(b.into())).unwrap();
+        assert!(division.quotient == w(q.into()) && division.remainder == w(r.into()));
+        assert_eq!(
+            check_division(&w(a.into()), &w(b.into()), &division),
+            Ok(true)
+        );
+        // The same numbers through the one kernel, at every digit size at which the divisor holds
+        // two digits or more: 29 bits and below.
+        for bits in 1..=29 {
+            assert!(digits(b, bits).len() >= 2);
+            let d = divide_digits(&digits(a, bits), &digits(b, bits), bits).unwrap();
+            assert_eq!(
+                (d.quotient, d.remainder),
+                (digits(q, bits), digits(r, bits)),
+                "{bits} bits"
+            );
+        }
+        // Page 3: 6 006 004 009 001 003 × 7 001 002 001 007 = 42 048 046 085 072 086 042 070 010 021.
+        let product = w(6_006_004_009_001_003)
+            .checked_mul(&w(7_001_002_001_007))
+            .unwrap();
+        assert!(product == p("42048046085072086042070010021"));
+        // Page 4: with a = 123 and b = 456, the product is 56088.
+        assert!(w(123).checked_mul(&w(456)).unwrap() == w(56_088));
+        // Page 30, Euclid's algorithm on a = 427 419 669 081 and b = 321 110 693 270: the first
+        // quotients are 1, 3, 48; a − b and −3a + 4b are 106 308 975 811 and 2 183 765 837; and
+        // −148a + 197b and 441a − 587b are 695 550 202 and 97 115 231.
+        let (a, b) = (w(427_419_669_081), w(321_110_693_270));
+        let first = a.div_rem(&b).unwrap();
+        assert!(first.quotient == w(1) && first.remainder == w(106_308_975_811));
+        let second = b.div_rem(&first.remainder).unwrap();
+        assert!(second.quotient == w(3) && second.remainder == w(2_183_765_837));
+        let third = first.remainder.div_rem(&second.remainder).unwrap();
+        assert!(third.quotient == w(48));
+        let combined = |s: i128, t: i128| {
+            let (left, right) = (w(s).checked_mul(&a).unwrap(), w(t).checked_mul(&b).unwrap());
+            left.checked_add(&right).unwrap()
+        };
+        assert!(combined(1, -1) == first.remainder && combined(-3, 4) == second.remainder);
+        let (x, y) = (combined(-148, 197), combined(441, -587));
+        assert!(x == w(695_550_202) && y == w(97_115_231));
+        // Each pair may take the place of the one before it, so the three have one greatest
+        // common divisor. The book does not print it.
+        let common = a.gcd(&b).unwrap();
+        assert!(common == first.remainder.gcd(&second.remainder).unwrap());
+        assert!(common == x.gcd(&y).unwrap());
+    }
+}

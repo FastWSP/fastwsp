@@ -21,7 +21,9 @@ REPO_URL = "https://github.com/FastWSP/fastwsp/blob/main/"
 
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 _PREFIXES = "|".join(sorted({c.module.upper() for c in fastwsp.registry.capabilities()}, key=len, reverse=True))
-CODE = re.compile(rf"\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
+# The tail of a longer dashed name is no code: the file name FASTWSP-DETERMINISM-SCORE-INDEX.csv, which the changelog
+# of older releases holds, names no capability of the module `score`.
+CODE = re.compile(rf"(?<![A-Z0-9]-)\b(?:{_PREFIXES})-[A-Z0-9]+(?:-[A-Z0-9]+)*\b")
 FENCE = re.compile(r"^```.*?^```", re.S | re.M)
 HEADING = re.compile(r"^#{1,6} (.+)$", re.M)
 SECTION = re.compile(r"^## (.+)$", re.M)

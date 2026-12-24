@@ -7,6 +7,150 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::pick`, a new module: `Rule`, `Decision`, `Verdict`, `decide` and `verify_decision` (PICK-DECIDE), and
+  `Method`, `Shares`, `apportion` and `verify_shares` (PICK-APPORTION). `decide(scores, rule)` reads exact fractions
+  and gives the best score, the options within the rule's margin of it, and the gap to the best of the rest. It says
+  nothing where there is no option or the best fails the rule's floor, and it never picks among the tied: one tied
+  option is a choice, and two or more are a tie the caller settles by its own rule. `apportion(claims, seats, method)`
+  shares whole seats by largest remainders (`Hamilton`) or by the divisor method that rounds down (`Jefferson`) or
+  at one half (`Webster`), and gives the set of every fair answer as one value: the seats each claim gets in all of
+  them, the claims that tie, and the seats left open among them. `Shares::only` is the answer where nothing ties,
+  `answer(chosen)` the one a caller's choice gives, and `contains` says whether a seat vector is fair. Each value is
+  its own certificate: `verify_decision` and `verify_shares` check one against the scores or the claims alone and
+  give the reasons it does not hold. Each has a canonical text, bytes and a SHA-256 digest. At most 2²⁰ options, 2¹⁶
+  claims and 2²⁰ seats are read, and the claims' least common denominator and scaled sum may not pass 2¹⁰⁰; past
+  these a call is refused
+  ([§6.46 of the design](FASTWSP-SPEC-LLD.md#646-choosing-and-sharing-out-a-tie-never-broken-pick-decide-pick-apportion)).
+- Python `fastwsp.ground.pick.Rule`, `Decision`, `Shares`, `decide`, `verify_decision`, `apportion` and
+  `verify_shares`, exact numbers as `Fraction`s and a method and a verdict as their words; JavaScript
+  `ground.pick.Rule`, `Decision`, `Shares`, `decide`, `verifyDecision`, `apportion` and `verifyShares`, exact numbers
+  as text.
+- `ground::tally`, counts over tokens as folds that can be cut anywhere and merged, in Rust, Python
+  (`fastwsp.ground.tally`) and JavaScript (`ground.tally`). Tokens are values handed in, each at most 65,535 bytes
+  of UTF-8; nothing is split or normalised
+  ([§6.47 of the design](FASTWSP-SPEC-LLD.md#647-counts-over-tokens-cut-anywhere-and-merged-tally-pairs-tally-heavy)).
+- `TALLY-PAIRS`: `PairFold(reach, budget)` counts every token and every ordered pair of tokens at most `reach`
+  places apart with no cut between them. `push(tokens)` takes a list, `cut()` marks a place no pair crosses, and
+  `merge(other)` adds the fold of what follows and counts the pairs across the join, so a text cut anywhere and
+  merged in order gives the fold of the whole, to the byte. The budget is the greatest number of distinct tokens
+  and pairs held: a call that would pass it is refused with `BudgetSpent` and the fold is as it was. `bytes()`,
+  `digest()` and `read(bytes, budget)` hand a fold on; `check_pairs(marks, reach, fold)` counts again from the
+  marks and says whether the fold is theirs. The count is Church and Hanks's (1990): one word followed by another
+  within a window of w words, with each word's own count. Their window of w words is a reach of w − 1, and the
+  sentence their paper works, f(prohibited) = 1 and f(prohibited, from) = 2 at a window of five, is among the
+  tests. The association ratio they build on these counts is not computed.
+- `TALLY-HEAVY`: `HeavyFold(counters)` keeps the frequent tokens under a fixed number of counters, the summary of
+  Misra and Gries (1982) merged as Agarwal and others (2012) merge it. For every token `floor(token)` is never
+  above its true count and `ceiling(token)` never below it, the two apart by `slack()`, which is
+  `(seen − kept) div (counters + 1)`. `merge(other)` keeps that bound; it is commutative and not associative, and a
+  merged fold need not hold what one pass over the whole would. `check_heavy(tokens, fold)` counts again from the
+  tokens and says whether the bound holds.
+- `ground::wide` (WIDE-INTEGER, WIDE-RATIONAL): whole numbers and fractions of any size, under a stated budget of
+  64-bit limbs. `WideInteger` holds as many limbs as its value needs, from 1 to `MAX_LIMBS` = 4,096, and
+  `WideRational` is a fraction of two of them in lowest terms, which implements `Scalar`. Every value carries its
+  budget; a result's budget is the smaller of its operands', and a result that needs more limbs is refused with
+  `BudgetSpent`, never cut short. A fraction's text is read part by part before it is reduced, and a part that as
+  written holds more than 8,192 limbs is refused. `Rational` is unchanged and stays the default: nothing that takes
+  one takes a wide number. Division is Euclidean (`div_rem`: the remainder is never negative), and its kernel,
+  `divide_digits`, takes the digit size as a parameter, so the rare add-back step is run on every dividend and divisor
+  of bases 4 and 8, and the same code divides 64-bit limbs. `check_division` and `check_fraction` confirm a quotient
+  with its remainder, and a fraction, by multiplication alone. Both values have canonical bytes and a digest, the same
+  in Rust, Python and JavaScript. Python: `fastwsp.ground.wide` gives `WideInteger`, `WideRational`, `Division`,
+  `DigitDivision`, `check_division`, `check_fraction` and `divide_digits`; an `int` of any size goes in and comes out,
+  and `+ - *` (and `/` on fractions) take Python's numbers on either side. JavaScript: `ground.wide` gives the same
+  names in camelCase, a `BigInt` or decimal text going in and `toBigInt()` coming out. The methods are classical:
+  the sum, the schoolbook product, division by an estimated digit with its add-back, Euclid's algorithm and decimal
+  text, each credited in `ATTRIBUTIONS.md` to Brent & Zimmermann's Modern Computer Arithmetic (2010), read by the
+  page and with its worked numbers among the tests, and the one step the book leaves as an exercise to the earliest
+  record of it that has been read. The memory run has two cases of it, `wide-64` and `wide-4096`, in Rust, Python
+  and JavaScript. The mathematics, and what holds it, are in [§6.48 of the design](FASTWSP-SPEC-LLD.md#648-whole-numbers-and-fractions-of-any-size-under-a-budget-of-limbs-wide-integer-wide-rational).
+- The module's bindings live in files of their own, `lib/python/src/wide.rs` and `lib/js/src/wide.rs`, and its tests
+  in `tests/test_wide.py` and `tests/test_js_wide.mjs`.
+- `ground::token`, a new module of two capabilities: words and sentences as offsets that tile the text, and a name
+  cut into words by a delivered table ([§6.49 of the design](FASTWSP-SPEC-LLD.md#649-words-sentences-and-the-words-of-a-name-as-offsets-that-tile-the-text-token-span-token-names)). It adds no rule to the
+  splitter's: a token is exactly what `Splitter::words` or `Splitter::split` gives in that place.
+- `Tokens`, `words`, `sentences`, `check_words` and `check_sentences` (TOKEN-SPAN): a text cut into pieces that tile
+  it, each a token with a label or the gap between two tokens, so that every position lies in exactly one piece and
+  `at(offset)` finds it. `words` labels a word 1 and a number 2; `sentences` labels a sentence with the number of its
+  paragraph. The offsets are bytes of UTF-8, and `convert(text, index, to)` gives the same pieces in scalar values or
+  in UTF-16 units, where a piece is a slice of a Python `str` or of a JavaScript string. A value holds no text,
+  12 bytes a piece on a 64-bit platform and at most 2^22 pieces, and has one byte form with `bytes()`, `digest()`
+  and `read`.
+- `NameRules`, `name`, `name_words` and `check_name` (TOKEN-NAMES): a name such as an identifier cut into its words
+  by a table the caller hands in, the characters that part words and the classes of character between which a word
+  begins, as `l|U` between a lower-case letter and an upper-case one. A word is labelled with the rule that began it,
+  and `name_words` gives the words lower-cased, so one name written in several ways gives one list. No way of
+  writing names is built in.
+- Each of these answers is checked apart: `check_words`, `check_sentences` and `check_name` read the text, the
+  delivered value and the answer, and never call the function that made it.
+- Python `fastwsp.ground.token`: `Tokens`, `words`, `sentences`, `check_words`, `check_sentences`, `NameRules`,
+  `name`, `name_words` and `check_name`. JavaScript `ground.token`: the same, with `checkWords`, `checkSentences`,
+  `nameWords` and `checkName`; pieces are read from an array of `Span`s or of records. The labels cross as their
+  numbers.
+- `ground::logic` (LOGIC-FORMULA), a new module: claims over declared yes/no statements and declared numbers, each a
+  formula of `not`, `and`, `or`, `implies` and `iff` over statements and comparisons of two linear sides (`<=`, `<`,
+  `>=`, `>`, `=`, `!=`). `parse(text)` reads a value, `Claims`, from one line a declaration (`statement p`, `real x`,
+  `whole n`) and one line a claim (`name: formula`), and `render(&claims)` writes its one canonical text, which reads
+  back to the same value; a text with lines that do not read is refused with every such line. `Claims::value` answers
+  each claim at a full assignment and `Claims::digest` is the SHA-256 of the canonical text. `clauses(&claims)` gives
+  the normal form, `Clauses`: every comparison a base row `a · x ≤ β` or `a · x < β` in whole numbers with no common
+  divisor, kept once, and the claims clauses over the statements, the base rows and one new variable for each joined
+  part, with one literal a claim; `Clauses::rows_of(literals)` gives the rows and strict marks that literals of base
+  rows say, the two arguments of `ground::lp::feasible`. `Claims::new` admits a value built by hand under the same
+  rules. It refuses a text, or a value's text, over 1,048,576 bytes, a formula deeper than 64, base rows past
+  1,048,576 cells, and with `Overflow` a number past 128 bits. It searches and decides nothing
+  ([§6.50 of the design](FASTWSP-SPEC-LLD.md#650-formulas-over-linear-comparisons-one-text-one-normal-form-of-rows-and-clauses-logic-formula)).
+- Python `fastwsp.ground.logic.canonical`, `digest`, `value`, `clauses` and `rows`, each taking the text: `clauses`
+  gives `(statements, rows, definitions, clauses, tops)` and `rows` gives `(rows, strict)`, every number a `Fraction`;
+  JavaScript `ground.logic.canonical`, `digest`, `value`, `clauses` and `rows`, with arrays and exact text. The crate
+  has the same five as functions of the module.
+- **What follows from if-then rules over atoms** (`INFER-HORN`): `know::infer`, a new module, with `HornRules`,
+  `HornClosure`, `horn_closure` and `horn_check`. Rules "if every atom of this body follows, this head follows" over
+  numbered atoms are kept in one canonical form with bytes and a digest. `horn_closure` gives the least model,
+  bottom-up, in a number of steps linear in the size of the rules: for every atom the least round in which it follows
+  (its stage) and the least rule that gives it there (its reason), and `derivation` lists the rules that lead to an
+  atom, each body atom the head of an earlier entry. The result is its own certificate, and `horn_check` reads the
+  rules and a result, never calls the method, and accepts exactly that one result. Refused: more than 2^22 atoms,
+  more than 2^24 occurrences, an atom out of range, and bytes not exactly as written
+  ([§6.51 of the design](FASTWSP-SPEC-LLD.md#651-what-follows-from-if-then-rules-over-atoms-infer-horn)).
+- Python `fastwsp.know.infer.HornRules`, `HornClosure`, `horn_closure` and `horn_check`: rules are pairs
+  `(body, head)`, `len(rules)` counts them, and `reason` and `rule` give `None` where there is none. JavaScript
+  `know.infer.HornRules`, `HornClosure`, `hornClosure` and `hornCheck`: rules are pairs `[body, head]`, with `len()`
+  and `isEmpty()`, and `reason` and `rule` give `undefined` where there is none.
+
+Placed under `## Unreleased`, before `### Changed`. Two entries: the capability, and the names of the two bindings.
+- `measure::score`, a new module: `Confusion`, `ClassCounts`, `ClassMean`, `confusion`, `check_confusion` and
+  `MAX_CLASSES` (SCORE-CONFUSION). `Confusion` is the table of true against given classes, a fold: `add`,
+  `add_count` and `add_all` count items, `merge` adds another table of the same classes, and any cut and any order
+  of the items gives the same table, the same bytes and the same digest. `class(c)` gives the three counts of a
+  class, and precision, recall and F1 are each one division of them, an exact fraction, and none where the
+  denominator is 0, never 0. `mean_precision`, `mean_recall` and `mean_f1` give a share's mean over the classes both
+  ways: over the classes where it is defined, and over all with an undefined share counted as 0. `pooled` is the
+  share of the items given their true class. `bytes()` is one byte form, `digest()` its SHA-256, and `read` reads
+  it back. `check_confusion(truth, given, claim)` decides whether a table is the table of two lists by taking every
+  item out of a copy of its cells. A table has at most 1,024 classes and 2⁶⁴ − 1 items; past these, and where a
+  mean, or a step of its sum taken in the order of the classes over the common multiple of two denominators, does
+  not fit an exact fraction, a call is refused, even where the sum itself would fit. A weight other than equal
+  between precision and recall is not given
+  ([§6.52 of the design](FASTWSP-SPEC-LLD.md#652-the-table-of-true-against-given-classes-score-confusion)).
+- Python `fastwsp.measure.score.Confusion`, `ClassCounts`, `ClassMean`, `confusion` and `check_confusion`, a share as
+  a `Fraction` or `None`, the counts of a class read by `class_(c)`; JavaScript `measure.score.Confusion`,
+  `ClassCounts`, `ClassMean`, `confusion` and `checkConfusion`, a share as exact text or `undefined`.
+
+### Tests
+
+- `tests/test_token.py` and `tests/test_js_token.mjs` hold the module's cases on the two packages, with the same
+  digests as the crate's own tests. The memory run has a case `token`: the words and the sentences of a text of
+  1 MiB.
+- `tests/reference/token.py` is a plain reference for the module, the slow and obvious method in standard-library
+  Python, written apart from the crate; `tests/test_token_reference.py` holds the built package to it on every
+  small input, with the bytes of each answer, gives each checker every other tiling of a short text, each refused
+  while the true one passes, and reads bytes forged a field at a time.
+
 ## 0.9.3
 
 ### Added

@@ -8,9 +8,16 @@
 
 mod align;
 mod bytes;
+mod infer;
+mod logic;
 mod lp_strict;
+mod pick;
 mod scan;
+mod score;
 mod span;
+mod tally;
+mod token;
+mod wide;
 
 use fastwsp::ground::{bits, block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
@@ -9013,5 +9020,12 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     lp_strict::register(m)?;
     bytes::register(m)?;
     scan::register(m)?;
+    pick::register(m)?;
+    tally::register(m)?;
+    wide::register(m)?;
+    token::register(m)?;
+    logic::register(m)?;
+    infer::register(m)?;
+    score::register(m)?;
     Ok(())
 }

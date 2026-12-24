@@ -16,9 +16,16 @@
 
 mod align;
 mod bytes;
+mod infer;
+mod logic;
 mod lp_strict;
+mod pick;
 mod scan;
+mod score;
 mod span;
+mod tally;
+mod token;
+mod wide;
 
 use fastwsp::ground::{bits, block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};

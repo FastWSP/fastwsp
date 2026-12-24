@@ -136,6 +136,8 @@ SPELLED = {
     "ground.span.UnitIndex.length": "`UnitIndex::len`, which takes the unit",
     "ground.span.Cover.length": "`Cover::len`",
     "ground.span.Nesting.kind": "which variant it is, `Laminar` or `Crossing`",
+    "ground.token.Tokens.length": "`Tokens::len`",
+    "measure.score.Confusion.class_": "`Confusion::class`, a word Python keeps for itself",
 }
 
 

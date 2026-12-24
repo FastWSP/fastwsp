@@ -3,5 +3,6 @@
 //! It may use only `ground`, `law`, `make`.
 
 pub mod bound;
+pub mod infer;
 pub mod read;
 pub mod shrink;

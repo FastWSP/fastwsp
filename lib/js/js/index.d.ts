@@ -95,6 +95,13 @@ export declare namespace ground {
     const punktTypes: typeof m.lex_punkt_types;
     const tile: typeof m.lex_tile;
   }
+  namespace logic {
+    const canonical: typeof m.logic_canonical;
+    const clauses: typeof m.logic_clauses;
+    const digest: typeof m.logic_digest;
+    const rows: typeof m.logic_rows;
+    const value: typeof m.logic_value;
+  }
   namespace lp {
     const feasible: typeof m.lp_feasible;
     const feasibleBytes: typeof m.lp_feasible_bytes;
@@ -137,6 +144,18 @@ export declare namespace ground {
     const hitsDigest: typeof m.scan_hits_digest;
     const verify: typeof m.scan_verify;
   }
+  namespace pick {
+    const Decision: typeof m.pick_Decision;
+    type Decision = m.pick_Decision;
+    const Rule: typeof m.pick_Rule;
+    type Rule = m.pick_Rule;
+    const Shares: typeof m.pick_Shares;
+    type Shares = m.pick_Shares;
+    const apportion: typeof m.pick_apportion;
+    const decide: typeof m.pick_decide;
+    const verifyDecision: typeof m.pick_verify_decision;
+    const verifyShares: typeof m.pick_verify_shares;
+  }
   namespace seed {
     const Seed: typeof m.Seed;
     type Seed = m.Seed;
@@ -159,14 +178,48 @@ export declare namespace ground {
     const cover: typeof m.span_cover;
     const nest: typeof m.span_nest;
   }
+  namespace tally {
+    const HeavyFold: typeof m.HeavyFold;
+    type HeavyFold = m.HeavyFold;
+    const PairFold: typeof m.PairFold;
+    type PairFold = m.PairFold;
+    const checkHeavy: typeof m.tally_check_heavy;
+    const checkPairs: typeof m.tally_check_pairs;
+  }
   namespace text {
     const length: typeof m.text_length;
     const parse: typeof m.text_parse;
     const render: typeof m.text_render;
   }
+  namespace token {
+    const NameRules: typeof m.NameRules;
+    type NameRules = m.NameRules;
+    const Tokens: typeof m.Tokens;
+    type Tokens = m.Tokens;
+    const checkName: typeof m.token_check_name;
+    const checkSentences: typeof m.token_check_sentences;
+    const checkWords: typeof m.token_check_words;
+    const name: typeof m.token_name;
+    const nameWords: typeof m.token_name_words;
+    const sentences: typeof m.token_sentences;
+    const words: typeof m.token_words;
+  }
   namespace vec {
     const Int8Vectors: typeof m.Int8Vectors;
     type Int8Vectors = m.Int8Vectors;
+  }
+  namespace wide {
+    const DigitDivision: typeof m.wide_DigitDivision;
+    type DigitDivision = m.wide_DigitDivision;
+    const Division: typeof m.wide_Division;
+    type Division = m.wide_Division;
+    const WideInteger: typeof m.WideInteger;
+    type WideInteger = m.WideInteger;
+    const WideRational: typeof m.WideRational;
+    type WideRational = m.WideRational;
+    const checkDivision: typeof m.wide_check_division;
+    const checkFraction: typeof m.wide_check_fraction;
+    const divideDigits: typeof m.wide_divide_digits;
   }
 }
 
@@ -266,6 +319,14 @@ export declare namespace know {
     const unitStatus: typeof m.bound_unit_status;
     const verify: typeof m.bound_verify;
   }
+  namespace infer {
+    const HornClosure: typeof m.HornClosure;
+    type HornClosure = m.HornClosure;
+    const HornRules: typeof m.HornRules;
+    type HornRules = m.HornRules;
+    const hornCheck: typeof m.infer_horn_check;
+    const hornClosure: typeof m.infer_horn_closure;
+  }
   namespace read {
     const RuleList: typeof m.RuleList;
     type RuleList = m.RuleList;
@@ -328,6 +389,16 @@ export declare namespace measure {
     const normalizedDiscountedCumulatedGain: typeof m.rank_normalized_discounted_cumulated_gain;
     const pagerank: typeof m.rank_pagerank;
     const precisionAtK: typeof m.rank_precision_at_k;
+  }
+  namespace score {
+    const ClassCounts: typeof m.ClassCounts;
+    type ClassCounts = m.ClassCounts;
+    const ClassMean: typeof m.ClassMean;
+    type ClassMean = m.ClassMean;
+    const Confusion: typeof m.Confusion;
+    type Confusion = m.Confusion;
+    const checkConfusion: typeof m.score_check_confusion;
+    const confusion: typeof m.score_confusion;
   }
   namespace stat {
     const Choice: typeof m.Choice;

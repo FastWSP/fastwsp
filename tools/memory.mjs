@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher"];
+  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -395,6 +395,112 @@ if (isMainThread) {
       }
     } else {
       line = false; // a release from before the table of names
+    }
+  } else if (name === "pick") {
+    if (ground.pick?.apportion) {
+      const scores = Array.from({ length: 100000 }, (_, i) => `${i % 97}/7`);
+      const claims = Array.from({ length: 10000 }, (_, i) => 1 + (i % 89));
+      before = memory();
+      const rule = new ground.pick.Rule(1);
+      const decision = ground.pick.decide(scores, rule);
+      held = { sets: ["hamilton", "jefferson", "webster"].map((method) => ground.pick.apportion(claims, 100000, method)) };
+      if (decision.tied.length !== 8241 || held.sets[2].seats !== 100000) throw new Error("memory: pick decided other scores");
+      rule.free();
+      decision.free();
+    } else {
+      line = false; // a release from before choosing and sharing out
+    }
+  } else if (name === "tally-pairs" || name === "tally-heavy") {
+    if (ground.tally?.PairFold) {
+      const names = name === "tally-pairs" ? 64 : 1000;
+      const tokens = Array.from({ length: 100000 }, (_, i) =>
+        `w${Math.floor((((i * 2654435761) % 4294967296) * names) / 4294967296)}`);
+      before = memory();
+      held = name === "tally-pairs" ? new ground.tally.PairFold(5, 8192) : new ground.tally.HeavyFold(64);
+      for (let at = 0; at < 100000; at += 1000) held.push(tokens.slice(at, at + 1000));
+      const taken = name === "tally-pairs" ? held.tokens() : held.seen();
+      if (taken !== 100000) throw new Error("memory: the tally took another text");
+    } else {
+      line = false; // a release from before the tallies
+    }
+  } else if (name === "wide-64" || name === "wide-4096") {
+    if (ground.wide?.WideRational) {
+      const limbs = Number(name.slice(5));
+      const unit = new ground.wide.WideRational(1n, 1n, limbs);
+      let root = new ground.wide.WideRational(1n, (1n << 64n) - 59n, limbs);
+      let half = root.denominator;
+      while (half.limbs < limbs / 2) {
+        const square = root.mul(root);
+        root.free();
+        half.free();
+        root = square;
+        half = root.denominator;
+      }
+      before = memory();
+      const whole = half.mul(half);
+      const division = whole.divRem(half);
+      const [quotient, remainder, divisor] = [division.quotient, division.remainder, whole.gcd(half)];
+      const small = root.mul(root);
+      const below = small.denominator;
+      const rest = unit.sub(small);
+      const sum = rest.add(small);
+      held = { sets: [unit, root, half, whole, division, quotient, remainder, divisor, small, below, rest, sum] };
+      if (!quotient.equals(half) || remainder.signum !== 0 || !divisor.equals(half) || !below.equals(whole)
+        || !sum.equals(unit)) {
+        throw new Error("memory: wide summed to another number");
+      }
+    } else {
+      line = false; // a release from before wide numbers
+    }
+  } else if (name === "token") {
+    if (ground.token?.words) {
+      const splitter = ground.lex.Splitter.read(readFileSync(new URL("lex-splitter.txt", import.meta.url), "utf8"));
+      const text = "Ab cd ef gh ij. ".repeat(65536);
+      before = memory();
+      held = ground.token.words(splitter, text);
+      const parted = ground.token.sentences(splitter, text);
+      if (held.count !== 655360 || parted.count !== 131072) throw new Error("memory: token cut another text");
+      held.alive = { free: () => [splitter, parted].forEach((v) => v.free()) };
+    } else {
+      line = false; // a release from before tokens as offsets
+    }
+  } else if (name === "claims") {
+    if (ground.logic?.clauses) {
+      const lines = Array.from({ length: 50 }, (_, j) => `real x${j}\n`);
+      for (let i = 0; i < 2000; i++) {
+        const [a, b, c, d, e, f] = [7, 11, 13, 17, 19, 23].map((m) => (i * m + m) % 50);
+        const k = i % 9;
+        lines.push(`c${i}: not (x${a} <= ${k} and x${b} > ${k}) or (x${c} = ${k} implies x${d} != ${k}) or not x${e} + x${f} < ${k}\n`);
+      }
+      const text = lines.join("");
+      before = memory();
+      const found = ground.logic.clauses(text);
+      if (ground.logic.digest(text).length !== 64 || found[4].length !== 2000 || found[1].length !== 1340) {
+        throw new Error("memory: claims read another text");
+      }
+    } else {
+      line = false; // a release from before formulas over linear comparisons
+    }
+  } else if (name === "horn") {
+    if (fastwsp.know?.infer?.hornClosure) {
+      const chain = Array.from({ length: 65536 }, (_, i) => [i === 0 ? [] : [i - 1], i]);
+      before = memory();
+      const rules = new fastwsp.know.infer.HornRules(65536, chain);
+      held = { sets: [rules, fastwsp.know.infer.hornClosure(rules)] };
+      if (held.sets[1].count() !== 65536) throw new Error("memory: horn closed other rules");
+    } else {
+      line = false; // a release from before what follows from rules
+    }
+  } else if (name === "score-confusion") {
+    if (fastwsp.measure.score?.Confusion) {
+      before = memory();
+      held = new fastwsp.measure.score.Confusion(1024);
+      for (let i = 0; i < 100000; i++) held.add((i * 7919) % 1024, i % 1024);
+      const mean = held.meanF1();
+      if (held.items !== 100000 || mean.classes !== 1024) throw new Error("memory: score-confusion counted other items");
+      mean.free();
+    } else {
+      line = false; // a release from before the table of true against given classes
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every
