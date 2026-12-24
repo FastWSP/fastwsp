@@ -8,6 +8,7 @@ module exports, so a type checker reads the package as Python runs it.
 import ast
 import importlib
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -73,6 +74,25 @@ class Stubs(unittest.TestCase):
                     for alias in node.names:
                         with self.subTest(stub=module_name(path), name=f"{node.module}.{alias.name}"):
                             self.assertIn(alias.name, exported)
+
+    def test_the_binding_is_read_from_every_source_file_lib_rs_first(self):
+        # A module's binding may live in a file of its own beside lib.rs: the stubs read every *.rs file of
+        # lib/python/src/, lib.rs first, then the others by name.
+        tool = load_tool()
+        self.assertEqual(tool.BINDING, ROOT / "lib" / "python" / "src")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            (src / "sum.rs").write_text(
+                '#[pyfunction]\n#[pyo3(name = "total")]\nfn sum_total(a: Pair, b: i64) -> PyResult<i64> {\n    Ok(b)\n}\n',
+                encoding="utf-8")
+            (src / "lib.rs").write_text("mod sum;\ntype Pair = (i64, i64);\n", encoding="utf-8")
+            (src / "notes.txt").write_text("fn no_source() {}\n", encoding="utf-8")
+            self.assertTrue(tool.sources(src).startswith("mod sum;\n"))
+            binding = tool.Binding(src)
+            self.assertEqual(binding.aliases, {"Pair": "(i64, i64)"})
+            self.assertEqual(list(binding.functions), ["total"])
+            self.assertEqual(binding.functions["total"].params, [("a", "Pair"), ("b", "i64")])
+            self.assertEqual(binding.functions["total"].ret, "PyResult<i64>")
 
 
 if __name__ == "__main__":

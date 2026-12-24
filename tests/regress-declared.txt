@@ -1,6 +1,2 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities LEX-PUNKT-TOKEN is added after LEX-DUNNING: Punkt's token stage, each full stop decided from the token after it by the text's own counts, its ties LEX-DUNNING's ratio of a pair, taken only where the interval clears the threshold (LLD §6.40)
-registry_records the registry holds 137 capabilities, with LEX-PUNKT-TOKEN
-read_between_whole_numbers a reading has no answer at a point that is not whole: `RuleList.decide` refuses it with OutsideDomain, where up to 0.8.18 it answered by the stored form, wrongly for `<=`, `>` and `==` (`x0 <= 1`, stored `x0 < 2`, held at 3/2) (LLD §6.12)
-read_grade_between_whole_numbers `grade` refuses a domain holding a value that is not whole, as the rule compiler does, where up to 0.8.18 it graded by the stored form and gave a right reading 3/4 (LLD §6.12)

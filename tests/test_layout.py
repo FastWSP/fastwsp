@@ -11,7 +11,9 @@ import importlib
 import importlib.util
 import inspect
 import json
+import os
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -52,10 +54,17 @@ def camel(name):
     return head + "".join(w[:1].upper() + w[1:] for w in rest)
 
 
-def js_classes():
-    """Each JavaScript class lib/js/src/lib.rs exports, by its JavaScript name: its members' JavaScript names, and,
+def binding_source(src):
+    """A binding's Rust source as one text: every *.rs file of its src/ folder, lib.rs first, then the others by name.
+    A module's binding may live in a file of its own, <module>.rs, which lib.rs declares."""
+    files = sorted(Path(src).glob("*.rs"), key=lambda p: (p.name != "lib.rs", p.name))
+    return "\n".join(p.read_text(encoding="utf-8") for p in files)
+
+
+def js_classes(src=JS / "src"):
+    """Each JavaScript class lib/js/src/ exports, by its JavaScript name: its members' JavaScript names, and,
     where its constructor takes a settings object, how many arguments come before it and the object's fields."""
-    source = (JS / "src" / "lib.rs").read_text(encoding="utf-8")
+    source = binding_source(src)
     classes = {}
     for block in re.finditer(r"(?ms)^#\[wasm_bindgen\(js_class = (\w+)\)\]\nimpl (\w+) \{\n(.*?)^\}", source):
         name, rust, body = block.groups()
@@ -77,6 +86,12 @@ def js_classes():
             count, keys, rust = entry["settings"]
             keys |= next(e["settings"][1] for e in classes.values() if e["rust"] == rust)
     return classes
+
+
+def node_tests(tests=ROOT / "tests"):
+    """The Node tests of the npm package: tests/test_js.mjs, then each module's own tests/test_js_<module>.mjs, by
+    name. tools/npm.sh copies and runs every one."""
+    return sorted(Path(tests).glob("test_js*.mjs"), key=lambda p: (p.name != "test_js.mjs", p.name))
 
 
 # The modules at the package's root, outside every stratum: `fastwsp.registry` in Python, `registry` in JavaScript.
@@ -208,7 +223,7 @@ class Layout(unittest.TestCase):
 
     def test_each_javascript_class_has_every_attribute_of_its_python_class(self):
         """A class the npm package places has each public attribute of the Python class of the same name, in camelCase:
-        a property, a method or a static one, as lib/js/src/lib.rs exports it."""
+        a property, a method or a static one, as lib/js/src/ exports it."""
         classes = js_classes()
         placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")
         missing, seen = [], 0
@@ -243,12 +258,13 @@ class Layout(unittest.TestCase):
         self.assertEqual(found, ["host.socket.Session", "measure.ledger.Session", "measure.oracle.Host"])
 
     def test_every_name_the_npm_package_places_is_named_by_a_node_test(self):
-        # Named: tests/test_js.mjs calls it, checks that a result is an instance of it, or holds a type to its record.
+        # Named: a Node test (tests/test_js.mjs, or a module's own tests/test_js_<module>.mjs) calls it, checks that
+        # a result is an instance of it, or holds a type to its record.
         placed = js_names((JS / "js" / "api.js").read_text(encoding="utf-8"), r"(\w+): m\.(\w+)")
         placed |= type_names((JS / "js" / "index.d.ts").read_text(encoding="utf-8"))
-        tests = (ROOT / "tests" / "test_js.mjs").read_text(encoding="utf-8")
+        tests = "\n".join(p.read_text(encoding="utf-8") for p in node_tests())
         unnamed = sorted(f"{s}.{m}.{n}" for s, m, n, _ in placed if not re.search(rf"\b{n}\b", tests))
-        self.assertEqual(unnamed, [], "each name npm places is named by a test in tests/test_js.mjs")
+        self.assertEqual(unnamed, [], "each name npm places is named by a test in tests/test_js*.mjs")
 
     def test_every_python_name_is_named_by_a_python_test(self):
         # Named: a test in tests/ imports it from its module, or reaches it as `<module>.<name>`. The tests that walk
@@ -439,6 +455,71 @@ class Layout(unittest.TestCase):
             self.assertEqual(c.module, c.code.split("-")[0].lower(), c.code)
             self.assertIn(c.module, next(s for s in registry.strata() if s.name == c.stratum).modules, c.code)
         self.assertEqual(sum(g.total for g in registry.conformance()), 165)
+
+    def test_a_binding_is_read_from_every_source_file_lib_rs_first(self):
+        # A module's binding may live in a file of its own beside lib.rs, so what reads a binding reads every *.rs file
+        # of its src/ folder: lib.rs first, then the others by name.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp)
+            (src / "zeta.rs").write_text("// zeta\n", encoding="utf-8")
+            (src / "alpha.rs").write_text(
+                "#[wasm_bindgen(js_class = Alpha)]\nimpl JsAlpha {\n    pub fn total(&self) -> u32 {\n        0\n    }\n}\n",
+                encoding="utf-8")
+            (src / "lib.rs").write_text("mod alpha;\nmod zeta;\n", encoding="utf-8")
+            (src / "notes.txt").write_text("no source\n", encoding="utf-8")
+            text = binding_source(src)
+            self.assertTrue(text.startswith("mod alpha;\nmod zeta;\n"))
+            self.assertLess(text.index("impl JsAlpha"), text.index("// zeta"))
+            self.assertNotIn("no source", text)
+            self.assertEqual(js_classes(src)["Alpha"]["members"], {"total"})
+        self.assertIn("JsRational", {c["rust"] for c in js_classes().values()})
+
+    def test_a_binding_file_of_a_module_is_declared_in_lib_rs_and_registered(self):
+        # lib/python/src/<module>.rs holds `pub(crate) fn register`, which lib.rs declares (`mod <module>;`) and calls
+        # (`<module>::register(m)?;`), one line each; lib/js/src/<module>.rs is declared by one line of lib.rs.
+        for crate in (PYTHON, JS):
+            lib = (crate / "src" / "lib.rs").read_text(encoding="utf-8")
+            files = {p.stem: p.read_text(encoding="utf-8") for p in (crate / "src").glob("*.rs") if p.name != "lib.rs"}
+            self.assertEqual(set(re.findall(r"(?m)^mod (\w+);$", lib)), set(files), crate.name)
+            for name, text in files.items() if crate == PYTHON else ():
+                self.assertIn("pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {", text, name)
+                self.assertEqual(len(re.findall(rf"(?m)^    {name}::register\(m\)\?;$", lib)), 1, name)
+
+    def test_every_node_test_file_is_run_against_the_npm_package(self):
+        # A module's Node tests may live in a file of its own, tests/test_js_<module>.mjs: tools/npm.sh copies and
+        # runs every tests/test_js*.mjs, and the test that each name is named reads every one.
+        npm = (ROOT / "tools" / "npm.sh").read_text(encoding="utf-8")
+        self.assertIn('cp "$root/tests/"test_js*.mjs ', npm)
+        self.assertIn('\nnode --test "$dir/"test_js*.mjs\n', npm)
+        self.assertNotIn("test_js.mjs\"", npm)
+        self.assertEqual(node_tests()[0].name, "test_js.mjs")
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("test_js_zeta.mjs", "test_js.mjs", "test_js_alpha.mjs", "test_other.mjs", "test_js.py"):
+                (Path(tmp) / name).write_text("", encoding="utf-8")
+            self.assertEqual([p.name for p in node_tests(tmp)], ["test_js.mjs", "test_js_alpha.mjs", "test_js_zeta.mjs"])
+
+    def test_check_runs_of_main_never_cancel_one_another(self):
+        # A push to main is a version, and every version's check run must finish, so its group is the commit. A pull
+        # request's runs share its ref, and a new push to it cancels the run before.
+        check = (ROOT / ".github" / "workflows" / "check.yml").read_text(encoding="utf-8")
+        self.assertIn("  group: check-${{ github.event_name == 'push' && github.sha || github.ref }}\n", check)
+        self.assertIn("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n", check)
+        self.assertNotIn("cancel-in-progress: true", check)
+
+    def test_the_quick_lane_builds_only_into_its_own_tree(self):
+        # tools/lane.sh never builds into the gate's Python environment: it builds a wheel (never `maturin develop`)
+        # and installs it only with the Python of .lane/venv, a folder git ignores.
+        lane = ROOT / "tools" / "lane.sh"
+        self.assertTrue(os.access(lane, os.X_OK))
+        code = "\n".join(line for line in lane.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#"))
+        self.assertNotIn("develop", code)
+        self.assertIn('"$py" -m maturin build --release --locked -q -i "$py" --out "$lane/wheels"', code)
+        self.assertIn('lane="$root/.lane"\nlpy="$lane/venv/bin/python"\n', code)
+        self.assertEqual(re.findall(r"(\S+) -m pip\b", code), ['"$lpy"'], "pip runs only inside .lane/venv")
+        self.assertNotIn("gate.sh", code)
+        self.assertIn(".lane/", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
+        self.assertTrue(code.rstrip().endswith("finish"))
+        self.assertIn("printf '\\nlane: green\\n'", code)
 
 
 if __name__ == "__main__":

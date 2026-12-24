@@ -69,11 +69,12 @@ The repository has this shape (§3.3):
   - `lib/rust/` is the crate `fastwsp`, published to crates.io.
   - `lib/python/` is the crate `fastwsp-py`. It is never published to crates.io; maturin builds it into the PyPI wheel `fastwsp`, whose binary module is `fastwsp._fastwsp`. It depends on the core by path (`../rust`).
   - `lib/js/` is the crate `fastwsp-js`. It is never published to crates.io; wasm-pack builds it into the npm package `@fastwsp/fastwsp`: one WebAssembly module, with one entry file for browsers and one for Node. It depends on the core by path (`../rust`).
+- **Bindings by module.** A binding's source is every `*.rs` file of its `src/`: `lib.rs`, and a file of its own for each module that has one. A module's Python binding may live in `lib/python/src/<module>.rs`, which holds `pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()>`; `lib.rs` declares it (`mod <module>;`) and calls it (`<module>::register(m)?;`), one line each. A module's JavaScript binding may live in `lib/js/src/<module>.rs`, declared by `mod <module>;` in `lib.rs`. Whatever reads a binding (`tools/stubs.py`, `tests/test_layout.py`) reads every file, `lib.rs` first, then the others by name. A module's Node tests may live in `tests/test_js_<module>.mjs`, beside `tests/test_js.mjs`. So two modules can be added at the same time without editing the same lines; the code already in `lib.rs` stays where it is.
 - **`tests/` and `tools/` at the root**, outside the libraries: the tests that span the languages, and the tools that build, check and render them (§9).
-- **A check workflow:** every pull request and every push to `main`, unless the change is only under `host/`. It publishes nothing. A push to `main` is a version, and this is where it is built, once:
+- **A check workflow:** every pull request and every push to `main`, unless the change is only under `host/`. It publishes nothing. A push to `main` is a version, and this is where it is built, once. The check runs of `main` never cancel one another: each is grouped by its commit, so every version is checked to the end, while a new push to a pull request cancels that request's run before:
   - the gate, inside each crate: for `lib/rust`, `cargo fmt --check`, clippy with warnings denied and `cargo test`, both with every feature (clippy also on the seed sweep and the identity run, which `--all-targets` leaves out), the documentation with warnings denied, the seed sweep and a publish dry run; for `lib/python`, fmt and clippy; for `lib/js`, fmt and clippy for `wasm32-unknown-unknown`; for `host/rust`, against `lib/rust` by path, fmt, clippy, its tests and its documentation (`tools/host.sh rust`);
   - wheels for seven platforms and an sdist. Each wheel is installed on its own platform, and runs the cross-library tests and the regression suite against the last release;
-  - the npm package, built once. Its tarball must hold exactly its files, and `tests/test_js.mjs` runs against the package installed from it;
+  - the npm package, built once. Its tarball must hold exactly its files, and every Node test (`tests/test_js*.mjs`) runs against the package installed from it;
   - on a push to `main`, each of the nine files attested with build provenance by the job that built it.
 - **A release workflow:**
   - It runs only on a `v*` tag of a commit on `main`, and builds nothing.
@@ -216,6 +217,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   ├── python/                        crate `fastwsp-py` (publish = false), built into the PyPI wheel `fastwsp`
 │   │   ├── Cargo.toml  Cargo.lock  pyproject.toml
 │   │   ├── src/lib.rs                 #[pymodule] _fastwsp: the carrier, and nothing else (§6.10)
+│   │   ├── src/<module>.rs            a module's binding in a file of its own, declared and registered by lib.rs
 │   │   └── fastwsp/
 │   │       ├── __init__.py            __version__, capabilities, Refused and one subclass per Error variant
 │   │       ├── registry.py            capabilities, strata, bands, conformance, and their records' classes
@@ -226,6 +228,7 @@ fastwsp/                               the repository; no Cargo workspace
 │   └── js/                            crate `fastwsp-js` (publish = false), built into the npm package `@fastwsp/fastwsp`
 │       ├── Cargo.toml  Cargo.lock  package.json
 │       ├── src/lib.rs                 #[wasm_bindgen] exports: the carrier, and nothing else (§6.10)
+│       ├── src/<module>.rs            a module's binding in a file of its own, declared by lib.rs
 │       └── js/
 │           ├── api.js  index.d.ts     the names, placed in their strata and modules, and their types
 │           └── web.js  node.js        the entries: each loads the one WebAssembly module
@@ -249,6 +252,7 @@ fastwsp/                               the repository; no Cargo workspace
     │                                  this document and the CSV
     ├── notebook.py                    runs the notebook's cells and stores their output; checks it is current
     ├── gate.sh                        the whole local gate
+    ├── lane.sh                        the quick lane of one module, built inside its own tree (§9.2)
     ├── npm.sh                         builds, packs, checks, tests, times and measures the npm package
     ├── host.sh                        tests the host packages against the core of the same commit
     ├── platform.sh                    what each wheel platform must pass (§9.3)
@@ -3348,7 +3352,9 @@ Every capability in the index is implemented, every notebook check is green, and
 
 ### 9.2 Tests across the libraries
 
-`tests/` holds what spans the languages. These tests run against the built package, never a source tree: locally in the project's virtualenv (`tools/gate.sh`), and in CI against the installed wheel on each of the seven wheel platforms (§9.3). Both are release builds, and `test_layout.py` requires it. `test_js.mjs` runs in Node against the npm package installed from its tarball (`tools/npm.sh`). `tests/test_spec.py` holds this list to the files of `tests/`, one entry each.
+`tests/` holds what spans the languages. These tests run against the built package, never a source tree: locally in the project's virtualenv (`tools/gate.sh`), and in CI against the installed wheel on each of the seven wheel platforms (§9.3). Both are release builds, and `test_layout.py` requires it. `test_js.mjs`, and each `test_js_<module>.mjs` a module adds, runs in Node against the npm package installed from its tarball (`tools/npm.sh`, which copies and runs every `tests/test_js*.mjs`). `tests/test_spec.py` holds this list to the files of `tests/`, one entry each.
+
+**The quick lane.** `tools/lane.sh <module>` answers in minutes whether one module holds, in any checkout or worktree of the repository, where `tools/gate.sh` is the whole gate. Its steps, each timed: for `lib/rust`, fmt, clippy with warnings denied, the module's tests, the registry test and the module's doc tests; the dependency laws (`tools/deps.py check`); for `lib/python`, fmt and clippy, then a release wheel built from that tree by `maturin build` and installed into a virtualenv of the tree, and with that Python the README's generated index (`tools/cds.py`), `tests/test_<module>.py` and the tests every release is held to (`test_layout.py`, `test_stubs.py`, `test_index.py`, `test_deps.py`, `test_docs.py`, `test_spec.py`, `test_readme.py`, `test_rustdoc.py`, `test_notebook.py`, `test_regress.py`); for `lib/js`, fmt and clippy, then the npm package built and packed from that tree and `tests/test_js_<module>.mjs` run against it (`tools/npm.sh --only`). `--rust` stops after the dependency laws, `--no-js` leaves the npm package out, and `--all` runs every test rather than the module's. Everything it builds stays in the tree: the wheel and the virtualenv under `.lane/`, which git ignores, and the npm package in `lib/js/`. It never builds into the virtualenv the gate uses, so the trees of one clone do not disturb each other. The tools that render from the built crate (`tools/cds.py`, `tools/stubs.py`, `tools/notebook.py`) are run with the lane's own Python, `.lane/venv/bin/python`, to rewrite what a change makes stale: it reads that tree's build. Its last line is `lane: green`, or names the step that failed. `test_layout.py` holds it to that.
 
 **The carrier and the surface.**
 - `test_carrier.py` (L1): every Python file is a docstring, imports from `fastwsp._fastwsp` and `__all__`, and exports exactly what it imports. Every name resolves. No public name is a Python keyword, none but a method is a builtin, and no stratum star-exports a standard-library name.
@@ -3442,7 +3448,7 @@ Every capability in the index is implemented, every notebook check is green, and
 
    A musllinux wheel's Rust half runs as a static musl build on the runner, and its Python half in an Alpine container: the official Python image for Alpine, pinned by its digest and pulled before the build, from Amazon ECR Public or else Docker Hub, which serve it with the same digest. The identity run also runs as `wasm32-wasip1` under Node's WASI, and **the eight identities must be equal**. No identity is typed into the repository: the platforms are checked against each other, and each release against the one before it.
 3. **The sdist**, built by maturin.
-4. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs `tests/test_js.mjs` against the package installed from it, and `@fastwsp/host`'s tests beside it (`tools/host.sh`, §6.30), times it and measures its memory, its figures held to their limits, each beside the last release on npm (`tools/npm.sh`, §9.5, §9.6).
+4. **The npm package**, built once by wasm-pack and packed. The job checks that the tarball holds exactly its files, runs every Node test (`tests/test_js*.mjs`) against the package installed from it, and `@fastwsp/host`'s tests beside it (`tools/host.sh`, §6.30), times it and measures its memory, its figures held to their limits, each beside the last release on npm (`tools/npm.sh`, §9.5, §9.6).
 
 On a push to `main`, each wheel that passed everything on its platform, the sdist and the npm tarball are attested with build provenance by the job that built them, and kept with the run. GitHub's free plan does not attest from a private repository; there the files are kept without.
 

@@ -18,9 +18,11 @@ on:
 
 permissions: {}
 
+# A push to main is a version, and every version's check run finishes: its group is the commit, so the runs of main
+# never cancel one another. A pull request's runs share its ref, and a new push to it cancels the run before.
 concurrency:
-  group: check-${{ github.ref }}
-  cancel-in-progress: true
+  group: check-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gate:
@@ -123,7 +125,7 @@ jobs:
           path: lib/python/dist/*.tar.gz
           if-no-files-found: error
 
-  # tools/npm.sh builds the WebAssembly package, packs it, checks the tarball's files and runs tests/test_js.mjs;
+  # tools/npm.sh builds the WebAssembly package, packs it, checks the tarball's files and runs every Node test (tests/test_js*.mjs);
   # tools/host.sh js tests @fastwsp/host against it.
   npm-package:
     name: npm package

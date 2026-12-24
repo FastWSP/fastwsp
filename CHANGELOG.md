@@ -7,7 +7,29 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
-## 0.8.19
+## Unreleased
+
+### Changed
+
+- Nothing changes for code that uses the library: every function, value and result is as in 0.8.19, and the three
+  packages carry the same names.
+- A module can now be added without editing the lines another module edits. A module's Python binding may live in
+  `lib/python/src/<module>.rs`, which holds `pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()>`;
+  `lib.rs` declares it (`mod <module>;`) and calls it (`<module>::register(m)?;`), one line each. A module's JavaScript
+  binding may live in `lib/js/src/<module>.rs`, declared by `mod <module>;` in `lib.rs`. `tools/stubs.py` and
+  `tests/test_layout.py` read every `*.rs` file of a binding, `lib.rs` first, then the others by name. The code
+  already in `lib.rs` is not moved.
+- A module's Node tests may live in `tests/test_js_<module>.mjs`: `tools/npm.sh` copies and runs every
+  `tests/test_js*.mjs`, and `tools/npm.sh --only <file>` runs the named ones alone and stops before the timing and
+  memory runs.
+- `tools/lane.sh <module>` is the quick lane of one module, in any checkout or worktree: the core's lints, the
+  module's tests, the registry test and the dependency laws; a release wheel built from that tree and installed into
+  `.lane/venv` of the tree, with `tests/test_<module>.py` and the tests every release is held to run against it; the
+  npm package built from that tree, with `tests/test_js_<module>.mjs` run against it. It never builds into the
+  virtualenv `tools/gate.sh` uses. Each step is timed, and the last line is `lane: green` or names the step that
+  failed ([§9.2 of the design](FASTWSP-SPEC-LLD.md#92-tests-across-the-libraries)).
+- The check runs of `main` no longer cancel one another: each is grouped by its commit, so every version pushed is
+  checked to the end. A new push to a pull request still cancels that request's run before.
 
 ### Added
 

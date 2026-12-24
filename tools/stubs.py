@@ -3,7 +3,7 @@
 Every public module of lib/python/fastwsp re-exports names of the binary module fastwsp._fastwsp, so each gets a stub
 beside it, fastwsp/<stratum>/<module>.pyi, and the package carries the py.typed marker. A stub holds what the module
 exports: its names, parameters and defaults as the installed module gives them, and their types as the Rust signatures
-in lib/python/src/lib.rs declare them. A value the binding builds by hand, as a Fraction or a tuple, is of type
+in lib/python/src/ declare them (every *.rs file there: lib.rs, then a module's own file). A value the binding builds by hand, as a Fraction or a tuple, is of type
 PyAny in Rust; its Python type is stated below, in BUILT, and nowhere else.
 
     python tools/stubs.py           write every stub and the marker
@@ -24,12 +24,12 @@ from fastwsp import _fastwsp
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "lib" / "python" / "fastwsp"
-BINDING = ROOT / "lib" / "python" / "src" / "lib.rs"
+BINDING = ROOT / "lib" / "python" / "src"
 ERRORS = ROOT / "lib" / "rust" / "src" / "error.rs"
 STRATA = ["ground", "law", "make", "know", "search", "measure", "host"]
 
 # ---------------------------------------------------------------------------------------------------------------
-# The types Rust cannot state. A key is a Rust type alias of lib.rs, or a Python name: a parameter as name(parameter)
+# The types Rust cannot state. A key is a Rust type alias of the binding, or a Python name: a parameter as name(parameter)
 # and a return as "name ->". A value is the Python type the binding builds there, with a class of the binding written
 # as its Rust struct in braces; for a return whose type an argument decides, it is the overloads, each a type for some
 # of the parameters and the return it gives. Where only the data decides a type, as a label's or a verdict's, it is
@@ -49,7 +49,7 @@ LP = ('tuple[Literal["optimal"], Fraction, list[Fraction], list[Fraction]]'
       ' | tuple[Literal["unbounded"], list[Fraction], list[Fraction]]'
       ' | tuple[Literal["infeasible"], list[Fraction]]')  # an answer of a linear program, with its certificate
 BUILT = {
-    # the type aliases of lib.rs
+    # the type aliases of the binding
     "Row": f"tuple[{POINT}, list[Fraction]]",
     "Place": f"tuple[{POINT}, list[Fraction], list[int]]",
     "Plain": "tuple[list[list[Fraction]], list[Fraction], str]",
@@ -209,7 +209,7 @@ BUILT = {
     "fastwsp.host.task.Task.score ->": VERDICT,
 }
 
-# The binding's own conversions, each read by a FromPyObject or written by an IntoPyObject in lib.rs.
+# The binding's own conversions, each read by a FromPyObject or written by an IntoPyObject in the binding.
 CONVERSIONS = {
     "Count": "int",
     "Width": "int",
@@ -345,11 +345,18 @@ class Fn:
         return self.name
 
 
+def sources(src):
+    """A binding's Rust source as one text: every *.rs file of its src/ folder, lib.rs first, then the others by name.
+    A module's binding may live in a file of its own, <module>.rs, which lib.rs declares."""
+    files = sorted(Path(src).glob("*.rs"), key=lambda p: (p.name != "lib.rs", p.name))
+    return "\n".join(p.read_text(encoding="utf-8") for p in files)
+
+
 class Binding:
-    """lib/python/src/lib.rs as the stubs need it."""
+    """lib/python/src/ as the stubs need it: every source file of the binding, read as one text."""
 
     def __init__(self, path):
-        src = path.read_text()
+        src = sources(path)
         text = blank(src)
         self.aliases = {}
         for m in re.finditer(r"^type (\w+)(<[^=]*>)? = ", text, re.M):

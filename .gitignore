@@ -5,6 +5,9 @@ target/
 # lib/js: what wasm-pack builds (tools/npm.sh)
 lib/js/pkg/
 
+# tools/lane.sh: the wheel and the virtualenv of one tree's quick lane
+.lane/
+
 # Python / maturin
 dist/
 build/
