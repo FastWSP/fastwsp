@@ -14,4 +14,4 @@ keywords = ["fastwsp", "worker", "thread", "weight-space"]
 categories = ["concurrency"]
 
 [dependencies]
-fastwsp = { version = "0.8", path = "../../lib/rust" }
+fastwsp = { version = "0.9", path = "../../lib/rust" }
