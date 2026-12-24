@@ -94,7 +94,16 @@
 //! with its label, its parent edge and its depth;
 //! `sample`, the exact limits for 150 of 300 at `alpha = 1/20` on the grid `2^-16` under a budget
 //! of 128 limbs, then the quantile at 3/4 by rule 8 of 100,000 values in order, value `i` being
-//! `i/3`.
+//! `i/3`;
+//! `fact-store`, a store of statements over a table of 1,000 names, `n` and the numbers 0 to 999,
+//! its relation 1 allowed one value a subject, 100,000 statements put into it in their order,
+//! statement `i` about name `i / 100`, by relation `i / 10 mod 10`, of the whole number `i mod 10`,
+//! from source 0; `fact-merge`, that store joined with a second of the same statements from source
+//! 1, each with an odd value denied, the findings of each kind counted (50,000 agreeing, 50,000
+//! denied and 100,000 two values) and a page of 65,536 of the two values listed;
+//! `match`, the BM25 case's 1,000 documents matched for its query of five terms in one call, under
+//! a margin that takes every document into the tie group: the match, with the sum each term
+//! carried for each document.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -112,6 +121,7 @@ mod workload;
 use fastwsp::ground::align::{diff_script, edit_script};
 use fastwsp::ground::bits::Bits;
 use fastwsp::ground::block::Block;
+use fastwsp::ground::fact::{merge, Fact, Found, Store, Value, MAX_FACTS, MAX_PAGE};
 use fastwsp::ground::graph::{components, Rows};
 use fastwsp::ground::lex::{
     block_scores, hashed_counts, pair_likelihood, tile, Cutoff, PunktContextFold, PunktFold,
@@ -134,8 +144,8 @@ use fastwsp::know::infer::{horn_closure, HornRules};
 use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::data::{from_points, from_rule, NaiveBayesFold, ObservedFold, Points};
 use fastwsp::measure::rank::{
-    average_precision, discounted_cumulated_gain, normalized_discounted_cumulated_gain, pagerank,
-    Collection,
+    average_precision, best_match, discounted_cumulated_gain, normalized_discounted_cumulated_gain,
+    pagerank, Collection,
 };
 use fastwsp::measure::sample::{proportion, quantile};
 use fastwsp::measure::score::{Confusion, MAX_CLASSES};
@@ -1050,6 +1060,69 @@ fn main() {
     );
     assert!(peak <= 2048, "the quantile's peak {peak} is past its bound");
     print("sample", (peak.max(limits_peak), held + limits_held));
+    drop((names, table, matcher, hits));
+
+    let words: Vec<String> = (0..1_000).map(|i| format!("n{i}")).collect();
+    let words = Names::new(&words, MAX_NODES).expect("the table of the statements");
+    let said = |i: u32, source: u32, denied: bool| {
+        let value = Value::Whole(i128::from(i % 10));
+        Fact::new(i / 100, i / 10 % 10, value, denied, source, Rational::ONE).expect("a statement")
+    };
+    let (peak, held, first) = measure(|| {
+        let mut store = Store::new(&words, &[1], MAX_FACTS).expect("the store");
+        for i in 0..100_000 {
+            assert!(store.insert(said(i, 0, false)).expect("a statement put in"));
+        }
+        store
+    });
+    assert_eq!(first.len(), 100_000);
+    print("fact-store", (peak, held));
+    let mut second = Store::new(&words, &[1], MAX_FACTS).expect("the second store");
+    for i in 0..100_000 {
+        assert!(second
+            .insert(said(i, 1, i % 2 == 1))
+            .expect("a statement put in"));
+    }
+    let (peak, held, (joined, counts, page)) = measure(|| {
+        let joined = merge(&first, &second).expect("the stores joined");
+        let counts = [Found::Agrees, Found::Denied, Found::TwoValues].map(|f| joined.count(f));
+        let page = joined
+            .findings(Found::TwoValues, 0, MAX_PAGE)
+            .expect("a page of findings");
+        (joined, counts, page)
+    });
+    assert_eq!(
+        (joined.len(), counts, page.len()),
+        (200_000, [50_000, 50_000, 100_000], 65_536)
+    );
+    print("fact-merge", (peak, held));
+    drop(written);
+
+    let documents: Vec<Vec<usize>> = (0..1_000_usize)
+        .map(|j| (0..100).map(|i| (j * 7919 + i * 104_729) % 997).collect())
+        .collect();
+    let mut collection = Collection::new();
+    for d in &documents {
+        collection.add(d).expect("a document");
+    }
+    let query = [1, 17, 300, 512, 996];
+    let wide = Rule::new(None, None, Rational::integer(1 << 40)).expect("a rule");
+    let (peak, held, found) =
+        measure(|| best_match(&collection, &query, &documents, k1, b, 16, &wide).expect("a match"));
+    let tied = found.decision().tied().len();
+    assert_eq!(tied, documents.len());
+    // The design's formula: 32 bytes a document while it decides, 96 a distinct query term, 32 a
+    // tied document and 32 a carried pair.
+    let pairs: usize = found.carried().iter().map(Vec::len).sum();
+    assert!(peak <= 32 * documents.len() + 96 * query.len() + 32 * tied + 32 * pairs + 512);
+    print("match", (peak, held));
+    // The same formula at the most distinct query terms, one document holding them all, at no
+    // binary places, where every part is 0 and nothing is carried.
+    let long: Vec<usize> = (0..1 << 16).collect();
+    let (peak, _, found) =
+        measure(|| best_match(&collection, &long, &[&long], k1, b, 0, &wide).expect("a match"));
+    assert_eq!(found.carried(), &[vec![]]);
+    assert!(peak <= 32 + 96 * long.len() + 32 + 512);
 }
 
 /// The tally cases' 100,000 tokens of so many names: token `i` is `w` followed by the top of

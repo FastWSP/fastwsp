@@ -1000,6 +1000,31 @@ def token_names():
             run(lambda: rules.cut(-1)))
 
 
+@case("ground.fact.Store", "ground.fact.findings_bytes", "ground.fact.findings_digest", "ground.fact.merge",
+      "ground.fact.verify", "ground.fact.verify_merge")
+def fact_store_and_merge():
+    from fractions import Fraction
+
+    from fastwsp.ground.fact import Store, findings_bytes, findings_digest, merge, verify, verify_merge
+    from fastwsp.ground.scan import Names
+    table, least, most = Names([b"he", b"she", b"his", b"hers"], 64), -(1 << 127), (1 << 127) - 1
+    a, b = Store(table, [1], 10), Store(table, [], 10)
+    for s, f in ((a, (0, 1, "name", 2, False, 3, Fraction(1))), (a, (0, 1, "name", 3, False, 3, Fraction(1, 2))),
+                 (b, (0, 1, "name", 2, True, 2, Fraction(3, 4))), (b, (0, 1, "name", 2, False, 2, Fraction(1))),
+                 (b, (3, 3, "whole", least, False, 0, Fraction(0))), (b, (3, 3, "whole", most, True, 1, Fraction(1)))):
+        s.insert(f)
+    m = merge(a, b)
+    out = [a.digest(), b.digest(), m.digest(), merge(b, a) == m, Store.read(m.bytes(), table, 10) == m, len(m),
+           [m.get(i) for i in range(len(m) + 1)], m.contains((0, 1, "name", 2, False, 2, Fraction(1))),
+           m.range(0), m.range(0, 1), m.range(3, 3), m.single(), m.names_count(), m.names_digest(), m.limit()]
+    for found in ("agrees", "denied", "two_values"):
+        page = m.findings(found, 0, 9)
+        out.append((m.count(found), page, m.findings(found, 1, 1), findings_bytes(page), findings_digest(page),
+                    verify(m, found, page, 64), verify(m, found, page[1:], 64)))
+    out.append((verify_merge(a, b, m), verify_merge(a, b, a)))
+    return out
+
+
 # law
 
 @case("ground.lex.punkt_fold_bytes", "ground.lex.punkt_fold_digest", "ground.lex.punkt_fold_read",
@@ -1906,6 +1931,28 @@ def rank_collection_bytes():
             run(lambda: collection_read(head + b"documents 20\n18446744073709551616\nlength 1\n0\n")),
             run(lambda: collection_read(head + b"documents 1\n0\nlength 1\n0\nx 1\ny\n"))]
 
+
+@case("measure.rank.Match", "measure.rank.best_match", "measure.rank.match_terms", "measure.rank.match_slack",
+      "measure.rank.verify_match")
+def rank_match():
+    from fastwsp.ground.pick import Rule
+    from fastwsp.measure.rank import Collection, Match, best_match, match_slack, match_terms, verify_match
+    docs = [[0, 1, 1], [1, 2], [2, 2, 3], [0, 4], [4, 4, 4, 1]]
+    c = Collection()
+    for d in docs:
+        c.add(d)
+    k1, b = F(6, 5), F(3, 4)
+    found = [best_match(c, q, docs, k1, b, f, r) for q in ([0], [3, 1, 0], [1], [], [4, 0, 0])
+             for f in (0, 16, 48) for r in (Rule(0, above=0), Rule(F(1, 2)), Rule(0, at_least=1))]
+    one = found[1]
+    return ([m.text() for m in found], [m.digest() for m in found], [m.scores for m in found],
+            [match_terms(c, [3, 1, 0, 4], d, k1, b, 16) for d in docs], match_slack(c, [0, 1, 2, 3, 4, 4]),
+            verify_match(c, [0], docs, k1, b, 16, Rule(0, above=0), one),
+            Match(one.slack, one.decision, one.carried) == one,
+            run(lambda: best_match(Collection(), [0], [], k1, b, 16, Rule())),
+            run(lambda: best_match(c, [0], docs, k1, b, 49, Rule())),
+            run(lambda: best_match(c, [0], docs, k1, b, 16, Rule(F(1, 2**120 + 1), above=0))),
+            run(lambda: Match(3, one.decision, [])))
 
 @case("search.arm.placebo", "search.arm.random_search", "search.arm.reference")
 def arm_runs():

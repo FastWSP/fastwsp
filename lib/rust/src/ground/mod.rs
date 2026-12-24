@@ -6,6 +6,7 @@ pub mod align;
 pub mod bits;
 pub mod block;
 pub mod edit;
+pub mod fact;
 pub mod gate;
 pub mod graph;
 pub mod lex;

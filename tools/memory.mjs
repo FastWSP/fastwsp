@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample"];
+  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -525,6 +525,49 @@ if (isMainThread) {
       if (reached !== 16 || held.value !== "899995/36") throw new Error("memory: sample measured another sample");
     } else {
       line = false; // a release from before the sample quantile
+    }
+  } else if (name === "fact-store" || name === "fact-merge") {
+    if (ground.fact?.Store) {
+      const { Store, merge } = ground.fact;
+      const encoder = new TextEncoder();
+      const words = new ground.scan.Names(Array.from({ length: 1000 }, (_, i) => encoder.encode(`n${i}`)), 1 << 24);
+      const said = (i, source, denied) => ({ subject: Math.floor(i / 100), relation: Math.floor(i / 10) % 10,
+        kind: "whole", value: String(i % 10), denied, source, sureness: "1" });
+      const facts = Array.from({ length: 100000 }, (_, i) => said(i, 0, false));
+      if (name === "fact-store") {
+        before = memory();
+        held = new Store(words, [1], 2 ** 22);
+        for (const f of facts) held.insert(f);
+        if (held.len() !== 100000) throw new Error("memory: fact-store held other statements");
+      } else {
+        const first = new Store(words, [1], 2 ** 22);
+        const second = new Store(words, [1], 2 ** 22);
+        for (const f of facts) first.insert(f);
+        for (let i = 0; i < 100000; i++) second.insert(said(i, 1, i % 2 === 1));
+        before = memory();
+        const joined = merge(first, second);
+        const counts = ["agrees", "denied", "two_values"].map((f) => joined.count(f));
+        const page = joined.findings("two_values", 0, 2 ** 16);
+        if (joined.len() !== 200000 || counts.join() !== "50000,50000,100000" || page.length !== 65536) {
+          throw new Error("memory: fact-merge joined other stores");
+        }
+        held = joined;
+      }
+    } else {
+      line = false; // a release from before the store of statements
+    }
+  } else if (name === "match") {
+    if (fastwsp.measure.rank?.bestMatch) {
+      const documents = Array.from({ length: 1000 }, (_, j) =>
+        Array.from({ length: 100 }, (_, i) => (j * 7919 + i * 104729) % 997));
+      const collection = new fastwsp.measure.rank.Collection();
+      for (const d of documents) collection.add(d);
+      const wide = new fastwsp.ground.pick.Rule(String(2 ** 40));
+      before = memory();
+      held = fastwsp.measure.rank.bestMatch(collection, [1, 17, 300, 512, 996], documents, "6/5", "3/4", 16, wide);
+      if (held.decision.tied.length !== 1000) throw new Error("memory: match tied another group");
+    } else {
+      line = false; // a release from before a match that can say nothing
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

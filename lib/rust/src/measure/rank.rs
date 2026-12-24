@@ -10,6 +10,7 @@
 //! - RANK-DCG cumulated gain, and discounted cumulated gain enclosed: [`cumulated_gain`], [`discounted_cumulated_gain`], implemented
 //! - RANK-NDCG cumulated gains over the ideal's, from a recall base: [`normalized_cumulated_gain`], [`normalized_discounted_cumulated_gain`], implemented
 //! - RANK-COLLECTION-BYTES a collection's counts as ledger fields: [`Collection::bytes`], [`Collection::read`], [`Collection::digest`], [`collection_bytes`], [`collection_digest`], [`collection_read`], implemented
+//! - RANK-MATCH the best match as one tie group or none, its lead proved: [`Match`], [`best_match`], [`match_terms`], [`match_slack`], [`verify_match`], [`MAX_MATCH_DOCUMENTS`], [`MAX_MATCH_QUERY`], [`MAX_MATCH_CELLS`], implemented
 //!
 //! **Documents arrive as term indices.** A document is the indices of its terms, in any order,
 //! each once for each time it occurs. Which words are terms, which are stop words left out, and
@@ -1300,6 +1301,657 @@ pub fn collection_read(bytes: &[u8]) -> Result<Collection, Error> {
     Collection::read(bytes)
 }
 
+use crate::ground::pick::{decide, verify_decision, Decision, Rule};
+
+const OP_MATCH: &str = "a match";
+
+/// The most documents one match reads (RANK-MATCH): 2¹⁶.
+pub const MAX_MATCH_DOCUMENTS: usize = 1 << 16;
+/// The most terms the query of one match holds, a repeated one counted again (RANK-MATCH): 2¹⁶.
+pub const MAX_MATCH_QUERY: usize = 1 << 16;
+/// The most `(term, sum)` pairs the tie group of one match carries (RANK-MATCH): 2¹⁸.
+pub const MAX_MATCH_CELLS: usize = 1 << 18;
+
+fn refuse_match(reason: impl Into<String>) -> Error {
+    Error::OutsideDomain {
+        operation: OP_MATCH,
+        reason: reason.into(),
+    }
+}
+
+/// The scorer of RANK-BM25 for one query, with each term's part floored at 0, and what it counts
+/// one document in: how often the document holds each query term, which terms it holds, and the
+/// sums they carry. Each list is sized once, at the query's distinct terms.
+struct MatchScorer<'c> {
+    scorer: Scorer<'c>,
+    tfs: Vec<u64>,
+    held: Vec<usize>,
+    parts: Vec<(usize, i128)>,
+}
+
+impl<'c> MatchScorer<'c> {
+    /// The parameters are checked as RANK-BM25 checks them, then the query's length.
+    fn new(
+        collection: &'c Collection,
+        query: &[usize],
+        k1: Rational,
+        b: Rational,
+        frac_bits: u32,
+    ) -> Result<Self, Error> {
+        Scorer::new(collection, &[], k1, b, frac_bits)?;
+        if query.len() > MAX_MATCH_QUERY {
+            return Err(refuse_match(format!(
+                "a query of {} terms; at most {MAX_MATCH_QUERY} are read",
+                query.len()
+            )));
+        }
+        let scorer = Scorer::new(collection, query, k1, b, frac_bits)?;
+        let terms = scorer.asked.len();
+        let (mut tfs, mut held, mut parts) = (Vec::new(), Vec::new(), Vec::new());
+        tfs.try_reserve_exact(terms).map_err(|_| overflow())?;
+        held.try_reserve_exact(terms).map_err(|_| overflow())?;
+        parts.try_reserve_exact(terms).map_err(|_| overflow())?;
+        tfs.resize(terms, 0);
+        Ok(Self {
+            scorer,
+            tfs,
+            held,
+            parts,
+        })
+    }
+
+    /// The score of one document: the sum over the query's distinct terms of the times the query
+    /// asks for the term times its part floored at 0. Each sum above 0 is put in `carried` with
+    /// its term, the terms ascending, in a list of exactly that many pairs. After a refusal the
+    /// scorer is not used again.
+    fn score(
+        &mut self,
+        document: &[usize],
+        carried: Option<&mut Vec<(usize, i128)>>,
+    ) -> Result<i128, Error> {
+        let c = self.scorer.collection;
+        let whole = |x: u64| Rational::integer(i128::from(x));
+        let dl = whole(u64::try_from(document.len()).map_err(|_| overflow())?);
+        let (k1, b) = (self.scorer.k1, self.scorer.b);
+        // k1·B first, as RANK-BM25 takes it, whether or not the document holds a query term.
+        let saturation = if k1 == Rational::ZERO {
+            Some(Rational::ZERO)
+        } else if b == Rational::ZERO {
+            Some(k1)
+        } else if c.length == 0 {
+            None
+        } else {
+            let relative = dl
+                .checked_mul(&whole(c.documents))?
+                .checked_div(&whole(c.length))?;
+            let norm = Rational::ONE
+                .checked_sub(&b)?
+                .checked_add(&b.checked_mul(&relative)?)?;
+            Some(k1.checked_mul(&norm)?)
+        };
+        // The query terms the document holds, each counted, then taken in ascending order.
+        self.held.clear();
+        for t in document {
+            if let Ok(k) = self.scorer.asked.binary_search_by_key(t, |a| a.0) {
+                if self.tfs[k] == 0 {
+                    self.held.push(k);
+                }
+                self.tfs[k] += 1;
+            }
+        }
+        self.held.sort_unstable();
+        self.parts.clear();
+        let mut score: i128 = 0;
+        for &k in &self.held {
+            let tf = whole(std::mem::take(&mut self.tfs[k]));
+            let Some(saturation) = saturation else {
+                return Err(refuse(
+                    "a collection of no terms, while the document holds a query term and k1·b > 0",
+                ));
+            };
+            let (t, times, weight) = &mut self.scorer.asked[k];
+            let r = match weight {
+                Some(r) => *r,
+                None => {
+                    let n = i128::from(c.containing(*t));
+                    let documents = i128::from(c.documents);
+                    let ratio = Rational::new(2 * (documents - n) + 1, 2 * n + 1)?;
+                    *weight.insert(log2_fixed(&ratio, self.scorer.frac_bits)?)
+                }
+            };
+            let w = Rational::integer(r)
+                .checked_mul(&tf)?
+                .checked_div(&saturation.checked_add(&tf)?)?;
+            let part = w
+                .numerator()
+                .div_euclid(w.denominator())
+                .max(0)
+                .checked_mul(i128::from(*times))
+                .ok_or_else(overflow)?;
+            score = score.checked_add(part).ok_or_else(overflow)?;
+            if part > 0 {
+                self.parts.push((*t, part));
+            }
+        }
+        if let Some(list) = carried {
+            list.try_reserve_exact(self.parts.len())
+                .map_err(|_| overflow())?;
+            list.extend_from_slice(&self.parts);
+        }
+        Ok(score)
+    }
+}
+
+/// The best match among documents (RANK-MATCH): one tie group, or nothing. It holds the slack of
+/// the scores, the decision `ground::pick::decide` made under the caller's rule with its margin
+/// widened by that slack, and for each tied document the sum each query term carried. Made by
+/// [`best_match`] and checked by [`verify_match`]; [`Match::new`] makes one to be checked.
+///
+/// Its text is the line `rank-match`, the line `slack`, the nine lines of the decision's text,
+/// and one line `carried <index> <term>:<sum> ..` for each tied document, the terms ascending,
+/// or `carried <index> none` where its score is 0.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::pick::{Rule, Verdict};
+/// use fastwsp::measure::rank::{best_match, Collection};
+///
+/// let docs: [&[usize]; 3] = [&[0, 1, 1], &[1, 2], &[2, 2, 3]];
+/// let mut c = Collection::new();
+/// for d in docs {
+///     c.add(d)?;
+/// }
+/// // The best must score above 0; no margin beyond the slack.
+/// let rule = Rule::new(Some(Rational::ZERO), None, Rational::ZERO)?;
+/// let m = best_match(&c, &[0], &docs, Rational::new(6, 5)?, Rational::new(3, 4)?, 16, &rule)?;
+/// assert_eq!((m.slack(), m.decision().verdict(), m.decision().choice()), (3, Verdict::Chosen, Some(0)));
+/// assert_eq!((m.carried(), m.scores()), (&[vec![(0, 20885)]][..], vec![20885]));
+/// assert!(m.text().ends_with("tied 0\ngap 20885\ncarried 0 0:20885\n"));
+/// assert_eq!(m.bytes(), m.text().into_bytes());
+/// assert!(m.digest().starts_with("99fc4ed9"));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Match {
+    slack: u64,
+    decision: Decision,
+    carried: Vec<Vec<(usize, i128)>>,
+}
+
+impl Match {
+    /// A match with these parts, as a certificate to be checked. Refused with `OutsideDomain`
+    /// for a decision over more than [`MAX_MATCH_DOCUMENTS`] options; a `carried` that has not
+    /// one list for each tied option; a list of more than [`MAX_MATCH_QUERY`] pairs; more than
+    /// [`MAX_MATCH_CELLS`] pairs in all; a list whose terms do not rise strictly; and a sum that
+    /// is not above 0. Refused with `Overflow` for a list whose sum leaves `i128`.
+    pub fn new(
+        slack: u64,
+        decision: Decision,
+        carried: Vec<Vec<(usize, i128)>>,
+    ) -> Result<Self, Error> {
+        if decision.options() > MAX_MATCH_DOCUMENTS {
+            return Err(refuse_match(format!(
+                "a decision over {} options; at most {MAX_MATCH_DOCUMENTS} documents are read",
+                decision.options()
+            )));
+        }
+        if carried.len() != decision.tied().len() {
+            return Err(refuse_match(format!(
+                "{} lists of carried sums for {} tied documents",
+                carried.len(),
+                decision.tied().len()
+            )));
+        }
+        let mut cells = 0usize;
+        for list in &carried {
+            if list.len() > MAX_MATCH_QUERY {
+                return Err(refuse_match(format!(
+                    "a list of {} carried sums; at most {MAX_MATCH_QUERY}",
+                    list.len()
+                )));
+            }
+            cells += list.len();
+            if cells > MAX_MATCH_CELLS {
+                return Err(refuse_match(format!(
+                    "more than {MAX_MATCH_CELLS} carried sums in all"
+                )));
+            }
+            if list.windows(2).any(|w| w[0].0 >= w[1].0) {
+                return Err(refuse_match("carried terms that do not rise strictly"));
+            }
+            if let Some((t, s)) = list.iter().find(|(_, s)| *s <= 0) {
+                return Err(refuse_match(format!(
+                    "the term {t} carries {s}; a carried sum is above 0"
+                )));
+            }
+        }
+        for list in &carried {
+            list.iter()
+                .try_fold(0i128, |sum, (_, s)| sum.checked_add(*s))
+                .ok_or(Error::Overflow {
+                    operation: OP_MATCH,
+                })?;
+        }
+        Ok(Self {
+            slack,
+            decision,
+            carried,
+        })
+    }
+
+    /// How far below the real score a computed one may lie: what [`match_slack`] gave.
+    pub fn slack(&self) -> u64 {
+        self.slack
+    }
+
+    /// The decision over the documents' scores, under the caller's rule with its margin widened
+    /// by the slack: its tied options are the tie group, as indices of the documents.
+    pub fn decision(&self) -> &Decision {
+        &self.decision
+    }
+
+    /// For each tied document, in the order of the decision's tied options, the sum each query
+    /// term carried: `(term, sum)`, the terms ascending, only sums above 0.
+    pub fn carried(&self) -> &[Vec<(usize, i128)>] {
+        &self.carried
+    }
+
+    /// The tied documents' scores, in the same order: the sum of each list.
+    pub fn scores(&self) -> Vec<i128> {
+        let sum = |list: &Vec<(usize, i128)>| list.iter().map(|(_, s)| *s).sum();
+        self.carried.iter().map(sum).collect()
+    }
+
+    /// Its text: `rank-match`, `slack`, the decision's nine lines, and one `carried` line for
+    /// each tied document.
+    pub fn text(&self) -> String {
+        let mut text = format!("rank-match\nslack {}\n{}", self.slack, self.decision.text());
+        for (i, list) in self.decision.tied().iter().zip(&self.carried) {
+            let pairs: Vec<String> = list.iter().map(|(t, s)| format!("{t}:{s}")).collect();
+            let line = if pairs.is_empty() {
+                "none".to_string()
+            } else {
+                pairs.join(" ")
+            };
+            text.push_str(&format!("carried {i} {line}\n"));
+        }
+        text
+    }
+
+    /// Its bytes: its text, UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.text().into_bytes()
+    }
+
+    /// The SHA-256 of [`Self::bytes`], in lower-case hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// The sums each query term carries for one document (RANK-MATCH): `(term, sum)`, the terms
+/// ascending, only sums above 0. A term's sum is the times the query asks for it times what
+/// [`Collection::bm25`] adds for one occurrence of it in the query, floored at 0: a term found in
+/// half the collection or more adds nothing and never takes away. The document's score for the
+/// match is the sum of the list, 0 when it is empty: never below 0, and never below the score
+/// [`Collection::bm25`] gives.
+///
+/// Refused as [`Collection::bm25`] refuses, in its words, and with `OutsideDomain` for a query
+/// of more than [`MAX_MATCH_QUERY`] terms.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::rank::{match_terms, Collection};
+///
+/// let docs: [&[usize]; 3] = [&[0, 1, 1], &[1, 2], &[2, 2, 3]];
+/// let mut c = Collection::new();
+/// for d in docs {
+///     c.add(d)?;
+/// }
+/// let (k1, b) = (Rational::new(6, 5)?, Rational::new(3, 4)?);
+/// // Term 1 is in two of the three documents: BM25 takes 29,162 away for it, the match nothing.
+/// assert_eq!(c.bm25(&[3, 1, 0], docs[0], k1, b, 16)?, -8277);
+/// assert_eq!(match_terms(&c, &[3, 1, 0], docs[0], k1, b, 16)?, vec![(0, 20885)]);
+/// assert_eq!(match_terms(&c, &[1], docs[0], k1, b, 16)?, vec![]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn match_terms(
+    collection: &Collection,
+    query: &[usize],
+    document: &[usize],
+    k1: Rational,
+    b: Rational,
+    frac_bits: u32,
+) -> Result<Vec<(usize, i128)>, Error> {
+    let mut scorer = MatchScorer::new(collection, query, k1, b, frac_bits)?;
+    let mut carried = Vec::new();
+    scorer.score(document, Some(&mut carried))?;
+    Ok(carried)
+}
+
+/// How far below the real score a computed one may lie (RANK-MATCH): 3 for every place of the
+/// query whose term can add, which is a term found in fewer than half the collection's
+/// documents. It is 0 for an empty query and for an empty collection.
+///
+/// Refused with `OutsideDomain` for a query of more than [`MAX_MATCH_QUERY`] terms.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::measure::rank::{match_slack, Collection};
+///
+/// let mut c = Collection::new();
+/// for d in [&[0, 1, 1][..], &[1, 2], &[2, 2, 3]] {
+///     c.add(d)?;
+/// }
+/// // Terms 0 and 3 are each in one document of three; term 1 is in two, and cannot add.
+/// assert_eq!(match_slack(&c, &[3, 1, 0])?, 6);
+/// assert_eq!(match_slack(&c, &[0, 0, 3])?, 9);
+/// assert_eq!((match_slack(&c, &[1])?, match_slack(&c, &[])?), (0, 0));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn match_slack(collection: &Collection, query: &[usize]) -> Result<u64, Error> {
+    if query.len() > MAX_MATCH_QUERY {
+        return Err(refuse_match(format!(
+            "a query of {} terms; at most {MAX_MATCH_QUERY} are read",
+            query.len()
+        )));
+    }
+    let documents = u128::from(collection.documents);
+    let live = |t: &&usize| 2 * u128::from(collection.containing(**t)) < documents;
+    Ok(query.iter().filter(live).map(|_| 3u64).sum())
+}
+
+/// The best match among `documents` for `query` (RANK-MATCH): one tie group, or nothing.
+///
+/// Every document is scored as [`match_terms`] scores it. The decision is
+/// [`crate::ground::pick::decide`]'s over those scores, under `rule` with its margin widened by
+/// [`match_slack`]: where the best score does not pass the rule's floor, or there is no document,
+/// nothing is tied; otherwise the tie group is every document the best leads by no more than
+/// the widened margin. It never picks among the tied.
+///
+/// **What is proved.** With `R` a document's real score at `2^frac_bits` (each term's weight
+/// `max(log₂((N − n + ½)/(n + ½)), 0)`, exact), a computed score lies in `(R − slack, R]`, and
+/// equals `R` where the slack is 0. So every document outside the tie group has a real score
+/// below the real score of each document of the best computed score by more than `rule`'s own
+/// margin; where the floor passes, the document of the largest real score is in the group, and
+/// the real best passes the floor too. A floor that fails says only that the computed score did
+/// not pass.
+///
+/// The documents are read twice and never copied: beyond them it holds 32 bytes a document
+/// while it decides, 96 a distinct query term, 32 a tied document and 32 a carried pair.
+///
+/// Refused as [`match_terms`] refuses, the parameters checked even where there are no
+/// documents; with `OutsideDomain` for more than [`MAX_MATCH_DOCUMENTS`] documents and for a
+/// tie group that carries more than [`MAX_MATCH_CELLS`] pairs; and with `Overflow` where the
+/// widened margin does not fit, or where [`crate::ground::pick::decide`] refuses.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::pick::{Rule, Verdict};
+/// use fastwsp::measure::rank::{best_match, verify_match, Collection};
+///
+/// let docs: [&[usize]; 3] = [&[0, 1, 1], &[1, 2], &[2, 2, 3]];
+/// let mut c = Collection::new();
+/// for d in docs {
+///     c.add(d)?;
+/// }
+/// let (k1, b) = (Rational::new(6, 5)?, Rational::new(3, 4)?);
+/// // At least 1, to count as a match at all.
+/// let rule = Rule::new(None, Some(Rational::ONE), Rational::ZERO)?;
+/// // By BM25 document 2 alone leads; with the floor, documents 0 and 2 tie, one term each.
+/// let m = best_match(&c, &[3, 1, 0], &docs, k1, b, 16, &rule)?;
+/// assert_eq!((m.decision().verdict(), m.decision().tied()), (Verdict::Tied, &[0, 2][..]));
+/// assert_eq!(m.carried(), &[vec![(0, 20885)], vec![(3, 20885)]]);
+/// assert!(verify_match(&c, &[3, 1, 0], &docs, k1, b, 16, &rule, &m)?.is_empty());
+/// // A term in two documents of three adds nothing: no document matches.
+/// let m = best_match(&c, &[1], &docs, k1, b, 16, &rule)?;
+/// assert_eq!((m.decision().verdict(), m.slack()), (Verdict::Nothing, 0));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn best_match<D: AsRef<[usize]>>(
+    collection: &Collection,
+    query: &[usize],
+    documents: &[D],
+    k1: Rational,
+    b: Rational,
+    frac_bits: u32,
+    rule: &Rule,
+) -> Result<Match, Error> {
+    let mut scorer = MatchScorer::new(collection, query, k1, b, frac_bits)?;
+    if documents.len() > MAX_MATCH_DOCUMENTS {
+        return Err(refuse_match(format!(
+            "{} documents; at most {MAX_MATCH_DOCUMENTS} are read",
+            documents.len()
+        )));
+    }
+    let slack = match_slack(collection, query)?;
+    let margin = rule
+        .margin()
+        .checked_add(&Rational::integer(i128::from(slack)))?;
+    let widened = Rule::new(rule.above().copied(), rule.at_least().copied(), margin)?;
+    let mut scores: Vec<Rational> = Vec::new();
+    scores
+        .try_reserve_exact(documents.len())
+        .map_err(|_| overflow())?;
+    for document in documents {
+        scores.push(Rational::integer(scorer.score(document.as_ref(), None)?));
+    }
+    let decision = decide(&scores, &widened)?;
+    drop(scores);
+    let mut carried: Vec<Vec<(usize, i128)>> = Vec::new();
+    carried
+        .try_reserve_exact(decision.tied().len())
+        .map_err(|_| overflow())?;
+    let mut cells = 0usize;
+    for &i in decision.tied() {
+        let mut list = Vec::new();
+        scorer.score(documents[i].as_ref(), Some(&mut list))?;
+        cells += list.len();
+        if cells > MAX_MATCH_CELLS {
+            return Err(refuse_match(format!(
+                "the tie group carries more than {MAX_MATCH_CELLS} (term, sum) pairs"
+            )));
+        }
+        carried.push(list);
+    }
+    Match::new(slack, decision, carried)
+}
+
+/// The reasons `found` is not the match of these inputs (RANK-MATCH); empty when it is.
+///
+/// It reads the collection's three counts and does its own arithmetic: it calls neither
+/// [`best_match`] nor [`match_terms`], [`match_slack`] or [`Collection::bm25`]. In this order:
+/// the decision is over as many options as there are documents, and every carried term is a
+/// term of the query that its document holds; the slack is 3 for every place of the query whose
+/// term can add; the decision's rule is `rule` with its margin widened by that slack; every
+/// document's score is computed again, and each tied document's pairs equal the ones carried;
+/// and the decision is checked against those scores by
+/// [`crate::ground::pick::verify_decision`], whose reasons are added.
+///
+/// Refused as [`best_match`] refuses its parameters, its sizes and a document; and where
+/// [`crate::ground::pick::verify_decision`] refuses.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::pick::Rule;
+/// use fastwsp::measure::rank::{best_match, verify_match, Collection, Match};
+///
+/// let docs: [&[usize]; 3] = [&[0, 1, 1], &[1, 2], &[2, 2, 3]];
+/// let mut c = Collection::new();
+/// for d in docs {
+///     c.add(d)?;
+/// }
+/// let (k1, b) = (Rational::new(6, 5)?, Rational::new(3, 4)?);
+/// let rule = Rule::new(Some(Rational::ZERO), None, Rational::ZERO)?;
+/// let m = best_match(&c, &[0], &docs, k1, b, 16, &rule)?;
+/// assert!(verify_match(&c, &[0], &docs, k1, b, 16, &rule, &m)?.is_empty());
+/// // A match that carries one unit more is found.
+/// let forged = Match::new(m.slack(), m.decision().clone(), vec![vec![(0, 20886)]])?;
+/// assert!(!verify_match(&c, &[0], &docs, k1, b, 16, &rule, &forged)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[allow(clippy::too_many_arguments)]
+pub fn verify_match<D: AsRef<[usize]>>(
+    collection: &Collection,
+    query: &[usize],
+    documents: &[D],
+    k1: Rational,
+    b: Rational,
+    frac_bits: u32,
+    rule: &Rule,
+    found: &Match,
+) -> Result<Vec<String>, Error> {
+    let outside = |reason: String| Error::OutsideDomain {
+        operation: OP,
+        reason,
+    };
+    let over = || Error::Overflow { operation: OP };
+    let (count, length) = (collection.documents(), collection.length());
+    if count == 0 {
+        return Err(outside("a collection of no documents".into()));
+    }
+    if k1 < Rational::ZERO {
+        return Err(outside(format!("k1 = {k1}; it is at least 0")));
+    }
+    if b < Rational::ZERO || b > Rational::ONE {
+        return Err(outside(format!("b = {b}; it lies in [0, 1]")));
+    }
+    if frac_bits > LOG2_FRAC_BITS {
+        return Err(outside(format!(
+            "{frac_bits} binary places; at most {LOG2_FRAC_BITS}"
+        )));
+    }
+    if query.len() > MAX_MATCH_QUERY || documents.len() > MAX_MATCH_DOCUMENTS {
+        return Err(refuse_match(format!(
+            "a query of {} terms and {} documents; at most {MAX_MATCH_QUERY} and {MAX_MATCH_DOCUMENTS} are read",
+            query.len(),
+            documents.len()
+        )));
+    }
+    // The query's distinct terms, ascending: the term, the places that ask for it, its weight
+    // once taken, and its occurrences in the document being read.
+    let mut sorted = query.to_vec();
+    sorted.sort_unstable();
+    let mut asked: Vec<(usize, u64, Option<i128>, u64)> = Vec::new();
+    for t in sorted {
+        match asked.last_mut() {
+            Some(last) if last.0 == t => last.1 += 1,
+            _ => asked.push((t, 1, None, 0)),
+        }
+    }
+    let live = |a: &&(usize, u64, Option<i128>, u64)| {
+        2 * u128::from(collection.containing(a.0)) < u128::from(count)
+    };
+    let slack = 3 * asked.iter().filter(live).map(|a| a.1).sum::<u64>();
+    let widening = Rational::integer(i128::from(slack));
+    let margin = rule.margin().checked_add(&widening)?;
+    let (decision, mut reasons) = (found.decision(), Vec::new());
+    if decision.options() != documents.len() {
+        reasons.push(format!(
+            "its decision counts {} options, and there are {} documents",
+            decision.options(),
+            documents.len()
+        ));
+        return Ok(reasons);
+    }
+    for (i, list) in decision.tied().iter().zip(found.carried()) {
+        let document = documents[*i].as_ref();
+        for (t, _) in list {
+            if asked.binary_search_by_key(t, |a| a.0).is_err() || !document.contains(t) {
+                reasons.push(format!(
+                    "document {i} carries a sum for the term {t}, which it and the query do not share"
+                ));
+            }
+        }
+    }
+    if found.slack() != slack {
+        reasons.push(format!("its slack is {}; it is {slack}", found.slack()));
+    }
+    let held = decision.rule();
+    if (held.above(), held.at_least(), held.margin()) != (rule.above(), rule.at_least(), &margin) {
+        reasons.push(format!(
+            "its decision's rule is not the rule given with the margin {margin}"
+        ));
+    }
+    let whole = |x: u64| Rational::integer(i128::from(x));
+    let mut scores: Vec<Rational> = Vec::new();
+    scores
+        .try_reserve_exact(documents.len())
+        .map_err(|_| over())?;
+    let mut tied = decision.tied().iter().zip(found.carried()).peekable();
+    for (i, document) in documents.iter().enumerate() {
+        let document = document.as_ref();
+        let carried = tied.next_if(|(j, _)| **j == i).map(|(_, list)| list);
+        let dl = whole(u64::try_from(document.len()).map_err(|_| over())?);
+        let saturation = if k1 == Rational::ZERO {
+            Some(Rational::ZERO)
+        } else if b == Rational::ZERO {
+            Some(k1)
+        } else if length == 0 {
+            None
+        } else {
+            let relative = dl.checked_mul(&whole(count))?.checked_div(&whole(length))?;
+            let norm = Rational::ONE
+                .checked_sub(&b)?
+                .checked_add(&b.checked_mul(&relative)?)?;
+            Some(k1.checked_mul(&norm)?)
+        };
+        for t in document {
+            if let Ok(k) = asked.binary_search_by_key(t, |a| a.0) {
+                asked[k].3 += 1;
+            }
+        }
+        let (mut score, mut pairs): (i128, Vec<(usize, i128)>) = (0, Vec::new());
+        for (t, times, weight, tf) in &mut asked {
+            let tf = whole(std::mem::take(tf));
+            if tf == Rational::ZERO {
+                continue;
+            }
+            let Some(saturation) = saturation else {
+                return Err(outside(
+                    "a collection of no terms, while the document holds a query term and k1·b > 0"
+                        .into(),
+                ));
+            };
+            let r = match weight {
+                Some(r) => *r,
+                None => {
+                    let n = i128::from(collection.containing(*t));
+                    let ratio = Rational::new(2 * (i128::from(count) - n) + 1, 2 * n + 1)?;
+                    *weight.insert(log2_fixed(&ratio, frac_bits)?)
+                }
+            };
+            let w = Rational::integer(r)
+                .checked_mul(&tf)?
+                .checked_div(&saturation.checked_add(&tf)?)?;
+            let floored = w.numerator().div_euclid(w.denominator()).max(0);
+            let part = floored.checked_mul(i128::from(*times)).ok_or_else(over)?;
+            score = score.checked_add(part).ok_or_else(over)?;
+            if part > 0 && carried.is_some() {
+                pairs.push((*t, part));
+            }
+        }
+        if let Some(list) = carried.filter(|list| **list != pairs) {
+            reasons.push(format!(
+                "document {i} is carried by {list:?}; its terms carry {pairs:?}"
+            ));
+        }
+        scores.push(Rational::integer(score));
+    }
+    reasons.extend(verify_decision(&scores, decision)?);
+    Ok(reasons)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2500,5 +3152,740 @@ mod collection_bytes_tests {
         assert!(Collection::read(&with("3", "8", &["0 3"])).is_ok());
         assert!(Collection::read(&with("3", "2", &["0 1", "1 1"])).is_ok());
         assert!(Collection::read(&with("3", "0", &[])).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod match_tests {
+    use super::*;
+    use crate::ground::pick::Verdict;
+
+    const D3: [&[usize]; 3] = [&[0, 1, 1], &[1, 2], &[2, 2, 3]];
+    const D5: [&[usize]; 5] = [&[0, 1], &[0, 1], &[2], &[3], &[4]];
+    const D8: [&[usize]; 8] = [
+        &[0, 0, 5],
+        &[0, 5, 5, 5, 5, 5],
+        &[1],
+        &[2],
+        &[3],
+        &[4],
+        &[6],
+        &[7],
+    ];
+    const NONE: [&[usize]; 0] = [];
+
+    fn collection(documents: &[&[usize]]) -> Collection {
+        let mut c = Collection::new();
+        for d in documents {
+            c.add(d).unwrap();
+        }
+        c
+    }
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn whole(n: i128) -> Rational {
+        Rational::integer(n)
+    }
+
+    fn above(margin: Rational) -> Rule {
+        Rule::new(Some(Rational::ZERO), None, margin).unwrap()
+    }
+
+    fn plain(margin: Rational) -> Rule {
+        Rule::new(None, None, margin).unwrap()
+    }
+
+    /// The match of documents against their own collection, at k1 = 6/5 and b = 3/4, checked.
+    fn found(documents: &[&[usize]], query: &[usize], f: u32, rule: &Rule) -> Match {
+        let c = collection(documents);
+        let m = best_match(&c, query, documents, q(6, 5), q(3, 4), f, rule).unwrap();
+        let reasons = verify_match(&c, query, documents, q(6, 5), q(3, 4), f, rule, &m).unwrap();
+        assert_eq!(reasons, Vec::<String>::new());
+        assert_eq!(m.bytes(), m.text().into_bytes());
+        m
+    }
+
+    fn score(
+        c: &Collection,
+        query: &[usize],
+        d: &[usize],
+        k1: Rational,
+        b: Rational,
+        f: u32,
+    ) -> i128 {
+        let terms = match_terms(c, query, d, k1, b, f).unwrap();
+        assert!(terms.windows(2).all(|w| w[0].0 < w[1].0) && terms.iter().all(|p| p.1 > 0));
+        terms.iter().map(|p| p.1).sum()
+    }
+
+    fn scores(documents: &[&[usize]], query: &[usize], f: u32) -> Vec<i128> {
+        let c = collection(documents);
+        let one = |d: &&[usize]| score(&c, query, d, q(6, 5), q(3, 4), f);
+        documents.iter().map(one).collect()
+    }
+
+    fn outside(result: Result<impl std::fmt::Debug, Error>, operation: &str) {
+        match result {
+            Err(Error::OutsideDomain { operation: o, .. }) => assert_eq!(o, operation),
+            other => panic!("expected OutsideDomain of {operation}, found {other:?}"),
+        }
+    }
+
+    fn overflows(result: Result<impl std::fmt::Debug, Error>) {
+        assert!(matches!(result, Err(Error::Overflow { .. })), "{result:?}");
+    }
+
+    #[test]
+    fn a_term_one_document_holds_chooses_it() {
+        let m = found(&D3, &[0], 16, &above(Rational::ZERO));
+        assert_eq!(scores(&D3, &[0], 16), [20885, 0, 0]);
+        assert_eq!(
+            m.text(),
+            "rank-match\nslack 3\npick-decision\nabove 0\nat-least none\nmargin 3\noptions 3\nbest 20885\nverdict chosen\ntied 0\ngap 20885\ncarried 0 0:20885\n"
+        );
+        assert_eq!(m.bytes().len(), 135);
+        assert_eq!(
+            m.digest(),
+            "99fc4ed9430db01a867287be76a560c5d1180f66cef2bccff30f0cae09a7b726"
+        );
+        let d = m.decision();
+        assert_eq!(
+            (m.slack(), d.choice(), d.gap()),
+            (3, Some(0), Some(&whole(20885)))
+        );
+        assert_eq!(
+            (d.verdict(), d.options(), m.scores()),
+            (Verdict::Chosen, 3, vec![20885])
+        );
+        assert_eq!(m.carried(), &[vec![(0, 20885)]]);
+    }
+
+    #[test]
+    fn a_term_in_most_documents_adds_nothing_and_matches_nothing() {
+        let c = collection(&D3);
+        let bm25 = |d: &&[usize]| c.bm25(&[1], d, q(6, 5), q(3, 4), 16).unwrap();
+        assert_eq!(D3.iter().map(bm25).collect::<Vec<_>>(), [-29162, -24455, 0]);
+        assert_eq!(scores(&D3, &[1], 16), [0, 0, 0]);
+        let m = found(&D3, &[1], 16, &above(Rational::ZERO));
+        let d = m.decision();
+        assert_eq!(
+            (m.slack(), d.verdict(), d.tied(), d.gap()),
+            (0, Verdict::Nothing, &[][..], None)
+        );
+        assert_eq!(m.bytes().len(), 116);
+        let nothing = "e21f1da562dcdfc3c923812ff3d4eb21107d615284a68d12bb0689851a9f3d62";
+        assert_eq!(m.digest(), nothing);
+        // An empty query scores every document 0 with no slack: the same text.
+        let empty = found(&D3, &[], 16, &above(Rational::ZERO));
+        assert_eq!((empty.slack(), empty.digest().as_str()), (0, nothing));
+        assert_eq!(empty, m);
+        // With no floor the three tie at 0, each carried by nothing.
+        let m = found(&D3, &[1], 16, &plain(Rational::ZERO));
+        let d = m.decision();
+        assert_eq!(
+            (d.best(), d.tied(), d.gap()),
+            (Some(&whole(0)), &[0, 1, 2][..], None)
+        );
+        assert_eq!((d.verdict(), m.scores()), (Verdict::Tied, vec![0, 0, 0]));
+        assert!(m
+            .text()
+            .ends_with("carried 0 none\ncarried 1 none\ncarried 2 none\n"));
+        assert_eq!(m.bytes().len(), 162);
+        assert_eq!(
+            m.digest(),
+            "f9f434a2c18ea4518cbf1f5ac0d7432a40c54c85366512dd613e3758b562995d"
+        );
+    }
+
+    #[test]
+    fn equal_documents_tie_and_are_never_picked_among() {
+        let m = found(&D5, &[0], 16, &above(Rational::ZERO));
+        assert_eq!(scores(&D5, &[0], 16), [12302, 12302, 0, 0, 0]);
+        let d = m.decision();
+        assert_eq!(
+            (m.slack(), d.verdict(), d.choice()),
+            (3, Verdict::Tied, None)
+        );
+        assert_eq!((d.tied(), d.gap()), (&[0, 1][..], Some(&whole(12302))));
+        assert!(m.text().ends_with("carried 0 0:12302\ncarried 1 0:12302\n"));
+        assert_eq!(m.bytes().len(), 153);
+        assert_eq!(
+            m.digest(),
+            "159542872212874675e70bba782e28d54a3e71e9986b9f42b0fb18ab6a927579"
+        );
+    }
+
+    #[test]
+    fn a_lead_inside_the_slack_is_not_proved_and_all_tie() {
+        // At one binary place document 0 scores 1 and the rest 0: within the slack of 3.
+        assert_eq!(scores(&D8, &[0], 1), [1, 0, 0, 0, 0, 0, 0, 0]);
+        let m = found(&D8, &[0], 1, &above(Rational::ZERO));
+        let d = m.decision();
+        assert_eq!(
+            (m.slack(), d.tied(), d.gap()),
+            (3, &[0, 1, 2, 3, 4, 5, 6, 7][..], None)
+        );
+        assert_eq!(m.carried()[0], vec![(0, 1)]);
+        assert!(m.carried()[1..].iter().all(Vec::is_empty));
+        assert_eq!(m.bytes().len(), 243);
+        assert_eq!(
+            m.digest(),
+            "51484561c50f7dc7587f401a7eeeebe79937b022957bb037f7930f5abe41f5c0"
+        );
+        // At sixteen places the lead is proved.
+        assert_eq!(scores(&D8, &[0], 16)[..3], [48311, 21612, 0]);
+        let m = found(&D8, &[0], 16, &above(Rational::ZERO));
+        let d = m.decision();
+        assert_eq!(
+            (d.verdict(), d.choice(), d.gap()),
+            (Verdict::Chosen, Some(0), Some(&whole(26699)))
+        );
+        assert_eq!(m.bytes().len(), 135);
+        assert_eq!(
+            m.digest(),
+            "9ec617481ed62a8b0532508197b92e7757572735b48dda5e11feaf5750a0ccb2"
+        );
+    }
+
+    #[test]
+    fn no_documents_is_nothing_and_is_not_refused() {
+        let c = collection(&D3);
+        let rule = above(Rational::ZERO);
+        let m = best_match(&c, &[0], &NONE, q(6, 5), q(3, 4), 16, &rule).unwrap();
+        let d = m.decision();
+        assert_eq!(
+            (m.slack(), d.options(), d.best(), d.verdict()),
+            (3, 0, None, Verdict::Nothing)
+        );
+        assert_eq!(
+            (m.carried().len(), m.scores().len(), m.bytes().len()),
+            (0, 0, 119)
+        );
+        assert_eq!(
+            m.digest(),
+            "85770a2d20463a658df5910f829a876a319addc453023eb3e034a77e7fcb8cb3"
+        );
+        assert!(
+            verify_match(&c, &[0], &NONE, q(6, 5), q(3, 4), 16, &rule, &m)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_floor_makes_a_tie_where_the_unfloored_score_has_a_leader() {
+        let c = collection(&D3);
+        let bm25 = |d: &&[usize]| c.bm25(&[3, 1, 0], d, q(6, 5), q(3, 4), 16).unwrap();
+        assert_eq!(
+            D3.iter().map(bm25).collect::<Vec<_>>(),
+            [-8277, -24455, 20885]
+        );
+        assert_eq!(scores(&D3, &[3, 1, 0], 16), [20885, 0, 20885]);
+        let rule = Rule::new(None, Some(Rational::ONE), Rational::ZERO).unwrap();
+        let m = found(&D3, &[3, 1, 0], 16, &rule);
+        let d = m.decision();
+        assert_eq!(
+            (m.slack(), d.tied(), d.gap()),
+            (6, &[0, 2][..], Some(&whole(20885)))
+        );
+        assert_eq!(m.carried(), &[vec![(0, 20885)], vec![(3, 20885)]]);
+        assert_eq!(m.bytes().len(), 153);
+        assert_eq!(
+            m.digest(),
+            "ac53280fe928f2da7470a65129c335dd5b9c539d3cd3e8975725d37f4d2d3887"
+        );
+    }
+
+    #[test]
+    fn the_most_places_and_none() {
+        // 48 places, k1 = 0 and b = 0, a term asked twice, and a margin that is a fraction.
+        let c = collection(&D3);
+        let (zero, rule) = (Rational::ZERO, above(q(1, 2)));
+        let m = best_match(&c, &[0, 0, 3], &D3, zero, zero, 48, &rule).unwrap();
+        assert!(verify_match(&c, &[0, 0, 3], &D3, zero, zero, 48, &rule, &m)
+            .unwrap()
+            .is_empty());
+        let d = m.decision();
+        assert_eq!(
+            (m.slack(), d.rule().margin(), d.choice()),
+            (9, &q(19, 2), Some(0))
+        );
+        assert_eq!(d.gap(), Some(&whole(207_437_373_454_487)));
+        assert_eq!(m.carried(), &[vec![(0, 414_874_746_908_974)]]);
+        let all = |d: &&[usize]| score(&c, &[0, 0, 3], d, zero, zero, 48);
+        assert_eq!(
+            D3.iter().map(all).collect::<Vec<_>>(),
+            [414_874_746_908_974, 0, 207_437_373_454_487]
+        );
+        assert_eq!(m.bytes().len(), 168);
+        assert_eq!(
+            m.digest(),
+            "33fdbb274e1631eb63864d1ca89338bd58c8a31d2cc2e5159f75bff02c2fd97c"
+        );
+        // No places: every part floors to 0 and the floor fails, though the slack is 9.
+        assert_eq!(scores(&D3, &[0, 0, 3], 0), [0, 0, 0]);
+        let m = found(&D3, &[0, 0, 3], 0, &above(Rational::ZERO));
+        let d = m.decision();
+        assert_eq!(
+            (m.slack(), d.rule().margin(), d.verdict()),
+            (9, &whole(9), Verdict::Nothing)
+        );
+        assert_eq!(m.bytes().len(), 116);
+        assert_eq!(
+            m.digest(),
+            "e9b19505f73f4ca3f54aacc89315797ea9f5c03adc9f0f75e5af81f1be904ef8"
+        );
+        // A term that can add, held by the document, whose part is 0: no pair, and slack all the same.
+        let huge = whole(1 << 100);
+        assert_eq!(c.bm25(&[0], D3[0], huge, q(3, 4), 48).unwrap(), 0);
+        assert_eq!(
+            match_terms(&c, &[0], D3[0], huge, q(3, 4), 48).unwrap(),
+            vec![]
+        );
+        assert_eq!(match_slack(&c, &[0]).unwrap(), 3);
+    }
+
+    #[test]
+    fn the_slack_is_three_a_place_whose_term_can_add() {
+        let c = collection(&D3);
+        assert_eq!(match_slack(&c, &[0]).unwrap(), 3);
+        assert_eq!(match_slack(&c, &[1]).unwrap(), 0); // in two documents of three
+        assert_eq!(match_slack(&c, &[2]).unwrap(), 0);
+        assert_eq!(match_slack(&c, &[3, 1, 0]).unwrap(), 6);
+        assert_eq!(match_slack(&c, &[0, 0, 3]).unwrap(), 9);
+        assert_eq!(match_slack(&c, &[usize::MAX]).unwrap(), 3); // a term never seen can add
+        assert_eq!(match_slack(&c, &[]).unwrap(), 0);
+        assert_eq!(match_slack(&Collection::new(), &[0, 1]).unwrap(), 0);
+        // Exactly half the collection: not live.
+        let half = collection(&[&[0], &[1]]);
+        assert_eq!(match_slack(&half, &[0, 1, 2]).unwrap(), 3);
+    }
+
+    #[test]
+    fn a_score_is_the_floored_parts_of_the_single_terms() {
+        let queries: [&[usize]; 8] = [
+            &[],
+            &[0],
+            &[1],
+            &[0, 0, 3],
+            &[3, 1, 0],
+            &[5, 0],
+            &[9],
+            &[2, 2, 1, 0],
+        ];
+        let settings = [
+            (Rational::ZERO, Rational::ZERO, 0),
+            (q(6, 5), q(3, 4), 0),
+            (q(6, 5), q(3, 4), 16),
+            (whole(2), Rational::ONE, 48),
+            (q(6, 5), Rational::ZERO, 16),
+        ];
+        let sets: [&[&[usize]]; 3] = [&D3, &D5, &D8];
+        for documents in sets {
+            let c = collection(documents);
+            for query in queries {
+                for (k1, b, f) in settings {
+                    for d in documents.iter().chain(&[&[][..], &[9, 9, 0]]) {
+                        let s = score(&c, query, d, k1, b, f);
+                        let mut distinct = query.to_vec();
+                        distinct.sort_unstable();
+                        distinct.dedup();
+                        let part = |t: &usize| {
+                            let times = query.iter().filter(|x| *x == t).count() as i128;
+                            times * c.bm25(&[*t], d, k1, b, f).unwrap().max(0)
+                        };
+                        assert_eq!(s, distinct.iter().map(part).sum::<i128>());
+                        assert!(s >= 0 && s >= c.bm25(query, d, k1, b, f).unwrap());
+                        if let [t] = query {
+                            assert_eq!(s, c.bm25(&[*t], d, k1, b, f).unwrap().max(0));
+                        }
+                        // More places only sharpen: both scores lie within the slack below the real one.
+                        let slack = i128::from(match_slack(&c, query).unwrap());
+                        let fine = score(&c, query, d, k1, b, 48);
+                        let scale = 1i128 << (48 - f);
+                        assert!(s * scale <= fine + slack && (s + slack) * scale >= fine);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_decision_is_pick_decides_under_the_widened_rule() {
+        let rules = [
+            above(Rational::ZERO),
+            plain(q(1, 2)),
+            Rule::new(None, Some(whole(20000)), whole(10000)).unwrap(),
+        ];
+        let queries: [&[usize]; 6] = [&[], &[0], &[1], &[0, 0, 3], &[3, 1, 0], &[2, 5]];
+        let sets: [&[&[usize]]; 3] = [&D3, &D5, &D8];
+        for documents in sets {
+            let c = collection(documents);
+            for query in queries {
+                for rule in &rules {
+                    for f in [0, 3, 16] {
+                        let m = found(documents, query, f, rule);
+                        let s = scores(documents, query, f);
+                        let slack = match_slack(&c, query).unwrap();
+                        let margin = rule
+                            .margin()
+                            .checked_add(&whole(i128::from(slack)))
+                            .unwrap();
+                        let widened =
+                            Rule::new(rule.above().copied(), rule.at_least().copied(), margin)
+                                .unwrap();
+                        let exact: Vec<Rational> = s.iter().map(|x| whole(*x)).collect();
+                        assert_eq!(m.slack(), slack);
+                        assert_eq!(m.decision(), &decide(&exact, &widened).unwrap());
+                        let tied = m.decision().tied();
+                        for (j, i) in tied.iter().enumerate() {
+                            let terms =
+                                match_terms(&c, query, documents[*i], q(6, 5), q(3, 4), f).unwrap();
+                            assert_eq!(m.carried()[j], terms);
+                            assert_eq!(m.scores()[j], s[*i]);
+                        }
+                        let best = s.iter().max().unwrap();
+                        for (i, x) in s.iter().enumerate() {
+                            let within = whole(best - x) <= margin;
+                            assert!(tied.is_empty() || tied.contains(&i) == within);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_order_of_documents_and_of_the_query_changes_nothing_else() {
+        // Term 4 is rarer than term 0, so document 4 leads; the margin takes documents 0 and 1 in.
+        let rule = plain(whole(45000));
+        let m = found(&D5, &[4, 0, 9], 16, &rule);
+        assert_eq!(found(&D5, &[9, 4, 0], 16, &rule), m);
+        assert_eq!(m.decision().tied(), &[0, 1, 4]);
+        // The documents turned round: the same group at its new places.
+        let turned: Vec<&[usize]> = D5.iter().rev().copied().collect();
+        let c = collection(&D5);
+        let t = best_match(&c, &[4, 0, 9], &turned, q(6, 5), q(3, 4), 16, &rule).unwrap();
+        assert_eq!(t.decision().tied(), &[0, 3, 4]);
+        assert_eq!(
+            (t.slack(), t.decision().best()),
+            (m.slack(), m.decision().best())
+        );
+        assert_eq!(
+            t.carried(),
+            &[
+                m.carried()[2].clone(),
+                m.carried()[1].clone(),
+                m.carried()[0].clone()
+            ]
+        );
+        // A document of no term that can add scores 0 whatever else it holds.
+        assert_eq!(
+            match_terms(&c, &[4, 0, 9], &[1, 1, 7, 8], q(6, 5), q(3, 4), 16).unwrap(),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn a_match_that_differs_in_any_part_is_found() {
+        let c = collection(&D3);
+        let query = [3, 1, 0];
+        let rule = Rule::new(None, Some(Rational::ONE), Rational::ZERO).unwrap();
+        let m = found(&D3, &query, 16, &rule);
+        let d = m.decision();
+        let reasons = |forged: &Match| {
+            verify_match(&c, &query, &D3, q(6, 5), q(3, 4), 16, &rule, forged).unwrap()
+        };
+        assert!(reasons(&m).is_empty());
+        let part = |rule: &Rule, options, best, tied: &[usize], gap| {
+            Decision::new(rule.clone(), options, best, tied.to_vec(), gap).unwrap()
+        };
+        let (best, gap, held) = (d.best().copied(), d.gap().copied(), d.rule());
+        let carried = m.carried().to_vec();
+        let with = |decision: Decision| Match::new(m.slack(), decision, carried.clone()).unwrap();
+        // The slack.
+        assert!(!reasons(&Match::new(7, d.clone(), carried.clone()).unwrap()).is_empty());
+        assert!(!reasons(&Match::new(0, d.clone(), carried.clone()).unwrap()).is_empty());
+        // The rule: its margin, each floor.
+        let rules = [
+            Rule::new(None, Some(Rational::ONE), whole(7)).unwrap(),
+            Rule::new(None, Some(Rational::ONE), whole(0)).unwrap(),
+            Rule::new(Some(Rational::ONE), None, whole(6)).unwrap(),
+            Rule::new(None, Some(Rational::ZERO), whole(6)).unwrap(),
+            Rule::new(None, None, whole(6)).unwrap(),
+        ];
+        for other in &rules {
+            assert!(!reasons(&with(part(other, 3, best, &[0, 2], gap))).is_empty());
+        }
+        // The options, the best, the gap.
+        assert!(!reasons(&with(part(held, 4, best, &[0, 2], gap))).is_empty());
+        assert!(!reasons(&with(part(held, 3, Some(whole(20886)), &[0, 2], gap))).is_empty());
+        assert!(!reasons(&with(part(held, 3, best, &[0, 2], Some(whole(20884))))).is_empty());
+        assert!(!reasons(&with(part(held, 3, best, &[0, 2], None))).is_empty());
+        // The tied: one left out, one too many, another document.
+        let one = Match::new(6, part(held, 3, best, &[0], gap), vec![carried[0].clone()]).unwrap();
+        assert!(!reasons(&one).is_empty());
+        let all = vec![carried[0].clone(), vec![], carried[1].clone()];
+        assert!(
+            !reasons(&Match::new(6, part(held, 3, best, &[0, 1, 2], gap), all).unwrap()).is_empty()
+        );
+        assert!(!reasons(&with(part(held, 3, best, &[0, 1], gap))).is_empty());
+        // A carried pair: its sum, its term, a pair left out, a pair too many.
+        for forged in [
+            vec![vec![(0, 20884)], vec![(3, 20885)]],
+            vec![vec![(0, 20885)], vec![(3, 20886)]],
+            vec![vec![(1, 20885)], vec![(3, 20885)]],
+            vec![vec![(7, 20885)], vec![(3, 20885)]],
+            vec![vec![(3, 20885)], vec![(3, 20885)]],
+            vec![vec![], vec![(3, 20885)]],
+            vec![vec![(0, 20885), (1, 1)], vec![(3, 20885)]],
+        ] {
+            assert!(!reasons(&Match::new(6, d.clone(), forged).unwrap()).is_empty());
+        }
+        // The same match against other inputs.
+        let other = |query: &[usize], f| {
+            verify_match(&c, query, &D3, q(6, 5), q(3, 4), f, &rule, &m).unwrap()
+        };
+        // A term that cannot add may leave the query: the match is the same one.
+        assert!(other(&[3, 0], 16).is_empty());
+        assert!(!other(&[3], 16).is_empty());
+        assert!(!other(&[0, 3, 3], 16).is_empty());
+        assert!(!other(&query, 15).is_empty());
+        assert!(
+            !verify_match(&c, &query, &D3[..2], q(6, 5), q(3, 4), 16, &rule, &m)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!verify_match(
+            &collection(&D5),
+            &query,
+            &D3,
+            q(6, 5),
+            q(3, 4),
+            16,
+            &rule,
+            &m
+        )
+        .unwrap()
+        .is_empty());
+    }
+
+    #[test]
+    fn the_parameters_are_refused_as_bm25_refuses_them() {
+        let (c, rule) = (collection(&D3), above(Rational::ZERO));
+        let m = found(&D3, &[0], 16, &rule);
+        let cases = [
+            (Collection::new(), q(6, 5), q(3, 4), 16),
+            (c.clone(), whole(-1), q(3, 4), 16),
+            (c.clone(), q(6, 5), q(3, 2), 16),
+            (c.clone(), q(6, 5), whole(-1), 16),
+            (c.clone(), q(6, 5), q(3, 4), 49),
+            (c.clone(), q(6, 5), q(3, 4), 62),
+            (c.clone(), q(6, 5), q(3, 4), u32::MAX),
+        ];
+        for (c, k1, b, f) in cases {
+            outside(match_terms(&c, &[0], D3[0], k1, b, f), "BM25");
+            outside(best_match(&c, &[0], &D3, k1, b, f, &rule), "BM25");
+            outside(verify_match(&c, &[0], &D3, k1, b, f, &rule, &m), "BM25");
+            // The parameters are read even where there are no documents.
+            outside(best_match(&c, &[0], &NONE, k1, b, f, &rule), "BM25");
+            outside(verify_match(&c, &[0], &NONE, k1, b, f, &rule, &m), "BM25");
+            assert!(c.bm25(&[0], D3[0], k1, b, f).is_err());
+        }
+        // A collection of no terms: a document that holds a query term has no length to stand against.
+        let mut blank = Collection::new();
+        blank.add(&[]).unwrap();
+        let one = Rational::ONE;
+        let docs: [&[usize]; 1] = [&[0]];
+        outside(match_terms(&blank, &[0], &[0], one, one, 16), "BM25");
+        outside(best_match(&blank, &[0], &docs, one, one, 16, &rule), "BM25");
+        let nothing =
+            Match::new(3, decide(&[whole(0)], &above(whole(3))).unwrap(), vec![]).unwrap();
+        outside(
+            verify_match(&blank, &[0], &docs, one, one, 16, &rule, &nothing),
+            "BM25",
+        );
+        assert_eq!(
+            match_terms(&blank, &[0], &[1], one, one, 16).unwrap(),
+            vec![]
+        );
+        assert!(!match_terms(&blank, &[0], &[0], one, Rational::ZERO, 16)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn what_does_not_fit_is_refused() {
+        let (c, rule) = (collection(&D3), above(Rational::ZERO));
+        let m = found(&D3, &[0], 16, &rule);
+        // The widened margin.
+        let wide = above(whole(i128::MAX));
+        overflows(best_match(&c, &[0], &D3, q(6, 5), q(3, 4), 16, &wide));
+        overflows(verify_match(&c, &[0], &D3, q(6, 5), q(3, 4), 16, &wide, &m));
+        // It fits where no term of the query can add.
+        let m1 = best_match(&c, &[1], &D3, q(6, 5), q(3, 4), 16, &wide).unwrap();
+        assert_eq!(
+            (m1.slack(), m1.decision().rule().margin()),
+            (0, &whole(i128::MAX))
+        );
+        // A product of the score, as BM25 refuses it, even for a document of no query term.
+        let (huge, b) = (whole(i128::MAX), q(3, 4));
+        overflows(c.bm25(&[0], D3[0], huge, b, 16));
+        overflows(match_terms(&c, &[0], D3[0], huge, b, 16));
+        overflows(match_terms(&c, &[0], &[2], huge, b, 16));
+        overflows(best_match(&c, &[0], &D3, huge, b, 16, &rule));
+        overflows(verify_match(&c, &[0], &D3, huge, b, 16, &rule, &m));
+        let small = Rational::new(1, (1 << 100) + 1).unwrap();
+        assert_eq!(
+            match_terms(&c, &[0], D3[0], small, b, 16).unwrap(),
+            vec![(0, 48296)]
+        );
+        // A margin that fits once widened, and a best less the margin that does not.
+        let thin = above(Rational::new(1, (1 << 120) + 1).unwrap());
+        overflows(best_match(&c, &[0], &D3, q(6, 5), q(3, 4), 16, &thin));
+        // The checker returns the same refusal for a match claimed under that rule.
+        let margin = thin.margin().checked_add(&whole(3)).unwrap();
+        let widened = Rule::new(Some(Rational::ZERO), None, margin).unwrap();
+        let best = Some(whole(20885));
+        let claimed = Decision::new(widened, 3, best, vec![0], best).unwrap();
+        let forged = Match::new(3, claimed, vec![vec![(0, 20885)]]).unwrap();
+        overflows(verify_match(
+            &c,
+            &[0],
+            &D3,
+            q(6, 5),
+            q(3, 4),
+            16,
+            &thin,
+            &forged,
+        ));
+    }
+
+    #[test]
+    fn the_sizes_are_read_to_their_limits_and_refused_past_them() {
+        let (c, rule) = (
+            collection(&[&[0, 1, 2, 3, 4], &[5], &[6]]),
+            plain(Rational::ZERO),
+        );
+        let (k1, b) = (q(6, 5), q(3, 4));
+        let m = best_match(&c, &[0], &NONE, k1, b, 16, &rule).unwrap();
+        // The query.
+        let most = vec![0usize; MAX_MATCH_QUERY];
+        let past = vec![0usize; MAX_MATCH_QUERY + 1];
+        assert_eq!(match_slack(&c, &most).unwrap(), 3 * (1 << 16));
+        assert_eq!(match_terms(&c, &most, &[0], k1, b, 16).unwrap().len(), 1);
+        let full = best_match(&c, &most, &[[0]], k1, b, 16, &rule).unwrap();
+        assert!(verify_match(&c, &most, &[[0]], k1, b, 16, &rule, &full)
+            .unwrap()
+            .is_empty());
+        outside(match_slack(&c, &past), "a match");
+        outside(match_terms(&c, &past, &[0], k1, b, 16), "a match");
+        outside(best_match(&c, &past, &NONE, k1, b, 16, &rule), "a match");
+        outside(
+            verify_match(&c, &past, &NONE, k1, b, 16, &rule, &m),
+            "a match",
+        );
+        // The documents: four terms each is the most the group may carry, five is past it.
+        let four = vec![[0usize, 1, 2, 3]; MAX_MATCH_DOCUMENTS];
+        let all = best_match(&c, &[0, 1, 2, 3, 4], &four, k1, b, 16, &rule).unwrap();
+        assert_eq!(
+            (all.decision().tied().len(), all.carried()[65535].len()),
+            (1 << 16, 4)
+        );
+        assert!(
+            verify_match(&c, &[0, 1, 2, 3, 4], &four, k1, b, 16, &rule, &all)
+                .unwrap()
+                .is_empty()
+        );
+        let five = vec![[0usize, 1, 2, 3, 4]; MAX_MATCH_DOCUMENTS];
+        outside(
+            best_match(&c, &[0, 1, 2, 3, 4], &five, k1, b, 16, &rule),
+            "a match",
+        );
+        let blank = vec![[0usize; 0]; MAX_MATCH_DOCUMENTS + 1];
+        outside(best_match(&c, &[0], &blank, k1, b, 16, &rule), "a match");
+        outside(
+            verify_match(&c, &[0], &blank, k1, b, 16, &rule, &m),
+            "a match",
+        );
+        assert!(best_match(&c, &[0], &blank[1..], k1, b, 16, &rule).is_ok());
+    }
+
+    #[test]
+    fn a_match_made_by_hand_is_held_to_its_form() {
+        let rule = plain(Rational::ZERO);
+        let tied = |n: usize| {
+            let best = (n > 0).then_some(whole(1));
+            Decision::new(rule.clone(), n, best, (0..n).collect(), None).unwrap()
+        };
+        let made = Match::new(
+            u64::MAX,
+            tied(2),
+            vec![vec![(0, 1), (usize::MAX, i128::MAX - 1)], vec![]],
+        )
+        .unwrap();
+        assert_eq!(
+            (made.slack(), made.scores()),
+            (u64::MAX, vec![i128::MAX, 0])
+        );
+        assert!(made
+            .text()
+            .starts_with("rank-match\nslack 18446744073709551615\npick-decision\n"));
+        assert!(made.text().ends_with(&format!(
+            "carried 0 0:1 {}:{}\ncarried 1 none\n",
+            usize::MAX,
+            i128::MAX - 1
+        )));
+        assert_eq!(made.digest().len(), 64);
+        // One list for each tied document.
+        outside(Match::new(0, tied(1), vec![]), "a match");
+        outside(Match::new(0, tied(0), vec![vec![]]), "a match");
+        // A sum above 0, the terms rising strictly.
+        outside(Match::new(0, tied(1), vec![vec![(0, 0)]]), "a match");
+        outside(Match::new(0, tied(1), vec![vec![(0, -1)]]), "a match");
+        outside(
+            Match::new(0, tied(1), vec![vec![(0, i128::MIN)]]),
+            "a match",
+        );
+        outside(
+            Match::new(0, tied(1), vec![vec![(1, 1), (0, 1)]]),
+            "a match",
+        );
+        outside(
+            Match::new(0, tied(1), vec![vec![(1, 1), (1, 1)]]),
+            "a match",
+        );
+        // A sum that leaves i128.
+        overflows(Match::new(0, tied(1), vec![vec![(0, i128::MAX), (1, 1)]]));
+        // The sizes.
+        let long: Vec<(usize, i128)> = (0..=MAX_MATCH_QUERY).map(|t| (t, 1)).collect();
+        assert!(Match::new(0, tied(1), vec![long[1..].to_vec()]).is_ok());
+        outside(Match::new(0, tied(1), vec![long.clone()]), "a match");
+        assert!(Match::new(0, tied(4), vec![long[1..].to_vec(); 4]).is_ok());
+        outside(
+            Match::new(0, tied(5), vec![long[1..].to_vec(); 5]),
+            "a match",
+        );
+        let many = Decision::new(
+            rule.clone(),
+            MAX_MATCH_DOCUMENTS + 1,
+            Some(whole(1)),
+            vec![],
+            None,
+        )
+        .unwrap();
+        outside(Match::new(0, many, vec![]), "a match");
+        let most = Decision::new(
+            rule.clone(),
+            MAX_MATCH_DOCUMENTS,
+            Some(whole(1)),
+            vec![],
+            None,
+        )
+        .unwrap();
+        assert!(Match::new(0, most, vec![]).is_ok());
     }
 }

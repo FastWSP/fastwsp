@@ -8,6 +8,7 @@
 
 mod align;
 mod bytes;
+mod fact;
 mod graph_parts;
 mod infer;
 mod logic;
@@ -20,6 +21,8 @@ mod span;
 mod tally;
 mod token;
 mod wide;
+
+mod rank_match;
 
 use fastwsp::ground::{bits, block, edit, gate, graph, lex, lp, net, num, seed, text, vec};
 use fastwsp::host::{protocol, socket, task};
@@ -9031,5 +9034,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     score::register(m)?;
     graph_parts::register(m)?;
     sample::register(m)?;
+    fact::register(m)?;
+    rank_match::register(m)?;
     Ok(())
 }

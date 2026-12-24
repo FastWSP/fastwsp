@@ -395,6 +395,10 @@ In order of publication. The notebook cites each one in the section that uses it
   the weight with no relevance information (eq. 3.3) and the saturated, length-normalised term frequency (eq. 3.12–3.15),
   summed over the query's terms. Credited in `RANK-BM25`, extended: the logarithm is in base 2 and each term's weight
   floored at 2^f, so a score lies within 3 units a query term below the real one; the collection is a fold.
+  Credited in `RANK-MATCH`, extended: each term's part of the score is floored at 0, so that a term found in half the
+  collection or more adds nothing, where eq. 3.3 as printed turns below zero; the best match is given as one tie group
+  or as nothing, with a lead proved for the real scores, the sum each term carried, and a checker. The floor is taken
+  from no source read here; the proof and the checker are the crate's own.
 - McCallum, A., & Nigam, K. (1998). [A Comparison of Event Models for Naive Bayes Text
   Classification](https://www.cs.tufts.edu/~nr/cs257/archive/andrew-mccallum/event-models.pdf). AAAI-98 Workshop on
   Learning for Text Categorization, 41–48. The multinomial event model: the class prior (eq. 4), the word estimate

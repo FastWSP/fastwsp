@@ -7,6 +7,51 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::fact`, a set of typed statements over numbers and two such sets joined (FACT-STORE, FACT-MERGE). A
+  `fact::Fact` is a subject, a relation, a value (`fact::Value`: the number of a name or a whole number), whether it
+  is denied, a source and a sureness from 0 to 1, the numbers being those of a `scan::Names` table. `fact::Store::new(
+  names, single, limit)` holds statements as a set in one canonical order: `insert`, `len`, `get`, `contains`,
+  `range(subject, relation)`, and `bytes()`, `digest()` and `Store::read(bytes, names, limit)`, the same bytes and
+  digest for every order of arrival. `fact::merge(a, b)` is the union of two stores over one table, commutative,
+  associative and idempotent, with nothing overwritten: where two holders disagree both statements stand.
+  `count(found)` and `findings(found, skip, most)` give every agreement of two sources, every statement beside its
+  denial and every two values where a relation allows one (`fact::Found`), each a `fact::Finding` with both
+  witnesses, in pages of at most 65,536. `fact::verify_merge(a, b, merged)` and `fact::verify(store, found, findings,
+  budget)` give the reasons a merged store or a list of findings is not exactly right, from the stores alone. A store
+  holds at most 4,194,304 statements and refuses past its limit
+  ([§6.55 of the design](FASTWSP-SPEC-LLD.md#655-statements-held-as-a-set-and-two-sets-joined-fact-store-fact-merge)). Python `fastwsp.ground.fact.Store`,
+  `merge`, `findings_bytes`, `findings_digest`, `verify_merge` and `verify`, a statement the tuple `(subject,
+  relation, kind, value, denied, source, sureness)` and a finding `(found, first, second)`; JavaScript
+  `ground.fact.Store`, `merge`, `findingsBytes`, `findingsDigest`, `verifyMerge` and `verify`, a statement a frozen
+  record whose whole value is its decimal text and whose sureness is exact text. The digests of a store and of a list
+  of findings are the same on the three.
+- The memory run's cases `fact-store` and `fact-merge`, in Rust, Python and JavaScript, and the regression case
+  `fact_store_and_merge`. In Rust a store of 100,000 statements holds 10,485,764 bytes, 131,072 places of 80 and its
+  one single relation, and two such stores joined, with a page of 65,536 findings, 27,534,340, the figures §6.55
+  gives.
+- `measure::rank::best_match`, `match_terms`, `match_slack`, `verify_match` and `Match` (RANK-MATCH): the best match
+  for a query as one tie group, or nothing. The score is BM25's with each term's part floored at 0, so a term found
+  in half the collection or more adds nothing and never takes away; `match_terms` gives the sum each query term
+  carries for one document. `best_match` scores every document in whole numbers and gives the decision to
+  `ground::pick::decide` under the caller's rule, its margin widened by `match_slack`, 3 units for every place of the
+  query whose term can add, which is how far a computed score may lie below the real one. So every document outside
+  the tie group is below the best, in the real scores, by more than the caller's margin; where the best fails the
+  rule's floor, or there is no document, the answer is nothing; and it never picks among the tied. A `Match` holds
+  the slack, the decision and the sums each term carried for each tied document, with a canonical text, bytes and a
+  SHA-256 digest, and `verify_match` computes it again from the collection's counts and gives the reasons it does
+  not hold. At most 2¹⁶ documents, 2¹⁶ query terms and 2¹⁸ carried pairs are read; past these a call is refused.
+  `Collection::bm25` and `Collection::rank` are unchanged
+  ([§6.56 of the design](FASTWSP-SPEC-LLD.md#656-a-match-that-can-say-nothing-or-these-tie-rank-match)).
+- Python `fastwsp.measure.rank.Match`, `best_match`, `match_terms`, `match_slack` and `verify_match`, the rule and
+  the decision those of `fastwsp.ground.pick`; JavaScript `measure.rank.Match`, `bestMatch`, `matchTerms`,
+  `matchSlack` and `verifyMatch`, a sum as decimal text.
+- The memory run's case `match`, in Rust, Python and JavaScript: the BM25 case's 1,000 documents matched for its
+  query of five terms under a margin that ties them all, held in Rust to the figure of §6.56 for a match.
+
 ## 0.9.6
 
 ### Fixed

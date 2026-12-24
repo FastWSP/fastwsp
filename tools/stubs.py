@@ -62,6 +62,7 @@ BUILT = {
     "Repaired": ("tuple[{PyNetwork} | None, tuple[Literal[\"outputs\", \"inputs\"], list[int]]"
                  " | tuple[Literal[\"program\"], str] | None]"),
     "Judged": JUDGED,
+    "FactOut": "tuple[int, int, str, int, bool, int, Fraction]",
     # fastwsp.ground
     "fastwsp.ground.align.error_rate ->": FRACTION,
     "fastwsp.ground.block.Block.from_i32(numerators)": "Buffer | Sequence[int]",
@@ -255,6 +256,8 @@ BUILT = {
     "fastwsp.measure.stat.selection_gain ->": "tuple[Fraction, float]",
     "fastwsp.measure.stat.width ->": FRACTION,
     "fastwsp.measure.rank.AveragePrecision.exact ->": "Fraction | None",
+    "fastwsp.measure.rank.Match.carried ->": "tuple[tuple[tuple[int, int], ...], ...]",
+    "fastwsp.measure.rank.Match.scores ->": "tuple[int, ...]",
     "fastwsp.measure.rank.normalized_cumulated_gain ->": "list[Fraction]",
     "fastwsp.measure.rank.precision_at_k ->": FRACTION,
     "fastwsp.measure.score.ClassCounts.precision ->": "Fraction | None",
@@ -288,6 +291,9 @@ CONVERSIONS = {
     "Answer": "object",
     "EditArg": "str | {PyEdit}",
     "Paths": "tuple[str, ...]",
+    "FactIn": f"tuple[int, int, str, int, bool, int, {EXACT}]",
+    "FindingIn": (f"tuple[str, tuple[int, int, str, int, bool, int, {EXACT}],"
+                  f" tuple[int, int, str, int, bool, int, {EXACT}]]"),
 }
 WHOLE = {"u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize"}
 

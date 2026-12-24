@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components` and `sample`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge` and `match`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
          "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample"]
+         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -505,6 +505,48 @@ def case(name):
         before = peak_rss()
         limits = proportion(150, 300, Fraction(1, 20), 16, 128)  # noqa: F841
         at = quantile(values, Fraction(3, 4), 8)  # noqa: F841
+    elif name in ("fact-store", "fact-merge"):
+        try:
+            from fastwsp.ground.fact import Store, merge
+            from fastwsp.ground.scan import Names
+        except ImportError:
+            return None  # a release from before the store of statements: no line
+        words = Names([b"n%d" % i for i in range(1000)], 1 << 24)
+        said = [(i // 100, i // 10 % 10, "whole", i % 10, False, 0, 1) for i in range(100000)]
+        if name == "fact-store":
+            before = peak_rss()
+            store = Store(words, [1], 1 << 22)
+            for fact in said:
+                store.insert(fact)
+        else:
+            first, second = Store(words, [1], 1 << 22), Store(words, [1], 1 << 22)
+            for fact in said:
+                first.insert(fact)
+            for i, (s, r, k, v, _, _, c) in enumerate(said):
+                second.insert((s, r, k, v, i % 2 == 1, 1, c))
+            del said
+            before = peak_rss()
+            joined = merge(first, second)
+            counts = [joined.count(f) for f in ("agrees", "denied", "two_values")]
+            page = joined.findings("two_values", 0, 1 << 16)
+            if (len(joined), counts, len(page)) != (200000, [50000, 50000, 100000], 65536):
+                raise SystemExit("memory: fact-merge joined other stores")
+    elif name == "match":
+        try:
+            from fastwsp.ground.pick import Rule
+            from fastwsp.measure.rank import Collection, best_match
+        except ImportError:
+            return None  # a release from before a match that can say nothing: no line
+        from fractions import Fraction
+        documents = [[(j * 7919 + i * 104729) % 997 for i in range(100)] for j in range(1000)]
+        collection = Collection()
+        for d in documents:
+            collection.add(d)
+        wide = Rule(1 << 40)
+        before = peak_rss()
+        found = best_match(collection, [1, 17, 300, 512, 996], documents, Fraction(6, 5), Fraction(3, 4), 16, wide)
+        if len(found.decision.tied) != 1000:
+            raise SystemExit("memory: match tied another group")
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

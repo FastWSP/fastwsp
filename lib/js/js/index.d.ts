@@ -42,6 +42,15 @@ export declare namespace ground {
     const diff: typeof m.edit_diff;
     const projectOut: typeof m.edit_project_out;
   }
+  namespace fact {
+    const Store: typeof m.fact_Store;
+    type Store = m.fact_Store;
+    const findingsBytes: typeof m.fact_findings_bytes;
+    const findingsDigest: typeof m.fact_findings_digest;
+    const merge: typeof m.fact_merge;
+    const verify: typeof m.fact_verify;
+    const verifyMerge: typeof m.fact_verify_merge;
+  }
   namespace gate {
     const check: typeof m.gate_check;
     const spotCheck: typeof m.gate_spot_check;
@@ -383,18 +392,24 @@ export declare namespace measure {
     type AveragePrecision = m.AveragePrecision;
     const Collection: typeof m.Collection;
     type Collection = m.Collection;
+    const Match: typeof m.Match;
+    type Match = m.Match;
     const PageRank: typeof m.PageRank;
     type PageRank = m.PageRank;
     const averagePrecision: typeof m.rank_average_precision;
+    const bestMatch: typeof m.rank_best_match;
     const collectionBytes: typeof m.rank_collection_bytes;
     const collectionDigest: typeof m.rank_collection_digest;
     const collectionRead: typeof m.rank_collection_read;
     const cumulatedGain: typeof m.rank_cumulated_gain;
     const discountedCumulatedGain: typeof m.rank_discounted_cumulated_gain;
+    const matchSlack: typeof m.rank_match_slack;
+    const matchTerms: typeof m.rank_match_terms;
     const normalizedCumulatedGain: typeof m.rank_normalized_cumulated_gain;
     const normalizedDiscountedCumulatedGain: typeof m.rank_normalized_discounted_cumulated_gain;
     const pagerank: typeof m.rank_pagerank;
     const precisionAtK: typeof m.rank_precision_at_k;
+    const verifyMatch: typeof m.rank_verify_match;
   }
   namespace score {
     const ClassCounts: typeof m.ClassCounts;
