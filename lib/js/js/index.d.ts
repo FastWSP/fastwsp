@@ -47,10 +47,16 @@ export declare namespace ground {
     const spotCheck: typeof m.gate_spot_check;
   }
   namespace graph {
+    const Components: typeof m.Components;
+    type Components = m.Components;
+    const ComponentsFold: typeof m.ComponentsFold;
+    type ComponentsFold = m.ComponentsFold;
     const Propagated: typeof m.Propagated;
     type Propagated = m.Propagated;
     const Rows: typeof m.Rows;
     type Rows = m.Rows;
+    const components: typeof m.graph_components;
+    const componentsCheck: typeof m.graph_components_check;
     const propagate: typeof m.graph_propagate;
     const rowsDigest: typeof m.graph_rows_digest;
     const rowsRead: typeof m.graph_rows_read;
@@ -399,6 +405,17 @@ export declare namespace measure {
     type Confusion = m.Confusion;
     const checkConfusion: typeof m.score_check_confusion;
     const confusion: typeof m.score_confusion;
+  }
+  namespace sample {
+    const Proportion: typeof m.sample_Proportion;
+    type Proportion = m.sample_Proportion;
+    const Quantile: typeof m.sample_Quantile;
+    type Quantile = m.sample_Quantile;
+    const checkProportion: typeof m.sample_check_proportion;
+    const checkQuantile: typeof m.sample_check_quantile;
+    const proportion: typeof m.sample_proportion;
+    const proportionAtLeast: typeof m.sample_proportion_at_least;
+    const quantile: typeof m.sample_quantile;
   }
   namespace stat {
     const Choice: typeof m.Choice;

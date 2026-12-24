@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion"];
+  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -501,6 +501,30 @@ if (isMainThread) {
       mean.free();
     } else {
       line = false; // a release from before the table of true against given classes
+    }
+  } else if (name === "components") {
+    if (ground.graph?.components) {
+      const [from, to, counts] = [new Uint32Array(100000), new Uint32Array(100000), new Uint32Array(100000).fill(1)];
+      for (let v = 0; v < 100000; v++) [from[v], to[v]] = [v, (v + 1) % 100000];
+      const rows = new ground.graph.Rows(100000, from, to, counts);
+      before = memory();
+      held = ground.graph.components(rows);
+      held.rows = rows;
+      if (held.count() !== 1) throw new Error("memory: components parted another graph");
+    } else {
+      line = false; // a release from before the connected parts
+    }
+  } else if (name === "sample") {
+    if (fastwsp.measure.sample?.quantile) {
+      const values = Array.from({ length: 100000 }, (_, i) => `${i}/3`);
+      before = memory();
+      const limits = fastwsp.measure.sample.proportion(150, 300, "1/20", 16, 128);
+      held = fastwsp.measure.sample.quantile(values, "3/4", 8);
+      const reached = limits.bits;
+      limits.free();
+      if (reached !== 16 || held.value !== "899995/36") throw new Error("memory: sample measured another sample");
+    } else {
+      line = false; // a release from before the sample quantile
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn` and `score-confusion`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components` and `sample`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
          "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion"]
+         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -487,6 +487,24 @@ def case(name):
         for i in range(100000):
             table.add(i * 7919 % 1024, i % 1024)
         mean = table.mean_f1()  # noqa: F841
+    elif name == "components":
+        try:
+            from fastwsp.ground.graph import Rows, components
+        except ImportError:
+            return None  # a release from before the connected parts: no line
+        ring = Rows(100000, [(v, (v + 1) % 100000, 1) for v in range(100000)])
+        before = peak_rss()
+        parts = components(ring)  # noqa: F841
+    elif name == "sample":
+        try:
+            from fastwsp.measure.sample import proportion, quantile
+        except ImportError:
+            return None  # a release from before the sample quantile: no line
+        from fractions import Fraction
+        values = [Fraction(i, 3) for i in range(100000)]
+        before = peak_rss()
+        limits = proportion(150, 300, Fraction(1, 20), 16, 128)  # noqa: F841
+        at = quantile(values, Fraction(3, 4), 8)  # noqa: F841
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

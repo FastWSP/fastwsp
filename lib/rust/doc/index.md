@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 159 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 162 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -60,6 +60,7 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`TOKEN-SPAN`](crate::ground::token::Tokens) | words and sentences as offsets that tile the text | exact | 95 |
 | [`TOKEN-NAMES`](crate::ground::token::NameRules) | an identifier cut into words by a delivered rule table | exact | 95 |
 | [`LOGIC-FORMULA`](crate::ground::logic::parse) | formulas over linear comparisons: one text, one normal form of rows, clauses | exact | 90 |
+| [`GRAPH-COMPONENTS`](crate::ground::graph::Components) | connected parts, online, each node with a parent edge and a depth | exact | 90 |
 
 ## [`law`]
 
@@ -177,6 +178,8 @@ What does a score say under a budget, and how is it recorded?
 | [`SCORE-CONFUSION`](crate::measure::score::Confusion) | the table of true against given classes, and precision, recall and F1 from its counts | exact | 95 |
 | [`LEDGER-REPLAY`](crate::measure::ledger::replay) | replay to identical bytes | exact | 95 |
 | [`RANK-COLLECTION-BYTES`](crate::measure::rank::Collection::bytes) | a collection's counts as ledger fields | exact | 95 |
+| [`SAMPLE-QUANTILE`](crate::measure::sample::quantile) | a sample quantile by one of nine rules, the rule named by its number | exact | 95 |
+| [`SAMPLE-PROPORTION`](crate::measure::sample::proportion) | exact limits for a share of an endless pool, each limit enclosed between two fractions | certified | 82 |
 
 ## [`search`]
 

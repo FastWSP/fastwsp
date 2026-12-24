@@ -16,10 +16,12 @@
 
 mod align;
 mod bytes;
+mod graph_parts;
 mod infer;
 mod logic;
 mod lp_strict;
 mod pick;
+mod sample;
 mod scan;
 mod score;
 mod span;

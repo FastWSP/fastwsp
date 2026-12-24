@@ -87,7 +87,12 @@
 //! rules, then what follows from them, both kept;
 //! `score-confusion`, the table of true against given classes at the largest number of classes,
 //! 1,024, over 100,000 items, item `i` of true class `7919i mod 1,024` given `i mod 1,024`: the
-//! table, then its mean F1.
+//! table, then its mean F1;
+//! `components`, the connected parts of a ring of 100,000 nodes found from its rows, each node
+//! with its label, its parent edge and its depth;
+//! `sample`, the exact limits for 150 of 300 at `alpha = 1/20` on the grid `2^-16` under a budget
+//! of 128 limbs, then the quantile at 3/4 by rule 8 of 100,000 values in order, value `i` being
+//! `i/3`.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -105,7 +110,7 @@ mod workload;
 use fastwsp::ground::align::{diff_script, edit_script};
 use fastwsp::ground::bits::Bits;
 use fastwsp::ground::block::Block;
-use fastwsp::ground::graph::Rows;
+use fastwsp::ground::graph::{components, Rows};
 use fastwsp::ground::lex::{
     block_scores, hashed_counts, pair_likelihood, tile, Cutoff, PunktContextFold, PunktFold,
     Splitter, SuffixRules,
@@ -130,6 +135,7 @@ use fastwsp::measure::rank::{
     average_precision, discounted_cumulated_gain, normalized_discounted_cumulated_gain, pagerank,
     Collection,
 };
+use fastwsp::measure::sample::{proportion, quantile};
 use fastwsp::measure::score::{Confusion, MAX_CLASSES};
 use fastwsp::measure::stat::{mcnemar, split_gain, ChoiceFold, Permutations, TwoWayFold};
 use fastwsp::search::repair::{averaged_perceptron, perceptron, winnow, Winnow};
@@ -986,6 +992,38 @@ fn main() {
     });
     assert_eq!((table.items(), mean.classes()), (100_000, 1024));
     print("score-confusion", (peak, held));
+
+    let ring: Vec<(usize, usize, u64)> = (0..100_000_usize)
+        .map(|v| (v, (v + 1) % 100_000, 1))
+        .collect();
+    let ring = Rows::from_counts(100_000, &ring).expect("the ring");
+    let (peak, held, parts) = measure(|| components(&ring));
+    assert_eq!((parts.nodes(), parts.count()), (100_000, 1));
+    // The design's figures: twelve bytes a node held, and at most 48 a node while it works, a
+    // machine word being eight bytes here.
+    assert!(held == 12 * parts.nodes() && peak <= 48 * parts.nodes());
+    print("components", (peak, held));
+
+    let values = (0..100_000_i128)
+        .map(|i| Rational::new(i, 3).expect("a third"))
+        .collect::<Vec<_>>();
+    let alpha = Rational::new(1, 20).expect("a twentieth");
+    let p = Rational::new(3, 4).expect("three quarters");
+    let (limits_peak, limits_held, limits) =
+        measure(|| proportion(150, 300, &alpha, 16, 128).expect("the limits"));
+    let (peak, held, at) = measure(|| quantile(&values, &p, 8).expect("the quantile"));
+    assert_eq!(
+        (limits.bits, at.value),
+        (16, Rational::new(899_995, 36).expect("the value"))
+    );
+    // The bounds the design states for this module: 8 (14 L + 8) bytes for the limits under a
+    // budget of L limbs, here 128, and 2 KiB for the quantile, whose values are of eight limbs.
+    assert!(
+        limits_peak <= 8 * (14 * 128 + 8),
+        "the limits' peak {limits_peak} is past its bound"
+    );
+    assert!(peak <= 2048, "the quantile's peak {peak} is past its bound");
+    print("sample", (peak.max(limits_peak), held + limits_held));
 }
 
 /// The tally cases' 100,000 tokens of so many names: token `i` is `w` followed by the top of

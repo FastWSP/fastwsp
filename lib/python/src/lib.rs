@@ -8,10 +8,12 @@
 
 mod align;
 mod bytes;
+mod graph_parts;
 mod infer;
 mod logic;
 mod lp_strict;
 mod pick;
+mod sample;
 mod scan;
 mod score;
 mod span;
@@ -9027,5 +9029,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     logic::register(m)?;
     infer::register(m)?;
     score::register(m)?;
+    graph_parts::register(m)?;
+    sample::register(m)?;
     Ok(())
 }

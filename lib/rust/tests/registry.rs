@@ -225,22 +225,22 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 159);
+    assert_eq!(CAPABILITIES.len(), 162);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [116, 23, 8, 6, 6],
+        [118, 24, 8, 6, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 83);
+    assert_eq!(count(Capability::is_extension), 86);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 68, 81], "as published, extended, own");
+    assert_eq!(by_relation, [10, 71, 81], "as published, extended, own");
     assert_eq!(mean_cds(CAPABILITIES.iter()), "87.9");
     let by_band: Vec<usize> = Band::ALL
         .iter()
@@ -248,7 +248,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_band,
-        [86, 48, 13, 6, 6],
+        [87, 50, 13, 6, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -256,11 +256,11 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
         .collect();
     let want = [
-        (50, "92.3"),
+        (51, "92.3"),
         (15, "92.2"),
         (25, "91.6"),
         (16, "87.8"),
-        (33, "90.9"),
+        (35, "90.7"),
         (12, "74.6"),
         (8, "48.8"),
     ];
@@ -330,6 +330,7 @@ fn exactly_these_capabilities_are_implemented() {
             "TOKEN-SPAN",
             "TOKEN-NAMES",
             "LOGIC-FORMULA",
+            "GRAPH-COMPONENTS",
             "COUNT-PARAMS",
             "COUNT-EDIT",
             "COUNT-COMPILED",
@@ -419,6 +420,8 @@ fn exactly_these_capabilities_are_implemented() {
             "SCORE-CONFUSION",
             "LEDGER-REPLAY",
             "RANK-COLLECTION-BYTES",
+            "SAMPLE-QUANTILE",
+            "SAMPLE-PROPORTION",
             "ARM-NO-EDIT",
             "ARM-REFERENCE",
             "ARM-PLACEBO",
@@ -695,6 +698,16 @@ const COST_HELD_BY: &[(&str, &str, &str)] = &[
         "replay rebuilds only the eight catalogue tables",
     ),
     (
+        "SAMPLE-QUANTILE",
+        "WIDE-INTEGER",
+        "the wide numbers are held to a fixed number of limbs",
+    ),
+    (
+        "SAMPLE-QUANTILE",
+        "WIDE-RATIONAL",
+        "the wide numbers are held to a fixed number of limbs",
+    ),
+    (
         "ARM-TRAINED",
         "NUM-FLOAT",
         "Float's arithmetic only, one operation at a time",
@@ -781,7 +794,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [348, 119, 48]
+        [354, 119, 48]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));

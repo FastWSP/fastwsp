@@ -129,6 +129,16 @@ In order of publication. The notebook cites each one in the section that uses it
   multipliers that combine the rows to `0 ≤ a negative number` or to `0 < 0`, checked against the rows alone. The
   book attributes the first to Farkas (its reference "Farkas, 1902-1") and the second to Motzkin ("Motzkin's
   Transposition Theorem [1936-1]"); neither has yet been read here.
+- Galler, B. A., & Fisher, M. J. (1964). [An Improved Equivalence
+  Algorithm](https://doi.org/10.1145/364099.364331). Communications of the ACM, 7(5), 301–303. "Each equivalence class
+  will be represented by a tree", each node "linked to the node just above it in the tree", the table "constructed in
+  a single pass over the groups"; two trees combined by linking one root to the other, and a pair whose two roots are
+  already the same recognised as redundant (pp. 302–303). Their example, the statement (2) of p. 301 with its groups
+  of p. 302, gives two classes, which the crate's tests hold. Credited in `GRAPH-COMPONENTS`, extended: the smaller
+  tree hung under the larger, where they link "the higher-numbered root (i.e. the root appearing later in the table)"
+  to the lower-numbered; and the pairs that joined two trees kept, so that the witness's trees are made of edges of
+  the graph, where theirs link a root to a root. The second author's name is printed "Fisher" on the paper and in its
+  index record.
 - Moore, R. E. (1966). Interval Analysis. Prentice-Hall. Interval arithmetic, with outward rounding, for computing on
   a machine. Credited in `NUM-INTERVAL` and `BOUND-INTERVAL`.
 - Lovins, J. B. (1968). [Development of a stemming
@@ -254,6 +264,15 @@ In order of publication. The notebook cites each one in the section that uses it
   the relevant documents retrieved, and the precision after 100 documents. Credited in `RANK-PRECISION-AT-K` and
   `RANK-AVERAGE-PRECISION` as the earliest record of either that has been read; it names no earlier source for them,
   and none has been found.
+- Hyndman, R. J., & Fan, Y. (1996). Sample Quantiles in Statistical Packages. The American Statistician, 50(4),
+  361–365. A sample quantile as (1 − γ)·X_(j) + γ·X_(j+1) where (j − m)/n ≤ p < (j − m + 1)/n, for some m and
+  0 ≤ γ ≤ 1: "The value of γ is a function of j = ⌊pn + m⌋ and g = pn + m − j" (p. 361); Definitions 1 to 3 with
+  their γ (p. 362), and Definitions 4 to 9 with their m (pp. 363–364, Table 3); the six properties of Table 1
+  (p. 361), among them P6, the sample median at p = 1/2, and the definitions that keep each (Tables 2 and 3).
+  Credited in `SAMPLE-QUANTILE`, extended: exact fractions with no tolerance; an index below 1 taken as the first
+  value and one above n as the last, an end rule that is the library's own, since the paper states the form only
+  where (j − m)/n ≤ p < (j − m + 1)/n; no default rule; and the two order statistics, their places and the weight
+  returned with the value and checked by counting.
 - Hearst, M. A. (1997). [TextTiling: Segmenting Text into Multi-paragraph Subtopic
   Passages](https://aclanthology.org/J97-1003/). Computational Linguistics, 23(1), 33–64. Block comparison of
   token-sequences by the cosine of term counts, depth scores of the valleys by climbing to the peaks on each side,
@@ -281,6 +300,15 @@ In order of publication. The notebook cites each one in the section that uses it
   Conference, 41–48, read in its reprint in ACM SIGIR Forum 51(2), 2017, which keeps the original pages. Cumulated
   gain and discounted cumulated gain, with a logarithm of base b, and their worked example. Credited in `RANK-DCG`,
   whose discount at a base above 2 is their 2002 paper's.
+- Brown, L. D., Cai, T. T., & DasGupta, A. (2001). Interval Estimation for a Binomial Proportion. Statistical
+  Science, 16(2), 101–133. The Clopper–Pearson interval, "the inversion of the equal-tail binomial test": its ends
+  are "the solutions in p to the equations" P_p(X ≥ x) = α/2 and P_p(X ≤ x) = α/2, and it "guarantees that the
+  actual coverage probability is always equal to or above the nominal confidence level" (§4.2.1, p. 113). Credited
+  in `SAMPLE-PROPORTION` as the earliest record of these limits that has been read, extended: each limit is enclosed
+  between two neighbours of a grid by comparisons of whole numbers and never rounded, a stated share is decided
+  against the lower limit exactly, and an enclosure is checked by the other side of the sum. It is a later account
+  and not the origin: it names Clopper, C. J., & Pearson, E. S. (1934), The use of confidence or fiducial limits
+  illustrated in the case of the binomial, Biometrika, 26, 404–413, as the source, which has not yet been read here.
 - Pevzner, L., & Hearst, M. A. (2002). [A Critique and Improvement of an Evaluation Metric for Text
   Segmentation](https://aclanthology.org/J02-1002/). Computational Linguistics, 28(1), 19–36. Pk as it is computed:
   a probe of k units moved along the text, a penalty where the hypothesis and the reference disagree on whether its two
@@ -415,6 +443,14 @@ In order of publication. The notebook cites each one in the section that uses it
   bound on the add-back it cites Theorem 4.3.1.B of Knuth, D. E. (1998), The Art of Computer Programming, third
   edition, volume 2, Seminumerical Algorithms, Addison-Wesley, and it calls the same book "a good reference" for the
   Euclidean algorithm (p. 45). Knuth's book has not yet been read here.
+- McConnell, R. M., Mehlhorn, K., Näher, S., & Schweitzer, P. (2011). [Certifying
+  algorithms](https://doi.org/10.1016/j.cosrev.2010.09.009). Computer Science Review, 5(2), 119–161; read in its
+  preprint of August 30, 2010. A certifying algorithm "produces, with each output, a certificate or witness
+  (easy-to-verify proof) that the particular output has not been compromised by a bug" (abstract). The witness of the
+  connected components of an undirected graph: for each vertex the number of its component and a number within it,
+  every vertex of a component but one having a lower-numbered neighbour, checked edge by edge (§2.2, Tutorial Example
+  2, pp. 9–10 of the preprint), which cites no source for it. Credited in `GRAPH-COMPONENTS`, extended: each component
+  named by its least node, and each vertex given a parent edge and a depth in place of a number within its component.
 - Stafford, D. (2011, September 28). [Better Bit Mixing - Improving on MurmurHash3's 64-bit
   Finalizer](http://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html). Twiddling the Bits (blog). The
   Mix13 finalizer. Credited in `SEED-STREAMS`.
@@ -437,6 +473,14 @@ In order of publication. The notebook cites each one in the section that uses it
   the difference between correlated proportions or percentages, Psychometrika, 12, 153–157, for the test's
   statistic, and credit the mid-p approach to Lancaster, H. O. (1961), Significance tests in discrete distributions,
   Journal of the American Statistical Association, 56(294), 223–234. Neither has yet been read here.
+- Alkassar, E., Böhme, S., Mehlhorn, K., & Rizkallah, C. (2014). [A Framework for the Verification of Certifying
+  Computations](https://arxiv.org/abs/1301.7462). Journal of Automated Reasoning, 52(3), 241–273; read in its arXiv
+  text of 2013. The witness that a graph is connected: a spanning tree held as a parent edge and a number for each
+  node, the number being what shows that the parent edges form a forest (§4.1). Credited in `GRAPH-COMPONENTS` as the
+  earliest record of that witness that has been read, extended: one such tree for each part, rooted at the part's
+  least node. This is not its origin: it cites earlier work on certifying algorithms by reference number, and which
+  works those are has not been read here; the survey of McConnell, Mehlhorn, Näher & Schweitzer (2011), read, gives a
+  witness of the connected components, and not this one.
 - Steele, G. L., Jr., Lea, D., & Flood, C. H. (2014). [Fast Splittable Pseudorandom Number
   Generators](https://doi.org/10.1145/2660193.2660195). OOPSLA 2014. SplitMix and its golden gamma, read at a counter.
   Credited in `SEED-STREAMS`.

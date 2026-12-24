@@ -5,5 +5,6 @@
 pub mod ledger;
 pub mod oracle;
 pub mod rank;
+pub mod sample;
 pub mod score;
 pub mod stat;

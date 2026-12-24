@@ -1086,6 +1086,32 @@ def logic_formula():
             run(lambda: canonical("statement p\nc: " + "not " * 64 + "p\n")))
 
 
+@case("ground.graph.components", "ground.graph.Components", "ground.graph.ComponentsFold",
+      "ground.graph.components_check")
+def graph_components():
+    from fastwsp.ground.graph import Components, ComponentsFold, Rows, components, components_check
+
+    def lists(parts):
+        return [parts.nodes(), parts.count(), parts.labels(), parts.parents(), parts.depths(), parts.digest(),
+                parts.bytes().hex(), repr(parts)]
+    rows = Rows(6, [(0, 5, 1), (5, 3, 1), (3, 5, 1), (3, 4, 1), (4, 2, 1), (2, 4, 1), (1, 1, 1)])
+    parts = components(rows)
+    fold = ComponentsFold(6)
+    pushed = [fold.push(u, v) for u, v in [(5, 4), (0, 1), (4, 3), (1, 2), (2, 0), (2, 3)]]
+    other, half = ComponentsFold(6), ComponentsFold(6)
+    other.push(1, 2)
+    half.push(5, 0)
+    half.merge(other)
+    half.merge(half)
+    forged = Components.from_parts([0, 1, 0, 0, 0, 0], [0, 1, 4, 5, 3, 3], [0, 0, 4, 2, 3, 1])
+    return [lists(parts), components_check(rows, parts), lists(components(Rows(0, []))), pushed, fold.count(),
+            lists(fold.finish()), half.count(), lists(half.finish()), repr(fold),
+            Components.from_parts(parts.labels(), parts.parents(), parts.depths()) == parts,
+            run(lambda: components_check(rows, forged)), run(lambda: components_check(Rows(5, []), parts)),
+            run(lambda: ComponentsFold((1 << 24) + 1)), run(lambda: fold.push(0, 6)),
+            run(lambda: fold.merge(ComponentsFold(5))), run(lambda: Components.from_parts([0], [], [0]))]
+
+
 @case("law.count.compiled_size", "law.count.edit_share", "law.count.edit_size", "law.count.params")
 def count_sizes():
     from fastwsp.law.count import compiled_size, edit_share, edit_size, params
@@ -1778,6 +1804,75 @@ def score_confusion():
     counts = ClassCounts(2**63, 2**63 - 1, 0)
     return (out, (fold.items, fold.counts, fold.pooled, fold.mean_recall().over_all, fold.digest()),
             (counts.both, counts.given_only, counts.true_only, counts.precision, counts.recall, counts.f1))
+
+
+@case("measure.sample.quantile", "measure.sample.Quantile", "measure.sample.check_quantile")
+def sample_quantile():
+    from fractions import Fraction
+    from fastwsp.measure.sample import Quantile, check_quantile, quantile
+
+    def refused(call):
+        try:
+            return call()
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}: {e}"
+
+    samples = [[1, 2, 4, 8, 16], [1, 2, 3, 4], [7], [1, 2, 2], [-2**127, 2**127 - 1],
+               [Fraction(-7, 3), Fraction(-1, 2), 0, Fraction(5, 9)]]
+    out = []
+    for sample in samples:
+        for rule in range(1, 10):
+            for p in (0, Fraction(1, 10), Fraction(1, 4), Fraction(2, 5), Fraction(1, 2), Fraction(3, 4), 1):
+                q = refused(lambda: quantile(sample, p, rule))
+                out.append(q if isinstance(q, str) else
+                           (q.rule, str(q.p), q.count, q.lower_index, q.upper_index, str(q.weight), str(q.lower),
+                            str(q.upper), str(q.value), q.digest(), check_quantile(sample[::-1], q)))
+    q = quantile(samples[0], Fraction(3, 4), 8)
+    forged = Quantile(q.rule, q.p, q.count, q.lower_index, q.upper_index, q.weight, q.lower, q.upper, q.value + 1)
+    refusals = [refused(lambda: quantile([], Fraction(1, 2), 7)), refused(lambda: quantile([2, 1], Fraction(1, 2), 7)),
+                refused(lambda: quantile([1, 2], Fraction(1, 2), 0)), refused(lambda: quantile([1, 2], Fraction(1, 2), 10)),
+                refused(lambda: quantile([1, 2], Fraction(3, 2), 7)), refused(lambda: quantile([1.5], Fraction(1, 2), 7)),
+                refused(lambda: quantile(samples[4], Fraction(1, 2**127 - 1), 9)), refused(lambda: Quantile.read(b""))]
+    return (out, q.bytes().hex(), repr(q), Quantile.read(q.bytes()) == q, check_quantile(samples[0], forged),
+            check_quantile([], q), refusals)
+
+
+@case("measure.sample.proportion", "measure.sample.Proportion", "measure.sample.proportion_at_least",
+      "measure.sample.check_proportion")
+def sample_proportion():
+    from fractions import Fraction
+    from fastwsp.measure.sample import Proportion, check_proportion, proportion, proportion_at_least
+
+    def refused(call):
+        try:
+            return call()
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}: {e}"
+
+    alpha = Fraction(1, 20)
+    out = []
+    for x, n, bits, budget in ((0, 0, 8, 64), (0, 1, 8, 64), (1, 1, 8, 64), (0, 30, 16, 64), (30, 30, 16, 64),
+                               (15, 30, 16, 64), (29, 30, 16, 64), (3, 10, 16, 64), (3, 10, 8, 64), (3, 10, 1, 64),
+                               (1, 2, 4, 64), (15, 30, 16, 6), (140, 280, 14, 64), (2, 3, 64, 64), (0, 261_952, 1, 4096)):
+        c = proportion(x, n, alpha, bits, budget)
+        out.append((c.successes, c.trials, str(c.alpha), c.bits, str(c.lower), str(c.upper), c.digest(),
+                    check_proportion(c, budget) if n < 1000 else None, proportion_at_least(x, n, alpha, c.lower, budget)))
+    for a in (Fraction(1, 10), Fraction(1, 100), Fraction(1, 2**127 - 1)):
+        out.append([(str(c.lower), str(c.upper)) for c in (proportion(x, 9, a, 12) for x in range(10))])
+    c = proportion(3, 10, alpha, 8)
+    step = Fraction(1, 256)
+    forged = [check_proportion(Proportion(3, 10, alpha, 8, c.lower + a * step, c.upper + b * step))
+              for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+    at_least = [proportion_at_least(30, 30, alpha, s) for s in (0, Fraction(1, 2), Fraction(7, 8), Fraction(8, 9), 1)]
+    refusals = [refused(lambda: proportion(2, 1, alpha)), refused(lambda: proportion(1, 2, 0)),
+                refused(lambda: proportion(1, 2, alpha, 0)), refused(lambda: proportion(1, 2, alpha, 65)),
+                refused(lambda: proportion(1, 2, alpha, 16, 0)), refused(lambda: proportion(15, 30, alpha, 16, 3)),
+                refused(lambda: proportion(0, 2**64 - 1, alpha, 64, 4096)),
+                refused(lambda: proportion_at_least(1, 2, alpha, Fraction(3, 2))),
+                refused(lambda: proportion_at_least(15, 30, alpha, Fraction(1, 2**127 - 1), 1)),
+                refused(lambda: check_proportion(proportion(15, 30, alpha), 10)), refused(lambda: Proportion.read(b""))]
+    return (out, c.bytes().hex(), repr(c), Proportion.read(c.bytes()) == c, forged, at_least, refusals,
+            [check_proportion(Proportion(1, 2, alpha, 0, lo, hi), 1) for lo, hi in ((0, 1), (0, 0), (1, 1), (1, 0))])
 
 
 # search

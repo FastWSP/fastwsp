@@ -6,6 +6,7 @@
 //! - GRAPH-ROWS weighted rows, held exactly and compactly: [`Rows`], implemented
 //! - GRAPH-PROPAGATE a fixed number of propagation steps in integers, every floor counted: [`propagate`], [`Propagated`], [`SCALE_BITS`], implemented
 //! - GRAPH-ROWS-BYTES weighted rows as ledger fields: [`Rows::record`], [`Rows::read`], [`Rows::digest`], [`rows_record`], [`rows_digest`], [`rows_read`], implemented
+//! - GRAPH-COMPONENTS connected parts, online, each node with a parent edge and a depth: [`Components`], [`ComponentsFold`], [`components`], [`components_check`], [`PARTS_FOLD_MAX_NODES`], implemented
 //!
 //! **Rows.** A graph of `n` nodes is held by its rows: for each node the nodes it points to, each
 //! with a whole weight, and the row's total. The share of an edge is its weight over its row's
@@ -24,6 +25,18 @@
 //! denominator, counted exactly; the restart loses less than a unit a start node a step, counted
 //! as a unit. Nothing is ever rounded up, and mass that a floor removes would only have added
 //! to the values, so each true value lies in `[lower, lower + slack]`, one slack for all.
+//!
+//! **Connected parts.** Read without direction, the edges of a graph part its nodes: two nodes
+//! are in one part when a path of edges joins them. [`ComponentsFold`] finds the parts online: it
+//! keeps an edge exactly when its two ends are not yet joined by the edges before it, so what it
+//! keeps is a forest of edges it was given, and two folds merge by handing over the edges kept.
+//! [`Components`] names each part by its least node and roots the part's tree there: every node
+//! has a parent edge and a depth. That is the witness Alkassar, Böhme, Mehlhorn & Rizkallah
+//! (2014, §4.1) give for a connected graph, a parent edge and a number for each node, the number
+//! being what shows that the parent edges form a forest; here there is one such tree for each
+//! part. [`components_check`] reads the rows and the witness and nothing else: every parent edge
+//! is an edge of the rows, the depths fall by one along the parents, so every node walks to a
+//! root of its own label along edges of the graph, and no edge joins two labels.
 
 use crate::ground::num::Rational;
 use crate::ground::text::{field, fields, hex, sha256, Fields};
@@ -727,6 +740,474 @@ pub fn rows_read(bytes: &[u8]) -> Result<Rows, Error> {
     Rows::read(bytes)
 }
 
+const COMPONENTS: &str = "graph components";
+const COMPONENTS_CHECK: &str = "graph components check";
+
+/// A node no part has taken yet, while [`ComponentsFold::finish`] works: no node has this number,
+/// rows holding at most `u32::MAX` nodes, each numbered below it.
+const UNSEEN: u32 = u32::MAX;
+
+/// The most nodes a [`ComponentsFold`] takes, `2^24`: a fold of that many holds at most 256 MiB.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::graph::{ComponentsFold, PARTS_FOLD_MAX_NODES};
+/// assert_eq!(PARTS_FOLD_MAX_NODES, 1 << 24);
+/// assert!(ComponentsFold::new(PARTS_FOLD_MAX_NODES + 1).is_err());
+/// ```
+pub const PARTS_FOLD_MAX_NODES: usize = 1 << 24;
+
+/// The first line of a value's bytes: the text, then the fewest spaces that make the line with
+/// its line feed a multiple of 8 bytes, then the line feed.
+fn headed(text: String) -> Vec<u8> {
+    let mut out = text.into_bytes();
+    let spaces = (8 - (out.len() + 1) % 8) % 8;
+    out.resize(out.len() + spaces, b' ');
+    out.push(b'\n');
+    out
+}
+
+/// The connected parts of a graph whose edges are read without direction (GRAPH-COMPONENTS), with
+/// the witness that they are so: for each node its part's label, which is the part's least node,
+/// the other end of its parent edge and its depth. A part's least node is its root: its own
+/// parent, at depth 0. Any other node's parent is the next node on its path to the root, and its
+/// depth is that path's length.
+///
+/// The value is its own certificate: [`components_check`] reads it beside the rows and calls
+/// nothing that made it.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::graph::{components, components_check, Rows};
+///
+/// // 0 -> 1 -> 2, and 3 alone: read without direction, two parts.
+/// let rows = Rows::from_counts(4, &[(0, 1, 1), (1, 2, 1)])?;
+/// let parts = components(&rows);
+/// assert_eq!((parts.nodes(), parts.count()), (4, 2));
+/// assert_eq!(parts.labels(), &[0, 0, 0, 3]);
+/// assert_eq!(parts.parents(), &[0, 0, 1, 3]);
+/// assert_eq!(parts.depths(), &[0, 1, 2, 0]);
+/// components_check(&rows, &parts)?;
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Components {
+    labels: Vec<u32>,
+    parents: Vec<u32>,
+    depths: Vec<u32>,
+    count: usize,
+}
+
+impl Components {
+    /// Parts from their three lists, a label, a parent and a depth for each node, so that a
+    /// witness made elsewhere can be put to [`components_check`]. Refused: lists of unequal
+    /// lengths. Nothing else is judged here: the check judges.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::graph::{components, components_check, Components, Rows};
+    ///
+    /// let rows = Rows::from_counts(2, &[(0, 1, 1)])?;
+    /// let made = Components::from_parts(vec![0, 0], vec![0, 0], vec![0, 1])?;
+    /// assert_eq!(made, components(&rows));
+    /// // A witness that claims two parts where an edge joins them is refused by the check.
+    /// let forged = Components::from_parts(vec![0, 1], vec![0, 1], vec![0, 0])?;
+    /// assert!(components_check(&rows, &forged).is_err());
+    /// assert!(Components::from_parts(vec![0], vec![], vec![0]).is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn from_parts(
+        labels: Vec<u32>,
+        parents: Vec<u32>,
+        depths: Vec<u32>,
+    ) -> Result<Components, Error> {
+        if labels.len() != parents.len() || labels.len() != depths.len() {
+            return Err(refuse(
+                COMPONENTS,
+                format!(
+                    "{} labels, {} parents and {} depths: each node has one of each",
+                    labels.len(),
+                    parents.len(),
+                    depths.len()
+                ),
+            ));
+        }
+        let count = labels
+            .iter()
+            .enumerate()
+            .filter(|(v, label)| **label as usize == *v)
+            .count();
+        Ok(Components {
+            labels,
+            parents,
+            depths,
+            count,
+        })
+    }
+
+    /// The number of nodes.
+    pub fn nodes(&self) -> usize {
+        self.labels.len()
+    }
+
+    /// The number of parts: the nodes that are their own label.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// For each node the least node of its part.
+    pub fn labels(&self) -> &[u32] {
+        &self.labels
+    }
+
+    /// For each node the other end of its parent edge; itself for a root.
+    pub fn parents(&self) -> &[u32] {
+        &self.parents
+    }
+
+    /// For each node its depth: 0 for a root, else its parent's depth and one.
+    pub fn depths(&self) -> &[u32] {
+        &self.depths
+    }
+
+    /// The canonical bytes: the line `graph-components <n> <count>`, filled with spaces to a
+    /// multiple of 8 bytes with its line feed, then the labels, the parents and the depths, each a
+    /// `u32` in little-endian order: `12·n` bytes after the line.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::graph::{components, Rows};
+    ///
+    /// let parts = components(&Rows::from_counts(2, &[(0, 1, 1), (1, 0, 1)])?);
+    /// let bytes = parts.bytes();
+    /// assert_eq!(&bytes[..24], b"graph-components 2 1   \n");
+    /// assert_eq!(&bytes[24..], &[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0]);
+    /// assert!(parts.digest().starts_with("80d79032e9f7073f"));
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = headed(format!(
+            "graph-components {} {}",
+            self.labels.len(),
+            self.count
+        ));
+        out.reserve_exact(12 * self.labels.len());
+        for list in [&self.labels, &self.parents, &self.depths] {
+            for number in list {
+                out.extend_from_slice(&number.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// The SHA-256 of [`Components::bytes`], in lowercase hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// Connected parts found online (GRAPH-COMPONENTS): edges arrive one at a time, and the fold
+/// keeps exactly the edges that joined two parts, so what it keeps is a forest of edges it was
+/// given. Two folds over the same nodes merge, and the parts do not depend on the order of the
+/// edges or on where the stream was cut.
+///
+/// It holds two `u32` a node and 8 bytes an edge kept, at most `16·n` bytes. A push walks up two
+/// trees to their tops, at most the logarithm of `n` steps up each: the smaller part is hung under
+/// the larger.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::graph::ComponentsFold;
+///
+/// let mut left = ComponentsFold::new(4)?;
+/// assert!(left.push(0, 1)?); // joined two parts: kept
+/// assert!(!left.push(1, 0)?); // already joined: not kept
+/// let mut right = ComponentsFold::new(4)?;
+/// assert!(right.push(3, 2)?);
+/// assert!(right.push(2, 1)?);
+/// left.merge(&right)?;
+/// assert_eq!((left.nodes(), left.count()), (4, 1));
+/// let parts = left.finish();
+/// assert_eq!(parts.labels(), &[0, 0, 0, 0]);
+/// assert_eq!(parts.parents(), &[0, 0, 1, 2]);
+/// assert_eq!(parts.depths(), &[0, 1, 2, 3]);
+/// assert!(left.push(0, 4).is_err()); // no node 4
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct ComponentsFold {
+    above: Vec<u32>,
+    size: Vec<u32>,
+    kept: Vec<(u32, u32)>,
+}
+
+impl ComponentsFold {
+    /// A fold over `n` nodes, each a part of its own. Refused, before anything is allocated: more
+    /// than [`PARTS_FOLD_MAX_NODES`] nodes.
+    pub fn new(n: usize) -> Result<ComponentsFold, Error> {
+        if n > PARTS_FOLD_MAX_NODES {
+            return Err(refuse(
+                COMPONENTS,
+                format!("{n} nodes, past the {PARTS_FOLD_MAX_NODES} a fold takes"),
+            ));
+        }
+        Ok(Self::over(n))
+    }
+
+    /// A fold over `n` nodes, `n` at most `u32::MAX`.
+    fn over(n: usize) -> ComponentsFold {
+        ComponentsFold {
+            above: (0..n as u32).collect(),
+            size: vec![1; n],
+            kept: Vec::new(),
+        }
+    }
+
+    /// The number of nodes.
+    pub fn nodes(&self) -> usize {
+        self.above.len()
+    }
+
+    /// The number of parts so far: the nodes less the edges kept.
+    pub fn count(&self) -> usize {
+        self.above.len() - self.kept.len()
+    }
+
+    /// The top of the tree `v` hangs in.
+    fn top(&self, mut v: u32) -> u32 {
+        while self.above[v as usize] != v {
+            v = self.above[v as usize];
+        }
+        v
+    }
+
+    /// Joins the parts of `u` and `v`, the smaller tree under the larger one's top: `true` where
+    /// they were two parts, and the edge is then kept.
+    fn join(&mut self, u: u32, v: u32) -> bool {
+        let (a, b) = (self.top(u), self.top(v));
+        if a == b {
+            return false;
+        }
+        let (under, over) = if self.size[a as usize] < self.size[b as usize] {
+            (a, b)
+        } else {
+            (b, a)
+        };
+        self.above[under as usize] = over;
+        self.size[over as usize] += self.size[under as usize];
+        if self.kept.len() == self.kept.capacity() {
+            // Room for twice the edges kept, and never for more than a forest has, `n - 1`.
+            let most = self.above.len() - 1;
+            let wanted = (2 * self.kept.len()).clamp(1, most);
+            self.kept.reserve_exact(wanted - self.kept.len());
+        }
+        self.kept.push((u, v));
+        true
+    }
+
+    /// One edge between `u` and `v`, read without direction: `true` where it joined two parts,
+    /// and it is then kept; `false` where its ends were already joined, a loop among them.
+    /// Refused: a node not below `n`; the fold is then unchanged.
+    pub fn push(&mut self, u: usize, v: usize) -> Result<bool, Error> {
+        let n = self.above.len();
+        if u >= n || v >= n {
+            return Err(refuse(
+                COMPONENTS,
+                format!("the edge ({u}, {v}) names a node not below the {n} nodes"),
+            ));
+        }
+        Ok(self.join(u as u32, v as u32))
+    }
+
+    /// Takes in another fold over the same nodes: the edges it kept, in the order it kept them.
+    /// Refused: a fold over another number of nodes; this one is then unchanged.
+    pub fn merge(&mut self, other: &ComponentsFold) -> Result<(), Error> {
+        if other.above.len() != self.above.len() {
+            return Err(refuse(
+                COMPONENTS,
+                format!(
+                    "a fold over {} nodes merged into one over {}",
+                    other.above.len(),
+                    self.above.len()
+                ),
+            ));
+        }
+        for &(u, v) in &other.kept {
+            self.join(u, v);
+        }
+        Ok(())
+    }
+
+    /// The parts so far, each rooted at its least node, the parent edges being edges the fold
+    /// kept. It works in 4 bytes a node, 8 an edge kept and one machine word a node beyond the
+    /// fold, and returns `12·n` bytes.
+    pub fn finish(&self) -> Components {
+        let n = self.above.len();
+        // Each node's list of the nodes its kept edges join it to: `list[start[v]..start[v + 1]]`.
+        let mut start = vec![0usize; n + 2];
+        for &(u, v) in &self.kept {
+            start[u as usize + 2] += 1;
+            start[v as usize + 2] += 1;
+        }
+        for i in 2..n + 2 {
+            start[i] += start[i - 1];
+        }
+        let mut list = vec![0u32; 2 * self.kept.len()];
+        for &(u, v) in &self.kept {
+            for (from, to) in [(u, v), (v, u)] {
+                let at = &mut start[from as usize + 1];
+                list[*at] = to;
+                *at += 1;
+            }
+        }
+        let mut labels = vec![UNSEEN; n];
+        let mut parents = vec![0u32; n];
+        let mut depths = vec![0u32; n];
+        // Every node enters the queue once, a root when no lower node has reached it.
+        let mut queue: Vec<u32> = Vec::with_capacity(n);
+        let mut head = 0;
+        for root in 0..n {
+            if labels[root] != UNSEEN {
+                continue;
+            }
+            labels[root] = root as u32;
+            parents[root] = root as u32;
+            queue.push(root as u32);
+            while head < queue.len() {
+                let v = queue[head] as usize;
+                head += 1;
+                for &w in &list[start[v]..start[v + 1]] {
+                    if labels[w as usize] == UNSEEN {
+                        labels[w as usize] = root as u32;
+                        parents[w as usize] = v as u32;
+                        depths[w as usize] = depths[v] + 1;
+                        queue.push(w);
+                    }
+                }
+            }
+        }
+        Components {
+            labels,
+            parents,
+            depths,
+            count: n - self.kept.len(),
+        }
+    }
+}
+
+/// The connected parts of the rows, their edges read without direction and their weights not at
+/// all (GRAPH-COMPONENTS): what a [`ComponentsFold`] gives when it is pushed every edge in row
+/// order. It cannot fail, and has no limit beyond that of the rows. Beyond the rows, which are
+/// not copied, it peaks at `44·n` bytes where a machine word is 4 bytes and `48·n` where it is 8.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::graph::{components, components_check, Rows};
+///
+/// // A triangle 0 -> 1 -> 2 -> 0 joined to the pair 3 <-> 4, and 5 pointing at 4.
+/// let rows = Rows::from_counts(
+///     6,
+///     &[(0, 1, 1), (1, 2, 1), (2, 0, 1), (2, 3, 1), (3, 4, 1), (4, 3, 1), (5, 4, 1)],
+/// )?;
+/// let parts = components(&rows);
+/// assert_eq!(parts.count(), 1);
+/// assert_eq!(parts.labels(), &[0, 0, 0, 0, 0, 0]);
+/// assert_eq!(parts.parents(), &[0, 0, 1, 2, 3, 4]);
+/// assert_eq!(parts.depths(), &[0, 1, 2, 3, 4, 5]);
+/// components_check(&rows, &parts)?;
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn components(rows: &Rows) -> Components {
+    let n = rows.nodes();
+    let mut fold = ComponentsFold::over(n);
+    for u in 0..n {
+        for &v in rows.row(u).0 {
+            fold.join(u as u32, v);
+        }
+    }
+    fold.finish()
+}
+
+/// Checks parts against the rows, reading both and nothing else (GRAPH-COMPONENTS): `Ok` only
+/// where the labels are the connected parts of the rows, each named by its least node. In order:
+/// the sizes agree and every label and parent is a node; every parent edge is an edge of the
+/// rows, in one direction or the other; a root has depth 0 and its own label, and any other node
+/// its parent's depth and one, and its parent's label; no edge of the rows joins two labels; no
+/// label is above its node. The depths are what rule out a loop among the parents in one pass.
+/// Refused with the first node or edge that fails. It allocates nothing.
+///
+/// It does not prove that the witness is the one [`components`] gives: another forest of the
+/// same parts passes.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::graph::{components, components_check, Components, Rows};
+///
+/// let rows = Rows::from_counts(3, &[(0, 1, 1), (2, 1, 1)])?;
+/// components_check(&rows, &components(&rows))?;
+/// // Another true witness of the same parts passes: 2 hung under 1.
+/// let other = Components::from_parts(vec![0, 0, 0], vec![0, 0, 1], vec![0, 1, 2])?;
+/// components_check(&rows, &other)?;
+/// // A parent edge the rows do not hold is refused: 2 hung under 0.
+/// let forged = Components::from_parts(vec![0, 0, 0], vec![0, 0, 0], vec![0, 1, 1])?;
+/// assert!(components_check(&rows, &forged).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn components_check(rows: &Rows, parts: &Components) -> Result<(), Error> {
+    let no = |reason: String| Error::OutsideDomain {
+        operation: COMPONENTS_CHECK,
+        reason,
+    };
+    let n = rows.nodes();
+    let (labels, parents, depths) = (parts.labels(), parts.parents(), parts.depths());
+    if labels.len() != n {
+        let held = labels.len();
+        return Err(no(format!("parts of {held} nodes, rows of {n}")));
+    }
+    for v in 0..n {
+        if labels[v] as usize >= n || parents[v] as usize >= n {
+            return Err(no(format!("node {v}: a label or a parent not below {n}")));
+        }
+    }
+    let edge = |u: usize, v: usize| rows.row(u).0.binary_search(&(v as u32)).is_ok();
+    for (v, &p) in parents.iter().enumerate() {
+        if p as usize != v && !edge(v, p as usize) && !edge(p as usize, v) {
+            return Err(no(format!("node {v}: no edge joins it to its parent {p}")));
+        }
+    }
+    for v in 0..n {
+        let p = parents[v] as usize;
+        let held = if p == v {
+            depths[v] == 0 && labels[v] as usize == v
+        } else {
+            depths[p].checked_add(1) == Some(depths[v]) && labels[v] == labels[p]
+        };
+        if !held {
+            return Err(no(format!("node {v}: its depth or label does not follow")));
+        }
+    }
+    for (u, &label) in labels.iter().enumerate() {
+        for &v in rows.row(u).0 {
+            if labels[v as usize] != label {
+                return Err(no(format!("the edge ({u}, {v}) joins two parts")));
+            }
+        }
+    }
+    for (v, &label) in labels.iter().enumerate() {
+        if label as usize > v {
+            return Err(no(format!("node {v}: its label {label} is above it")));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1304,5 +1785,587 @@ mod rows_record_tests {
             }
             total(&bytes);
         }
+    }
+}
+
+#[cfg(test)]
+mod components_tests {
+    use super::*;
+
+    const REFUSED: &str = "graph components";
+
+    fn rows(n: usize, edges: &[(usize, usize)]) -> Rows {
+        let counted: Vec<(usize, usize, u64)> = edges.iter().map(|&(u, v)| (u, v, 1)).collect();
+        Rows::from_counts(n, &counted).unwrap()
+    }
+
+    fn fold(n: usize, edges: &[(usize, usize)]) -> ComponentsFold {
+        let mut fold = ComponentsFold::new(n).unwrap();
+        for &(u, v) in edges {
+            fold.push(u, v).unwrap();
+        }
+        fold
+    }
+
+    fn merged(n: usize, pieces: &[&[(usize, usize)]]) -> ComponentsFold {
+        let mut all = ComponentsFold::new(n).unwrap();
+        for piece in pieces {
+            all.merge(&fold(n, piece)).unwrap();
+        }
+        all
+    }
+
+    /// Galler & Fisher 1964: the statement (2) of p. 301 and its groups G1 to G6 of p. 302, the
+    /// names numbered in the order they enter the table, X, Y, Q, J, K, Z, U, V, M, N as 0 to 9,
+    /// each group a run of pairs. Every pair joins two trees, and the two classes are
+    /// {X, Y, Q, J, K, Z} and {U, V, M, N}, each named by its first name in the table, as their
+    /// roots are ("the root of any tree is always the first element encountered in a scan of the
+    /// table", p. 303).
+    #[test]
+    fn the_example_of_galler_and_fisher_has_their_two_classes() {
+        let pairs = [
+            (0, 1),
+            (2, 3),
+            (3, 4),
+            (1, 5),
+            (6, 7),
+            (1, 2),
+            (6, 8),
+            (8, 9),
+        ];
+        let mut made = ComponentsFold::new(10).unwrap();
+        for &(u, v) in &pairs {
+            assert!(made.push(u, v).unwrap(), "({u}, {v})");
+        }
+        // A pair inside one class joins nothing: V and M.
+        assert!(!made.push(7, 8).unwrap());
+        let parts = made.finish();
+        assert_eq!(parts.labels(), &[0, 0, 0, 0, 0, 0, 6, 6, 6, 6]);
+        assert_eq!((parts.nodes(), parts.count(), made.count()), (10, 2, 2));
+        let graph = rows(10, &pairs);
+        assert_eq!(components(&graph).labels(), parts.labels());
+        components_check(&graph, &parts).unwrap();
+        // Their trees link a root to a root, not along a pair: Q, the root of {Q, J, K}, is put
+        // under X when (Y, Q) is read (p. 303), and J, K and Z under the root of the tree they
+        // join. Taken as a witness, such a tree is refused here, the pair (X, Q) being no edge.
+        let theirs = Components::from_parts(
+            vec![0, 0, 0, 0, 0, 0, 6, 6, 6, 6],
+            vec![0, 0, 0, 2, 2, 0, 6, 6, 6, 6],
+            vec![0, 1, 1, 2, 2, 1, 0, 1, 1, 1],
+        )
+        .unwrap();
+        assert_eq!(
+            reason(components_check(&graph, &theirs)),
+            "node 2: no edge joins it to its parent 0"
+        );
+    }
+
+    /// The reason the check gives, which must be its own refusal.
+    fn reason(result: Result<(), Error>) -> String {
+        match result {
+            Err(Error::OutsideDomain {
+                operation: "graph components check",
+                reason,
+            }) => reason,
+            other => panic!("not a refusal of the check: {other:?}"),
+        }
+    }
+
+    /// The parts by closure, apart from the fold: each node's label is the least node of the set
+    /// that edges, read without direction, join it to. For 32 nodes at most.
+    fn closure(n: usize, edges: &[(usize, usize)]) -> Vec<u32> {
+        let mut joined: Vec<u32> = (0..n).map(|v| 1 << v).collect();
+        loop {
+            let before = joined.clone();
+            for &(u, v) in edges {
+                let both = joined[u] | joined[v];
+                (joined[u], joined[v]) = (both, both);
+            }
+            if joined == before {
+                break;
+            }
+        }
+        joined.iter().map(|set| set.trailing_zeros()).collect()
+    }
+
+    /// Nodes, edges, then the labels, the parents, the depths and the first sixteen hex digits of
+    /// the digest.
+    type Example = (
+        usize,
+        &'static [(usize, usize)],
+        &'static [u32],
+        &'static [u32],
+        &'static [u32],
+        &'static str,
+    );
+
+    const TRIANGLE_PAIR_TAIL: &[(usize, usize)] =
+        &[(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 3), (5, 4)];
+
+    const EXAMPLES: &[Example] = &[
+        (0, &[], &[], &[], &[], "d6f865101e067110"),
+        (1, &[], &[0], &[0], &[0], "6b5cd16e753159f0"),
+        (1, &[(0, 0)], &[0], &[0], &[0], "6b5cd16e753159f0"),
+        (
+            2,
+            &[(0, 1), (1, 0)],
+            &[0, 0],
+            &[0, 0],
+            &[0, 1],
+            "80d79032e9f7073f",
+        ),
+        (
+            4,
+            &[(0, 1), (1, 2)],
+            &[0, 0, 0, 3],
+            &[0, 0, 1, 3],
+            &[0, 1, 2, 0],
+            "f03e5b8818514ddd",
+        ),
+        (
+            6,
+            TRIANGLE_PAIR_TAIL,
+            &[0, 0, 0, 0, 0, 0],
+            &[0, 0, 1, 2, 3, 4],
+            &[0, 1, 2, 3, 4, 5],
+            "c51acd91801c0861",
+        ),
+        (
+            6,
+            &[(0, 5), (5, 3), (3, 5), (3, 4), (4, 2), (2, 4), (1, 1)],
+            &[0, 1, 0, 0, 0, 0],
+            &[0, 1, 4, 5, 3, 0],
+            &[0, 0, 4, 2, 3, 1],
+            "3bee04df14d06080",
+        ),
+        (
+            5,
+            &[(3, 1), (4, 1), (2, 0)],
+            &[0, 1, 0, 1, 1],
+            &[0, 1, 0, 1, 1],
+            &[0, 0, 1, 1, 1],
+            "568bd32cca5ecc05",
+        ),
+        (
+            8,
+            &[
+                (0, 1),
+                (1, 2),
+                (1, 7),
+                (2, 3),
+                (2, 6),
+                (3, 4),
+                (4, 2),
+                (4, 5),
+                (6, 3),
+                (6, 5),
+                (7, 0),
+                (7, 6),
+            ],
+            &[0, 0, 0, 0, 0, 0, 0, 0],
+            &[0, 0, 1, 2, 3, 4, 2, 1],
+            &[0, 1, 2, 3, 4, 5, 3, 2],
+            "a53d70c0d7edff52",
+        ),
+    ];
+
+    #[test]
+    fn the_examples_give_their_parts_their_bytes_and_their_digests() {
+        for &(n, edges, labels, parents, depths, digest) in EXAMPLES {
+            let rows = rows(n, edges);
+            let parts = components(&rows);
+            assert_eq!(parts.nodes(), n);
+            assert_eq!(parts.labels(), labels, "{edges:?}");
+            assert_eq!(parts.parents(), parents, "{edges:?}");
+            assert_eq!(parts.depths(), depths, "{edges:?}");
+            let mut distinct = labels.to_vec();
+            distinct.sort_unstable();
+            distinct.dedup();
+            assert_eq!(parts.count(), distinct.len(), "{edges:?}");
+            let line = format!("graph-components {n} {}", distinct.len());
+            let bytes = parts.bytes();
+            assert_eq!(bytes.len(), (line.len() + 1).div_ceil(8) * 8 + 12 * n);
+            assert!(bytes.starts_with(line.as_bytes()));
+            assert_eq!(&parts.digest()[..16], digest, "{edges:?}");
+            assert_eq!(parts.digest(), hex(&sha256(&bytes)));
+            components_check(&rows, &parts).unwrap();
+            let made =
+                Components::from_parts(labels.to_vec(), parents.to_vec(), depths.to_vec()).unwrap();
+            assert_eq!(made, parts);
+            assert_eq!(made.bytes(), bytes);
+        }
+    }
+
+    #[test]
+    fn the_bytes_of_two_joined_nodes_are_the_forty_eight_written_out() {
+        let parts = components(&rows(2, &[(0, 1), (1, 0)]));
+        let written: Vec<String> = parts.bytes().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            written.concat(),
+            "67726170682d636f6d706f6e656e7473203220312020200a\
+             000000000000000000000000000000000000000001000000"
+        );
+        // The first line is filled to a multiple of 8 bytes with its line feed, 40 at the most.
+        assert_eq!(headed("1234567".into()), b"1234567\n");
+        assert_eq!(headed("12345678".into()), b"12345678       \n");
+        let widest = headed("graph-components 4294967295 4294967295".into());
+        assert_eq!((widest.len(), widest[38], widest[39]), (40, b' ', b'\n'));
+        assert_eq!(
+            components(&rows(0, &[])).bytes(),
+            b"graph-components 0 0   \n"
+        );
+    }
+
+    #[test]
+    fn a_stream_of_edges_is_folded_cut_and_merged() {
+        let stream = [(5, 4), (0, 1), (4, 3), (1, 2), (2, 0), (2, 3)];
+        let mut whole = ComponentsFold::new(6).unwrap();
+        let kept: Vec<bool> = stream
+            .iter()
+            .map(|&(u, v)| whole.push(u, v).unwrap())
+            .collect();
+        assert_eq!(kept, [true, true, true, true, false, true]);
+        assert_eq!((whole.nodes(), whole.count()), (6, 1));
+        let parts = whole.finish();
+        assert_eq!(parts.labels(), &[0, 0, 0, 0, 0, 0]);
+        assert_eq!(parts.parents(), &[0, 0, 1, 2, 3, 4]);
+        assert_eq!(parts.depths(), &[0, 1, 2, 3, 4, 5]);
+        let cut = merged(6, &[&stream[..3], &stream[3..]]);
+        assert_eq!(cut.finish(), parts);
+        components_check(&rows(6, &stream), &cut.finish()).unwrap();
+        // A new fold changes nothing on either side, and neither does a copy of the fold itself.
+        let mut same = whole.clone();
+        same.merge(&ComponentsFold::new(6).unwrap()).unwrap();
+        same.merge(&whole).unwrap();
+        assert_eq!((same.count(), same.finish()), (1, parts.clone()));
+        let mut onto_new = ComponentsFold::new(6).unwrap();
+        onto_new.merge(&whole).unwrap();
+        assert_eq!((onto_new.count(), onto_new.finish()), (1, parts));
+        // A loop joins nothing, and no edge is no part joined.
+        let mut alone = ComponentsFold::new(3).unwrap();
+        assert!(!alone.push(1, 1).unwrap());
+        assert_eq!(alone.count(), 3);
+        assert_eq!(alone.finish().labels(), &[0, 1, 2]);
+        assert_eq!(alone.finish().depths(), &[0, 0, 0]);
+    }
+
+    #[test]
+    fn every_graph_of_up_to_four_nodes_has_its_parts_and_passes_the_check() {
+        for n in 0..=4usize {
+            for mask in 0u32..1 << (n * n) {
+                let edges: Vec<(usize, usize)> = (0..n * n)
+                    .filter(|i| (mask >> i) & 1 == 1)
+                    .map(|i| (i / n, i % n))
+                    .collect();
+                let rows = rows(n, &edges);
+                let parts = components(&rows);
+                assert_eq!(parts.labels(), closure(n, &edges), "{edges:?}");
+                let roots = (0..n).filter(|&v| parts.labels()[v] as usize == v);
+                assert_eq!(parts.count(), roots.count(), "{edges:?}");
+                components_check(&rows, &parts).unwrap();
+                // The edges above are in row order: the fold pushed with them gives the same value.
+                assert_eq!(parts, fold(n, &edges).finish(), "{edges:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_sequence_of_up_to_four_edges_on_three_nodes_folds_the_same_at_every_cut() {
+        for length in 0..=4u32 {
+            for code in 0..9usize.pow(length) {
+                let sequence: Vec<(usize, usize)> = (0..length)
+                    .map(|at| code / 9usize.pow(at) % 9)
+                    .map(|pair| (pair / 3, pair % 3))
+                    .collect();
+                let whole = fold(3, &sequence);
+                let labels = whole.finish().labels().to_vec();
+                assert_eq!(labels, closure(3, &sequence), "{sequence:?}");
+                let mut counted = ComponentsFold::new(3).unwrap();
+                let kept = sequence
+                    .iter()
+                    .filter(|&&(u, v)| counted.push(u, v).unwrap())
+                    .count();
+                assert_eq!(whole.count(), 3 - kept);
+                assert_eq!(whole.count(), whole.finish().count());
+                // Neither the order of the pushes nor the direction of an edge is read.
+                let turned: Vec<(usize, usize)> =
+                    sequence.iter().rev().map(|&(u, v)| (v, u)).collect();
+                assert_eq!(fold(3, &turned).finish().labels(), labels);
+                let rows = rows(3, &sequence);
+                for cut in 0..=sequence.len() {
+                    let (first, second) = sequence.split_at(cut);
+                    for pieces in [[first, second], [second, first]] {
+                        let both = merged(3, &pieces);
+                        assert_eq!(both.finish().labels(), labels, "{sequence:?} at {cut}");
+                        assert_eq!(both.count(), whole.count());
+                        components_check(&rows, &both.finish()).unwrap();
+                    }
+                    for second_cut in cut..=sequence.len() {
+                        let (a, b, c) =
+                            (first, &sequence[cut..second_cut], &sequence[second_cut..]);
+                        let mut left = fold(3, a);
+                        left.merge(&fold(3, b)).unwrap();
+                        left.merge(&fold(3, c)).unwrap();
+                        let mut right = fold(3, a);
+                        right.merge(&merged(3, &[b, c])).unwrap();
+                        assert_eq!(left.finish().labels(), right.finish().labels());
+                        assert_eq!(left.finish().labels(), labels);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_refused_is_refused_and_leaves_the_fold_as_it_was() {
+        let refused = |result: Result<bool, Error>| {
+            matches!(
+                result,
+                Err(Error::OutsideDomain {
+                    operation: REFUSED,
+                    ..
+                })
+            )
+        };
+        for n in [PARTS_FOLD_MAX_NODES + 1, usize::MAX] {
+            let new = ComponentsFold::new(n);
+            assert!(matches!(
+                new,
+                Err(Error::OutsideDomain {
+                    operation: REFUSED,
+                    ..
+                })
+            ));
+        }
+        let mut two = fold(2, &[]);
+        for (u, v) in [(0, 2), (2, 0), (2, 2), (usize::MAX, 0), (0, usize::MAX)] {
+            assert!(refused(two.push(u, v)), "({u}, {v})");
+        }
+        assert_eq!((two.count(), two.finish()), (2, fold(2, &[]).finish()));
+        let mut none = fold(0, &[]);
+        assert!(refused(none.push(0, 0)));
+        assert_eq!(
+            (none.nodes(), none.count(), none.finish().nodes()),
+            (0, 0, 0)
+        );
+        assert!(two.push(1, 0).unwrap());
+        let other = two.merge(&fold(3, &[(1, 2)]));
+        assert!(matches!(
+            other,
+            Err(Error::OutsideDomain {
+                operation: REFUSED,
+                ..
+            })
+        ));
+        assert_eq!((two.count(), two.finish().labels()), (1, &[0u32, 0][..]));
+        for (labels, parents, depths) in [(1, 0, 1), (1, 1, 0), (0, 1, 1), (2, 1, 1)] {
+            let made = Components::from_parts(vec![0; labels], vec![0; parents], vec![0; depths]);
+            assert!(matches!(
+                made,
+                Err(Error::OutsideDomain {
+                    operation: REFUSED,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn the_check_refuses_a_witness_that_is_not_true_and_passes_the_true_one() {
+        let rows6 = rows(6, TRIANGLE_PAIR_TAIL);
+        let truth = components(&rows6);
+        components_check(&rows6, &truth).unwrap();
+        type Lists<'a> = (&'a mut Vec<u32>, &'a mut Vec<u32>, &'a mut Vec<u32>);
+        let forged = |change: &dyn Fn(Lists)| {
+            let mut labels = truth.labels().to_vec();
+            let mut parents = truth.parents().to_vec();
+            let mut depths = truth.depths().to_vec();
+            change((&mut labels, &mut parents, &mut depths));
+            reason(components_check(
+                &rows6,
+                &Components::from_parts(labels, parents, depths).unwrap(),
+            ))
+        };
+        // Sizes first: a node too few, a label and a parent that are no node.
+        let shorter = |(l, p, d): Lists| {
+            l.pop();
+            p.pop();
+            d.pop();
+        };
+        assert_eq!(forged(&shorter), "parts of 5 nodes, rows of 6");
+        assert!(forged(&|(l, _, _)| l[4] = u32::MAX).starts_with("node 4: a label or a parent"));
+        assert!(forged(&|(_, p, _)| p[5] = 6).starts_with("node 5: a label or a parent"));
+        // A parent that no edge of the rows joins to its node: 3 hung under 0, at the right depth.
+        let no_edge = |(_, p, d): Lists| {
+            p[3] = 0;
+            d[3] = 1;
+        };
+        assert_eq!(forged(&no_edge), "node 3: no edge joins it to its parent 0");
+        // A depth lowered.
+        assert!(forged(&|(_, _, d)| d[2] = 1).starts_with("node 2: its depth or label"));
+        // Two nodes made each other's parent, their depths exchanged: the depths cannot close.
+        let mutual = |(_, p, d): Lists| {
+            (p[3], p[4]) = (4, 3);
+            d.swap(3, 4);
+        };
+        assert!(forged(&mutual).starts_with("node 4: its depth or label"));
+        // A depth past the last whole number is refused, not wrapped: 0 under 1 at depth u32::MAX.
+        let past = |(_, p, d): Lists| {
+            (p[0], p[1]) = (1, 1);
+            (d[0], d[1]) = (0, u32::MAX);
+        };
+        assert!(forged(&past).starts_with("node 0: its depth or label"));
+        // A part split in two, each with a tree of its own: an edge of the rows joins them.
+        let split = |(l, p, d): Lists| {
+            l[3..].fill(3);
+            p[3] = 3;
+            d[3..].copy_from_slice(&[0, 1, 2]);
+        };
+        assert_eq!(forged(&split), "the edge (2, 3) joins two parts");
+        // Two parts given one label, and a part named by a node that is not its least.
+        let rows4 = rows(4, &[(0, 1), (1, 2)]);
+        components_check(&rows4, &components(&rows4)).unwrap();
+        let joined = Components::from_parts(vec![0; 4], vec![0, 0, 1, 3], vec![0, 1, 2, 0]);
+        let said = reason(components_check(&rows4, &joined.unwrap()));
+        assert!(said.starts_with("node 3: its depth or label"), "{said}");
+        let named = Components::from_parts(vec![1, 1, 1, 3], vec![1, 1, 1, 3], vec![1, 0, 1, 0]);
+        let said = reason(components_check(&rows4, &named.unwrap()));
+        assert_eq!(said, "node 0: its label 1 is above it");
+        // The check reads the rows it is given: the true parts of other rows are refused.
+        let said = reason(components_check(&rows(6, &[(0, 1)]), &truth));
+        assert_eq!(said, "node 2: no edge joins it to its parent 1");
+    }
+
+    #[test]
+    fn a_path_and_a_ring_of_two_hundred_thousand_nodes_are_one_part_each() {
+        let n = 200_000usize;
+        let mut edges: Vec<(usize, usize, u64)> = (1..n).map(|v| (v - 1, v, 1)).collect();
+        let path = Rows::from_counts(n, &edges).unwrap();
+        let parts = components(&path);
+        assert_eq!((parts.nodes(), parts.count()), (n, 1));
+        let depths = parts.depths().iter().enumerate();
+        assert!(depths.clone().all(|(v, &depth)| depth as usize == v));
+        let parents = parts.parents().iter().enumerate();
+        assert!(parents
+            .clone()
+            .all(|(v, &parent)| parent as usize == v.saturating_sub(1)));
+        components_check(&path, &parts).unwrap();
+        edges.push((n - 1, 0, 1));
+        let ring = Rows::from_counts(n, &edges).unwrap();
+        assert_eq!(components(&ring), parts);
+        components_check(&ring, &parts).unwrap();
+        // The same path pushed from its far end, every edge turned round.
+        let mut far = ComponentsFold::new(n).unwrap();
+        for v in (1..n).rev() {
+            assert!(far.push(v, v - 1).unwrap());
+        }
+        assert!(!far.push(0, n - 1).unwrap());
+        assert_eq!((far.count(), far.finish()), (1, parts));
+    }
+
+    #[test]
+    fn no_weight_is_read_and_an_edge_of_no_weight_is_no_edge() {
+        let weighted = [(0, 1, 7), (1, 2, u64::MAX), (3, 3, 5), (2, 3, 0), (4, 3, 0)];
+        let heavy = Rows::from_counts(5, &weighted).unwrap();
+        let light = rows(5, &[(0, 1), (1, 2), (3, 3)]);
+        assert_eq!(components(&heavy), components(&light));
+        assert_eq!(components(&heavy).labels(), &[0, 0, 0, 3, 4]);
+        components_check(&heavy, &components(&light)).unwrap();
+    }
+
+    #[test]
+    fn the_walk_to_the_top_of_a_tree_is_never_longer_than_the_logarithm_of_the_nodes() {
+        let n = 1usize << 12;
+        let longest = |fold: &ComponentsFold| {
+            let walk = |mut v: u32| {
+                let mut steps = 0;
+                while fold.above[v as usize] != v {
+                    v = fold.above[v as usize];
+                    steps += 1;
+                }
+                steps
+            };
+            (0..n as u32).map(walk).max().unwrap()
+        };
+        // A path through every node, pushed in three orders: the smaller tree goes under the larger.
+        for step in [1, 7, 1001] {
+            let mut path = ComponentsFold::new(n).unwrap();
+            for v in 1..n {
+                assert!(path.push((v - 1) * step % n, v * step % n).unwrap());
+            }
+            assert_eq!(path.count(), 1);
+            assert!(longest(&path) <= 12, "{}", longest(&path));
+        }
+        // Equal trees joined pair by pair reach the bound and do not pass it.
+        let mut pairs = ComponentsFold::new(n).unwrap();
+        let mut width = 1;
+        while width < n {
+            for first in (0..n).step_by(2 * width) {
+                assert!(pairs.push(first + width, first).unwrap());
+            }
+            width *= 2;
+        }
+        assert_eq!((pairs.count(), longest(&pairs)), (1, 12));
+    }
+
+    #[test]
+    fn a_push_walks_at_most_the_logarithm_of_the_nodes_up_each_of_two_trees() {
+        let n = 1usize << 12;
+        let depth = |fold: &ComponentsFold, mut v: u32| {
+            let mut steps = 0u32;
+            while fold.above[v as usize] != v {
+                v = fold.above[v as usize];
+                steps += 1;
+            }
+            steps
+        };
+        // Two equal trees of n / 2 nodes, each made pair by pair: each has a node 11 steps down.
+        let mut two = ComponentsFold::new(n).unwrap();
+        let mut width = 1;
+        while width < n / 2 {
+            for first in (0..n).step_by(2 * width) {
+                assert!(two.push(first + width, first).unwrap());
+            }
+            width *= 2;
+        }
+        assert_eq!(two.count(), 2);
+        let half = (n / 2) as u32;
+        let deepest = |part: std::ops::Range<u32>| part.max_by_key(|&v| depth(&two, v)).unwrap();
+        let (u, v) = (deepest(0..half), deepest(half..2 * half));
+        // The push of (u, v) walks 22 steps in all, more than the logarithm of n, which is 12,
+        // and no more than it up each of the two trees.
+        assert_eq!((depth(&two, u), depth(&two, v)), (11, 11));
+        assert!(depth(&two, u) + depth(&two, v) > n.ilog2());
+        assert!(two.push(u as usize, v as usize).unwrap());
+        assert_eq!(two.count(), 1);
+    }
+
+    #[test]
+    fn a_fold_never_holds_room_for_more_edges_than_a_forest_has() {
+        for n in 0..=70usize {
+            let mut path = ComponentsFold::new(n).unwrap();
+            assert_eq!(path.kept.capacity(), 0);
+            for v in 1..n {
+                assert!(path.push(v - 1, v).unwrap());
+                let room = path.kept.capacity();
+                assert!(room < n, "{n} nodes: room for {room} edges");
+            }
+            // Two `u32` a node and 8 bytes an edge kept: at most 16 bytes a node.
+            let held =
+                4 * path.above.capacity() + 4 * path.size.capacity() + 8 * path.kept.capacity();
+            assert!(held <= 16 * n, "{n} nodes hold {held} bytes");
+        }
+    }
+
+    #[test]
+    fn a_fold_of_the_most_nodes_is_taken() {
+        // Sixteen million nodes, 128 MiB: left to the release build.
+        if cfg!(debug_assertions) {
+            return;
+        }
+        let mut most = ComponentsFold::new(PARTS_FOLD_MAX_NODES).unwrap();
+        assert!(most.push(0, PARTS_FOLD_MAX_NODES - 1).unwrap());
+        assert!(!most.push(PARTS_FOLD_MAX_NODES - 1, 0).unwrap());
+        assert_eq!(most.nodes() - most.count(), 1);
     }
 }

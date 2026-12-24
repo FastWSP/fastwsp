@@ -7,6 +7,53 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::graph::components`, `Components`, `ComponentsFold` and `components_check` (GRAPH-COMPONENTS): the connected
+  parts of weighted rows, their edges read without direction and their weights not at all, each part with a witness a
+  check reads. `components(rows)` gives for each node the least node of its part, the other end of its parent edge and
+  its depth. `ComponentsFold` finds the parts one edge at a time: `push(u, v)` says whether the edge joined two parts,
+  the fold keeps only the edges that did, and two folds over the same nodes `merge`, so the parts do not depend on the
+  order of the edges or on where a stream was cut. A fold takes at most 16,777,216 nodes
+  (`PARTS_FOLD_MAX_NODES`) and holds at most 16 bytes a node. `components_check(rows, parts)` reads the rows and the
+  parts and nothing else: every parent edge is an edge of the rows, the depths fall by one along the parents, no edge
+  joins two parts, and each part is named by its least node; it refuses with `OutsideDomain`, naming the first node or
+  edge that fails, and passes any true witness, not only the one `components` gives. `Components::from_parts` makes a
+  value from its three lists so that a witness from elsewhere can be put to the check. `Components::bytes` is one
+  line and twelve bytes a node, and `digest` its SHA-256. In Python: `fastwsp.ground.graph.components`, `Components`,
+  `ComponentsFold` and `components_check`. In JavaScript: `ground.graph.components`, `Components`, `ComponentsFold` and
+  `componentsCheck`, the lists as `Uint32Array`. Each part is held as a tree, as Galler & Fisher (1964) hold an
+  equivalence class, the smaller tree hung under the larger; the witness is one of the connected components as
+  McConnell, Mehlhorn, Näher & Schweitzer (2011) give it, each node with the parent edge and the number that Alkassar,
+  Böhme, Mehlhorn & Rizkallah (2014) give for a connected graph. Nothing that existed changes its result ([§6.53 of the
+  design](FASTWSP-SPEC-LLD.md#653-connected-parts-each-with-a-witness-the-check-reads-graph-components)).
+- `measure::sample` (SAMPLE-QUANTILE, SAMPLE-PROPORTION): a sample quantile by a rule named by its number, and exact
+  limits for a share of an endless pool. `quantile(sorted, p, rule)` takes a sample in order and one of the nine rules
+  in common use, 1 to 9, with no default: with `h = n·p + m`, `j = ⌊h⌋` and `g = h − j`, the value is `(1 − γ)·x_j +
+  γ·x_(j+1)`, where `m` and `γ` are the rule's; an index below 1 is the first value and one above `n` the last. A
+  `Quantile` holds the two order statistics, their places, the weight and the value, all exact fractions, formed in wide
+  numbers inside, so that only a weight or a value that does not fit is refused as `Overflow`. `proportion(successes,
+  trials, alpha, bits, budget)` gives the limits of the shares under which a count as low and a count as high as the one
+  seen each keep a chance above `alpha/2`; each limit is the root of a polynomial, so a `Proportion` encloses it between
+  two neighbours of the grid `2^-bits` and never rounds it. The grid is halved level by level under a budget of limbs,
+  and level `j` is done exactly when `⌈j·trials/64⌉ + 3 ≤ budget`: a smaller budget gives a coarser, true enclosure with
+  `bits` below what was asked, and `BudgetSpent` only where nothing was done. `proportion_at_least` decides exactly
+  whether a stated share is at or below the lower limit. `check_quantile` judges a claim by counting the sample, in any
+  order, and `check_proportion` by summing the other side of the distribution; neither calls the method it checks. Both
+  values have canonical bytes and a digest, the same in Rust, Python and JavaScript. The nine rules are built as
+  Hyndman and Fan (1996) state them; the limits are the Clopper–Pearson interval as Brown, Cai and DasGupta (2001) state
+  it, a later account that names Clopper and Pearson (1934) as its source, which has not yet been read here. Limits for a
+  pool of stated size are not built
+  ([§6.54 of the design](FASTWSP-SPEC-LLD.md#654-a-sample-quantile-by-a-numbered-rule-and-exact-limits-for-a-share-sample-quantile-sample-proportion)).
+- Python `fastwsp.measure.sample.quantile`, `Quantile`, `check_quantile`, `proportion`, `Proportion`,
+  `proportion_at_least` and `check_proportion`, each fraction a `Fraction`; JavaScript `measure.sample.quantile`,
+  `Quantile`, `checkQuantile`, `proportion`, `Proportion`, `proportionAtLeast` and `checkProportion`, each fraction
+  exact text and each count a `BigInt`.
+- The memory run's case `sample`, in Rust, Python and JavaScript, and the regression cases `sample_quantile` and
+  `sample_proportion`.
+
 ## 0.9.4
 
 ### Added
