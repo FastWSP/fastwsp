@@ -343,6 +343,82 @@ def lex_dunning():
             run(lambda: swiss.reaches(7.88))]
 
 
+@case("ground.lex.PunktContextFold", "ground.lex.PunktContext", "ground.lex.PunktMark", "ground.lex.punkt_marks")
+def lex_punkt_token():
+    from fastwsp.ground.lex import PunktContextFold, Splitter, punkt_marks
+    s = Splitter.read(SPLITTER)
+    # Forty rounds give the counts; in what follows every change of Kiss & Strunk 2006's Figure 1 happens.
+    text = "".join("The cat sat with J. Smith and Lee on the mat. However we left it with Lee. "
+                   f"It rained on the {1 + i % 28}. Juni and then stopped. " for i in range(40)) + (
+        "We wrote to Acme Inc. about it. We wrote to Acme Inc. The cat sat. They sold pears etc. However we left. "
+        "He waited... and left. He waited... The cat sat. So it went on ... However we left. We met K. Lee there. "
+        "See plan B. The cat sat. Take vitamin C. and rest. It rained in 1990. The cat sat. See page 7. and rest. "
+        "We met Dr. Smith and Dr. Novak")
+    listed = ["inc", "etc", "dr"]
+
+    def fold_of(texts, *values, **named):
+        fold = PunktContextFold(s, *values, **named)
+        for t in texts:
+            fold.add(t)
+        return fold
+
+    def shown(marks):
+        return [f"{m.stop} {m.end} {m.first}>{m.tag}:{m.reason}" for m in marks]
+    fold = fold_of([text], listed)
+    context = fold.result()
+    marks = context.marks(text)
+    other = "We met J. Smith at 5. Then K. Novak came... The end."
+    left, right = fold_of([text], listed), fold_of([other], listed)
+    left.merge(right)
+    plain = fold_of([text], listed, ordinals=False)
+    top = 2**127 - 1
+    none, every = fold_of([text], listed, top, top).result(), fold_of([text], listed, -top, F(1, top)).result()
+    scripts = "Élan «vital». Она сказала: \"Да.\" 😀 Он (см. стр. 5) ушёл... ... 𝔘𝔫𝔡 so weiter usw. Конец."
+    return [context, marks[0], shown(marks[:5]), [m.tag for m in marks[:200]] == ["A", "S", "S", "A", "S"] * 40,
+            shown(marks[200:]),
+            context.abbreviations(), [context.written(w) for w in ("the", "smith", "7", "juni", "nowhere")],
+            [context.is_starter(w) for w in ("however", "lee", "12")],
+            [fold.tokens, fold.sure, fold.distinct, fold.pairs, fold.counts("the"), fold.counts("28"),
+             fold.counts("nowhere")],
+            left.result() == fold_of([text, other], listed).result(), [left.tokens, left.sure, left.distinct, left.pairs],
+            shown(plain.result().marks(text)[200:]), [none.starters, none.collocations, none.thresholds],
+            [[w for w, _ in every.starters], [c[:2] for c in every.collocations], every.undecided],
+            shown(punkt_marks(s, text)[200:]), shown(fold_of([scripts], ["см", "стр", "usw"]).result().marks(scripts)),
+            punkt_marks(s, ""), context.marks("No stop here"),
+            run(lambda: PunktContextFold(s, ["Dr"])), run(lambda: PunktContextFold(s, ["a b"])),
+            run(lambda: PunktContextFold(s, [""])), run(lambda: PunktContextFold(s, ["dr."])),
+            run(lambda: fold.merge(plain)), run(lambda: fold.merge(fold_of([], ["inc"]))),
+            run(lambda: PunktContextFold(s, listed, 7.88)), run(lambda: PunktContextFold(s, listed, 30, 2**127))]
+
+
+@case("ground.lex.PunktContextFold", "ground.lex.punkt_marks")
+def lex_punkt_token_edges():
+    from fastwsp.ground.lex import PunktContextFold, PunktFold, Splitter, punkt_marks
+    s = Splitter.read(SPLITTER)
+
+    def of(text, listed=()):
+        fold = PunktContextFold(s, list(listed))
+        fold.add(text)
+        return fold, fold.result()
+
+    def shown(marks):
+        return [f"{m.first}>{m.tag}:{m.reason}" for m in marks]
+    # A learnt type whose lower case ends with a mark that is no letter, and a single letter told as written.
+    dotted, kaya = "İ. İ. İ. a b c d e f g h i j k", "We met İ. Kaya there. Then İ. Kaya left."
+    # A numeral that is a cased letter too: a number, with no case, and no single letter.
+    roman = "It rained on the Ⅷ. Juni and stopped. See page Ⅷ. and rest. Then Ⅷ. Smith came. It is Ⅷ"
+    numbers, said = of(roman)
+    # A terminator standing alone.
+    apart, facts = of("Is it so ? Yes it is ! Yes we do . Then we left")
+    set_apart = "We wrote to Acme Inc. ! The cat sat. We met J. ? Smith there."
+    return [shown(punkt_marks(s, dotted)), shown(of(kaya)[1].marks(kaya)), of(kaya)[0].pairs,
+            numbers.counts("Ⅷ"), said.written("Ⅷ"), shown(said.marks(roman)), numbers.pairs,
+            [apart.tokens, apart.sure, apart.pairs], facts.written("yes"), facts.written("then"),
+            shown(of(set_apart, ["inc"])[1].marks(set_apart)),
+            run(lambda: PunktContextFold(s, ["dr."])), run(lambda: PunktFold(s).add_counts("dr.", 1, 0)),
+            PunktContextFold(s, [".dr", "(dr", "i\u0307"]).result().abbreviations()]
+
+
 @case("ground.vec.Int8Vectors")
 def vec_int8():
     from fastwsp.ground.vec import Int8Vectors
@@ -1195,6 +1271,35 @@ def read_rules():
     back = RuleList(str(r), 3, 3)
     return (show(r), show(by_structure(ref)), back.rules == r.rules, back.size, back.decide([1, 2, 3]),
             str(back.normal_form()), grade(r, hot(), d5().domain), show(spec()))
+
+
+@case("know.read.RuleList")
+def read_between_whole_numbers():
+    """A reading at whole points and between them: each of the five comparisons at 0 to 3, then at 3/2. A reading
+    stores `x <= c` as `x < c + 1`, the same comparison only on whole numbers, so from 0.8.19 a point between them is
+    refused; up to 0.8.18 it was answered by the stored form."""
+    from fastwsp.know.read import RuleList
+
+    def between(reading):
+        try:
+            return reading.decide([F(3, 2)])
+        except fastwsp.Refused as e:
+            return type(e).__name__
+
+    lists = {relation: RuleList(f"if x0 {relation} 1: 1\nelse: 0", 1, 2) for relation in ("<=", ">", "==", ">=", "<")}
+    return ([(relation, [r.decide([k]) for k in range(4)], between(r)) for relation, r in lists.items()],
+            refusal_or(lambda: lists["<="].decide([F(3, 2)])))
+
+
+@case("know.read.RuleList", "know.read.grade", "ground.text.parse")
+def read_grade_between_whole_numbers():
+    """A right reading graded over a domain of whole numbers, and over one with 3/2 in it: the network answers 1
+    where 3 > 2x, which `x0 <= 1` says of 0, 1, 3/2 and 2. Up to 0.8.18 the second grade was 3/4."""
+    from fastwsp.ground.text import parse
+    from fastwsp.know.read import RuleList, grade
+    net = parse("arch 1-2 linear\nL1.W[:, :] = [2, 0]\nL1.b[:] = [0, 3]")
+    reading = RuleList("if x0 <= 1: 1\nelse: 0", 1, 2)
+    return grade(reading, net, [[0, 1, 2]]), refusal_or(lambda: grade(reading, net, [[0, 1, F(3, 2), 2]]))
 
 
 @case("know.read.general", "know.read.smallest")

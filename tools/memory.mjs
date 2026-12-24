@@ -17,7 +17,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-  "ranking", "mcnemar", "punkt", "likelihood"];
+  "ranking", "mcnemar", "punkt", "likelihood", "punkt-token"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -307,6 +307,21 @@ if (isMainThread) {
       if (held.counts.join(" ") !== "8 10096 120 989904") throw new Error("memory: likelihood counted another pair");
     } else {
       line = false; // a release from before the log-likelihood ratio
+    }
+  } else if (name === "punkt-token") {
+    if (ground.lex?.PunktContextFold) {
+      const splitter = ground.lex.Splitter.read(readFileSync(new URL("lex-splitter.txt", import.meta.url), "utf8"));
+      const text = Array.from({ length: 100000 }, (_, i) =>
+        (i % 11 === 5 ? `${i % 13}` : `${i % 7 === 1 ? "T" : "t"}${(i * 7919) % 5000}`) + (i % 7 === 0 ? "." : "")).join(" ");
+      before = memory();
+      const fold = new ground.lex.PunktContextFold(splitter, []);
+      fold.add(text);
+      held = fold.result();
+      fold.free();
+      const marks = held.marks(text);
+      if (held.tokens !== 100000 || marks.length !== 14286) throw new Error("memory: punkt-token marked another text");
+    } else {
+      line = false; // a release from before Punkt's token stage
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

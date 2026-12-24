@@ -29,6 +29,7 @@ rust ranking 388096
 rust mcnemar 1024
 rust punkt 949248
 rust likelihood 1024
+rust punkt-token 1498112
 js load 1376256
 js forward 655360
 js stream 327680
@@ -54,3 +55,4 @@ js ranking 589824
 js mcnemar 65536
 js punkt 983040
 js likelihood 65536
+js punkt-token 1310720

@@ -4,7 +4,7 @@
 # that commit releases, since release.yml publishes the check run's files and builds nothing.
 #
 # On each platform, tools/platform.sh runs:
-#   rust    lib/rust's tests with the notebook's 125 checks, the seed sweep, and the identity run (tests/identity.rs)
+#   rust    lib/rust's tests with the notebook's 165 checks, the seed sweep, and the identity run (tests/identity.rs)
 #   python  the cross-library tests (tests/) against the installed wheel, and the regression suite (tools/regress.py)
 #           against that wheel and against the last release from PyPI, compared, with the names each carries
 # A musllinux wheel's Rust half runs as a static musl build on the runner itself, and its Python half in an Alpine

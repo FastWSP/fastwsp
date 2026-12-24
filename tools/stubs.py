@@ -81,6 +81,7 @@ BUILT = {
     "fastwsp.ground.lex.Tiling.depths ->": f"list[{FRACTION}]",
     "fastwsp.ground.lex.PunktTypes.alternative ->": FRACTION,
     "fastwsp.ground.lex.PunktTypes.threshold ->": FRACTION,
+    "fastwsp.ground.lex.PunktContext.thresholds ->": "tuple[Fraction, Fraction]",
     "fastwsp.ground.net.Network.weights ->": "list[Fraction]",
     "fastwsp.ground.net.Network.get ->": FRACTION,
     "fastwsp.ground.net.Scaled.scale ->": FRACTION,

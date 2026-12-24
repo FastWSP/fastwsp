@@ -7,6 +7,65 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::lex::PunktContextFold`, `PunktContext`, `PunktMark`, `PunktTag`, `PunktReason` and `punkt_marks`
+  (LEX-PUNKT-TOKEN): the second stage of Kiss & Strunk's Punkt (2006), which decides each full stop of a text from the
+  token after it. The type stage says which types are abbreviations; this one says where the sentences end: after an
+  abbreviation or an ellipsis that also ends its sentence, and not after an initial or an ordinal number. The fold
+  counts, in one pass, how each type is written, which types start sentences, and which follow a single letter or a
+  number. `result()` decides that evidence, and `PunktContext::marks(text)` tags every full stop with the paper's
+  `A`, `E`, `S`, `AS` or `ES`, where it stands, and the heuristic that set it: the orthographic one, a frequent
+  sentence starter, a collocation, or the rule for an initial before a name. The two ties are `pair_likelihood`'s
+  enclosed ratio against the paper's 7.88 and 30, or a caller's thresholds; a tie is taken only where its interval
+  clears the threshold, and `undecided()` counts each one that does not. `PunktContextFold::with` also says whether
+  numbers are treated as possible ordinals. `punkt_marks(splitter, text)` is the two stages over one text. An
+  abbreviation is whatever the type stage takes as a type, so a learnt list is never refused; a number of any script
+  has no case and is never a single letter; a single letter is told by the token as written; and a question mark or
+  a full stop set apart by a space is no token and gets no mark, but what follows it is in doubt
+  ([§6.40 of the design](FASTWSP-SPEC-LLD.md#640-each-full-stop-decided-from-the-token-after-it-lex-punkt-token)).
+- Python `fastwsp.ground.lex.PunktContextFold`, `PunktContext`, `PunktMark` and `punkt_marks`, a mark's `stop` and
+  `end` counting characters; JavaScript `ground.lex.PunktContextFold`, `PunktContext` and `punktMarks`, a mark a plain
+  frozen record whose `stop` and `end` count UTF-16 units.
+
+### Fixed
+
+- `know::read::RuleList::decide` and `grade` answered a point that is not a whole number, and could answer it
+  wrongly. A reading stores `x <= c` as `x < c + 1`, `x > c` as `x >= c + 1` and `x == c` as both, which is the
+  written comparison only on whole numbers, as the rule compiler's steps are exact only there. The compiler refused
+  such a domain; these two did not. At `3/2` a reading written `x0 <= 1` or `x0 == 1` answered as if the comparison
+  held and one written `x0 > 1` as if it did not, and `grade` gave a right reading 3/4 over the points 0, 1, 3/2 and
+  2. Both now refuse a value that is not whole with `OutsideDomain`, and so do `general` and `smallest`, in Rust,
+  Python and JavaScript. Readings written with `>=` and `<` alone, as the three readers write them, were right
+  everywhere, and nothing computed on the crate's own tables changes: their inputs are whole numbers. Reported from
+  a review of 0.8.18 ([§6.12 of the design](FASTWSP-SPEC-LLD.md#612-readings-the-grader-and-the-two-readers-read-decision-list-read-grade-read-structure-read-position)).
+- Three sentences that contradicted others, from the same review: the READMEs said the npm package carries part of
+  the API, where it carries every name of the Python package; the design's summary said three of the seven wheel
+  platforms run the cross-library tests, where each does; and two comments in the build scripts counted 125 notebook
+  checks, where there are 165.
+
+### Tests
+
+- Kiss & Strunk's Table 3 decided as their Figure 3 says and the four words of their Table 1 as starters or not, in
+  Rust and Python; a text in which every change of their Figure 1 happens, each by its heuristic, in Rust, Python and
+  JavaScript; an ellipsis standing alone after a full stop, which leaves that full stop as the type stage has it, in
+  all three; 300 seeded texts whose marks are the same lines in all three, by six shared digests; and in Python the
+  paper's rules written again, the binding held to them mark for mark, on two model texts with a known answer for
+  every full stop.
+- What the second scoring of LEX-PUNKT-TOKEN found, each written as a failing test before it was put right, in Rust,
+  Python and JavaScript: a text whose learnt type ends with a mark that is no letter (`İ`), which the token stage
+  refused; five numerals of other scripts in the place of `5`, which gave a number a case or read it as a single
+  letter; `?`, `!` and `.` set apart by a space, after which a word was counted as clearly inside a sentence; and
+  `İ.` as a single letter. An abbreviation is refused in the type stage's words, and every word it takes is taken.
+- The memory run's case `punkt-token`, in Rust, Python and JavaScript, and the regression cases `lex_punkt_token` and
+  `lex_punkt_token_edges`.
+- A reading's five comparisons against the written ones at every whole point of a grid, for one input and for a sum
+  of two, and each refused between whole numbers, both ends of `i128` and the smallest fraction among the points;
+  the grader, the two readers that grade and the compiler on a domain holding 3/2, in Rust, Python and JavaScript;
+  and the regression cases `read_between_whole_numbers` and `read_grade_between_whole_numbers`.
+
 ## 0.8.18
 
 ### Added

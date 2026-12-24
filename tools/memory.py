@@ -10,8 +10,8 @@ the timing run's workload through every exact, float and scaled pass; `stream`, 
 points added 1,000 times; `stream-block`, the same with the points given as two blocks, the inputs and the classes;
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
-`two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`
-and `likelihood`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
+`likelihood` and `punkt-token`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
          "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
-         "ranking", "mcnemar", "punkt", "likelihood"]
+         "ranking", "mcnemar", "punkt", "likelihood", "punkt-token"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -328,6 +328,19 @@ def case(name):
         before = peak_rss()
         for i in range(10000):
             last = pair_likelihood(i % 97, 97 + i, 97 + i % 89, 1000000)  # noqa: F841
+    elif name == "punkt-token":
+        try:
+            from fastwsp.ground.lex import PunktContextFold, Splitter
+        except ImportError:
+            return None  # a release from before Punkt's token stage: no line
+        splitter = Splitter.read((ROOT / "tests" / "lex-splitter.txt").read_text(encoding="utf-8"))
+        text = " ".join((str(i % 13) if i % 11 == 5 else f"{'T' if i % 7 == 1 else 't'}{i * 7919 % 5000}")
+                        + ("." if i % 7 == 0 else "") for i in range(100000))
+        before = peak_rss()
+        fold = PunktContextFold(splitter, [])
+        fold.add(text)
+        context = fold.result()
+        marks = context.marks(text)  # noqa: F841
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

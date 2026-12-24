@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 136 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 137 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -35,6 +35,7 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`LEX-TEXTTILING-DEPTH`](crate::ground::lex::tile) | TextTiling's depths and boundaries, on any exact gap scores | exact | 95 |
 | [`LEX-PUNKT`](crate::ground::lex::PunktFold) | Punkt's type stage: abbreviation types learnt from a text's counts | certified | 87 |
 | [`LEX-DUNNING`](crate::ground::lex::log_likelihood) | Dunning's log-likelihood ratio of two binomials, enclosed | certified | 87 |
+| [`LEX-PUNKT-TOKEN`](crate::ground::lex::PunktContextFold) | Punkt's token stage: each full stop decided from the token after it | certified | 87 |
 | [`VEC-INT8`](crate::ground::vec::Int8Vectors) | int8 codes of vectors, with an exact similarity and a certified bound | certified | 87 |
 | [`LP-SIMPLEX`](crate::ground::lp::maximize) | linear programs, exact and certified | exact | 88 |
 | [`GRAPH-ROWS`](crate::ground::graph::Rows) | weighted rows, held exactly and compactly | exact | 95 |

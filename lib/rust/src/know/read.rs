@@ -74,6 +74,31 @@ fn holds(c: &Comparison, x: &[Rational]) -> Result<bool, Error> {
     })
 }
 
+/// A reading's points are whole numbers. `x <= c` is stored as `x < c + 1`, `x > c` as
+/// `x >= c + 1` and `x == c` as both, each the written comparison only where the sum is whole,
+/// as the rule compiler's steps are exact only there. So a value between two whole numbers is
+/// refused, and never answered by the stored form.
+fn whole(x: &[Rational]) -> Result<(), Error> {
+    match x.iter().enumerate().find(|(_, v)| !v.is_integer()) {
+        Some((i, v)) => Err(refuse(format!(
+            "input {i} has the value {v}; a reading's comparisons are exact only on whole numbers"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// A domain of whole numbers, or the refusal of its first value that is not, input by input.
+fn whole_domain(domain: &[Vec<Rational>]) -> Result<(), Error> {
+    for (i, values) in domain.iter().enumerate() {
+        if let Some(v) = values.iter().find(|v| !v.is_integer()) {
+            return Err(refuse(format!(
+                "input {i} has the value {v}; a reading's comparisons are exact only on whole numbers"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// A sort key for a comparison in the normal form.
 fn key(c: &Comparison) -> (Vec<Rational>, u8, Rational) {
     let r = match c.relation {
@@ -91,6 +116,10 @@ fn key(c: &Comparison) -> (Vec<Rational>, u8, Rational) {
 /// It stores only the two basic comparisons, `a · x >= c` and `a · x < c`, each with whole
 /// coefficients, at least one of them not 0, and a whole right-hand side. `<=`, `>` and `==` are
 /// read as basic comparisons in place. A list of no rules, `else: k` alone, is a reading of size 0.
+///
+/// **A reading is over whole numbers.** `x <= c` read as `x < c + 1` is the same comparison only
+/// where the sum is whole, so a point holds a whole number for each input, and
+/// [`decide`](Self::decide) refuses any other, as the rule compiler refuses a domain of them.
 ///
 /// Two readings are equal when their **normal forms** are: the same inputs, outputs and default,
 /// the same rules in the same order, and within each rule the same set of comparisons, sorted
@@ -304,7 +333,11 @@ impl RuleList {
     }
 
     /// The answer at `x`: the action of the first rule whose comparisons all hold, else the
-    /// default. `x` has one value for each input.
+    /// default. `x` has one whole number for each input.
+    ///
+    /// Refused with `OutsideDomain`: a point of another length, and a value that is not whole,
+    /// whatever the rules are. Up to 0.8.18 such a point was answered by the stored form, so at
+    /// `3/2` a reading written `x0 <= 1`, stored `x0 < 2`, answered as if the comparison held.
     pub fn decide(&self, x: &[Rational]) -> Result<usize, Error> {
         if x.len() != self.inputs {
             return Err(refuse(format!(
@@ -313,6 +346,7 @@ impl RuleList {
                 amount(self.inputs, "input")
             )));
         }
+        whole(x)?;
         for r in &self.rules {
             let mut all = true;
             for c in &r.comparisons {
@@ -335,8 +369,9 @@ impl fmt::Display for RuleList {
 /// The grade of a reading of a network on a domain (NB §13.3): the share of the domain's points
 /// where the reading's answer is the network's exact decision, and the reading's size.
 ///
-/// Refused with `OutsideDomain` when the reading's inputs or outputs are not the network's, and
-/// as the table is refused; a tanh network is `InexactRefused`.
+/// Refused with `OutsideDomain` when the reading's inputs or outputs are not the network's, as
+/// the table is refused, and where the domain holds a value that is not whole, since a reading
+/// has no answer there ([`RuleList::decide`]); a tanh network is `InexactRefused`.
 ///
 /// # Example
 ///
@@ -372,6 +407,7 @@ pub fn grade(
         });
     }
     let points = grid(domain, inputs)?;
+    whole_domain(domain)?;
     let mut right: i128 = 0;
     for x in &points {
         right += i128::from(reading.decide(x)? == decide(net, x)?);
@@ -882,7 +918,8 @@ impl Synthesis<'_> {
 /// Every answer agrees with the network at every point of the domain. A synthesized answer's
 /// size is the least among the candidate lists within the cap, not over all lists; a reading by
 /// structure is returned as read, and the cap does not bound it. The cost is exponential in the
-/// cap. Refused as the domain is refused; a tanh network is `InexactRefused`.
+/// cap. Refused as the domain is refused, and where it holds a value that is not whole, since a
+/// reading has no answer there; a tanh network is `InexactRefused`.
 ///
 /// # Example
 ///
@@ -910,6 +947,7 @@ pub fn general(
     let w = net.widths();
     let (inputs, outputs) = (w[0], w[w.len() - 1]);
     let points = grid(domain, inputs)?;
+    whole_domain(domain)?;
     let labels: Vec<usize> = points
         .iter()
         .map(|x| decide(net, x))
@@ -1059,6 +1097,7 @@ pub fn smallest(
         )));
     }
     let points = grid(domain, inputs)?;
+    whole_domain(domain)?;
     let labels: Vec<usize> = points
         .iter()
         .map(|x| decide(net, x))
@@ -1775,6 +1814,90 @@ mod tests {
         let r = RuleList::parse("if x0 >= 1: 1\nelse: 0", 1, 2).unwrap();
         refused(r.decide(&[ONE, ONE]), "the point has 2 values for 1 input");
         refused(r.decide(&[]), "the point has 0 values for 1 input");
+    }
+
+    #[test]
+    fn a_comparison_read_in_place_is_the_written_one_at_whole_points_and_refused_between_them() {
+        // A reading stores `x <= c` as `x < c + 1`, `x > c` as `x >= c + 1` and `x == c` as both:
+        // the written comparison wherever the sum is whole, and nowhere else. At 3/2 the stored
+        // `x0 < 2` holds and the written `x0 <= 1` does not. Up to 0.8.18 `decide` answered there
+        // by the stored form, and `grade` gave a right reading 3/4.
+        type Holds = fn(i128, i128) -> bool;
+        let written: [(&str, Holds); 5] = [
+            ("<=", |s, c| s <= c),
+            (">", |s, c| s > c),
+            ("==", |s, c| s == c),
+            (">=", |s, c| s >= c),
+            ("<", |s, c| s < c),
+        ];
+        for (relation, holds) in written {
+            for c in -3..=3_i128 {
+                // One input, and a sum of two with a negative and a larger coefficient.
+                let one = format!("if x0 {relation} {c}: 1\nelse: 0");
+                let two = format!("if 2*x0 - 3*x1 {relation} {c}: 1\nelse: 0");
+                let (one, two) = (
+                    RuleList::parse(&one, 1, 2).unwrap(),
+                    RuleList::parse(&two, 2, 2).unwrap(),
+                );
+                for a in -6..=6_i128 {
+                    let said = one.decide(&[int(a)]).unwrap() == 1;
+                    assert_eq!(said, holds(a, c), "x0 {relation} {c} at {a}");
+                    for b in -3..=3_i128 {
+                        let said = two.decide(&[int(a), int(b)]).unwrap() == 1;
+                        assert_eq!(said, holds(2 * a - 3 * b, c), "{relation} {c} at {a}, {b}");
+                    }
+                }
+            }
+        }
+        // Between two whole numbers no answer is given: whatever the comparison, and with no rule.
+        const WHY: &str = "a reading's comparisons are exact only on whole numbers";
+        let half = Rational::new(3, 2).unwrap();
+        for text in [
+            "if x0 <= 1: 1\nelse: 0",
+            "if x0 > 1: 1\nelse: 0",
+            "if x0 == 1: 1\nelse: 0",
+            "if x0 >= 1: 1\nelse: 0",
+            "if x0 < 2: 1\nelse: 0",
+            "else: 0",
+        ] {
+            let list = RuleList::parse(text, 1, 2).unwrap();
+            refused(
+                list.decide(&[half]),
+                &format!("input 0 has the value 3/2; {WHY}"),
+            );
+        }
+        let sum = RuleList::parse("if 2*x0 + 2*x1 <= 3: 1\nelse: 0", 2, 2).unwrap();
+        refused(
+            sum.decide(&[ONE, Rational::new(-1, 2).unwrap()]),
+            &format!("input 1 has the value -1/2; {WHY}"),
+        );
+        // A value of any size is whole or it is not: both ends of i128, and the smallest fraction.
+        let wide = RuleList::parse("if x0 >= 1: 1\nelse: 0", 1, 2).unwrap();
+        assert_eq!(wide.decide(&[int(i128::MAX)]).unwrap(), 1);
+        assert_eq!(wide.decide(&[int(i128::MIN)]).unwrap(), 0);
+        refused(
+            wide.decide(&[Rational::new(1, i128::MAX).unwrap()]),
+            &format!("input 0 has the value 1/{}; {WHY}", i128::MAX),
+        );
+        // The grader: this network answers 1 where 3 > 2x, so `x0 <= 1` reads it on 0, 1, 3/2 and
+        // 2. Over the whole points the reading is right; with 3/2 among them it is refused, as the
+        // rule compiler refuses that domain, and so is every reader that would grade a reading.
+        let net = parse_net("arch 1-2 linear\nL1.W[:, :] = [2, 0]\nL1.b[:] = [0, 3]").unwrap();
+        let reading = RuleList::parse("if x0 <= 1: 1\nelse: 0", 1, 2).unwrap();
+        let (whole, mixed) = (
+            vec![vec![int(0), int(1), int(2)]],
+            vec![vec![int(0), int(1), half, int(2)]],
+        );
+        assert_eq!(grade(&reading, &net, &whole).unwrap(), (ONE, 1));
+        let why = format!("input 0 has the value 3/2; {WHY}");
+        refused(grade(&reading, &net, &mixed), &why);
+        refused(general(&net, &mixed, 4), &why);
+        refused(smallest(&net, &mixed, 1, 4), &why);
+        refused(
+            compile_rules(reading.rules(), 0, 2, &mixed, Layout::Weighted),
+            "input 0 has the value 3/2; the steps are exact only on whole numbers",
+        );
+        assert!(general(&net, &whole, 4).unwrap().is_some());
     }
 
     #[test]

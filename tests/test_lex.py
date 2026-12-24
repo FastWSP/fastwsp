@@ -14,19 +14,25 @@ checked against its equations computed here to sixty digits, each inside the int
 counts against the token rule written again here. Dunning's ratio is checked the same way, against his definition
 to sixty digits, over his own table, Kiss & Strunk's and seeded counts.
 """
+import hashlib
 import math
 import random
 import re
+import unicodedata
 import unittest
 from decimal import Decimal, localcontext
 from fractions import Fraction as F
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastwsp import GrammarError, InexactRefused, OutsideDomain, Overflow
 from fastwsp.ground.lex import (
     LogLikelihood,
     Pieces,
+    PunktContext,
+    PunktContextFold,
     PunktFold,
+    PunktMark,
     PunktType,
     PunktTypes,
     Splitter,
@@ -39,6 +45,7 @@ from fastwsp.ground.lex import (
     hashed_counts,
     log_likelihood,
     pair_likelihood,
+    punkt_marks,
     punkt_types,
     tile,
 )
@@ -751,6 +758,632 @@ class Dunning(unittest.TestCase):
         close = log_likelihood(3, top, 5, top - 4)
         self.holds(close.ratio, self.definition(3, top, 5, top - 4))
         self.assertEqual((close.ratio.lo, close.reaches(F(788, 100)), close.reaches(10**6)), (0.0, None, False))
+
+
+class PunktToken(unittest.TestCase):
+    """Punkt's token stage (Kiss & Strunk 2006, §2.2 and §4) against its rules written again here, from the paper:
+    the tokens, the counts, Figure 3, the two ties by Dunning's definition to fifty digits, and the changes of
+    Figure 1. The rules here are held to the paper by its Table 3; the binding is held to the rules mark for mark,
+    over a text in which every change happens, seeded texts, and a model text with a known answer for every full
+    stop."""
+
+    NUMBER = "##number##"
+    # Their Table 3: a type, and how often it is written upper-case and lower-case in all, after a sure sentence
+    # boundary, and clearly inside a sentence.
+    TABLE_3 = {"a": (2229, 34483, 720, 0, 654, 34466), "across": (2, 129, 1, 0, 0, 129),
+               "actual": (3, 52, 2, 0, 0, 52), "ask": (9, 140, 1, 0, 7, 140), "psychologists": (2, 4, 1, 0, 0, 4),
+               "smith": (348, 0, 6, 0, 218, 0)}
+    LIST = ["inc", "etc", "dr"]
+
+    def setUp(self):
+        self.splitter = Splitter.read(SPLITTER)
+
+    # --- the rules, written again -------------------------------------------------------------------------------
+
+    @staticmethod
+    def number(word):
+        """A number: numerals only, of any script. A numeral is a character of a number category."""
+        return all(unicodedata.category(ch)[0] == "N" for ch in word)
+
+    @staticmethod
+    def shown(marks):
+        return [f"{m.first}>{m.tag}:{m.reason}" for m in marks]
+
+    @classmethod
+    def read(cls, text):
+        """A text's tokens as the token stage reads them: (type, full stops, case, another terminator after them,
+        where the first full stop stands, where the token ends, whether it is a single letter), in characters. The
+        type is None for a run with no letter or numeral: an ellipsis standing alone, with two full stops in a row,
+        or a terminator standing alone, with none; a run with neither is left out. A number has no case, and a
+        single letter is one as written, a letter and no numeral."""
+        out, at = [], 0
+        for raw in text.split():
+            start = text.index(raw, at)
+            at = start + len(raw)
+            core = [i for i, ch in enumerate(raw) if ch.isalnum()]
+            if not core:
+                if ".." in raw:
+                    out.append((None, 2, "-", False, start + raw.index(".."), at, False))
+                elif any(ch in ".!?" for ch in raw):
+                    out.append((None, 0, "-", True, start, at, False))
+                continue
+            word, rest = raw[core[0]:core[-1] + 1], raw[core[-1] + 1:]
+            stops = len(rest) - len(rest.lstrip("."))
+            number = cls.number(word)
+            case = "-" if number else "U" if word[0].isupper() else "L" if word[0].islower() else "-"
+            other = any(ch in ".!?" for ch in rest[stops:])
+            single = len(word) == 1 and word.isalpha() and not number
+            out.append(("".join(ch.lower() for ch in word), stops, case, other, start + core[-1] + 1, at, single))
+        return out
+
+    @staticmethod
+    def orthographic(case, upper, lower, upper_inside, lower_after):
+        """Their Figure 3, over the four facts it reads."""
+        if case == "U":
+            return "boundary" if lower and not upper_inside else "undecided"
+        if case == "L":
+            return "none" if upper or not lower_after else "undecided"
+        return "undecided"
+
+    @staticmethod
+    def ratio(pair, first, second, tokens):
+        """Dunning's −2 log λ of a pair's four counts, from his definition to fifty digits, and whether the second
+        follows the first more often than it follows another token (their eq. 7). None where the four make no
+        table."""
+        if first == 0 or first >= tokens or pair > first or pair > second or second - pair > tokens - first:
+            return None
+        k1, n1, k2, n2 = pair, first, second - pair, tokens - first
+        with localcontext() as context:
+            context.prec = 50
+
+            def log_l(k, n, p):
+                ln = lambda q: (Decimal(q.numerator) / Decimal(q.denominator)).ln()
+                return (k * ln(p) if k else 0) + ((n - k) * ln(1 - p) if n - k else 0)
+
+            p1, p2, p = F(k1, n1), F(k2, n2), F(k1 + k2, n1 + n2)
+            return 2 * (log_l(k1, n1, p1) + log_l(k2, n2, p2) - log_l(k1, n1, p) - log_l(k2, n2, p)), p1 > p2
+
+    @classmethod
+    def rules(cls, texts, abbreviations, ordinals=True, collocation=F(788, 100), starter=F(30)):
+        """Both passes of the token stage over texts: the counts, what they decide, and each text's marks as
+        (stop, end, first tag, final tag, reason)."""
+        fold = lambda word: cls.NUMBER if cls.number(word) else word
+
+        def kind(word, stops, single):
+            if word is None or stops >= 2:
+                return "ellipsis"
+            if single:
+                return "initial"
+            if cls.number(word):
+                return "number"
+            return "abbreviation" if word in abbreviations else "word"
+
+        tokens = sure = 0
+        count, after, pairs, facts = {}, {}, {}, {}
+        for text in texts:
+            before, previous = "doubt", None
+            for word, stops, case, other, _, _, single in cls.read(text):
+                if word is None:
+                    before, previous = "doubt", None
+                    continue
+                tokens += 1
+                sure += before == "sure"
+                follows = None
+                if stops < 2:
+                    folded = fold(word)
+                    count[folded] = count.get(folded, 0) + 1
+                    after[folded] = after.get(folded, 0) + (before == "sure")
+                    seen = facts.setdefault(folded, [False] * 4)
+                    if case == "U":
+                        seen[0] = True
+                        seen[2] |= before == "inside"
+                    elif case == "L":
+                        seen[1] = True
+                        seen[3] |= before == "sure"
+                    if previous is not None:
+                        pairs[previous, folded] = pairs.get((previous, folded), 0) + 1
+                    if single or cls.number(word):
+                        follows = folded
+                previous = follows
+                if other:
+                    before = "doubt"
+                else:
+                    before = ("inside" if stops == 0
+                              else "sure" if stops == 1 and kind(word, 1, single) == "word" else "doubt")
+
+        def tied(pair, first, second, threshold):
+            found = cls.ratio(pair, first, second, tokens)
+            return found is not None and found[1] and found[0] >= Decimal(threshold.numerator) / threshold.denominator
+
+        starters = sorted(w for w in count if after[w] and tied(after[w], sure, count[w], starter))
+        collocations = sorted(p for p, n in pairs.items() if tied(n, count[p[0]], count[p[1]], collocation))
+        marks = []
+        for text in texts:
+            mine, waiting = [], None
+            for word, stops, case, _, stop, end, single in cls.read(text):
+                # The token after a full stop decides it. An ellipsis or a terminator standing alone is that token
+                # too, and one with no first letter: it says nothing, and the full stop before it keeps its tag.
+                held, waiting = waiting, None
+                if word is not None and held is not None:
+                    at, what, own = held
+                    nxt = fold(word)
+                    seen = facts.get(nxt, [False] * 4)
+                    says, starts = cls.orthographic(case, *seen), nxt in starters
+                    first = mine[at][2]
+                    if what in ("ellipsis", "abbreviation"):
+                        if says == "boundary":
+                            mine[at][3:] = [first + "S", "orthographic"]
+                        elif case == "U" and starts:
+                            mine[at][3:] = [first + "S", "starter"]
+                    elif not starts and (own, nxt) in collocations:
+                        mine[at][3:] = ["A", "collocation"]
+                    elif says == "none":
+                        mine[at][3:] = ["A", "orthographic"]
+                    elif what == "initial" and case == "U" and not seen[1]:
+                        mine[at][3:] = ["A", "initial"]
+                if stops == 0:
+                    continue
+                what = kind(word, stops, single)
+                if what == "number" and not ordinals:
+                    what = "abbreviation" if word in abbreviations else "word"
+                first = {"ellipsis": "E", "word": "S", "abbreviation": "A"}.get(what) or (
+                    "A" if word in abbreviations else "S")
+                if what != "word":
+                    waiting = (len(mine), what, cls.NUMBER if what == "number" else word)
+                mine.append([stop, end, first, first, "type"])
+            marks.append([tuple(m) for m in mine])
+        return SimpleNamespace(tokens=tokens, sure=sure, count=count, after=after, pairs=pairs, facts=facts,
+                               starters=starters, collocations=collocations, marks=marks)
+
+    def both(self, texts, abbreviations, **values):
+        """The binding's context over texts, checked against the rules written again: every count it shows, every
+        starter and collocation, and every text's marks."""
+        fold = PunktContextFold(self.splitter, abbreviations, **values)
+        for text in texts:
+            fold.add(text)
+        context, want = fold.result(), self.rules(texts, set(abbreviations), **values)
+        self.assertIsInstance(context, PunktContext)
+        self.assertEqual((fold.tokens, fold.sure, context.tokens, context.sure, context.undecided),
+                         (want.tokens, want.sure, want.tokens, want.sure, 0))
+        self.assertEqual((fold.distinct, fold.pairs), (len(want.count) - (self.NUMBER in want.count), len(want.pairs)))
+        self.assertEqual([word for word, _ in context.starters], want.starters)
+        self.assertEqual([(first, second) for first, second, _ in context.collocations], want.collocations)
+        for word in want.count:
+            self.assertEqual(fold.counts(word), (want.count[word], want.after[word]), word)
+            self.assertEqual(context.written(word), tuple(want.facts[word]), word)
+            self.assertEqual(context.is_starter(word), word in want.starters, word)
+        for text, marks in zip(texts, want.marks):
+            found = context.marks(text)
+            self.assertEqual([(m.stop, m.end, m.first, m.tag, m.reason) for m in found], marks)
+            self.assertTrue(all(m.ends_sentence == m.tag.endswith("S") for m in found))
+        return fold, context, want
+
+    # --- the paper's own figures --------------------------------------------------------------------------------
+
+    def test_figure_3_decides_table_3_as_the_paper_says(self):
+        facts = {word: (row[0] > 0, row[1] > 0, row[4] > 0, row[3] > 0) for word, row in self.TABLE_3.items()}
+        said = {("a", "U"): "undecided", ("a", "L"): "none", ("smith", "U"): "undecided",
+                ("across", "U"): "boundary", ("actual", "U"): "boundary", ("psychologists", "U"): "boundary",
+                ("across", "L"): "none", ("actual", "L"): "none", ("psychologists", "L"): "none"}
+        for (word, case), want in said.items():
+            self.assertEqual(self.orthographic(case, *facts[word]), want, (word, case))
+        # The same in a text: `across` is written lower-case and never upper-case inside a sentence, `smith` is a
+        # name, and `a` is written both ways inside a sentence.
+        text = ("He went across it. Across it he went. We met Smith there. Plan A is a plan. "
+                "They sold pears etc. Across it he went. They sold pears etc. Smith went. They sold pears etc. A "
+                "plan is good. They sold pears etc. across it.")
+        _, context, _ = self.both([text], ["etc"])
+        self.assertEqual((context.written("across"), context.written("smith"), context.written("a")),
+                         ((True, True, False, False), (True, False, True, False), (True, True, True, False)))
+        after_etc = [(m.tag, m.reason) for m in context.marks(text) if m.first == "A"]
+        self.assertEqual(after_etc, [("AS", "orthographic"), ("A", "type"), ("A", "type"), ("A", "type")])
+
+    def test_table_1s_four_words_are_starters_or_not_as_the_paper_says(self):
+        # `<S>` 35,775 times; each word's count, and its count after `<S>`. All four ratios pass 30, as printed; only
+        # the last two lean the right way.
+        for tokens in (847_207, 847_206):
+            for word, count, after, printed, starter in (("ist", 9758, 182, "169.8390", False),
+                                                         ("zu", 7643, 71, "298.8915", False),
+                                                         ("dennoch", 231, 80, "221.4709", True),
+                                                         ("erstens", 38, 21, "82.1377", True)):
+                value, leans = self.ratio(after, 35_775, count, tokens)
+                self.assertLess(abs(value - Decimal(printed)), Decimal("0.001"), word)
+                self.assertEqual((value >= 30, leans), (True, starter), word)
+        self.assertIsNone(self.ratio(0, 2, 2, 3))
+
+    # --- a text in which every change of Figure 1 happens -------------------------------------------------------
+
+    @staticmethod
+    def figure_1():
+        rounds = "".join(
+            "The cat sat with J. Smith and Lee on the mat. However we left it with Lee. "
+            f"It rained on the {1 + i % 28}. Juni and then stopped. " for i in range(40))
+        return rounds + (
+            "We wrote to Acme Inc. about it. We wrote to Acme Inc. The cat sat. "
+            "They sold pears etc. However we left. He waited... and left. He waited... The cat sat. "
+            "So it went on ... However we left. We met K. Lee there. See plan B. The cat sat. "
+            "Take vitamin C. and rest. It rained in 1990. The cat sat. See page 7. and rest. "
+            "We met Dr. Smith and Dr. Novak")
+
+    FIGURE_1 = ["A>A:type", "S>S:type", "A>AS:orthographic", "S>S:type", "A>AS:starter", "S>S:type", "E>E:type",
+                "S>S:type", "E>ES:orthographic", "S>S:type", "E>ES:starter", "S>S:type", "S>A:initial", "S>S:type",
+                "S>S:type", "S>S:type", "S>A:orthographic", "S>S:type", "S>S:type", "S>S:type", "S>A:orthographic",
+                "S>S:type", "A>A:type", "A>A:type"]
+
+    def test_every_change_of_figure_1_happens_and_by_the_heuristic_that_makes_it(self):
+        text = self.figure_1()
+        fold, context, _ = self.both([text], self.LIST)
+        self.assertEqual([word for word, _ in context.starters], ["however", "it", "the"])
+        self.assertEqual([c[:2] for c in context.collocations], [(self.NUMBER, "juni"), ("j", "smith")])
+        self.assertEqual((context.ordinals, context.thresholds, context.abbreviations()),
+                         (True, (F(788, 100), F(30)), ["dr", "etc", "inc"]))
+        shown = [f"{m.first}>{m.tag}:{m.reason}" for m in context.marks(text)]
+        # Forty rounds: an initial tied to its name, two sentence ends, an ordinal tied to its month, a sentence end.
+        self.assertEqual(shown[:200], ["S>A:collocation", "S>S:type", "S>S:type", "S>A:collocation", "S>S:type"] * 40)
+        self.assertEqual(shown[200:], self.FIGURE_1)
+        # Each tie's ratio is the pair's, by its four counts, and is a LogLikelihood like any other.
+        word, ratio = context.starters[0]
+        self.assertIsInstance(ratio, LogLikelihood)
+        self.assertEqual(ratio, pair_likelihood(fold.counts(word)[1], fold.sure, fold.counts(word)[0], fold.tokens))
+        first, second, ratio = context.collocations[1]
+        self.assertEqual(ratio, pair_likelihood(40, fold.counts(first)[0], fold.counts(second)[0], fold.tokens))
+        # With numbers not treated as ordinals, a number with a full stop is a word like any other.
+        _, plain, _ = self.both([text], self.LIST, ordinals=False)
+        without = [f"{m.first}>{m.tag}:{m.reason}" for m in plain.marks(text)]
+        changed = [i for i, (a, b) in enumerate(zip(shown, without)) if a != b]
+        self.assertEqual(changed, [5 * i + 3 for i in range(40)] + [220])
+        self.assertTrue(all(without[i] == "S>S:type" for i in changed) and not plain.ordinals)
+        self.assertNotEqual(plain, context)
+        self.assertIn("PunktContext(tokens=", repr(context))
+        self.assertIn("PunktContextFold(tokens=", repr(fold))
+        self.assertEqual(repr(context.marks(text)[0]),
+                         "PunktMark(stop=18, end=19, first='S', tag='A', reason='collocation')")
+
+    # --- the three languages held to one answer -----------------------------------------------------------------
+
+    WORDS = ["the", "The", "cat", "Cat", "sat", "Smith", "Novak", "j", "J", "b", "7", "12", "1990", "inc", "etc", "dr",
+             "Dr", "however", "However", "it", "mat", "and", "u.s", "x"]
+    ENDS = ["", "", "", "", ".", ".", "...", "?", ".\"", "!"]
+    # The SHA-256 of every mark of the seeded text of 400 tokens, one line each, for seeds 0 to 5: the crate's own
+    # tests and the npm package's hold the same six.
+    SEEDED = ["f81b343921071d9d6d2eaad6b67dde2e749dc652a0dbe53a5e6dbdcb4c5ba951", "7b9afe63cbe22c0aa1ee2ee4b83aadf36071657ebd5434a57b155dd20d1b1e8f", "f33edd35da188537de274f1605fed321b398c55a5178eb3bca6355192323c16f", "f2421cf5164d07397288cf61560f387966a7ab7f212786adc952b7b172e7c477", "ebadf9abc8b9986704a4302870f624deee8857592ae1ff7a07b07bed42e26a62", "0056e6986539e3c2a75228633c836ea766fae47cf277db6968d96c9e05bc418e"]
+
+    @classmethod
+    def seeded_text(cls, seed, tokens):
+        """A text by SplitMix64, as the crate's tests and the npm package's build it."""
+        mask, state, text = 2**64 - 1, seed, ""
+        for _ in range(tokens):
+            state = (state + 0x9E3779B97F4A7C15) & mask
+            z = state
+            z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & mask
+            z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & mask
+            pick = z ^ (z >> 31)
+            if pick % 23 == 0:
+                text += "... "
+            elif text.endswith(". ") and not text.endswith(".. ") and pick % 2 == 0:
+                text += "However " if pick % 4 == 0 else "It "
+            else:
+                text += cls.WORDS[pick % 24] + cls.ENDS[(pick >> 8) % 10] + " "
+        return text
+
+    def test_seeded_texts_give_the_marks_the_other_two_languages_give(self):
+        reasons = set()
+        for seed in range(40):
+            text = self.seeded_text(seed, 400)
+            _, context, _ = self.both([text], self.LIST + ["u.s", "b"])
+            marks = context.marks(text)
+            reasons |= {(m.first, m.tag, m.reason) for m in marks}
+            if seed < len(self.SEEDED):
+                lines = "".join(f"{m.stop} {m.end} {m.first} {m.tag} {m.reason}\n" for m in marks)
+                self.assertEqual(hashlib.sha256(lines.encode()).hexdigest(), self.SEEDED[seed], seed)
+        # Every change of Figure 1 is met, and each reason.
+        self.assertEqual({r for _, _, r in reasons}, {"type", "orthographic", "starter", "collocation", "initial"})
+        self.assertEqual({(a, b) for a, b, _ in reasons},
+                         {("A", "A"), ("A", "AS"), ("E", "E"), ("E", "ES"), ("S", "S"), ("S", "A")})
+
+    # --- a model text with a known answer for every full stop ---------------------------------------------------
+
+    NAMES = ("Smith Jones Miller Brown Keller Novak Rossi Tanaka Okafor Larsen Weber Moreau Castro Dubois Fischer "
+             "Hansen Ivanov Jensen Kowalski Marino Olsen Petrov Quinn Romero Schmidt London Paris Berlin Vienna "
+             "Oslo Madrid Lisbon Prague Dublin Zurich").split()
+    COMMON = ("the of and to in is that for it as was with be by on not he this are or his from at which but have an "
+              "had they you were their one all we can her has there been if more when will would who so no out up "
+              "said what its about than into them only other new some could time these two may then do first any my "
+              "now such like our over man me even most made after also did many before must through years where").split()
+
+    @classmethod
+    def model(cls, seed, sentences, ordinals):
+        """A text built the way the paper describes text, and for every token-final full stop its true tag."""
+        rng = random.Random(seed)
+        syllables = "ba ko mi ren tu sal vor den pil gra mon tek lir sho fen dau wex zim cal hob".split()
+        words = cls.COMMON + [a + b for a in syllables for b in syllables]
+        weights = [1 / (rank + 3) for rank in range(len(words))]
+        plain = lambda n: rng.choices(words, weights, k=n)
+        out, truth = [], []
+
+        def phrase():
+            roll, part = rng.random(), []
+            if roll < 0.10:
+                part += [rng.choice("Dr Mr Mrs Prof St Gen Sen Rep".split()) + ".", rng.choice(cls.NAMES)]
+                truth.append("A")
+            elif roll < 0.17:
+                part += plain(1) + [rng.choice("e.g i.e vs approx cf ca".split()) + "."] + plain(2)
+                truth.append("A")
+            elif roll < 0.22:
+                part += [rng.choice("etc Inc Co Corp Ltd p.m a.m".split()) + "."] + plain(1)
+                truth.append("A")
+            elif roll < 0.30:
+                for _ in range(rng.choice((1, 1, 2))):
+                    part.append(rng.choice("ABCDEFGHJKLMNPRSTW") + ".")
+                    truth.append("A")
+                part.append(rng.choice(cls.NAMES))
+            elif roll < 0.33:
+                part += [plain(1)[0] + "..."] + plain(1)
+                truth.append("E")
+            elif roll < 0.38 and ordinals:
+                part += ["am", f"{rng.randint(1, 30)}.", rng.choice("Januar Februar Juni Juli August Oktober".split())]
+                truth.append("A")
+            elif roll < 0.44:
+                part.append(rng.choice(cls.NAMES))
+            elif roll < 0.47:
+                part.append(str(rng.randint(2, 9999)))
+            return part + plain(rng.randint(1, 5))
+
+        for _ in range(sentences):
+            roll = rng.random()
+            body = [rng.choice("The He She It In But However They We This There When".split()) if roll < 0.62
+                    else rng.choice(cls.NAMES) if roll < 0.78 else plain(1)[0].capitalize()]
+            for _ in range(rng.randint(1, 4)):
+                body += phrase()
+            roll = rng.random()
+            if roll < 0.06:
+                body.append(rng.choice("etc Inc Co Corp Ltd p.m a.m".split()) + ".")
+                truth.append("AS")
+            elif roll < 0.09:
+                body[-1] += "..."
+                truth.append("ES")
+            elif roll < 0.13:
+                body.append(f"{rng.randint(2, 9999)}.")
+                truth.append("S")
+            elif roll < 0.15:
+                body += ["plan", rng.choice("BC") + "."]
+                truth.append("S")
+            elif roll < 0.20:
+                body[-1] += "?"
+            else:
+                body[-1] += "."
+                truth.append("S")
+            out += body
+        return " ".join(out), truth
+
+    def test_a_model_text_is_marked_as_the_rules_say_and_far_better_than_by_the_type_stage_alone(self):
+        for seed, ordinals in ((1, False), (2, True)):
+            text, truth = self.model(seed, 2500, ordinals)
+            learnt = punkt_types(self.splitter, text).abbreviations()
+            _, context, want = self.both([text], learnt)
+            marks = context.marks(text)
+            self.assertEqual(marks, punkt_marks(self.splitter, text))
+            self.assertEqual(len(marks), len(truth))
+            self.assertGreater(len(context.starters), 8)
+            ends = lambda tags: sum(("S" in tag) != ("S" in true) for tag, true in zip(tags, truth))
+            alone, whole = ends([m.first for m in marks]), ends([m.tag for m in marks])
+            # The type stage alone gets more than one sentence end in twenty-five wrong; the two stages fewer than
+            # one in thirty-five.
+            self.assertGreater(alone * 25, len(truth), (alone, len(truth)))
+            self.assertLess(whole * 35, len(truth), (whole, len(truth)))
+            # What is still wrong is what the paper says it leaves: a single letter or a number that ends a
+            # sentence (never made a boundary, their §4.3), and an abbreviation or an ellipsis that ends one
+            # before a name, which is never lower-case and no frequent starter.
+            tokens = [t for t in self.read(text) if t[0] is not None]
+            at = {t[5]: i for i, t in enumerate(tokens)}
+            for mark, true in zip(marks, truth):
+                if ("S" in mark.tag) == ("S" in true):
+                    continue
+                word, nxt = tokens[at[mark.end]][0], tokens[at[mark.end] + 1]
+                if true == "S":
+                    self.assertTrue(len(word) == 1 or word.isnumeric(), (word, mark))
+                else:
+                    self.assertIn(true, ("AS", "ES"))
+                    self.assertEqual((nxt[2], context.written(nxt[0])[1], context.is_starter(nxt[0])),
+                                     ("U", False, False), (word, nxt, mark))
+
+    # --- offsets, counts, merging and what is refused -----------------------------------------------------------
+
+    def test_an_ellipsis_standing_alone_is_what_follows_the_full_stop_before_it_and_says_nothing(self):
+        # The token after `Inc.`, after `waited...` and after `J.` is an ellipsis standing alone. It has no first
+        # letter, so the full stop before it keeps the type stage's tag, and the word after decides the ellipsis alone.
+        text = ("We saw the cat. We wrote to Acme Inc. ... The cat sat. He waited... ... The cat left. "
+                "We met J. ... Smith there.")
+        _, context, _ = self.both([text], ["inc"])
+        shown = lambda t: [f"{m.first}>{m.tag}:{m.reason}" for m in context.marks(t)]
+        self.assertEqual(shown(text), ["S>S:type", "A>A:type", "E>ES:orthographic", "S>S:type", "E>E:type",
+                                       "E>ES:orthographic", "S>S:type", "S>S:type", "E>E:type", "S>S:type"])
+        # Without the ellipsis between them, the word decides the full stop before it.
+        self.assertEqual(shown(text.replace(". ... ", ". ")),
+                         ["S>S:type", "A>AS:orthographic", "S>S:type", "E>ES:orthographic", "S>S:type", "S>A:initial",
+                          "S>S:type"])
+        # The fold counts it the same way: no pair is counted across such an ellipsis.
+        fold = PunktContextFold(self.splitter, ["inc"])
+        fold.add("On 5. ... Mai we met J. ... Smith there.")
+        self.assertEqual(fold.pairs, 0)
+        fold.add("On 5. Mai we met J. Smith there.")
+        self.assertEqual(fold.pairs, 2)
+
+    def test_every_type_the_type_stage_learns_is_taken_whatever_its_lower_case_ends_with(self):
+        # The lower case of `İ` is `i` and a combining dot, which is no letter: a type may end with it, the type
+        # stage learns it, and the token stage takes the learnt list. Until the second scoring found it, the token
+        # stage asked a type to end with a letter or numeral and refused this text.
+        text = "İ. İ. İ. a b c d e f g h i j k"
+        learnt = punkt_types(self.splitter, text).abbreviations()
+        self.assertEqual(learnt, ["i\u0307"])
+        marks = punkt_marks(self.splitter, text)
+        # Each `İ.` is a single letter: before another, a name never written lower-case; before `a`, a word never
+        # written lower-case after a sure sentence boundary.
+        self.assertEqual(self.shown(marks), ["A>A:initial", "A>A:initial", "A>A:orthographic"])
+        _, context, _ = self.both([text], learnt)
+        self.assertEqual(context.marks(text), marks)
+
+    def test_a_single_letter_is_one_as_written_whatever_its_lower_case_is(self):
+        # `İ` is one letter and its lower case two characters. It is a single letter all the same: a possible
+        # initial, counted in a pair, and never the end of a sentence by what follows it.
+        text = "We met İ. Kaya there. Then İ. Kaya left. We met I. Kaya too."
+        fold, context, _ = self.both([text], [])
+        self.assertEqual(fold.pairs, 2)
+        self.assertEqual(self.shown(context.marks(text)), ["S>A:initial", "S>S:type"] * 3)
+        # Listed by the type stage or not, it is read as a single letter, not as an abbreviation that may end its
+        # sentence.
+        _, listed, _ = self.both([text], ["i\u0307"])
+        self.assertEqual(self.shown(listed.marks(text)),
+                         ["A>A:initial", "S>S:type", "A>A:initial", "S>S:type", "S>A:initial", "S>S:type"])
+
+    def test_a_numeral_of_any_script_is_a_number_with_no_case_and_never_an_initial(self):
+        # `Ⅷ` is a numeral that is also upper-case and a letter, `ⅷ` one that is lower-case, `〇` one that is a
+        # letter, `٥` a digit of another script. Each is a number: counted as the one number type, with no case,
+        # and never a single letter. So a text is marked the same whichever of them stands where `5` stood.
+        with_ = lambda numeral: (
+            "".join(f"It rained on the {numeral}. Juni and then stopped. We left. " for _ in range(40))
+            + f"See page {numeral}. and rest. Then {numeral}. Smith came. It is {numeral}")
+        plain = with_("5")
+        fold_5, context_5, _ = self.both([plain], [])
+        want = self.shown(context_5.marks(plain))
+        self.assertTrue({"S>A:collocation", "S>A:orthographic"} <= set(want))
+        _, off_5, _ = self.both([plain], [], ordinals=False)
+        for numeral in ("Ⅷ", "ⅷ", "〇", "٥", "Ⅷ〇"):
+            text = with_(numeral)
+            fold, context, _ = self.both([text], [])
+            self.assertEqual(self.shown(context.marks(text)), want, numeral)
+            # The counts are the number type's, and it is written in no way.
+            self.assertEqual(fold.counts(numeral), fold_5.counts("5"), numeral)
+            self.assertEqual(fold.counts(numeral), fold.counts(self.NUMBER), numeral)
+            self.assertEqual((fold.distinct, fold.pairs), (fold_5.distinct, fold_5.pairs), numeral)
+            self.assertEqual((context.written(numeral), context.written("5")), ((False,) * 4,) * 2, numeral)
+            self.assertEqual([c[:2] for c in context.collocations], [c[:2] for c in context_5.collocations], numeral)
+            # With numbers not treated as ordinals each is a word like any other.
+            _, off, _ = self.both([text], [], ordinals=False)
+            self.assertEqual(self.shown(off.marks(text)), self.shown(off_5.marks(plain)), numeral)
+            self.assertEqual(set(self.shown(off.marks(text))), {"S>S:type"}, numeral)
+
+    def test_a_terminator_standing_alone_puts_what_follows_in_doubt_and_gets_no_mark(self):
+        # Some languages set a space before `?` and `!`. Such a mark is a token with no letter or numeral: no token
+        # of the count and no mark, but what follows it is in doubt, as after the same mark written against its
+        # word, and never clearly inside a sentence.
+        detached = "Is it so ? Yes it is ! Yes we do . Then we left"
+        attached = "Is it so? Yes it is! Yes we do. Then we left"
+        (apart, context_apart, _), (joined, context_joined, _) = self.both([detached], []), self.both([attached], [])
+        for word in ("yes", "it", "then"):
+            self.assertEqual(context_apart.written(word), context_joined.written(word), word)
+        self.assertEqual((context_apart.written("yes"), context_apart.written("then")),
+                         ((True, False, False, False),) * 2)
+        # A full stop standing alone ends no token: no mark, and what follows is in doubt, where the same full stop
+        # written against its word is a sure sentence boundary.
+        self.assertEqual((apart.tokens, apart.sure, joined.tokens, joined.sure), (12, 0, 12, 1))
+        self.assertEqual(context_apart.marks(detached), [])
+        # No pair is counted across one, and the full stop before one keeps its tag.
+        fold = PunktContextFold(self.splitter, ["inc"])
+        fold.add("On 5 ! Mai we met J ? Smith there.")
+        self.assertEqual(fold.pairs, 0)
+        text = "We saw the cat. We wrote to Acme Inc. ! The cat sat. We met J. ? Smith there."
+        _, context, _ = self.both([text], ["inc"])
+        self.assertEqual(self.shown(context.marks(text)), ["S>S:type", "A>A:type", "S>S:type", "S>S:type", "S>S:type"])
+        # A token with no letter, numeral or terminator is still nothing at all.
+        dashed = "We saw the cat. We wrote to Acme Inc. — The cat sat."
+        _, context, _ = self.both([dashed], ["inc"])
+        self.assertEqual(self.shown(context.marks(dashed)), ["S>S:type", "A>AS:orthographic", "S>S:type"])
+
+    def test_a_mark_says_where_its_full_stop_stands_in_characters(self):
+        text = "Élan «vital». Она сказала: \"Да.\" 😀 Он (см. стр. 5) ушёл... ... 𝔘𝔫𝔡 so weiter usw. Конец."
+        _, context, _ = self.both([text], ["см", "стр", "usw"])
+        marks = context.marks(text)
+        self.assertTrue(all(text[m.stop] == "." for m in marks))
+        self.assertEqual([(text[:m.end].split()[-1], m.tag) for m in marks],
+                         [("\"Да.\"", "S"), ("(см.", "A"), ("стр.", "A"), ("ушёл...", "E"), ("...", "E"),
+                          ("usw.", "A"), ("Конец.", "S")])
+        # The crate counts bytes; here an index is a character's, and the two differ on this text.
+        self.assertLess(marks[-1].end, len(text.encode()))
+        self.assertEqual(marks[-1].end, len(text))
+        self.assertIsInstance(marks[0], PunktMark)
+        self.assertEqual(marks[0], context.marks(text)[0])
+        self.assertNotEqual(marks[0], marks[1])
+
+    def test_the_counts_are_the_texts_and_a_fold_of_parts_merged_is_the_fold_of_the_whole(self):
+        text = "Stop. Go on? Yes. No! Wait... Go. A. Lee and 7. Mai. It is U.S. law. Go"
+        fold, context, _ = self.both([text], ["u.s"])
+        self.assertEqual((fold.tokens, fold.sure, fold.distinct, fold.pairs), (17, 5, 13, 2))
+        self.assertEqual([fold.counts(w) for w in ("go", "a", "7", "123", "wait", "nowhere")],
+                         [(3, 2), (1, 1), (1, 0), (1, 0), (0, 0), (0, 0)])
+        self.assertEqual((context.written("yes"), context.written("on"), context.written("wait")),
+                         ((True, False, False, False), (False, True, False, False), None))
+        texts = [self.figure_1(), text, "We met J. Smith at 5. Then K. Novak came... The end."]
+        whole, _, _ = self.both(texts, self.LIST + ["u.s"])
+        left, right = (PunktContextFold(self.splitter, self.LIST + ["u.s"]) for _ in range(2))
+        left.add(texts[0])
+        right.add(texts[1])
+        right.add(texts[2])
+        left.merge(right)
+        self.assertEqual(left.result(), whole.result())
+        self.assertEqual((left.tokens, left.sure, left.distinct, left.pairs),
+                         (whole.tokens, whole.sure, whole.distinct, whole.pairs))
+        # A text is not its two halves: a text's first token is in doubt, and no pair is counted across two texts.
+        halves, one = (PunktContextFold(self.splitter, []) for _ in range(2))
+        halves.add("We met J.")
+        halves.add("Smith there.")
+        one.add("We met J. Smith there.")
+        self.assertEqual(((halves.tokens, halves.pairs), (one.tokens, one.pairs)), ((5, 0), (5, 1)))
+        # Folds made with other values do not merge, and stay as they were.
+        for other in (PunktContextFold(self.splitter, ["inc"]),
+                      PunktContextFold(self.splitter, self.LIST + ["u.s"], ordinals=False),
+                      PunktContextFold(self.splitter, self.LIST + ["u.s"], collocation=F(789, 100)),
+                      PunktContextFold(self.splitter, self.LIST + ["u.s"], starter=31),
+                      PunktContextFold(Splitter.read(SPLITTER.replace(". ! ?", ". !")), self.LIST + ["u.s"])):
+            with self.assertRaises(OutsideDomain):
+                left.merge(other)
+        self.assertEqual(left.result(), whole.result())
+        self.assertEqual(punkt_marks(self.splitter, ""), [])
+        self.assertEqual(PunktContextFold(self.splitter, []).result().marks("No stop here"), [])
+
+    def test_thresholds_of_any_size_and_what_is_refused(self):
+        text, top = self.figure_1(), 2**127 - 1
+        with_ = lambda **values: self.context(text, **values)
+        none = with_(collocation=top, starter=top)
+        self.assertEqual((none.starters, none.collocations, none.thresholds), ([], [], (F(top), F(top))))
+        most, all_ = with_(collocation=F(1, top), starter=F(1, top)), with_(collocation=-top, starter=-top)
+        self.assertEqual((most.starters, most.collocations), (all_.starters, all_.collocations))
+        self.assertTrue(len(most.starters) > 3 and len(most.collocations) > 2)
+        self.assertTrue(all(ratio.ordering == 1 for _, ratio in most.starters))
+        # A threshold a ratio's interval holds proves neither answer: the tie is not taken, and is counted.
+        paper = with_()
+        ratio = next(r for first, _, r in paper.collocations if first == "j").ratio
+        self.assertLess(ratio.lo, ratio.hi)
+        open_ = with_(collocation=F((ratio.lo + ratio.hi) / 2))
+        self.assertEqual((paper.undecided, open_.undecided), (0, 1))
+        self.assertNotIn("j", [first for first, _, _ in open_.collocations])
+        # An abbreviation is written as the type stage writes a type, and what is refused of the one is refused of
+        # the other in the same words.
+        for bad, why in (("", "is empty or holds a space"), ("a b", "is empty or holds a space"),
+                         ("Dr", "is not lower-cased"), ("dr.", "is written without its final full stop")):
+            for what, make in (("abbreviation", lambda: PunktContextFold(self.splitter, [bad])),
+                               ("type", lambda: PunktFold(self.splitter).add_counts(bad, 1, 0))):
+                with self.assertRaises(OutsideDomain, msg=bad) as caught:
+                    make()
+                self.assertIn(f"the {what} `{bad}` {why}", str(caught.exception))
+        # Whatever the type stage takes as a type, the token stage takes as an abbreviation.
+        for word in ("i\u0307", "di\u0307", ".dr", "(dr", "…", "x²", "٣"):
+            PunktFold(self.splitter).add_counts(word, 1, 0)
+            PunktContextFold(self.splitter, [word])
+        kept = PunktContextFold(self.splitter, ["u.s", "dr", "dr", "5", "ß", "x²"]).result().abbreviations()
+        self.assertEqual(kept, ["5", "dr", "u.s", "x²", "ß"])
+        # A list is a list, and a threshold an exact number.
+        with self.assertRaises(TypeError):
+            PunktContextFold(self.splitter, "dr")
+        with self.assertRaises(InexactRefused):
+            PunktContextFold(self.splitter, [], collocation=7.88)
+        with self.assertRaises(Overflow):
+            PunktContextFold(self.splitter, [], starter=2**127)
+
+    def context(self, text, **values):
+        fold = PunktContextFold(self.splitter, self.LIST, **values)
+        fold.add(text)
+        return fold.result()
 
 
 if __name__ == "__main__":

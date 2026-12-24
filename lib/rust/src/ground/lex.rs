@@ -1,5 +1,6 @@
 //! `lex`: sentences, words and terms, by lists and rules the caller hands in, the hashing trick,
-//! the abbreviations a text's own counts give, and the likelihood ratio that compares two counts.
+//! the abbreviations a text's own counts give, the likelihood ratio that compares two counts, and
+//! what those counts say of each full stop.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -10,6 +11,7 @@
 //! - LEX-TEXTTILING-DEPTH TextTiling's depths and boundaries, on any exact gap scores: [`tile`], [`Tiling`], [`Cutoff`], implemented
 //! - LEX-PUNKT Punkt's type stage, abbreviation types learnt from a text's counts: [`PunktFold`], [`PunktTypes`], [`PunktType`], [`PunktVerdict`], [`punkt_types`], implemented
 //! - LEX-DUNNING Dunning's log-likelihood ratio of two binomials, enclosed: [`log_likelihood`], [`pair_likelihood`], [`LogLikelihood`], implemented
+//! - LEX-PUNKT-TOKEN Punkt's token stage, each full stop decided from the token after it: [`PunktContextFold`], [`PunktContext`], [`PunktMark`], [`PunktTag`], [`PunktReason`], [`punkt_marks`], implemented
 //!
 //! **Nothing here knows a language.** The terminators, abbreviations and list markers of a
 //! [`Splitter`], the alphabet and suffix rules of [`SuffixRules`], a [`TermMap`] and a
@@ -47,6 +49,7 @@ const OP_TILING: &str = "text tiling";
 const OP_SPLITTER: &str = "a splitter's abbreviations";
 const OP_PUNKT: &str = "Punkt's type stage";
 const OP_DUNNING: &str = "the log-likelihood ratio";
+const OP_PUNKT_TOKEN: &str = "Punkt's token stage";
 
 fn refuse(operation: &'static str, reason: impl Into<String>) -> Error {
     Error::OutsideDomain {
@@ -2182,7 +2185,7 @@ impl PunktTypes {
 /// **What it is for.** [`PunktTypes::abbreviations`] is a list a [`Splitter`] takes
 /// ([`Splitter::with_abbreviations`]), beside any list delivered, as the paper's §6.4.4 adds one
 /// to the other. The splitter's own rules then apply; they are not the paper's second stage,
-/// which decides each full stop from the token after it.
+/// which decides each full stop from the token after it: that is [`PunktContextFold`].
 ///
 /// The fold keeps two counts for every type it has seen, since a type may take its first full
 /// stop late: its memory grows with the distinct types, not with the text.
@@ -2299,16 +2302,7 @@ impl PunktFold {
         with_period: u64,
         without_period: u64,
     ) -> Result<(), Error> {
-        let bad = |reason: &str| refuse(OP_PUNKT, format!("the type `{word}` {reason}"));
-        if word.is_empty() || word.chars().any(char::is_whitespace) {
-            return Err(bad("is empty or holds a space"));
-        }
-        if lower(word) != word {
-            return Err(bad("is not lower-cased"));
-        }
-        if word.ends_with(self.stop) {
-            return Err(bad("is written without its final full stop"));
-        }
+        punkt_written(OP_PUNKT, "type", word, self.stop)?;
         let both = with_period
             .checked_add(without_period)
             .ok_or_else(punkt_overflow)?;
@@ -2497,6 +2491,22 @@ fn punkt_scaled(
 
 /// A token's core by the rule of [`PunktFold`]: its type, lower-cased, and how many full stops
 /// follow its last alphanumeric character directly. `None` when it holds none.
+/// How a type is written, for both stages: not empty, with no space, lower-cased and without its
+/// final full stop. `what` is the word's name to the caller: a type, or an abbreviation.
+fn punkt_written(operation: &'static str, what: &str, word: &str, stop: char) -> Result<(), Error> {
+    let bad = |reason: &str| refuse(operation, format!("the {what} `{word}` {reason}"));
+    if word.is_empty() || word.chars().any(char::is_whitespace) {
+        return Err(bad("is empty or holds a space"));
+    }
+    if lower(word) != word {
+        return Err(bad("is not lower-cased"));
+    }
+    if word.ends_with(stop) {
+        return Err(bad("is written without its final full stop"));
+    }
+    Ok(())
+}
+
 fn punkt_core(token: &str, stop: char) -> Option<(String, usize)> {
     let first = token.char_indices().find(|(_, c)| c.is_alphanumeric())?.0;
     let (last, c) = token
@@ -2767,6 +2777,1036 @@ pub fn pair_likelihood(
         ));
     }
     log_likelihood(pair, first, second - pair, tokens - first)
+}
+
+// ---------------------------------------------------------------------------------------------
+// LEX-PUNKT-TOKEN
+// ---------------------------------------------------------------------------------------------
+
+/// The one type every number is counted as in a pair and among the starters (Kiss & Strunk 2006,
+/// footnote 7). A type starts with a letter or a numeral, so no type is spelt this way.
+const PUNKT_NUMBER: &str = "##number##";
+
+/// The type occurs with an upper-case first letter somewhere.
+const SEEN_UPPER: u8 = 1;
+/// The type occurs with a lower-case first letter somewhere.
+const SEEN_LOWER: u8 = 2;
+/// The type occurs with an upper-case first letter clearly inside a sentence.
+const SEEN_UPPER_INSIDE: u8 = 4;
+/// The type occurs with a lower-case first letter after a sure sentence boundary.
+const SEEN_LOWER_AFTER: u8 = 8;
+/// The type is a frequent sentence starter. Set by [`PunktContextFold::result`] alone.
+const SEEN_STARTER: u8 = 16;
+
+fn punkt_token_overflow() -> Error {
+    Error::Overflow {
+        operation: OP_PUNKT_TOKEN,
+    }
+}
+
+/// What Punkt says of one token-final full stop (LEX-PUNKT-TOKEN): the paper's five tags.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PunktTag {
+    /// `<A>`: the full stop of an abbreviation, and no sentence ends.
+    Abbreviation,
+    /// `<E>`: an ellipsis, and no sentence ends.
+    Ellipsis,
+    /// `<S>`: the end of a sentence.
+    Sentence,
+    /// `<A><S>`: the full stop of an abbreviation that also ends its sentence.
+    AbbreviationSentence,
+    /// `<E><S>`: an ellipsis that also ends its sentence.
+    EllipsisSentence,
+}
+
+impl PunktTag {
+    /// Whether a sentence ends here: `<S>`, `<A><S>` and `<E><S>`.
+    pub const fn ends_sentence(self) -> bool {
+        matches!(
+            self,
+            Self::Sentence | Self::AbbreviationSentence | Self::EllipsisSentence
+        )
+    }
+
+    /// The tag as the paper writes it, without its brackets: `A`, `E`, `S`, `AS` or `ES`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Abbreviation => "A",
+            Self::Ellipsis => "E",
+            Self::Sentence => "S",
+            Self::AbbreviationSentence => "AS",
+            Self::EllipsisSentence => "ES",
+        }
+    }
+
+    /// This tag with a sentence boundary added: `<A>` to `<A><S>`, `<E>` to `<E><S>`.
+    const fn with_sentence(self) -> Self {
+        match self {
+            Self::Abbreviation => Self::AbbreviationSentence,
+            Self::Ellipsis => Self::EllipsisSentence,
+            other => other,
+        }
+    }
+}
+
+/// Which evidence gave a mark its final tag (LEX-PUNKT-TOKEN).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PunktReason {
+    /// No heuristic spoke: the tag is the type stage's.
+    TypeStage,
+    /// The orthographic heuristic (the paper's Figure 3), from the first letter of the token
+    /// after the full stop and how its type is written elsewhere.
+    Orthographic,
+    /// The token after the full stop is upper-case and a frequent sentence starter.
+    Starter,
+    /// The two types around the full stop are a collocation, and the second is no frequent
+    /// sentence starter.
+    Collocation,
+    /// The rule for initials alone: the token after a single letter is upper-case and its type
+    /// is never written lower-case.
+    Initial,
+}
+
+impl PunktReason {
+    /// The reason in one word: `type`, `orthographic`, `starter`, `collocation` or `initial`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TypeStage => "type",
+            Self::Orthographic => "orthographic",
+            Self::Starter => "starter",
+            Self::Collocation => "collocation",
+            Self::Initial => "initial",
+        }
+    }
+}
+
+/// One token-final full stop as Punkt's two stages tag it (LEX-PUNKT-TOKEN).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PunktMark {
+    stop: usize,
+    end: usize,
+    first: PunktTag,
+    tag: PunktTag,
+    reason: PunktReason,
+}
+
+impl PunktMark {
+    /// The byte at which the full stop stands, the first of them where it is an ellipsis.
+    pub const fn stop(&self) -> usize {
+        self.stop
+    }
+
+    /// The byte just past the token the full stop belongs to, with any closing marks after it:
+    /// where the sentence ends, if one does.
+    pub const fn end(&self) -> usize {
+        self.end
+    }
+
+    /// The type stage's tag: `<A>` after a listed abbreviation, `<E>` for an ellipsis, `<S>`
+    /// otherwise.
+    pub const fn first(&self) -> PunktTag {
+        self.first
+    }
+
+    /// The final tag.
+    pub const fn tag(&self) -> PunktTag {
+        self.tag
+    }
+
+    /// Which evidence gave the final tag.
+    pub const fn reason(&self) -> PunktReason {
+        self.reason
+    }
+
+    /// Whether a sentence ends here: what its final tag says, [`PunktTag::ends_sentence`].
+    pub const fn ends_sentence(&self) -> bool {
+        self.tag.ends_sentence()
+    }
+}
+
+/// The first letter of a token, as the orthographic heuristic reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PunktCase {
+    Upper,
+    Lower,
+    Neither,
+}
+
+/// What the orthographic heuristic says of the token after a full stop (the paper's Figure 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PunktOrthographic {
+    Boundary,
+    NoBoundary,
+    Undecided,
+}
+
+/// The paper's Figure 3 over the four facts it reads. An upper-case token speaks for a sentence
+/// boundary where its type is written lower-case somewhere and never upper-case clearly inside a
+/// sentence. A lower-case token speaks against one where its type is written upper-case somewhere,
+/// or never lower-case after a sure sentence boundary. Anything else, and a first character with
+/// no case, is undecided.
+const fn punkt_orthographic(case: PunktCase, seen: u8) -> PunktOrthographic {
+    match case {
+        PunktCase::Upper if seen & SEEN_LOWER != 0 && seen & SEEN_UPPER_INSIDE == 0 => {
+            PunktOrthographic::Boundary
+        }
+        PunktCase::Lower if seen & SEEN_UPPER != 0 || seen & SEEN_LOWER_AFTER == 0 => {
+            PunktOrthographic::NoBoundary
+        }
+        _ => PunktOrthographic::Undecided,
+    }
+}
+
+/// Whether four counts are a collocation (the paper's eq. 7): the second follows the first more
+/// often than it follows a token at large, and the ratio reaches the threshold. `Ok(None)` where
+/// the ratio's interval holds the threshold, so that neither is proved; `Ok(Some(None))` never.
+/// Four counts that make no table are no collocation.
+fn punkt_tie(
+    pair: u64,
+    first: u64,
+    second: u64,
+    tokens: u64,
+    threshold: &Rational,
+) -> Result<(Option<bool>, Option<LogLikelihood>), Error> {
+    if first == 0
+        || first >= tokens
+        || pair > first
+        || pair > second
+        || second - pair > tokens - first
+    {
+        return Ok((Some(false), None));
+    }
+    let found = pair_likelihood(pair, first, second, tokens).map_err(|e| match e {
+        Error::Overflow { .. } => punkt_token_overflow(),
+        other => other,
+    })?;
+    if found.ordering() != Ordering::Greater {
+        return Ok((Some(false), Some(found)));
+    }
+    Ok((found.reaches(threshold), Some(found)))
+}
+
+/// One token as the token stage reads it.
+struct PunktToken {
+    /// Its type, by the rule of [`PunktFold`]; `None` for a run with no letter or numeral: an
+    /// ellipsis standing alone, with two full stops, or a terminator standing alone, with none.
+    word: Option<String>,
+    /// The full stops directly after its core.
+    stops: usize,
+    /// Of its first letter or numeral. A number has none, whatever its numerals.
+    case: PunktCase,
+    /// Its core is one character as written, a letter and no numeral: a single letter, whatever
+    /// its lower case is (`İ` has one of two characters).
+    single: bool,
+    /// Another terminator stands after the core and its full stops.
+    other: bool,
+    /// The byte of its first full stop, where it has one.
+    stop: usize,
+    /// The byte just past it.
+    end: usize,
+}
+
+/// A text's tokens in order, each a run of characters that are not spaces, with what the token
+/// stage reads of it. A run with no letter or numeral is an ellipsis standing alone where it
+/// holds two full stops in a row, a terminator standing alone where it holds any terminator
+/// otherwise, and is left out where it holds none.
+fn punkt_tokens<'a>(
+    text: &'a str,
+    stop: char,
+    terminators: &'a [char],
+) -> impl Iterator<Item = PunktToken> + 'a {
+    let mut rest = text;
+    let mut at = 0;
+    std::iter::from_fn(move || loop {
+        let trimmed = rest.trim_start_matches(char::is_whitespace);
+        at += rest.len() - trimmed.len();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let len = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+        let (token, after) = trimmed.split_at(len);
+        let start = at;
+        at += len;
+        rest = after;
+        let Some((first, c)) = token.char_indices().find(|(_, c)| c.is_alphanumeric()) else {
+            let mut run = 0;
+            let found = token.char_indices().find_map(|(i, c)| {
+                run = if c == stop { run + 1 } else { 0 };
+                (run == 2).then(|| i - stop.len_utf8())
+            });
+            match found {
+                Some(i) => {
+                    return Some(PunktToken {
+                        word: None,
+                        stops: 2,
+                        case: PunktCase::Neither,
+                        single: false,
+                        other: false,
+                        stop: start + i,
+                        end: at,
+                    })
+                }
+                // A question mark set apart by a space, a full stop on its own: no token and no
+                // full stop of a type, but a terminator, and what follows it is in doubt.
+                None if token.chars().any(|c| terminators.contains(&c)) => {
+                    return Some(PunktToken {
+                        word: None,
+                        stops: 0,
+                        case: PunktCase::Neither,
+                        single: false,
+                        other: true,
+                        stop: start,
+                        end: at,
+                    })
+                }
+                None => continue,
+            }
+        };
+        let (last, end) = token
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_alphanumeric())
+            .expect("a token with a letter or numeral has a last one");
+        let core_end = last + end.len_utf8();
+        let word = lower(&token[first..core_end]);
+        // A number has no case: some numerals are letters too, and cased (`Ⅷ`, `ⅷ`).
+        let case = if punkt_is_number(&word) {
+            PunktCase::Neither
+        } else if c.is_uppercase() {
+            PunktCase::Upper
+        } else if c.is_lowercase() {
+            PunktCase::Lower
+        } else {
+            PunktCase::Neither
+        };
+        let stops = token[core_end..].chars().take_while(|c| *c == stop).count();
+        let tail = &token[core_end + stops * stop.len_utf8()..];
+        return Some(PunktToken {
+            word: Some(word),
+            stops,
+            case,
+            // A numeral that is a letter too (`Ⅷ`, `〇`) is a number.
+            single: first == last && c.is_alphabetic() && !c.is_numeric(),
+            other: tail.chars().any(|c| terminators.contains(&c)),
+            stop: start + core_end,
+            end: at,
+        });
+    })
+}
+
+/// What a token with a final full stop is, for the counts and for the classes of the paper's §4.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PunktKind {
+    Ellipsis,
+    Initial,
+    Number,
+    Abbreviation,
+    Word,
+}
+
+fn punkt_is_number(word: &str) -> bool {
+    word.chars().all(char::is_numeric)
+}
+
+/// A token with two or more full stops is an ellipsis, with a type or standing alone. A
+/// terminator standing alone has no full stop of a type, and is never asked.
+fn punkt_kind(token: &PunktToken, abbreviations: &BTreeSet<String>) -> PunktKind {
+    match &token.word {
+        Some(word) if token.stops < 2 => {
+            if token.single {
+                PunktKind::Initial
+            } else if punkt_is_number(word) {
+                PunktKind::Number
+            } else if abbreviations.contains(word) {
+                PunktKind::Abbreviation
+            } else {
+                PunktKind::Word
+            }
+        }
+        _ => PunktKind::Ellipsis,
+    }
+}
+
+/// Where a token stands, by the token before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PunktBefore {
+    /// After a token with no terminator: clearly inside a sentence.
+    Inside,
+    /// After a sure sentence boundary.
+    Sure,
+    /// After anything else, or first in its text: left out of the orthographic counts.
+    Doubt,
+}
+
+/// A type's counts: its tokens, those of them directly after a sure sentence boundary, and the
+/// four facts of the orthographic heuristic.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PunktSeen {
+    count: u64,
+    after: u64,
+    seen: u8,
+}
+
+/// The settings a fold and its context share.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PunktSettings {
+    stop: char,
+    terminators: Vec<char>,
+    abbreviations: BTreeSet<String>,
+    collocation: Rational,
+    starter: Rational,
+    ordinals: bool,
+}
+
+/// The counts of Punkt's token stage (LEX-PUNKT-TOKEN; Kiss & Strunk 2006, §2.2 and §4), folded
+/// over texts: what a text says of how its types are written, which of them start its sentences,
+/// and which follow a single letter or a number.
+///
+/// The type stage ([`PunktFold`]) says which types are abbreviations. That is not yet where the
+/// sentences end: an abbreviation may end a sentence too, and a single letter or a number with a
+/// full stop may be an initial or an ordinal, which no count of the type alone can tell. The
+/// token stage decides each full stop from the token after it, by three heuristics whose
+/// evidence this fold counts in one pass over the texts. [`result`](Self::result) decides the
+/// evidence, and [`PunktContext::marks`] then tags every full stop of a text.
+///
+/// **Tokens and types** are the type stage's: a token is a run of characters that are not
+/// spaces, its core runs from its first letter or numeral to its last, and its type is the core
+/// lower-cased. A core followed directly by one full stop has a final full stop; by two or more,
+/// it is an ellipsis, a token of no type. Two or more full stops in a row with no letter or
+/// numeral beside them are an ellipsis standing alone: no token, so the number of tokens `N` is
+/// the type stage's, but it is tagged as one, and it stands between the tokens around it: no
+/// pair is counted across it. Any other run with no letter or numeral that holds a terminator (a
+/// question mark set apart by a space, a full stop on its own) is a terminator standing alone:
+/// no token either, and not tagged, since it is the full stop of no type; it too stands between
+/// the tokens around it. A run with neither (a dash) is nothing at all.
+///
+/// **A number** is a type of numerals only, and every number is counted as one type in a pair and
+/// among the starters (the paper's footnote 7). A number has no case, whatever its numerals: some
+/// are letters too, and cased (`Ⅷ`, `ⅷ`). A single numeral is a number, never a single letter.
+/// **A single letter** is a token whose core is one letter as written, whatever its lower case
+/// is: `İ` is one, though its type has two characters.
+///
+/// **A sure sentence boundary** is a single full stop after a type that is no abbreviation, no
+/// single letter and no number, with no other terminator after it. A token after a token with
+/// no terminator at all is **clearly inside a sentence**. A token after anything else (an
+/// abbreviation, an ellipsis, a single letter or a number with a full stop, a question mark, a
+/// terminator standing alone) and the first token of a text are **in doubt**, and left out of
+/// the orthographic counts: so a caller who knows where a heading or a paragraph ends adds each
+/// as a text of its own.
+///
+/// **What is counted**, for each type: its tokens `C(w)`; those directly after a sure sentence
+/// boundary `C(<S>, w)`; and four facts, whether it is ever written with an upper-case first
+/// letter, ever with a lower-case one, ever upper-case clearly inside a sentence, and ever
+/// lower-case after a sure sentence boundary. For each single letter and for the number type,
+/// how often each type follows it, `C(w1, w2)`, wherever the two meet: the paper states its test
+/// of a pair over `C(w1)`, `C(w2)` and `N`, which count every token of a type, and only a pair
+/// counted the same way makes the four numbers one table. `C(<S>)` is the tokens directly after
+/// a sure sentence boundary. The paper leaves these readings open, with what an ellipsis is and
+/// what follows a question mark; they are the crate's, and its marks are theirs.
+///
+/// The fold's memory grows with the distinct types that are not numbers, as the type stage's
+/// does, and with the distinct pairs: on prose about a third as many as the types.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::{PunktContextFold, PunktReason, PunktTag, Splitter};
+///
+/// let splitter = Splitter::read(
+///     "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\ninitials no\n\
+///      list-markers\napostrophes '\njoiners . ,",
+/// )?;
+/// let text = "We wrote to Acme Inc. about the bill. The reply came from Acme Inc. The bill was paid.";
+/// let mut fold = PunktContextFold::new(&splitter, &["inc"])?;
+/// fold.add(text)?;
+/// let marks = fold.result()?.marks(text);
+/// let tags: Vec<&str> = marks.iter().map(|m| m.tag().as_str()).collect();
+/// // "the" is written lower-case in the text and never upper-case inside a sentence, so "The"
+/// // after "Inc." is evidence of a new sentence; "about" after it is evidence of none.
+/// assert_eq!(tags, ["A", "S", "AS", "S"]);
+/// assert_eq!(marks[2].reason(), PunktReason::Orthographic);
+/// assert_eq!(marks[2].first(), PunktTag::Abbreviation);
+/// // A sentence ends just past each mark that says so.
+/// let ends: Vec<usize> = marks.iter().filter(|m| m.ends_sentence()).map(|m| m.end()).collect();
+/// assert_eq!(&text[..ends[0]], "We wrote to Acme Inc. about the bill.");
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PunktContextFold {
+    settings: PunktSettings,
+    tokens: u64,
+    sure: u64,
+    /// Every type that is not a number.
+    types: BTreeMap<String, PunktSeen>,
+    /// The one type every number is.
+    number: PunktSeen,
+    /// By a single letter or the number type: how often each type follows it.
+    pairs: BTreeMap<String, BTreeMap<String, u64>>,
+}
+
+impl PunktContextFold {
+    /// A fold with nothing counted, the paper's thresholds (7.88 for a collocation, the 99.5%
+    /// point of χ² with one degree of freedom; 30 for a frequent sentence starter), numbers
+    /// treated as possible ordinals, the splitter's first terminator as the full stop and its
+    /// terminators as the marks after which a sentence start is in doubt. `abbreviations` is the
+    /// list the type stage learnt ([`PunktTypes::abbreviations`]), one delivered, or both: each
+    /// written as the type stage writes a type, lower-cased and without its final full stop.
+    /// Every type the type stage counts is taken, so its learnt list is never refused.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`] where an abbreviation is empty, holds a space, is not
+    /// lower-cased, or ends with the full stop: what [`PunktFold::add_counts`] refuses of a
+    /// type, in the same words.
+    pub fn new<S: AsRef<str>>(splitter: &Splitter, abbreviations: &[S]) -> Result<Self, Error> {
+        Self::with(
+            splitter,
+            abbreviations,
+            Rational::new(788, 100).expect("788/100"),
+            Rational::new(30, 1).expect("30"),
+            true,
+        )
+    }
+
+    /// A fold with other thresholds for a collocation and for a frequent sentence starter, each
+    /// any exact number, and with numbers treated as possible ordinals or not: the paper ran
+    /// every corpus both ways, and a language that does not write `12.` for "twelfth" loses
+    /// little by leaving it on (its §6.4.1). That setting changes the marks alone: the counts are
+    /// the same either way, and what follows a number with a full stop is in doubt in both.
+    ///
+    /// # Errors
+    ///
+    /// As [`new`](Self::new).
+    pub fn with<S: AsRef<str>>(
+        splitter: &Splitter,
+        abbreviations: &[S],
+        collocation: Rational,
+        starter: Rational,
+        ordinals: bool,
+    ) -> Result<Self, Error> {
+        let stop = splitter.terminators[0];
+        let mut held = BTreeSet::new();
+        for word in abbreviations {
+            let word = word.as_ref();
+            // Whatever the type stage takes as a type, and nothing else: its learnt list is
+            // taken whole.
+            punkt_written(OP_PUNKT_TOKEN, "abbreviation", word, stop)?;
+            held.insert(word.to_string());
+        }
+        Ok(Self {
+            settings: PunktSettings {
+                stop,
+                terminators: splitter.sorted_terminators.clone(),
+                abbreviations: held,
+                collocation,
+                starter,
+                ordinals,
+            },
+            tokens: 0,
+            sure: 0,
+            types: BTreeMap::new(),
+            number: PunktSeen::default(),
+            pairs: BTreeMap::new(),
+        })
+    }
+
+    /// Count a text. Refused with [`Error::Overflow`] where a count would leave `u64`, and then
+    /// nothing is counted.
+    pub fn add(&mut self, text: &str) -> Result<(), Error> {
+        let (stop, terminators) = (self.settings.stop, self.settings.terminators.clone());
+        // No count passes the tokens', so only that one can overflow. A text has no more tokens
+        // than bytes, so only a fold that close to the end counts the text twice.
+        let bytes = u64::try_from(text.len()).unwrap_or(u64::MAX);
+        if self.tokens.checked_add(bytes).is_none() {
+            let n = punkt_tokens(text, stop, &terminators)
+                .filter(|t| t.word.is_some())
+                .count();
+            let n = u64::try_from(n).map_err(|_| punkt_token_overflow())?;
+            self.tokens
+                .checked_add(n)
+                .ok_or_else(punkt_token_overflow)?;
+        }
+        let mut before = PunktBefore::Doubt;
+        // The token before, where it is of a single letter's type or a number's.
+        let mut previous: Option<String> = None;
+        for token in punkt_tokens(text, stop, &terminators) {
+            let kind = punkt_kind(&token, &self.settings.abbreviations);
+            let Some(word) = token.word else {
+                // An ellipsis or a terminator standing alone: no token, and what follows it is in
+                // doubt.
+                before = PunktBefore::Doubt;
+                previous = None;
+                continue;
+            };
+            self.tokens += 1;
+            if before == PunktBefore::Sure {
+                self.sure += 1;
+            }
+            let number = punkt_is_number(&word);
+            let mut follows = None;
+            if token.stops < 2 {
+                let entry = if number {
+                    &mut self.number
+                } else if let Some(entry) = self.types.get_mut(&word) {
+                    entry
+                } else {
+                    self.types.entry(word.clone()).or_default()
+                };
+                entry.count += 1;
+                if before == PunktBefore::Sure {
+                    entry.after += 1;
+                }
+                entry.seen |= match (token.case, before) {
+                    (PunktCase::Upper, PunktBefore::Inside) => SEEN_UPPER | SEEN_UPPER_INSIDE,
+                    (PunktCase::Upper, _) => SEEN_UPPER,
+                    (PunktCase::Lower, PunktBefore::Sure) => SEEN_LOWER | SEEN_LOWER_AFTER,
+                    (PunktCase::Lower, _) => SEEN_LOWER,
+                    (PunktCase::Neither, _) => 0,
+                };
+                let folded = if number { PUNKT_NUMBER } else { word.as_str() };
+                if let Some(first) = previous.take() {
+                    let seconds = self.pairs.entry(first).or_default();
+                    if let Some(count) = seconds.get_mut(folded) {
+                        *count += 1;
+                    } else {
+                        seconds.insert(folded.to_string(), 1);
+                    }
+                }
+                if number || kind == PunktKind::Initial {
+                    follows = Some(folded.to_string());
+                }
+            }
+            previous = follows;
+            before = match (token.stops, kind) {
+                (0, _) if !token.other => PunktBefore::Inside,
+                (1, PunktKind::Word) if !token.other => PunktBefore::Sure,
+                _ => PunktBefore::Doubt,
+            };
+        }
+        Ok(())
+    }
+
+    /// Merge another fold into this one: the fold of both's texts. Refused with
+    /// [`Error::OutsideDomain`] where the two differ in their full stop, terminators,
+    /// abbreviations, thresholds or treatment of numbers, and with [`Error::Overflow`] where a
+    /// count would leave `u64`; then this one is unchanged.
+    pub fn merge(&mut self, other: &Self) -> Result<(), Error> {
+        if self.settings != other.settings {
+            return Err(refuse(
+                OP_PUNKT_TOKEN,
+                "the two folds differ in their full stop, terminators, abbreviations, thresholds or \
+                 treatment of numbers",
+            ));
+        }
+        let tokens = self
+            .tokens
+            .checked_add(other.tokens)
+            .ok_or_else(punkt_token_overflow)?;
+        // No count passes the tokens', which did not overflow.
+        let add = |mine: &mut PunktSeen, theirs: &PunktSeen| {
+            mine.count += theirs.count;
+            mine.after += theirs.after;
+            mine.seen |= theirs.seen;
+        };
+        for (word, theirs) in &other.types {
+            if let Some(mine) = self.types.get_mut(word) {
+                add(mine, theirs);
+            } else {
+                self.types.insert(word.clone(), *theirs);
+            }
+        }
+        add(&mut self.number, &other.number);
+        for (first, seconds) in &other.pairs {
+            let mine = self.pairs.entry(first.clone()).or_default();
+            for (second, count) in seconds {
+                *mine.entry(second.clone()).or_insert(0) += count;
+            }
+        }
+        self.sure += other.sure;
+        self.tokens = tokens;
+        Ok(())
+    }
+
+    /// The tokens counted so far: `N`, as the type stage counts them.
+    pub const fn tokens(&self) -> u64 {
+        self.tokens
+    }
+
+    /// The tokens counted directly after a sure sentence boundary: `C(<S>)`.
+    pub const fn sure(&self) -> u64 {
+        self.sure
+    }
+
+    /// The distinct types held so far that are not numbers: what the fold's memory grows with.
+    pub fn distinct(&self) -> usize {
+        self.types.len()
+    }
+
+    /// The distinct pairs held so far, each a single letter or a number and a type after it.
+    pub fn pairs(&self) -> usize {
+        self.pairs.values().map(BTreeMap::len).sum()
+    }
+
+    /// How often a type was counted, and how often directly after a sure sentence boundary:
+    /// `C(w)` and `C(<S>, w)`. A number's are those of every number together. `(0, 0)` for a
+    /// type never counted.
+    pub fn counts(&self, word: &str) -> (u64, u64) {
+        let seen = self.seen(word);
+        (seen.count, seen.after)
+    }
+
+    fn seen(&self, word: &str) -> PunktSeen {
+        if !word.is_empty() && punkt_is_number(word) || word == PUNKT_NUMBER {
+            self.number
+        } else {
+            self.types.get(word).copied().unwrap_or_default()
+        }
+    }
+
+    /// The evidence decided: every type's four facts, the frequent sentence starters and the
+    /// collocations, each with its ratio.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Overflow`] where a ratio's fractions leave `i128`: never while the tokens are
+    /// below `2^63`.
+    pub fn result(&self) -> Result<PunktContext, Error> {
+        let mut undecided = 0;
+        let mut decide = |pair, first, second, threshold: &Rational| {
+            let (reached, found) = punkt_tie(pair, first, second, self.tokens, threshold)?;
+            if reached.is_none() {
+                undecided += 1;
+            }
+            Ok::<_, Error>(match (reached, found) {
+                (Some(true), Some(found)) => Some(found),
+                _ => None,
+            })
+        };
+        let mut facts = BTreeMap::new();
+        let mut starters = Vec::new();
+        let typed = self.types.iter().map(|(word, seen)| (word.as_str(), seen));
+        for (word, seen) in typed.chain([(PUNKT_NUMBER, &self.number)]) {
+            let mut bits = seen.seen;
+            if seen.after > 0 {
+                if let Some(found) =
+                    decide(seen.after, self.sure, seen.count, &self.settings.starter)?
+                {
+                    bits |= SEEN_STARTER;
+                    starters.push((word.to_string(), found));
+                }
+            }
+            if seen.count > 0 {
+                facts.insert(word.to_string(), bits);
+            }
+        }
+        let mut collocations = Vec::new();
+        for (first, seconds) in &self.pairs {
+            let first_count = self.seen(first).count;
+            for (second, pair) in seconds {
+                let second_count = self.seen(second).count;
+                if let Some(found) =
+                    decide(*pair, first_count, second_count, &self.settings.collocation)?
+                {
+                    collocations.push((first.clone(), second.clone(), found));
+                }
+            }
+        }
+        // The number type was decided last and sorts first: put the starters in order. The
+        // collocations are in order already, as the pairs are held.
+        starters.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(PunktContext {
+            settings: self.settings.clone(),
+            tokens: self.tokens,
+            sure: self.sure,
+            facts,
+            starters,
+            collocations,
+            undecided,
+        })
+    }
+}
+
+/// What a text's own counts say of its full stops (LEX-PUNKT-TOKEN): the result of a
+/// [`PunktContextFold`], and what tags a text's full stops with [`marks`](Self::marks).
+///
+/// # The three heuristics
+///
+/// - **Orthographic** (the paper's Figure 3), for the token after a full stop. Upper-case first
+///   letter: a sentence boundary if its type is written lower-case somewhere and never upper-case
+///   clearly inside a sentence; else undecided. Lower-case first letter: no sentence boundary if
+///   its type is written upper-case somewhere, or never lower-case after a sure sentence
+///   boundary; else undecided. A first character with no case: undecided.
+/// - **Collocation**: the two types around the full stop, by Dunning's log-likelihood ratio
+///   ([`pair_likelihood`]) of `C(w1, w2)`, `C(w1)`, `C(w2)` and `N`: a collocation where the ratio
+///   reaches the threshold and the second follows the first more often than it follows a token
+///   at large (the paper's eq. 7).
+/// - **Frequent sentence starter**: a type tied in the same way to a sure sentence boundary
+///   before it, by `C(<S>, w)`, `C(<S>)`, `C(w)` and `N`, at the higher threshold.
+///
+/// # The marks
+///
+/// Every token-final full stop is first tagged as the type stage has it: `<A>` after a listed
+/// abbreviation, `<E>` for an ellipsis, `<S>` otherwise. The token after it may then change it:
+///
+/// - **An abbreviation longer than one letter, or an ellipsis**, becomes `<A><S>` or `<E><S>`
+///   where the orthographic heuristic says a sentence boundary, or the next token is upper-case
+///   and a frequent sentence starter.
+/// - **A single letter**, a possible initial whatever the type stage said of it, is `<A>` where
+///   it and the next type are a collocation and the next is no frequent sentence starter; or the
+///   orthographic heuristic says no sentence boundary; or the next token is upper-case and its
+///   type is never written lower-case, a name. It is never made a sentence boundary.
+/// - **A number**, a possible ordinal, is `<A>` by the first two of those, the number type
+///   standing for it. With the treatment of numbers off it is a word like any other.
+/// - **Any other token** keeps `<S>`, and so does every full stop with no token after it.
+/// - **An ellipsis standing alone** is what follows the full stop before it, and has no first
+///   letter: that full stop keeps the type stage's tag, and the token after the ellipsis decides
+///   the ellipsis alone.
+/// - **A terminator standing alone** is what follows the full stop before it in the same way,
+///   and that full stop keeps the type stage's tag. It gets no mark itself, a full stop on its
+///   own included: Punkt's evidence is of the type a full stop ends, and it ends none.
+///
+/// A ratio whose interval holds its threshold proves neither answer; it is counted as not
+/// reached, and [`undecided`](Self::undecided) says how many were. Where that is 0, every mark is
+/// the one the counts give.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PunktContext {
+    settings: PunktSettings,
+    tokens: u64,
+    sure: u64,
+    /// Every counted type's four facts and whether it is a starter.
+    facts: BTreeMap<String, u8>,
+    starters: Vec<(String, LogLikelihood)>,
+    /// In order of the pair, so a pair is looked up by halving.
+    collocations: Vec<(String, String, LogLikelihood)>,
+    undecided: usize,
+}
+
+impl PunktContext {
+    /// The tokens counted: `N`.
+    pub const fn tokens(&self) -> u64 {
+        self.tokens
+    }
+
+    /// The tokens counted directly after a sure sentence boundary: `C(<S>)`.
+    pub const fn sure(&self) -> u64 {
+        self.sure
+    }
+
+    /// The abbreviations it was given, in order.
+    pub fn abbreviations(&self) -> Vec<String> {
+        self.settings.abbreviations.iter().cloned().collect()
+    }
+
+    /// The thresholds a collocation's ratio and a frequent sentence starter's must reach.
+    pub const fn thresholds(&self) -> (Rational, Rational) {
+        (self.settings.collocation, self.settings.starter)
+    }
+
+    /// Whether a number with a full stop is treated as a possible ordinal.
+    pub const fn ordinals(&self) -> bool {
+        self.settings.ordinals
+    }
+
+    /// The frequent sentence starters, in order, each with its ratio: its counts are
+    /// `C(<S>, w)` of `C(<S>)` against `C(w) − C(<S>, w)` of `N − C(<S>)`. Every number is the
+    /// one type `##number##`.
+    pub fn starters(&self) -> &[(String, LogLikelihood)] {
+        &self.starters
+    }
+
+    /// The collocations, in order, each a single letter or `##number##`, the type after it, and
+    /// their ratio: its counts are `C(w1, w2)` of `C(w1)` against `C(w2) − C(w1, w2)` of
+    /// `N − C(w1)`.
+    pub fn collocations(&self) -> &[(String, String, LogLikelihood)] {
+        &self.collocations
+    }
+
+    /// How many ratios held their threshold inside their interval, so that neither answer was
+    /// proved and the tie was not taken.
+    pub const fn undecided(&self) -> usize {
+        self.undecided
+    }
+
+    /// The four facts the orthographic heuristic reads of a type, in this order: written with an
+    /// upper-case first letter somewhere; with a lower-case one somewhere; upper-case clearly
+    /// inside a sentence; lower-case after a sure sentence boundary. `None` for a type never
+    /// counted. A number has no case, so none of the four is ever true of one.
+    pub fn written(&self, word: &str) -> Option<[bool; 4]> {
+        let bits = self.bits(word)?;
+        Some([
+            bits & SEEN_UPPER != 0,
+            bits & SEEN_LOWER != 0,
+            bits & SEEN_UPPER_INSIDE != 0,
+            bits & SEEN_LOWER_AFTER != 0,
+        ])
+    }
+
+    /// Whether a type is a frequent sentence starter. Every number is the one type `##number##`.
+    pub fn is_starter(&self, word: &str) -> bool {
+        self.bits(word).is_some_and(|bits| bits & SEEN_STARTER != 0)
+    }
+
+    /// A type's four facts and whether it is a starter; every number's are the number type's.
+    fn bits(&self, word: &str) -> Option<u8> {
+        let folded = if !word.is_empty() && punkt_is_number(word) {
+            PUNKT_NUMBER
+        } else {
+            word
+        };
+        self.facts.get(folded).copied()
+    }
+
+    fn is_collocation(&self, first: &str, second: &str) -> bool {
+        self.collocations
+            .binary_search_by(|(a, b, _)| (a.as_str(), b.as_str()).cmp(&(first, second)))
+            .is_ok()
+    }
+
+    /// One mark for every token-final full stop of a text, in order, by the rules above. The
+    /// text need not be one that was counted: a type never counted is written in no way.
+    pub fn marks(&self, text: &str) -> Vec<PunktMark> {
+        let settings = &self.settings;
+        let mut marks: Vec<PunktMark> = Vec::new();
+        // The mark that waits for the next token, with its kind and its type as a pair holds it.
+        let mut waiting: Option<(usize, PunktKind, String)> = None;
+        for token in punkt_tokens(text, settings.stop, &settings.terminators) {
+            let mut kind = punkt_kind(&token, &settings.abbreviations);
+            // What follows a full stop decides it. An ellipsis or a terminator standing alone has
+            // no type and no first letter: it is evidence of nothing, and the full stop before it
+            // keeps its tag.
+            if let (Some((at, kind, first)), Some(word)) = (waiting.take(), &token.word) {
+                let folded = if punkt_is_number(word) {
+                    PUNKT_NUMBER
+                } else {
+                    word.as_str()
+                };
+                let bits = self.facts.get(folded).copied().unwrap_or(0);
+                if let Some((tag, reason)) =
+                    self.decide(kind, &first, marks[at].first, folded, token.case, bits)
+                {
+                    marks[at].tag = tag;
+                    marks[at].reason = reason;
+                }
+            }
+            if token.stops == 0 {
+                continue;
+            }
+            if kind == PunktKind::Number && !settings.ordinals {
+                let listed = token
+                    .word
+                    .as_ref()
+                    .is_some_and(|w| settings.abbreviations.contains(w));
+                kind = if listed {
+                    PunktKind::Abbreviation
+                } else {
+                    PunktKind::Word
+                };
+            }
+            let word = token.word.as_deref().unwrap_or("");
+            let first = match kind {
+                PunktKind::Ellipsis => PunktTag::Ellipsis,
+                PunktKind::Word => PunktTag::Sentence,
+                PunktKind::Abbreviation => PunktTag::Abbreviation,
+                PunktKind::Initial | PunktKind::Number => {
+                    if settings.abbreviations.contains(word) {
+                        PunktTag::Abbreviation
+                    } else {
+                        PunktTag::Sentence
+                    }
+                }
+            };
+            if kind != PunktKind::Word {
+                let folded = if kind == PunktKind::Number {
+                    PUNKT_NUMBER
+                } else {
+                    word
+                };
+                waiting = Some((marks.len(), kind, folded.to_string()));
+            }
+            marks.push(PunktMark {
+                stop: token.stop,
+                end: token.end,
+                first,
+                tag: first,
+                reason: PunktReason::TypeStage,
+            });
+        }
+        marks
+    }
+
+    /// What the token after a full stop makes of it, if anything: the paper's §4.2 and §4.3.
+    fn decide(
+        &self,
+        kind: PunktKind,
+        own: &str,
+        first: PunktTag,
+        next: &str,
+        case: PunktCase,
+        bits: u8,
+    ) -> Option<(PunktTag, PunktReason)> {
+        let orthographic = punkt_orthographic(case, bits);
+        let starts = bits & SEEN_STARTER != 0;
+        match kind {
+            PunktKind::Ellipsis | PunktKind::Abbreviation => {
+                if orthographic == PunktOrthographic::Boundary {
+                    Some((first.with_sentence(), PunktReason::Orthographic))
+                } else if case == PunktCase::Upper && starts {
+                    Some((first.with_sentence(), PunktReason::Starter))
+                } else {
+                    None
+                }
+            }
+            PunktKind::Initial | PunktKind::Number => {
+                if !starts && self.is_collocation(own, next) {
+                    Some((PunktTag::Abbreviation, PunktReason::Collocation))
+                } else if orthographic == PunktOrthographic::NoBoundary {
+                    Some((PunktTag::Abbreviation, PunktReason::Orthographic))
+                } else if kind == PunktKind::Initial
+                    && case == PunktCase::Upper
+                    && bits & SEEN_LOWER == 0
+                {
+                    Some((PunktTag::Abbreviation, PunktReason::Initial))
+                } else {
+                    None
+                }
+            }
+            PunktKind::Word => None,
+        }
+    }
+}
+
+/// Punkt's two stages over one text (LEX-PUNKT-TOKEN): the abbreviations by [`punkt_types`], the
+/// evidence by a [`PunktContextFold`] with the paper's values, and every full stop of the text
+/// tagged.
+///
+/// It returns the marks alone. A tie whose ratio's interval held its threshold was not taken, and
+/// this call does not say how many were: a caller who must know that every mark is the one the
+/// counts give builds the fold and reads [`PunktContext::undecided`].
+///
+/// # Errors
+///
+/// As [`punkt_types`] and [`PunktContextFold::result`].
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::lex::{punkt_marks, Splitter};
+///
+/// let splitter = Splitter::read(
+///     "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\ninitials no\n\
+///      list-markers\napostrophes '\njoiners . ,",
+/// )?;
+/// let text = "It was 5 p.m. there. At 6 p.m. we left. By 7 p.m. it was dark there. The end";
+/// let tags: Vec<&str> = punkt_marks(&splitter, text)?.iter().map(|m| m.tag().as_str()).collect();
+/// // `p.m` is learnt as an abbreviation; a lower-case word after it is no new sentence.
+/// assert_eq!(tags, ["A", "S", "A", "S", "A", "S"]);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn punkt_marks(splitter: &Splitter, text: &str) -> Result<Vec<PunktMark>, Error> {
+    let learnt = punkt_types(splitter, text)?.abbreviations();
+    let mut fold = PunktContextFold::new(splitter, &learnt)?;
+    fold.add(text)?;
+    Ok(fold.result()?.marks(text))
 }
 
 #[cfg(test)]
@@ -4435,5 +5475,860 @@ mod dunning_tests {
             refused > 0 && answered + refused == 500,
             "{answered} {refused}"
         );
+    }
+}
+
+#[cfg(test)]
+mod punkt_token_tests {
+    use super::*;
+
+    const SPLITTER: &str =
+        "splitter\nterminators . ! ?\nclosers \" ' )\nopeners \" ' (\nabbreviations\n\
+                            initials no\nlist-markers\napostrophes '\njoiners . ,";
+
+    fn splitter() -> Splitter {
+        Splitter::read(SPLITTER).expect("a splitter")
+    }
+
+    fn context(abbreviations: &[&str], texts: &[&str]) -> PunktContext {
+        let mut fold = PunktContextFold::new(&splitter(), abbreviations).expect("a fold");
+        for text in texts {
+            fold.add(text).expect("counted");
+        }
+        fold.result().expect("decided")
+    }
+
+    /// Each mark as `first>tag:reason`.
+    fn shown(marks: &[PunktMark]) -> Vec<String> {
+        marks
+            .iter()
+            .map(|m| {
+                format!(
+                    "{}>{}:{}",
+                    m.first().as_str(),
+                    m.tag().as_str(),
+                    m.reason().as_str()
+                )
+            })
+            .collect()
+    }
+
+    /// Kiss & Strunk's Table 3 as printed: a type, and how often it is written upper-case and
+    /// lower-case in all, after a sure sentence boundary, and clearly inside a sentence.
+    const TABLE_3: [(&str, [u64; 6]); 6] = [
+        ("a", [2229, 34483, 720, 0, 654, 34466]),
+        ("across", [2, 129, 1, 0, 0, 129]),
+        ("actual", [3, 52, 2, 0, 0, 52]),
+        ("ask", [9, 140, 1, 0, 7, 140]),
+        ("psychologists", [2, 4, 1, 0, 0, 4]),
+        ("smith", [348, 0, 6, 0, 218, 0]),
+    ];
+
+    fn table_3(word: &str) -> u8 {
+        let row = TABLE_3
+            .iter()
+            .find(|(w, _)| *w == word)
+            .expect("a row of the table")
+            .1;
+        let bit = |count: u64, bit: u8| if count > 0 { bit } else { 0 };
+        bit(row[0], SEEN_UPPER)
+            | bit(row[1], SEEN_LOWER)
+            | bit(row[4], SEEN_UPPER_INSIDE)
+            | bit(row[3], SEEN_LOWER_AFTER)
+    }
+
+    #[test]
+    fn the_orthographic_heuristic_decides_table_3_as_the_paper_says() {
+        use PunktCase::{Lower, Upper};
+        use PunktOrthographic::{Boundary, NoBoundary, Undecided};
+        // Their text, after Figure 3: `A` undecided, `a` no boundary, `Smith` undecided, `Across`,
+        // `Actual` and `Psychologists` a boundary, and the same three in lower case none.
+        for (word, case, said) in [
+            ("a", Upper, Undecided),
+            ("a", Lower, NoBoundary),
+            ("smith", Upper, Undecided),
+            ("across", Upper, Boundary),
+            ("actual", Upper, Boundary),
+            ("psychologists", Upper, Boundary),
+            ("across", Lower, NoBoundary),
+            ("actual", Lower, NoBoundary),
+            ("psychologists", Lower, NoBoundary),
+            // Not in their text: `Ask` is written upper-case inside a sentence seven times.
+            ("ask", Upper, Undecided),
+        ] {
+            assert_eq!(punkt_orthographic(case, table_3(word)), said, "{word}");
+        }
+        // Figure 3's last branch: a lower-case token never written upper-case, and written
+        // lower-case after a sure boundary, is undecided. A first character with no case always is.
+        assert_eq!(
+            punkt_orthographic(Lower, SEEN_LOWER | SEEN_LOWER_AFTER),
+            Undecided
+        );
+        for seen in 0..16 {
+            assert_eq!(punkt_orthographic(PunktCase::Neither, seen), Undecided);
+        }
+        // A type never counted: upper-case undecided, lower-case no boundary.
+        assert_eq!(punkt_orthographic(Upper, 0), Undecided);
+        assert_eq!(punkt_orthographic(Lower, 0), NoBoundary);
+    }
+
+    #[test]
+    fn table_1s_four_words_are_starters_or_not_as_the_paper_says() {
+        // Their Table 1: `<S>` 35,775 times, and each word's count and its count after `<S>`.
+        // All four ratios pass 30; only the last two lean the right way (their eq. 7).
+        let thirty = Rational::new(30, 1).expect("30");
+        for tokens in [847_207u64, 847_206] {
+            for (word, count, after, starter) in [
+                ("ist", 9_758u64, 182u64, false),
+                ("zu", 7_643, 71, false),
+                ("dennoch", 231, 80, true),
+                ("erstens", 38, 21, true),
+            ] {
+                let (reached, found) =
+                    punkt_tie(after, 35_775, count, tokens, &thirty).expect("a table");
+                assert_eq!(reached, Some(starter), "{word}");
+                let found = found.expect("a ratio");
+                assert_eq!(found.reaches(&thirty), Some(true), "{word}");
+                assert_eq!(found.ordering() == Ordering::Greater, starter, "{word}");
+            }
+        }
+        // Counts that make no table are no tie, and no ratio is taken: the first word never
+        // occurs, is every token, or the second is left with more tokens than there are.
+        for (pair, first, second, tokens) in [(0, 0, 5, 10), (3, 10, 3, 10), (0, 2, 2, 3)] {
+            assert_eq!(
+                punkt_tie(pair, first, second, tokens, &thirty).expect("no table"),
+                (Some(false), None)
+            );
+        }
+    }
+
+    /// A text in which every change of Figure 1 happens, and each by a known heuristic.
+    fn figure_1() -> String {
+        let mut text = String::new();
+        for i in 0..40 {
+            // Sure boundaries before `The`, `However` and `It`; `J. Smith` and `12. Juni` as pairs;
+            // and `Lee`, a name met often and never after a letter.
+            text.push_str(
+                "The cat sat with J. Smith and Lee on the mat. However we left it with Lee. ",
+            );
+            text.push_str(&format!(
+                "It rained on the {}. Juni and then stopped. ",
+                1 + i % 28
+            ));
+        }
+        text.push_str(
+            "We wrote to Acme Inc. about it. We wrote to Acme Inc. The cat sat. \
+             They sold pears etc. However we left. He waited... and left. He waited... The cat sat. \
+             So it went on ... However we left. We met K. Lee there. See plan B. The cat sat. \
+             Take vitamin C. and rest. It rained in 1990. The cat sat. See page 7. and rest. \
+             We met Dr. Smith and Dr. Novak",
+        );
+        text
+    }
+
+    #[test]
+    fn every_change_of_figure_1_happens_and_by_the_heuristic_that_makes_it() {
+        let text = figure_1();
+        let context = context(&["inc", "etc", "dr"], &[&text]);
+        assert_eq!(context.undecided(), 0);
+        let starters: Vec<&str> = context.starters().iter().map(|s| s.0.as_str()).collect();
+        assert_eq!(starters, ["however", "it", "the"]);
+        assert!(context.is_starter("however") && !context.is_starter("cat"));
+        assert!(!context.is_starter("12") && !context.is_starter("nowhere"));
+        // Every number is one type, written in no way; a type never counted is not known.
+        assert_eq!(context.written("12"), Some([false; 4]));
+        assert_eq!(context.written("77777"), context.written("##number##"));
+        assert_eq!(context.written("the"), Some([true, true, false, false]));
+        assert_eq!(context.written("lee"), Some([true, false, true, false]));
+        assert_eq!(context.written(""), None);
+        let pairs: Vec<(&str, &str)> = context
+            .collocations()
+            .iter()
+            .map(|c| (c.0.as_str(), c.1.as_str()))
+            .collect();
+        assert_eq!(pairs, [("##number##", "juni"), ("j", "smith")]);
+        let marks = context.marks(&text);
+        // The forty rounds: an initial tied to the name after it, two plain sentence ends, an
+        // ordinal tied to the month after it, and a plain sentence end.
+        let round = [
+            "S>A:collocation",
+            "S>S:type",
+            "S>S:type",
+            "S>A:collocation",
+            "S>S:type",
+        ];
+        let all = shown(&marks);
+        for (i, mark) in all[..200].iter().enumerate() {
+            assert_eq!(mark, round[i % 5], "mark {i}");
+        }
+        assert_eq!(
+            all[200..],
+            [
+                "A>A:type",          // Inc. about: lower-case, no boundary, nothing to change
+                "S>S:type",          // it.
+                "A>AS:orthographic", // Inc. The: `the` is lower-case elsewhere, never upper inside
+                "S>S:type",          // sat.
+                "A>AS:starter",      // etc. However: never lower-case, so undecided; a starter
+                "S>S:type",          // left.
+                "E>E:type",          // waited... and
+                "S>S:type",          // left.
+                "E>ES:orthographic", // waited... The
+                "S>S:type",          // sat.
+                "E>ES:starter",      // an ellipsis standing alone, then However
+                "S>S:type",          // left.
+                "S>A:initial",       // K. Lee: met once, no collocation; a name, never lower-case
+                "S>S:type",          // there.
+                "S>S:type", // B. The: a single letter is never made a boundary, nor here an abbreviation
+                "S>S:type", // sat.
+                "S>A:orthographic", // C. and: lower-case and never after a sure boundary
+                "S>S:type", // rest.
+                "S>S:type", // 1990. The
+                "S>S:type", // sat.
+                "S>A:orthographic", // 7. and
+                "S>S:type", // rest.
+                "A>A:type", // Dr. Smith
+                "A>A:type", // Dr. Novak, and no token after it
+            ]
+        );
+        // With numbers not treated as ordinals, a number with a full stop is a word like any other.
+        let mut plain = PunktContextFold::with(
+            &splitter(),
+            &["inc", "etc", "dr"],
+            Rational::new(788, 100).expect("7.88"),
+            Rational::new(30, 1).expect("30"),
+            false,
+        )
+        .expect("a fold");
+        plain.add(&text).expect("counted");
+        let plain = plain.result().expect("decided");
+        assert!(!plain.ordinals() && context.ordinals());
+        let without = shown(&plain.marks(&text));
+        let changed: Vec<usize> = (0..all.len()).filter(|i| all[*i] != without[*i]).collect();
+        let ordinals: Vec<usize> = (0..40).map(|i| 5 * i + 3).chain([220]).collect();
+        assert_eq!(changed, ordinals);
+        assert!(changed.iter().all(|i| without[*i] == "S>S:type"));
+    }
+
+    #[test]
+    fn a_mark_says_where_its_full_stop_stands_and_where_its_token_ends() {
+        let text = "Élan «vital». Она сказала: \"Да.\" Он (см. стр. 5) ушёл... ... Конец.";
+        let context = context(&["см", "стр"], &[text]);
+        let marks = context.marks(text);
+        let found: Vec<(&str, &str, &str)> = marks
+            .iter()
+            .map(|m| {
+                (
+                    &text[m.stop()..m.stop() + 1],
+                    text[..m.end()].rsplit(' ').next().expect("a token"),
+                    m.tag().as_str(),
+                )
+            })
+            .collect();
+        // `«vital».` has its full stop after a closing mark, not after the core: no mark, as the
+        // type stage counts no full stop there.
+        assert_eq!(
+            found,
+            [
+                (".", "\"Да.\"", "S"),
+                (".", "(см.", "A"),
+                (".", "стр.", "A"),
+                (".", "ушёл...", "E"),
+                (".", "...", "E"),
+                (".", "Конец.", "S"),
+            ]
+        );
+        assert!(marks.windows(2).all(|w| w[0].end() <= w[1].stop()));
+        // Each stop is a full stop directly after a letter or numeral, or begins an ellipsis.
+        for mark in &marks {
+            let before = text[..mark.stop()].chars().next_back();
+            assert!(
+                before.is_some_and(char::is_alphanumeric) || mark.first() == PunktTag::Ellipsis
+            );
+        }
+    }
+
+    #[test]
+    fn an_ellipsis_standing_alone_is_what_follows_the_full_stop_before_it_and_says_nothing() {
+        // The token after `Inc.`, after `waited...` and after `J.` is an ellipsis standing alone.
+        // It has no first letter, so it is evidence of nothing, and the full stop before it keeps
+        // the type stage's tag: the word after the ellipsis decides the ellipsis alone.
+        let text = "We saw the cat. We wrote to Acme Inc. ... The cat sat. He waited... ... The \
+                    cat left. We met J. ... Smith there.";
+        let found = context(&["inc"], &[text]);
+        assert_eq!(
+            shown(&found.marks(text)),
+            [
+                "S>S:type",          // cat.
+                "A>A:type",          // Inc., then an ellipsis standing alone
+                "E>ES:orthographic", // ... The
+                "S>S:type",          // sat.
+                "E>E:type",          // waited..., then an ellipsis standing alone
+                "E>ES:orthographic", // ... The
+                "S>S:type",          // left.
+                "S>S:type", // J., then an ellipsis standing alone: no initial before a name
+                "E>E:type", // ... Smith
+                "S>S:type", // there.
+            ]
+        );
+        // Without the ellipsis between them, the word decides the full stop before it.
+        let joined = text.replace(". ... ", ". ");
+        assert_eq!(
+            shown(&found.marks(&joined)),
+            [
+                "S>S:type",
+                "A>AS:orthographic", // Inc. The
+                "S>S:type",
+                "E>ES:orthographic", // waited... The
+                "S>S:type",
+                "S>A:initial", // J. Smith
+                "S>S:type",
+            ]
+        );
+        // The fold counts it the same way: no pair is counted across such an ellipsis.
+        let mut fold = PunktContextFold::new(&splitter(), &["inc"]).expect("a fold");
+        fold.add("On 5. ... Mai we met J. ... Smith there.")
+            .expect("counted");
+        assert_eq!(fold.pairs(), 0);
+        fold.add("On 5. Mai we met J. Smith there.")
+            .expect("counted");
+        assert_eq!(fold.pairs(), 2);
+    }
+
+    #[test]
+    fn the_counts_are_the_text_s_and_a_token_in_doubt_is_left_out() {
+        let text = "Stop. Go on? Yes. No! Wait... Go. A. Lee and 7. Mai. It is U.S. law. Go";
+        let mut fold = PunktContextFold::new(&splitter(), &["u.s"]).expect("a fold");
+        fold.add(text).expect("counted");
+        // Seventeen tokens. After a sure boundary: `Go` (after `Stop.`), `No` (after `Yes.`),
+        // `A` (after `Go.`), `It` (after `Mai.`), and `Go` (after `law.`).
+        assert_eq!((fold.tokens(), fold.sure()), (17, 5));
+        assert_eq!(fold.counts("go"), (3, 2));
+        assert_eq!(fold.counts("a"), (1, 1));
+        assert_eq!(fold.counts("7"), (1, 0));
+        assert_eq!(fold.counts("123"), (1, 0));
+        assert_eq!(fold.counts("nowhere"), (0, 0));
+        // `wait` is an ellipsis, a token of no type.
+        assert_eq!(fold.counts("wait"), (0, 0));
+        // The pairs: `a` then `lee`, the number then `mai`.
+        assert_eq!((fold.distinct(), fold.pairs()), (13, 2));
+        let context = fold.result().expect("decided");
+        // `yes` follows a question mark and `wait` an exclamation mark: in doubt, so neither is
+        // written upper-case inside a sentence, though both are upper-case.
+        assert_eq!(context.written("yes"), Some([true, false, false, false]));
+        // `on` is clearly inside a sentence; `lee` follows a single letter, `law` an abbreviation.
+        assert_eq!(context.written("on"), Some([false, true, false, false]));
+        assert_eq!(context.written("lee"), Some([true, false, false, false]));
+        assert_eq!(context.written("law"), Some([false, true, false, false]));
+        assert_eq!(context.written("and"), Some([false, true, false, false]));
+        assert_eq!(context.written("wait"), None);
+        assert_eq!(context.written("nowhere"), None);
+        // A lower-case token after a sure boundary is the fourth fact.
+        let lower = context_of("He left. then she came. Then she left.");
+        assert_eq!(lower.written("then"), Some([true, true, false, true]));
+        assert_eq!(lower.written("she"), Some([false, true, false, false]));
+    }
+
+    fn context_of(text: &str) -> PunktContext {
+        context(&[], &[text])
+    }
+
+    #[test]
+    fn a_fold_of_parts_merged_is_the_fold_of_the_whole() {
+        let texts = [
+            figure_1(),
+            "Stop. Go on? Yes. No! Wait... Go. A. Lee and 7. Mai. It is U.S. law. Go".to_string(),
+            "We met J. Smith at 5. Then K. Novak came... The end.".to_string(),
+        ];
+        let list = ["inc", "etc", "dr", "u.s"];
+        let mut whole = PunktContextFold::new(&splitter(), &list).expect("a fold");
+        let mut left = whole.clone();
+        let mut right = whole.clone();
+        for (i, text) in texts.iter().enumerate() {
+            whole.add(text).expect("counted");
+            if i == 0 { &mut left } else { &mut right }
+                .add(text)
+                .expect("counted");
+        }
+        let mut merged = left.clone();
+        merged.merge(&right).expect("merged");
+        assert_eq!(merged, whole);
+        let mut other_way = right.clone();
+        other_way.merge(&left).expect("merged");
+        assert_eq!(other_way, whole);
+        assert_eq!(
+            merged.result().expect("decided"),
+            whole.result().expect("decided")
+        );
+        // A text is not its two halves: the first token of a text is in doubt, and no pair is
+        // counted across two texts.
+        let mut halves = PunktContextFold::new(&splitter(), &list).expect("a fold");
+        halves.add("We met J.").expect("counted");
+        halves.add("Smith there.").expect("counted");
+        let mut one = PunktContextFold::new(&splitter(), &list).expect("a fold");
+        one.add("We met J. Smith there.").expect("counted");
+        assert_eq!((halves.tokens(), halves.pairs()), (5, 0));
+        assert_eq!((one.tokens(), one.pairs()), (5, 1));
+        // Folds that differ in what they were made with do not merge, and stay as they were.
+        let before = whole.clone();
+        for other in [
+            PunktContextFold::new(&splitter(), &["inc"]).expect("a fold"),
+            PunktContextFold::with(
+                &splitter(),
+                &list,
+                Rational::new(788, 100).expect("7.88"),
+                Rational::new(30, 1).expect("30"),
+                false,
+            )
+            .expect("a fold"),
+            PunktContextFold::with(
+                &splitter(),
+                &list,
+                Rational::new(789, 100).expect("7.89"),
+                Rational::new(30, 1).expect("30"),
+                true,
+            )
+            .expect("a fold"),
+            PunktContextFold::new(
+                &Splitter::read(&SPLITTER.replace(". ! ?", ". !")).expect("a splitter"),
+                &list,
+            )
+            .expect("a fold"),
+        ] {
+            assert!(matches!(
+                whole.merge(&other),
+                Err(Error::OutsideDomain { .. })
+            ));
+            assert_eq!(whole, before);
+        }
+    }
+
+    #[test]
+    fn a_threshold_of_any_size_is_taken_and_decides_what_it_says() {
+        let text = figure_1();
+        let list = ["inc", "etc", "dr"];
+        let with = |collocation: Rational, starter: Rational| {
+            let mut fold = PunktContextFold::with(&splitter(), &list, collocation, starter, true)
+                .expect("a fold");
+            fold.add(&text).expect("counted");
+            fold.result().expect("decided")
+        };
+        let huge = Rational::new(i128::MAX, 1).expect("huge");
+        let tiny = Rational::new(1, i128::MAX).expect("tiny");
+        let below = Rational::new(i128::MIN + 1, 1).expect("below");
+        // Nothing reaches the largest threshold; every tie that leans the right way reaches the
+        // smallest, and one below 0 as well.
+        let none = with(huge, huge);
+        assert_eq!((none.starters().len(), none.collocations().len()), (0, 0));
+        assert_eq!(none.thresholds(), (huge, huge));
+        let most = with(tiny, tiny);
+        let all = with(below, below);
+        assert_eq!(most.starters(), all.starters());
+        assert_eq!(most.collocations(), all.collocations());
+        assert!(most.starters().len() > 3 && most.collocations().len() > 2);
+        for (_, ratio) in most.starters() {
+            assert_eq!(ratio.ordering(), Ordering::Greater);
+        }
+        // A threshold a ratio's interval holds proves neither answer: the tie is not taken, and
+        // is counted. `j smith` is 40 of 40 against 0 of the rest.
+        let paper = with(
+            Rational::new(788, 100).expect("7.88"),
+            Rational::new(30, 1).expect("30"),
+        );
+        let ratio = paper
+            .collocations()
+            .iter()
+            .find(|c| c.0 == "j")
+            .expect("j smith")
+            .2
+            .ratio();
+        assert!(ratio.lo() < ratio.hi());
+        let inside =
+            Rational::from_f64(ratio.lo() + (ratio.hi() - ratio.lo()) / 2.0).expect("a double");
+        let open = with(inside, Rational::new(30, 1).expect("30"));
+        assert_eq!(open.undecided(), 1);
+        assert!(open.collocations().iter().all(|c| c.0 != "j"));
+        assert_eq!(paper.undecided(), 0);
+    }
+
+    #[test]
+    fn an_abbreviation_is_written_as_a_type_or_refused() {
+        // What the type stage refuses of a type handed to it, and in its words.
+        for (bad, why) in [
+            ("", "the abbreviation `` is empty or holds a space"),
+            ("a b", "the abbreviation `a b` is empty or holds a space"),
+            ("Dr", "the abbreviation `Dr` is not lower-cased"),
+            (
+                "dr.",
+                "the abbreviation `dr.` is written without its final full stop",
+            ),
+        ] {
+            match PunktContextFold::new(&splitter(), &[bad]) {
+                Err(Error::OutsideDomain { reason, .. }) => assert_eq!(reason, why),
+                other => panic!("{bad:?}: {other:?}"),
+            }
+            // The type stage says the same of the same word.
+            let mut types = PunktFold::new(&splitter());
+            match types.add_counts(bad, 1, 0) {
+                Err(Error::OutsideDomain { reason, .. }) => {
+                    assert_eq!(reason, why.replace("abbreviation", "type"));
+                }
+                other => panic!("{bad:?}: {other:?}"),
+            }
+        }
+        let fold = PunktContextFold::new(&splitter(), &["u.s", "dr", "dr", "5", "ß", "x²"])
+            .expect("a fold");
+        assert_eq!(
+            fold.result().expect("decided").abbreviations(),
+            ["5", "dr", "u.s", "x²", "ß"]
+        );
+    }
+
+    #[test]
+    fn every_type_the_type_stage_learns_is_taken_whatever_its_lower_case_ends_with() {
+        // The lower case of `İ` is `i` and a combining dot, which is no letter: a type may end
+        // with it, the type stage learns it, and the token stage takes the learnt list. Until the
+        // second scoring found it, the token stage asked a type to end with a letter or numeral
+        // and refused this text.
+        let text = "İ. İ. İ. a b c d e f g h i j k";
+        let learnt = punkt_types(&splitter(), text)
+            .expect("types")
+            .abbreviations();
+        assert_eq!(learnt, ["i\u{307}"]);
+        let marks = punkt_marks(&splitter(), text).expect("both stages");
+        // Each `İ.` is a single letter: before another, a name never written lower-case; before
+        // `a`, a word never written lower-case after a sure sentence boundary.
+        assert_eq!(
+            shown(&marks),
+            ["A>A:initial", "A>A:initial", "A>A:orthographic"]
+        );
+        // And whatever the type stage takes as a type, the token stage takes as an abbreviation.
+        for word in ["i\u{307}", "dİ", ".dr", "(dr", "…", "x²", "٣"] {
+            let word = lower(word);
+            let mut types = PunktFold::new(&splitter());
+            types.add_counts(&word, 1, 0).expect("a type");
+            PunktContextFold::new(&splitter(), &[word.as_str()]).expect("an abbreviation");
+        }
+    }
+
+    #[test]
+    fn a_single_letter_is_one_as_written_whatever_its_lower_case_is() {
+        // `İ` is one letter and its lower case two characters. It is a single letter all the
+        // same: a possible initial, counted in a pair, and never the end of a sentence by what
+        // follows it.
+        let text = "We met İ. Kaya there. Then İ. Kaya left. We met I. Kaya too.";
+        let mut fold = PunktContextFold::new(&splitter(), &[] as &[&str]).expect("a fold");
+        fold.add(text).expect("counted");
+        assert_eq!(fold.pairs(), 2);
+        let found = fold.result().expect("decided");
+        assert_eq!(
+            shown(&found.marks(text)),
+            [
+                "S>A:initial",
+                "S>S:type",
+                "S>A:initial",
+                "S>S:type",
+                "S>A:initial",
+                "S>S:type"
+            ]
+        );
+        // Listed by the type stage or not, it is read as a single letter, not as an abbreviation
+        // that may end its sentence.
+        let listed = context(&["i\u{307}"], &[text]);
+        assert_eq!(
+            shown(&listed.marks(text)),
+            [
+                "A>A:initial",
+                "S>S:type",
+                "A>A:initial",
+                "S>S:type",
+                "S>A:initial",
+                "S>S:type"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_numeral_of_any_script_is_a_number_with_no_case_and_never_an_initial() {
+        // `Ⅷ` is a numeral that is also upper-case and a letter, `ⅷ` one that is lower-case, `〇`
+        // one that is a letter, `٥` a digit of another script. Each is a number: counted as the
+        // one number type, with no case, and never a single letter. So a text is marked the same
+        // whichever of them stands where `5` stood.
+        let with = |numeral: &str| {
+            let rounds: String = (0..40)
+                .map(|_| format!("It rained on the {numeral}. Juni and then stopped. We left. "))
+                .collect();
+            rounds
+                + &format!(
+                    "See page {numeral}. and rest. Then {numeral}. Smith came. It is {numeral}"
+                )
+        };
+        let plain = with("5");
+        let context_of = |text: &str, ordinals: bool| {
+            let mut fold = PunktContextFold::with(
+                &splitter(),
+                &[] as &[&str],
+                Rational::new(788, 100).expect("788/100"),
+                Rational::new(30, 1).expect("30"),
+                ordinals,
+            )
+            .expect("a fold");
+            fold.add(text).expect("counted");
+            (fold.clone(), fold.result().expect("decided"))
+        };
+        let (plain_fold, plain_context) = context_of(&plain, true);
+        let want = shown(&plain_context.marks(&plain));
+        assert!(want.contains(&"S>A:collocation".to_string()));
+        assert!(want.contains(&"S>A:orthographic".to_string()));
+        for numeral in ["Ⅷ", "ⅷ", "〇", "٥", "Ⅷ〇"] {
+            let text = with(numeral);
+            let (fold, context) = context_of(&text, true);
+            assert_eq!(shown(&context.marks(&text)), want, "{numeral}");
+            // The counts are the number type's, and it is written in no way.
+            assert_eq!(fold.counts(numeral), plain_fold.counts("5"), "{numeral}");
+            assert_eq!(fold.counts(numeral), fold.counts("##number##"), "{numeral}");
+            assert_eq!(fold.distinct(), plain_fold.distinct(), "{numeral}");
+            assert_eq!(fold.pairs(), plain_fold.pairs(), "{numeral}");
+            assert_eq!(context.written(numeral), Some([false; 4]), "{numeral}");
+            assert_eq!(context.written("5"), Some([false; 4]), "{numeral}");
+            assert_eq!(
+                context
+                    .collocations()
+                    .iter()
+                    .map(|c| (c.0.as_str(), c.1.as_str()))
+                    .collect::<Vec<_>>(),
+                plain_context
+                    .collocations()
+                    .iter()
+                    .map(|c| (c.0.as_str(), c.1.as_str()))
+                    .collect::<Vec<_>>(),
+                "{numeral}"
+            );
+            // With numbers not treated as ordinals each is a word like any other.
+            let (_, off) = context_of(&text, false);
+            let (_, plain_off) = context_of(&plain, false);
+            assert_eq!(
+                shown(&off.marks(&text)),
+                shown(&plain_off.marks(&plain)),
+                "{numeral}"
+            );
+            assert!(
+                shown(&off.marks(&text)).iter().all(|m| m == "S>S:type"),
+                "{numeral}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_terminator_standing_alone_puts_what_follows_in_doubt_and_gets_no_mark() {
+        // Some languages set a space before `?` and `!`. Such a mark is a token with no letter or
+        // numeral: no token of the count and no mark, but what follows it is in doubt, as after the
+        // same mark written against its word, and never clearly inside a sentence.
+        let detached = "Is it so ? Yes it is ! Yes we do . Then we left";
+        let attached = "Is it so? Yes it is! Yes we do. Then we left";
+        let facts = |text: &str| {
+            let found = context(&[], &[text]);
+            (
+                found.tokens(),
+                found.written("yes"),
+                found.written("then"),
+                found.written("it"),
+            )
+        };
+        assert_eq!(facts(detached).0, 12);
+        assert_eq!(facts(detached).1, Some([true, false, false, false]));
+        assert_eq!(facts(detached).1, facts(attached).1);
+        assert_eq!(facts(detached).3, facts(attached).3);
+        // A full stop standing alone ends no token: no mark, and what follows is in doubt, where
+        // the same full stop written against its word is a sure sentence boundary.
+        assert_eq!(facts(detached).2, Some([true, false, false, false]));
+        assert_eq!(context(&[], &[detached]).sure(), 0);
+        assert_eq!(context(&[], &[attached]).sure(), 1);
+        assert!(context(&[], &[detached]).marks(detached).is_empty());
+        // No pair is counted across one, and the full stop before one keeps its tag.
+        let mut fold = PunktContextFold::new(&splitter(), &["inc"]).expect("a fold");
+        fold.add("On 5 ! Mai we met J ? Smith there.")
+            .expect("counted");
+        assert_eq!(fold.pairs(), 0);
+        let text = "We saw the cat. We wrote to Acme Inc. ! The cat sat. We met J. ? Smith there.";
+        let found = context(&["inc"], &[text]);
+        assert_eq!(
+            shown(&found.marks(text)),
+            ["S>S:type", "A>A:type", "S>S:type", "S>S:type", "S>S:type"]
+        );
+        // A token with no letter, numeral or terminator is still nothing at all.
+        let dashed = "We saw the cat. We wrote to Acme Inc. — The cat sat.";
+        assert_eq!(
+            shown(&context(&["inc"], &[dashed]).marks(dashed)),
+            ["S>S:type", "A>AS:orthographic", "S>S:type"]
+        );
+    }
+
+    #[test]
+    fn a_count_at_the_end_of_u64_is_refused_and_nothing_is_counted() {
+        let mut fold = PunktContextFold::new(&splitter(), &["dr"]).expect("a fold");
+        fold.add("One two.").expect("counted");
+        fold.tokens = u64::MAX - 2;
+        let before = fold.clone();
+        // Three more tokens would pass the end; two fit.
+        assert!(matches!(
+            fold.add("three four five"),
+            Err(Error::Overflow { .. })
+        ));
+        assert_eq!(fold, before);
+        fold.add("three four").expect("counted");
+        assert_eq!(fold.tokens(), u64::MAX);
+        let mut other = PunktContextFold::new(&splitter(), &["dr"]).expect("a fold");
+        other.add("One").expect("counted");
+        let full = fold.clone();
+        assert!(matches!(fold.merge(&other), Err(Error::Overflow { .. })));
+        assert_eq!(fold, full);
+    }
+
+    #[test]
+    fn both_stages_in_one_call_are_the_two_folds() {
+        let text = figure_1();
+        let learnt = punkt_types(&splitter(), &text)
+            .expect("types")
+            .abbreviations();
+        let marks = punkt_marks(&splitter(), &text).expect("marks");
+        assert_eq!(
+            marks,
+            context(
+                &learnt.iter().map(String::as_str).collect::<Vec<_>>(),
+                &[&text]
+            )
+            .marks(&text)
+        );
+        assert_eq!(punkt_marks(&splitter(), "").expect("marks"), []);
+        assert_eq!(punkt_marks(&splitter(), "No stop here").expect("marks"), []);
+        // One mark for each token with a final full stop, and one for each ellipsis standing alone.
+        let stops = text
+            .split_whitespace()
+            .filter(|t| {
+                let core = t.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '.');
+                core.ends_with('.') && (t.chars().any(char::is_alphanumeric) || t.contains(".."))
+            })
+            .count();
+        assert_eq!(marks.len(), stops);
+    }
+
+    /// A small generator, so that many texts are tried: SplitMix64, as the crate's seeds are.
+    fn seeded_text(seed: u64, tokens: usize) -> String {
+        const WORDS: [&str; 24] = [
+            "the", "The", "cat", "Cat", "sat", "Smith", "Novak", "j", "J", "b", "7", "12", "1990",
+            "inc", "etc", "dr", "Dr", "however", "However", "it", "mat", "and", "u.s", "x",
+        ];
+        const ENDS: [&str; 10] = ["", "", "", "", ".", ".", "...", "?", ".\"", "!"];
+        let mut state = seed;
+        let mut next = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        };
+        let mut text = String::new();
+        for _ in 0..tokens {
+            let pick = next();
+            if pick % 23 == 0 {
+                text.push_str("... ");
+                continue;
+            }
+            // Half the sentences start with one of two words, so that the text has starters: `It`,
+            // upper-case nowhere else, and `However`, upper-case anywhere.
+            if text.ends_with(". ") && !text.ends_with(".. ") && pick % 2 == 0 {
+                text.push_str(if pick % 4 == 0 { "However " } else { "It " });
+                continue;
+            }
+            text.push_str(WORDS[(pick % 24) as usize]);
+            text.push_str(ENDS[((pick >> 8) % 10) as usize]);
+            text.push(' ');
+        }
+        text
+    }
+
+    /// The SHA-256 of every mark of the seeded text of 400 tokens, one line each, for seeds 0 to 5:
+    /// the Python package's tests and the npm package's hold the same six, and the Python ones
+    /// check each mark against the paper's rules written again.
+    const SEEDED: [&str; 6] = [
+        "f81b343921071d9d6d2eaad6b67dde2e749dc652a0dbe53a5e6dbdcb4c5ba951",
+        "7b9afe63cbe22c0aa1ee2ee4b83aadf36071657ebd5434a57b155dd20d1b1e8f",
+        "f33edd35da188537de274f1605fed321b398c55a5178eb3bca6355192323c16f",
+        "f2421cf5164d07397288cf61560f387966a7ab7f212786adc952b7b172e7c477",
+        "ebadf9abc8b9986704a4302870f624deee8857592ae1ff7a07b07bed42e26a62",
+        "0056e6986539e3c2a75228633c836ea766fae47cf277db6968d96c9e05bc418e",
+    ];
+
+    #[test]
+    fn over_seeded_texts_only_the_changes_of_figure_1_are_made() {
+        let mut seen = BTreeSet::new();
+        for seed in 0..300u64 {
+            let text = seeded_text(seed, 400);
+            let context = context(&["inc", "etc", "dr", "u.s", "b"], &[&text]);
+            let marks = context.marks(&text);
+            if let Some(digest) = SEEDED.get(usize::try_from(seed).expect("a small seed")) {
+                let lines: String = marks
+                    .iter()
+                    .map(|m| {
+                        format!(
+                            "{} {} {} {} {}\n",
+                            m.stop(),
+                            m.end(),
+                            m.first().as_str(),
+                            m.tag().as_str(),
+                            m.reason().as_str()
+                        )
+                    })
+                    .collect();
+                assert_eq!(hex(&sha256(lines.as_bytes())), *digest, "seed {seed}");
+            }
+            // The marks are in order, one for each full stop that ends a token's core, and each
+            // names a full stop of the text.
+            assert!(marks.windows(2).all(|w| w[0].stop() < w[1].stop()));
+            for mark in &marks {
+                assert_eq!(&text[mark.stop()..=mark.stop()], ".");
+                let token_start = text[..mark.stop()].rfind(' ').map_or(0, |i| i + 1);
+                let token = &text[token_start..mark.end()];
+                let word = lower(token.trim_matches(|c: char| !c.is_alphanumeric()));
+                let single =
+                    word.chars().count() == 1 || (!word.is_empty() && punkt_is_number(&word));
+                let change = (mark.first().as_str(), mark.tag().as_str());
+                seen.insert((change, mark.reason().as_str()));
+                match change {
+                    ("A", "A") | ("E", "E") | ("S", "S") => {}
+                    // An abbreviation or an ellipsis may also end its sentence, never a single
+                    // letter or a number.
+                    ("A", "AS") | ("E", "ES") => assert!(!single, "{token}"),
+                    // Only a single letter or a number is made an abbreviation.
+                    ("S", "A") => assert!(single, "{token}"),
+                    other => panic!("{other:?} at {token}"),
+                }
+                assert_eq!(
+                    mark.tag().ends_sentence(),
+                    mark.tag().as_str().ends_with('S')
+                );
+                // A mark says of itself what its tag says.
+                assert_eq!(mark.ends_sentence(), mark.tag().ends_sentence());
+                if mark.reason() == PunktReason::TypeStage {
+                    assert_eq!(mark.first(), mark.tag());
+                }
+            }
+        }
+        // Every change, and every reason, was met.
+        for expected in [
+            (("A", "AS"), "orthographic"),
+            (("A", "AS"), "starter"),
+            (("E", "ES"), "orthographic"),
+            (("E", "ES"), "starter"),
+            (("S", "A"), "collocation"),
+            (("S", "A"), "orthographic"),
+            (("S", "A"), "initial"),
+            (("A", "A"), "collocation"),
+            (("A", "A"), "type"),
+            (("S", "S"), "type"),
+            (("E", "E"), "type"),
+        ] {
+            assert!(seen.contains(&expected), "{expected:?} in {seen:?}");
+        }
     }
 }

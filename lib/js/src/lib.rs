@@ -1446,6 +1446,283 @@ pub fn lex_pair_likelihood(
     .map_err(refused)
 }
 
+#[wasm_bindgen(typescript_custom_section)]
+const PUNKT_TOKEN: &str = r#"
+/** One token-final full stop as Punkt's two stages tag it (LEX-PUNKT-TOKEN): `stop`, the index of
+ * the full stop in the text, the first of them where it is an ellipsis, and `end`, the index just
+ * past its token, both in UTF-16 units as a string is indexed, so `text[stop]` is the full stop
+ * and `text.slice(0, end)` ends with the token; `first`, the type stage's tag, and `tag`, the
+ * final one, as the paper writes them; `reason`, which evidence gave the final tag; and
+ * `endsSentence`, whether a sentence ends here. A record, as Rust's `PunktMark` is a struct. */
+export type PunktMark = {
+  stop: number; end: number; first: "A" | "E" | "S"; tag: "A" | "E" | "S" | "AS" | "ES";
+  reason: "type" | "orthographic" | "starter" | "collocation" | "initial"; endsSentence: boolean;
+};
+"#;
+
+/// A text's marks as `PunktMark` records, their offsets counted in UTF-16 units, as JavaScript
+/// indexes a string. The marks come in order, each one's stop before its end and its end no
+/// later than the next one's stop, so one pass over the text counts them all.
+fn punkt_marks_out(text: &str, marks: &[lex::PunktMark]) -> Out<JsValue> {
+    let (mut byte, mut units) = (0, 0);
+    let mut at = |to: usize| {
+        units += text[byte..to].chars().map(char::len_utf16).sum::<usize>();
+        byte = to;
+        n(units)
+    };
+    let records = marks
+        .iter()
+        .map(|mark| {
+            record(&[
+                ("stop", at(mark.stop())),
+                ("end", at(mark.end())),
+                ("first", s(mark.first().as_str())),
+                ("tag", s(mark.tag().as_str())),
+                ("reason", s(mark.reason().as_str())),
+                ("endsSentence", JsValue::from_bool(mark.ends_sentence())),
+            ])
+        })
+        .collect::<Out<Vec<JsValue>>>()?;
+    Ok(frozen(records))
+}
+
+/// The four counts and the two ends of a ratio, as a starter's record and a collocation's hold
+/// them.
+fn punkt_ratio_out(found: &lex::LogLikelihood) -> [(&'static str, JsValue); 2] {
+    let (k1, n1, k2, n2) = found.counts();
+    let ratio = found.ratio();
+    [
+        (
+            "counts",
+            frozen([tally(k1), tally(n1), tally(k2), tally(n2)]),
+        ),
+        (
+            "ratio",
+            frozen([JsValue::from_f64(ratio.lo()), JsValue::from_f64(ratio.hi())]),
+        ),
+    ]
+}
+
+/// What a text's own counts say of its full stops (LEX-PUNKT-TOKEN): the result of a
+/// `PunktContextFold`. `marks(text)` gives one `PunktMark` for every token-final full stop of a
+/// text, in order. `starters` is the frequent sentence starters and `collocations` the pairs of
+/// a single letter or `##number##` and the type after it, each with its ratio; `undecided` how
+/// many ratios held their threshold inside their interval and were not taken. `written(word)`
+/// gives the four facts the orthographic heuristic reads of a type, or `null` for a type never
+/// counted; `isStarter(word)` whether it is a starter. `tokens` and `sure` are the tokens counted
+/// and those directly after a sure sentence boundary, each a number, or a `BigInt` past 2⁵³ − 1;
+/// `thresholds` the two values the fold was made with, as exact texts; `ordinals` whether a
+/// number with a full stop is treated as a possible ordinal; `abbreviations` the list it was
+/// given. It holds a fact for every type counted: `free()` it when done.
+#[wasm_bindgen(js_name = PunktContext)]
+pub struct JsPunktContext(lex::PunktContext);
+
+#[wasm_bindgen(js_class = PunktContext)]
+impl JsPunktContext {
+    /// The tokens counted.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn tokens(&self) -> JsValue {
+        tally(self.0.tokens())
+    }
+
+    /// The tokens counted directly after a sure sentence boundary.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn sure(&self) -> JsValue {
+        tally(self.0.sure())
+    }
+
+    /// Whether a number with a full stop is treated as a possible ordinal.
+    #[wasm_bindgen(getter)]
+    pub fn ordinals(&self) -> bool {
+        self.0.ordinals()
+    }
+
+    /// The thresholds of a collocation and of a frequent sentence starter, as exact texts.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly [string, string]")]
+    pub fn thresholds(&self) -> JsValue {
+        let (collocation, starter) = self.0.thresholds();
+        frozen([exact_out(&collocation), exact_out(&starter)])
+    }
+
+    /// The frequent sentence starters, in order, each a record: `word`, the type, every number
+    /// being `##number##`; `counts`, the two binomials of its ratio, `[k1, n1, k2, n2]`, the type
+    /// after a sure sentence boundary against the type after any other token; and `ratio`, the
+    /// two ends of an interval of doubles that holds `−2 log λ`. Rust's pairs of a word and its
+    /// `LogLikelihood`, the ratio's fields written out.
+    #[wasm_bindgen(
+        getter,
+        unchecked_return_type = "readonly { readonly word: string; readonly counts: readonly [number | bigint, number | bigint, number | bigint, number | bigint]; readonly ratio: readonly [number, number] }[]"
+    )]
+    pub fn starters(&self) -> Out<JsValue> {
+        let starters = self.0.starters().iter().map(|(word, found)| {
+            let [counts, ratio] = punkt_ratio_out(found);
+            record(&[("word", s(word)), counts, ratio])
+        });
+        Ok(frozen(starters.collect::<Out<Vec<JsValue>>>()?))
+    }
+
+    /// The collocations, in order, each a record: `first`, a single letter or `##number##`;
+    /// `second`, the type after it; `counts`, the two binomials of their ratio,
+    /// `[k1, n1, k2, n2]`, the second after the first against the second after any other token;
+    /// and `ratio`, the two ends of an interval of doubles that holds `−2 log λ`. Rust's triples
+    /// of the two words and their `LogLikelihood`, the ratio's fields written out.
+    #[wasm_bindgen(
+        getter,
+        unchecked_return_type = "readonly { readonly first: string; readonly second: string; readonly counts: readonly [number | bigint, number | bigint, number | bigint, number | bigint]; readonly ratio: readonly [number, number] }[]"
+    )]
+    pub fn collocations(&self) -> Out<JsValue> {
+        let collocations = self.0.collocations().iter().map(|(first, second, found)| {
+            let [counts, ratio] = punkt_ratio_out(found);
+            record(&[("first", s(first)), ("second", s(second)), counts, ratio])
+        });
+        Ok(frozen(collocations.collect::<Out<Vec<JsValue>>>()?))
+    }
+
+    /// How many ratios held their threshold inside their interval and were not taken.
+    #[wasm_bindgen(getter)]
+    pub fn undecided(&self) -> usize {
+        self.0.undecided()
+    }
+
+    /// The abbreviations it was given, in order.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly string[]")]
+    pub fn abbreviations(&self) -> JsValue {
+        frozen(self.0.abbreviations().iter().map(|w| s(w)))
+    }
+
+    /// Four facts of a type, or `null` for one never counted: written with an upper-case first
+    /// letter somewhere; with a lower-case one somewhere; upper-case clearly inside a sentence;
+    /// lower-case after a sure sentence boundary.
+    #[wasm_bindgen(unchecked_return_type = "readonly [boolean, boolean, boolean, boolean] | null")]
+    pub fn written(&self, word: &str) -> JsValue {
+        self.0.written(word).map_or(JsValue::NULL, |facts| {
+            frozen(facts.into_iter().map(JsValue::from_bool))
+        })
+    }
+
+    /// Whether a type is a frequent sentence starter.
+    #[wasm_bindgen(js_name = isStarter)]
+    pub fn is_starter(&self, word: &str) -> bool {
+        self.0.is_starter(word)
+    }
+
+    /// One `PunktMark` for every token-final full stop of a text, in order.
+    #[wasm_bindgen(unchecked_return_type = "readonly PunktMark[]")]
+    pub fn marks(&self, text: &str) -> Out<JsValue> {
+        punkt_marks_out(text, &self.0.marks(text))
+    }
+
+    pub fn equals(&self, other: &JsPunktContext) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The counts of Punkt's token stage (LEX-PUNKT-TOKEN; Kiss & Strunk 2006, §2.2 and §4), a fold:
+/// what the texts counted say of how their types are written, which of them start sentences, and
+/// which follow a single letter or a number. `new PunktContextFold(splitter, abbreviations)`
+/// takes the splitter's first terminator as the full stop, the list the type stage learnt (a
+/// `PunktTypes`' `abbreviations`), one delivered, or both, and the paper's values, 7.88 and 30;
+/// an abbreviation is written as the type stage writes a type, and every type it learns is
+/// taken. `collocation` and `starter`, exact values, give other thresholds, and `ordinals` given
+/// as `false` treats a number with a full stop as a word like any other in the marks; the counts
+/// are the same either way. `add(text)` counts a text,
+/// whose first token is in doubt: a caller who knows where a heading or a paragraph ends adds
+/// each as a text of its own. `merge(other)` adds another fold's counts. `counts(word)` gives how
+/// often a type was counted, and how often directly after a sure sentence boundary. `result()`
+/// gives the `PunktContext`. The fold holds three counts for every type it has seen and one for
+/// every pair: `free()` it when done.
+#[wasm_bindgen(js_name = PunktContextFold)]
+pub struct JsPunktContextFold(lex::PunktContextFold);
+
+#[wasm_bindgen(js_class = PunktContextFold)]
+impl JsPunktContextFold {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        splitter: &JsSplitter,
+        #[wasm_bindgen(unchecked_param_type = "readonly string[]")] abbreviations: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint | string | undefined")]
+        collocation: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "number | bigint | string | undefined")]
+        starter: JsValue,
+        ordinals: Option<bool>,
+    ) -> Out<JsPunktContextFold> {
+        let abbreviations = strings(&abbreviations, "the abbreviations")?;
+        let paper = lex::PunktContextFold::new(&splitter.0, &abbreviations).map_err(refused)?;
+        let (collocation_paper, starter_paper) = paper.result().map_err(refused)?.thresholds();
+        let or = |v: &JsValue, paper: Rational| given(v).map_or(Ok(paper), exact);
+        lex::PunktContextFold::with(
+            &splitter.0,
+            &abbreviations,
+            or(&collocation, collocation_paper)?,
+            or(&starter, starter_paper)?,
+            ordinals.unwrap_or(true),
+        )
+        .map(JsPunktContextFold)
+        .map_err(refused)
+    }
+
+    /// Counts a text.
+    pub fn add(&mut self, text: &str) -> Out<()> {
+        self.0.add(text).map_err(refused)
+    }
+
+    /// Adds every count of `other`, a fold made with the same splitter, abbreviations,
+    /// thresholds and treatment of numbers.
+    pub fn merge(&mut self, other: &JsPunktContextFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// The tokens counted so far.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn tokens(&self) -> JsValue {
+        tally(self.0.tokens())
+    }
+
+    /// The tokens counted directly after a sure sentence boundary.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn sure(&self) -> JsValue {
+        tally(self.0.sure())
+    }
+
+    /// The distinct types held so far that are not numbers.
+    #[wasm_bindgen(getter)]
+    pub fn distinct(&self) -> usize {
+        self.0.distinct()
+    }
+
+    /// The distinct pairs held so far, each a single letter or a number and a type after it.
+    #[wasm_bindgen(getter)]
+    pub fn pairs(&self) -> usize {
+        self.0.pairs()
+    }
+
+    /// How often a type was counted, and how often directly after a sure sentence boundary.
+    #[wasm_bindgen(unchecked_return_type = "readonly [number | bigint, number | bigint]")]
+    pub fn counts(&self, word: &str) -> JsValue {
+        let (count, after) = self.0.counts(word);
+        frozen([tally(count), tally(after)])
+    }
+
+    /// The evidence decided: the `PunktContext`.
+    pub fn result(&self) -> Out<JsPunktContext> {
+        self.0.result().map(JsPunktContext).map_err(refused)
+    }
+
+    pub fn equals(&self, other: &JsPunktContextFold) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// Punkt's two stages over one text (LEX-PUNKT-TOKEN): the abbreviations by `punktTypes`, the
+/// evidence by a `PunktContextFold` with the paper's values, and one `PunktMark` for every
+/// token-final full stop of the text, with nothing left to free. It gives the marks alone: how
+/// many ties were left undecided is a `PunktContext`'s `undecided`, read from the fold built by
+/// hand.
+#[wasm_bindgen(unchecked_return_type = "readonly PunktMark[]")]
+pub fn lex_punkt_marks(splitter: &JsSplitter, text: &str) -> Out<JsValue> {
+    punkt_marks_out(text, &lex::punkt_marks(&splitter.0, text).map_err(refused)?)
+}
+
 /// A text already cut into paragraphs of sentences (LEX-SPLIT). `new Pieces(paragraphs)` takes an
 /// array of paragraphs, each an array of sentences.
 #[wasm_bindgen(js_name = Pieces)]
@@ -4733,7 +5010,9 @@ impl JsRuleList {
         JsRuleList(self.0.normal_form())
     }
 
-    /// The answer at `x`.
+    /// The answer at `x`, one whole number for each input. A value that is not whole is
+    /// `OutsideDomain`: `x <= c` is stored as `x < c + 1`, the same comparison only on whole
+    /// numbers, so a reading has no answer between them.
     pub fn decide(&self, x: JsValue) -> Out<usize> {
         self.0.decide(&exacts(&x)?).map_err(refused)
     }
@@ -4756,7 +5035,8 @@ fn reading_out(r: Option<read::RuleList>) -> JsValue {
 }
 
 /// The grade of a reading of a network on a domain: `[agreement, size]`, the agreement as exact
-/// text.
+/// text. A domain holding a value that is not whole is `OutsideDomain`, as a reading has no
+/// answer there.
 #[wasm_bindgen]
 pub fn read_grade(reading: &JsRuleList, net: &JsNetwork, domain: JsValue) -> Out<JsValue> {
     let (a, size) = read::grade(&reading.0, &net.0, &self::domain(&domain)?).map_err(refused)?;

@@ -6,6 +6,7 @@ The network N0 is a fixed 3-4-4-2 relu network with small rational weights. Each
 move it undoes, a silent input among them, which must come back weight for weight and name for name, and `drop_dead` against a unit that is dead
 on one box and unstable on a larger one.
 """
+import operator
 import unittest
 from fractions import Fraction as F
 
@@ -17,6 +18,7 @@ from fastwsp.know.read import RuleList, by_position, by_structure, general, grad
 from fastwsp.ground.net import forward
 from fastwsp.law.sym import rescale, symmetric_copy
 from fastwsp.know.shrink import drop_dead, drop_identity_layers, drop_unheard, drop_unheard_input, merge_duplicates
+from fastwsp.make.build import compile_rules
 from fastwsp.make.data import from_rule
 from fastwsp.make.fault import plant
 from fastwsp.make.grow import add_identity_layer, add_silent_input, add_silent_unit, split_unit
@@ -173,6 +175,51 @@ class Readers(unittest.TestCase):
         with self.assertRaises(fastwsp.GrammarError) as caught:
             RuleList("if x9 < 2: 1\nelse: 0", 3, 3)
         self.assertEqual(caught.exception.errors, [(1, "x9 is not an input: there are 3 inputs")])
+
+    def test_a_comparison_read_in_place_is_the_written_one_at_whole_points_and_refused_between_them(self):
+        # A reading stores `x <= c` as `x < c + 1`, `x > c` as `x >= c + 1` and `x == c` as both: the written
+        # comparison wherever the sum is whole, and nowhere else. At 3/2 the stored `x0 < 2` holds and the written
+        # `x0 <= 1` does not. Up to 0.8.18 `decide` answered there by the stored form, and `grade` gave a right
+        # reading 3/4.
+        written = {"<=": operator.le, ">": operator.gt, "==": operator.eq, ">=": operator.ge, "<": operator.lt}
+        for relation, holds in written.items():
+            for c in range(-3, 4):
+                # One input, and a sum of two with a negative and a larger coefficient.
+                one = RuleList(f"if x0 {relation} {c}: 1\nelse: 0", 1, 2)
+                two = RuleList(f"if 2*x0 - 3*x1 {relation} {c}: 1\nelse: 0", 2, 2)
+                for a in range(-6, 7):
+                    self.assertEqual(one.decide([a]) == 1, holds(a, c), (relation, c, a))
+                    for b in range(-3, 4):
+                        self.assertEqual(two.decide([a, b]) == 1, holds(2 * a - 3 * b, c), (relation, c, a, b))
+        # Between two whole numbers no answer is given: whatever the comparison, and with no rule.
+        why = "a reading's comparisons are exact only on whole numbers"
+
+        def refused(call, reason):
+            with self.assertRaises(fastwsp.OutsideDomain) as caught:
+                call()
+            self.assertEqual(caught.exception.reason, reason)
+
+        for text in ("if x0 <= 1: 1\nelse: 0", "if x0 > 1: 1\nelse: 0", "if x0 == 1: 1\nelse: 0",
+                     "if x0 >= 1: 1\nelse: 0", "if x0 < 2: 1\nelse: 0", "else: 0"):
+            refused(lambda: RuleList(text, 1, 2).decide([F(3, 2)]), f"input 0 has the value 3/2; {why}")
+        refused(lambda: RuleList("if 2*x0 + 2*x1 <= 3: 1\nelse: 0", 2, 2).decide([1, F(-1, 2)]),
+                f"input 1 has the value -1/2; {why}")
+        # A value of any size is whole or it is not: both ends of i128, and the smallest fraction.
+        wide, most = RuleList("if x0 >= 1: 1\nelse: 0", 1, 2), 2**127 - 1
+        self.assertEqual((wide.decide([most]), wide.decide([-2**127])), (1, 0))
+        refused(lambda: wide.decide([F(1, most)]), f"input 0 has the value 1/{most}; {why}")
+        # The grader: this network answers 1 where 3 > 2x, so `x0 <= 1` reads it on 0, 1, 3/2 and 2. Over the whole
+        # points the reading is right; with 3/2 among them it is refused, as the rule compiler refuses that domain,
+        # and so is every reader that would grade a reading.
+        net = parse("arch 1-2 linear\nL1.W[:, :] = [2, 0]\nL1.b[:] = [0, 3]")
+        reading, whole, mixed = RuleList("if x0 <= 1: 1\nelse: 0", 1, 2), [[0, 1, 2]], [[0, 1, F(3, 2), 2]]
+        self.assertEqual(grade(reading, net, whole), (1, 1))
+        for call in (lambda: grade(reading, net, mixed), lambda: general(net, mixed, 4),
+                     lambda: smallest(net, mixed, 1, 4)):
+            refused(call, f"input 0 has the value 3/2; {why}")
+        refused(lambda: compile_rules(reading.rules, 0, 2, mixed),
+                "input 0 has the value 3/2; the steps are exact only on whole numbers")
+        self.assertIsNotNone(general(net, whole, 4))
 
 
 class GeneralReader(unittest.TestCase):

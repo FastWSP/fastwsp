@@ -701,6 +701,61 @@ test("the readers read the reference and its fault as Python does, and a rule li
     { errors: [[1, "x9 is not an input: there are 3 inputs"]] }));
 });
 
+test("a comparison a reading stores otherwise is the written one at whole points, and refused between them", () => {
+  // `x <= c` is stored as `x < c + 1`, `x > c` as `x >= c + 1` and `x == c` as both: the written comparison wherever
+  // the sum is whole, and nowhere else. Up to 0.8.18 `decide` answered 3/2 by the stored form, so `x0 <= 1` held
+  // there, and `grade` gave a right reading 3/4.
+  const { RuleList, general, grade, smallest } = know.read;
+  const written = { "<=": (s, c) => s <= c, ">": (s, c) => s > c, "==": (s, c) => s === c, ">=": (s, c) => s >= c,
+    "<": (s, c) => s < c };
+  for (const [relation, holds] of Object.entries(written)) {
+    for (let c = -3; c <= 3; c++) {
+      // One input, and a sum of two with a negative and a larger coefficient.
+      const one = new RuleList(`if x0 ${relation} ${c}: 1\nelse: 0`, 1, 2);
+      const two = new RuleList(`if 2*x0 - 3*x1 ${relation} ${c}: 1\nelse: 0`, 2, 2);
+      for (let a = -6; a <= 6; a++) {
+        assert.equal(one.decide([a]) === 1, holds(a, c), `x0 ${relation} ${c} at ${a}`);
+        for (let b = -3; b <= 3; b++) {
+          assert.equal(two.decide([a, b]) === 1, holds(2 * a - 3 * b, c), `${relation} ${c} at ${a}, ${b}`);
+        }
+      }
+      one.free();
+      two.free();
+    }
+  }
+  // Between two whole numbers no answer is given: whatever the comparison, and with no rule.
+  const why = "a reading's comparisons are exact only on whole numbers";
+  const between = (reason) => refusal("OutsideDomain", { operation: "a reading", reason });
+  for (const text of ["if x0 <= 1: 1\nelse: 0", "if x0 > 1: 1\nelse: 0", "if x0 == 1: 1\nelse: 0",
+    "if x0 >= 1: 1\nelse: 0", "if x0 < 2: 1\nelse: 0", "else: 0"]) {
+    const list = new RuleList(text, 1, 2);
+    assert.throws(() => list.decide(["3/2"]), between(`input 0 has the value 3/2; ${why}`));
+    list.free();
+  }
+  const sum = new RuleList("if 2*x0 + 2*x1 <= 3: 1\nelse: 0", 2, 2);
+  assert.throws(() => sum.decide([1, "-1/2"]), between(`input 1 has the value -1/2; ${why}`));
+  // A value of any size is whole or it is not: both ends of i128, and the smallest fraction.
+  const wide = new RuleList("if x0 >= 1: 1\nelse: 0", 1, 2);
+  const most = (1n << 127n) - 1n;
+  assert.deepEqual([wide.decide([most]), wide.decide([-(1n << 127n)])], [1, 0]);
+  assert.throws(() => wide.decide([`1/${most}`]), between(`input 0 has the value 1/${most}; ${why}`));
+  // The grader: this network answers 1 where 3 > 2x, so `x0 <= 1` reads it on 0, 1, 3/2 and 2. Over the whole points
+  // the reading is right; with 3/2 among them it is refused, as the rule compiler refuses that domain, and so is
+  // every reader that would grade a reading.
+  const line = ground.text.parse("arch 1-2 linear\nL1.W[:, :] = [2, 0]\nL1.b[:] = [0, 3]");
+  const reading = new RuleList("if x0 <= 1: 1\nelse: 0", 1, 2);
+  const [whole, mixed] = [[[0, 1, 2]], [[0, 1, "3/2", 2]]];
+  assert.deepEqual(grade(reading, line, whole), ["1", 1]);
+  for (const call of [() => grade(reading, line, mixed), () => general(line, mixed, 4),
+    () => smallest(line, mixed, 1, 4)]) {
+    assert.throws(call, between(`input 0 has the value 3/2; ${why}`));
+  }
+  assert.throws(() => make.build.compileRules(reading.rules, 0, 2, mixed), refusal("OutsideDomain",
+    { reason: "input 0 has the value 3/2; the steps are exact only on whole numbers" }));
+  assert.notEqual(general(line, whole, 4), null);
+  for (const value of [sum, wide, line, reading]) value.free();
+});
+
 test("exact bounds and a certificate are Python's, and the checker reads a forgery back as reasons", () => {
   const { complete, interval, linear, query, verify } = know.bound;
   const n0 = ground.text.parse("arch 3-4-4-2 relu relu linear\n" +
@@ -1211,6 +1266,301 @@ test("Dunning's log-likelihood ratio is Python's: the same doubles, which way it
   assert.deepEqual([close.ratio.lo, close.reaches("788/100"), close.reaches(1000000)], [0, null, false]);
   for (const found of held) found.free();
   for (const r of [rows, columns]) r.free();
+});
+
+test("Punkt's token stage is Python's: every change of Figure 1, the seeded texts' marks, offsets, counts, refusals", () => {
+  const { PunktContext, PunktContextFold, Splitter, pairLikelihood, punktMarks, punktTypes } = ground.lex;
+  const here = dirname(fileURLToPath(import.meta.url));
+  const splitter = Splitter.read(readFileSync(join(here, "lex-splitter.txt"), "utf8"));
+  const held = [splitter];
+  const keep = (value) => (held.push(value), value);
+  const LIST = ["inc", "etc", "dr"];
+  const context = (texts, list = LIST, ...values) => {
+    const fold = keep(new PunktContextFold(splitter, list, ...values));
+    for (const text of texts) fold.add(text);
+    return [fold, keep(fold.result())];
+  };
+  const shown = (marks) => marks.map((m) => `${m.first}>${m.tag}:${m.reason}`);
+  // The text of tests/test_lex.py in which every change of the paper's Figure 1 happens, and its marks.
+  let figure = "";
+  for (let i = 0; i < 40; i++) {
+    figure += "The cat sat with J. Smith and Lee on the mat. However we left it with Lee. " +
+      `It rained on the ${1 + i % 28}. Juni and then stopped. `;
+  }
+  figure += "We wrote to Acme Inc. about it. We wrote to Acme Inc. The cat sat. " +
+    "They sold pears etc. However we left. He waited... and left. He waited... The cat sat. " +
+    "So it went on ... However we left. We met K. Lee there. See plan B. The cat sat. " +
+    "Take vitamin C. and rest. It rained in 1990. The cat sat. See page 7. and rest. " +
+    "We met Dr. Smith and Dr. Novak";
+  const [fold, found] = context([figure]);
+  assert.ok(found instanceof PunktContext);
+  assert.deepEqual(found.starters.map((s) => s.word), ["however", "it", "the"]);
+  assert.deepEqual(found.collocations.map((c) => [c.first, c.second]), [["##number##", "juni"], ["j", "smith"]]);
+  assert.deepEqual([found.ordinals, found.thresholds, found.abbreviations, found.undecided],
+    [true, ["197/25", "30"], ["dr", "etc", "inc"], 0]);
+  const marks = found.marks(figure);
+  const round = ["S>A:collocation", "S>S:type", "S>S:type", "S>A:collocation", "S>S:type"];
+  assert.deepEqual(shown(marks).slice(0, 200), Array.from({ length: 200 }, (_, i) => round[i % 5]));
+  assert.deepEqual(shown(marks).slice(200), ["A>A:type", "S>S:type", "A>AS:orthographic", "S>S:type", "A>AS:starter",
+    "S>S:type", "E>E:type", "S>S:type", "E>ES:orthographic", "S>S:type", "E>ES:starter", "S>S:type", "S>A:initial",
+    "S>S:type", "S>S:type", "S>S:type", "S>A:orthographic", "S>S:type", "S>S:type", "S>S:type", "S>A:orthographic",
+    "S>S:type", "A>A:type", "A>A:type"]);
+  assert.deepEqual(marks[0], { stop: 18, end: 19, first: "S", tag: "A", reason: "collocation", endsSentence: false });
+  assert.ok(Object.isFrozen(marks) && Object.isFrozen(marks[0]) && Object.isFrozen(found.starters[0].counts));
+  assert.ok(marks.every((m) => m.endsSentence === m.tag.endsWith("S") && figure[m.stop] === "."));
+  // A tie's ratio is the pair's, by its four counts.
+  const [count, after] = fold.counts("however");
+  const however = keep(pairLikelihood(after, fold.sure, count, fold.tokens));
+  const ratio = keep(however.ratio);
+  assert.deepEqual(found.starters[0], { word: "however", counts: however.counts, ratio: [ratio.lo, ratio.hi] });
+  assert.deepEqual(found.collocations[1].counts.slice(0, 2), [40, 40]);
+  assert.deepEqual([found.written("the"), found.written("lee"), found.written("12"), found.written("nowhere")],
+    [[true, true, false, false], [true, false, true, false], [false, false, false, false], null]);
+  assert.deepEqual([found.isStarter("however"), found.isStarter("cat"), found.isStarter("12")], [true, false, false]);
+  // With numbers not treated as ordinals, a number with a full stop is a word like any other.
+  const [, plain] = context([figure], LIST, undefined, undefined, false);
+  const without = shown(plain.marks(figure));
+  const changed = without.flatMap((mark, i) => (mark === shown(marks)[i] ? [] : [i]));
+  assert.deepEqual(changed, [...Array.from({ length: 40 }, (_, i) => 5 * i + 3), 220]);
+  assert.ok(changed.every((i) => without[i] === "S>S:type") && !plain.ordinals && !plain.equals(found));
+  // Both stages in one call are the two folds.
+  const learnt = punktTypes(splitter, figure).abbreviations;
+  assert.deepEqual(punktMarks(splitter, figure), context([figure], learnt)[1].marks(figure));
+  assert.deepEqual([punktMarks(splitter, ""), punktMarks(splitter, "No stop here")], [[], []]);
+  // An ellipsis standing alone is what follows the full stop before it, and says nothing of it: `Inc.`, `waited...`
+  // and `J.` keep the type stage's tag, and the word after the ellipsis decides the ellipsis alone.
+  const lone = "We saw the cat. We wrote to Acme Inc. ... The cat sat. He waited... ... The cat left. " +
+    "We met J. ... Smith there.";
+  const [, alone] = context([lone], ["inc"]);
+  assert.deepEqual(shown(alone.marks(lone)), ["S>S:type", "A>A:type", "E>ES:orthographic", "S>S:type", "E>E:type",
+    "E>ES:orthographic", "S>S:type", "S>S:type", "E>E:type", "S>S:type"]);
+  assert.deepEqual(shown(alone.marks(lone.replaceAll(". ... ", ". "))), ["S>S:type", "A>AS:orthographic", "S>S:type",
+    "E>ES:orthographic", "S>S:type", "S>A:initial", "S>S:type"]);
+  // The fold counts it the same way: no pair across such an ellipsis.
+  const [across] = context(["On 5. ... Mai we met J. ... Smith there."], ["inc"]);
+  assert.equal(across.pairs, 0);
+  across.add("On 5. Mai we met J. Smith there.");
+  assert.equal(across.pairs, 2);
+
+  // The seeded texts of the crate's tests and tests/test_lex.py, by SplitMix64, and the same six digests.
+  const WORDS = ["the", "The", "cat", "Cat", "sat", "Smith", "Novak", "j", "J", "b", "7", "12", "1990", "inc", "etc",
+    "dr", "Dr", "however", "However", "it", "mat", "and", "u.s", "x"];
+  const ENDS = ["", "", "", "", ".", ".", "...", "?", ".\"", "!"];
+  const seeded = (seed, tokens) => {
+    const mask = (1n << 64n) - 1n;
+    let [state, text] = [BigInt(seed), ""];
+    for (let i = 0; i < tokens; i++) {
+      state = (state + 0x9E3779B97F4A7C15n) & mask;
+      let z = state;
+      z = ((z ^ (z >> 30n)) * 0xBF58476D1CE4E5B9n) & mask;
+      z = ((z ^ (z >> 27n)) * 0x94D049BB133111EBn) & mask;
+      const pick = z ^ (z >> 31n);
+      if (pick % 23n === 0n) text += "... ";
+      else if (text.endsWith(". ") && !text.endsWith(".. ") && pick % 2n === 0n) text += pick % 4n === 0n ? "However " : "It ";
+      else text += `${WORDS[Number(pick % 24n)]}${ENDS[Number((pick >> 8n) % 10n)]} `;
+    }
+    return text;
+  };
+  const digests = ["f81b343921071d9d6d2eaad6b67dde2e749dc652a0dbe53a5e6dbdcb4c5ba951",
+    "7b9afe63cbe22c0aa1ee2ee4b83aadf36071657ebd5434a57b155dd20d1b1e8f",
+    "f33edd35da188537de274f1605fed321b398c55a5178eb3bca6355192323c16f",
+    "f2421cf5164d07397288cf61560f387966a7ab7f212786adc952b7b172e7c477",
+    "ebadf9abc8b9986704a4302870f624deee8857592ae1ff7a07b07bed42e26a62",
+    "0056e6986539e3c2a75228633c836ea766fae47cf277db6968d96c9e05bc418e"];
+  digests.forEach((digest, seed) => {
+    const text = seeded(seed, 400);
+    const lines = context([text], [...LIST, "u.s", "b"])[1].marks(text)
+      .map((m) => `${m.stop} ${m.end} ${m.first} ${m.tag} ${m.reason}\n`).join("");
+    assert.equal(measure.ledger.sha256(new TextEncoder().encode(lines)), digest, `seed ${seed}`);
+  });
+
+  // An index is a UTF-16 unit's, as a string's is: neither a byte's nor a character's on this text.
+  const mixed = "Élan «vital». Она сказала: \"Да.\" 😀 Он (см. стр. 5) ушёл... ... 𝔘𝔫𝔡 so weiter usw. Конец.";
+  const there = context([mixed], ["см", "стр", "usw"])[1].marks(mixed);
+  assert.ok(there.every((m) => mixed[m.stop] === "."));
+  assert.deepEqual(there.map((m) => [mixed.slice(0, m.end).split(" ").at(-1), m.tag]),
+    [["\"Да.\"", "S"], ["(см.", "A"], ["стр.", "A"], ["ушёл...", "E"], ["...", "E"], ["usw.", "A"], ["Конец.", "S"]]);
+  assert.equal(there.at(-1).end, mixed.length);
+  assert.ok([...mixed].length < mixed.length && mixed.length < new TextEncoder().encode(mixed).length);
+
+  // The counts, and what is left out as in doubt.
+  const small = "Stop. Go on? Yes. No! Wait... Go. A. Lee and 7. Mai. It is U.S. law. Go";
+  const [counted, said] = context([small], ["u.s"]);
+  assert.deepEqual([counted.tokens, counted.sure, counted.distinct, counted.pairs], [17, 5, 13, 2]);
+  assert.deepEqual(["go", "a", "7", "123", "wait", "nowhere"].map((w) => counted.counts(w)),
+    [[3, 2], [1, 1], [1, 0], [1, 0], [0, 0], [0, 0]]);
+  assert.deepEqual([said.tokens, said.sure, said.written("yes"), said.written("on"), said.written("wait")],
+    [17, 5, [true, false, false, false], [false, true, false, false], null]);
+  // A fold of parts merged is the fold of the whole; folds made with other values do not merge.
+  const texts = [figure, small, "We met J. Smith at 5. Then K. Novak came... The end."];
+  const list = [...LIST, "u.s"];
+  const [whole, all] = context(texts, list);
+  const [left] = context([texts[0]], list);
+  const [right] = context(texts.slice(1), list);
+  left.merge(right);
+  const merged = keep(left.result());
+  assert.ok(left.equals(whole) && merged.equals(all));
+  for (const other of [context([], ["inc"])[0], context([], list, undefined, undefined, false)[0],
+    context([], list, "789/100")[0], context([], list, undefined, 31)[0]]) {
+    assert.throws(() => left.merge(other), refusal("OutsideDomain", { operation: "Punkt's token stage" }));
+  }
+  assert.ok(left.equals(whole));
+
+  // A threshold of any size is taken; one a ratio's interval holds proves neither answer and is counted.
+  const top = (1n << 127n) - 1n;
+  const none = context([figure], LIST, top, top)[1];
+  assert.deepEqual([none.starters, none.collocations, none.thresholds], [[], [], [String(top), String(top)]]);
+  const most = context([figure], LIST, `1/${top}`, `1/${top}`)[1];
+  const below = context([figure], LIST, -top, -top)[1];
+  assert.deepEqual([most.starters, most.collocations], [below.starters, below.collocations]);
+  assert.ok(most.starters.length > 3 && most.collocations.length > 2);
+  // A positive normal double as the exact fraction it is: its 53 bits over a power of two.
+  const exactly = (x) => {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, x);
+    const raw = view.getBigUint64(0);
+    const [exponent, mantissa] = [Number((raw >> 52n) & 0x7ffn) - 1075, (raw & ((1n << 52n) - 1n)) | (1n << 52n)];
+    return exponent >= 0 ? String(mantissa << BigInt(exponent)) : `${mantissa}/${1n << BigInt(-exponent)}`;
+  };
+  const [lo, hi] = found.collocations[1].ratio;
+  assert.ok(lo < hi);
+  const open = context([figure], LIST, exactly((lo + hi) / 2))[1];
+  assert.deepEqual([open.undecided, open.collocations.some((c) => c.first === "j")], [1, false]);
+  // An abbreviation is written as the type stage writes a type; a list is an array of strings; a threshold is exact.
+  for (const bad of ["", "a b", "Dr", "dr."]) {
+    assert.throws(() => new PunktContextFold(splitter, [bad]), refusal("OutsideDomain"), bad);
+  }
+  assert.deepEqual(context([], ["u.s", "dr", "dr", "5", "ß", "x²"])[1].abbreviations, ["5", "dr", "u.s", "x²", "ß"]);
+  for (const bad of ["dr", [5], undefined, new Uint32Array(2)]) {
+    assert.throws(() => new PunktContextFold(splitter, bad), refusal("OutsideDomain"));
+  }
+  assert.throws(() => new PunktContextFold(splitter, [], 7.88), refusal("InexactRefused"));
+  assert.throws(() => new PunktContextFold(splitter, [], 30, 1n << 127n), refusal("Overflow"));
+  for (const value of held) value.free();
+});
+
+test("Punkt's token stage is Python's where the second scoring found it wrong: a learnt type of any ending, a single letter as written, a numeral with no case, a terminator standing alone", () => {
+  const { PunktContextFold, PunktFold, Splitter, punktMarks, punktTypes } = ground.lex;
+  const here = dirname(fileURLToPath(import.meta.url));
+  const splitter = Splitter.read(readFileSync(join(here, "lex-splitter.txt"), "utf8"));
+  const held = [splitter];
+  const keep = (value) => (held.push(value), value);
+  const context = (texts, list = [], ...values) => {
+    const fold = keep(new PunktContextFold(splitter, list, ...values));
+    for (const text of texts) fold.add(text);
+    return [fold, keep(fold.result())];
+  };
+  const shown = (marks) => marks.map((m) => `${m.first}>${m.tag}:${m.reason}`);
+  const none = [false, false, false, false];
+  const upper = [true, false, false, false];
+
+  // The lower case of `İ` is `i` and a combining dot, which is no letter: the type stage learns a type that ends
+  // with it, and the token stage takes the learnt list. Each `İ.` is a single letter.
+  const dotted = "İ. İ. İ. a b c d e f g h i j k";
+  assert.deepEqual(punktTypes(splitter, dotted).abbreviations, ["i\u0307"]);
+  assert.deepEqual(shown(punktMarks(splitter, dotted)), ["A>A:initial", "A>A:initial", "A>A:orthographic"]);
+  // What is refused of an abbreviation is what the type stage refuses of a type, in the same words; and whatever
+  // the type stage takes as a type, the token stage takes as an abbreviation.
+  for (const [bad, why] of [["", "is empty or holds a space"], ["a b", "is empty or holds a space"],
+    ["Dr", "is not lower-cased"], ["dr.", "is written without its final full stop"]]) {
+    assert.throws(() => new PunktContextFold(splitter, [bad]), refusal("OutsideDomain",
+      { operation: "Punkt's token stage", reason: `the abbreviation \`${bad}\` ${why}` }), bad);
+    const types = keep(new PunktFold(splitter));
+    assert.throws(() => types.addCounts(bad, 1, 0), refusal("OutsideDomain",
+      { operation: "Punkt's type stage", reason: `the type \`${bad}\` ${why}` }), bad);
+  }
+  for (const word of ["i\u0307", "di\u0307", ".dr", "(dr", "…", "x²", "٣"]) {
+    keep(new PunktFold(splitter)).addCounts(word, 1, 0);
+    keep(new PunktContextFold(splitter, [word]));
+  }
+
+  // `İ` is one letter and its lower case two characters: a single letter all the same, listed or not.
+  const kaya = "We met İ. Kaya there. Then İ. Kaya left. We met I. Kaya too.";
+  const [pairs, initials] = context([kaya]);
+  assert.equal(pairs.pairs, 2);
+  assert.deepEqual(shown(initials.marks(kaya)),
+    ["S>A:initial", "S>S:type", "S>A:initial", "S>S:type", "S>A:initial", "S>S:type"]);
+  assert.deepEqual(shown(context([kaya], ["i\u0307"])[1].marks(kaya)),
+    ["A>A:initial", "S>S:type", "A>A:initial", "S>S:type", "S>A:initial", "S>S:type"]);
+
+  // A numeral of any script is a number: the one number type, with no case, and never a single letter. A text is
+  // marked the same whichever of them stands where `5` stood.
+  const withNumeral = (numeral) => `It rained on the ${numeral}. Juni and then stopped. We left. `.repeat(40) +
+    `See page ${numeral}. and rest. Then ${numeral}. Smith came. It is ${numeral}`;
+  const plain = withNumeral("5");
+  const [fold5, context5] = context([plain]);
+  const want = shown(context5.marks(plain));
+  assert.ok(want.includes("S>A:collocation") && want.includes("S>A:orthographic"));
+  const off5 = shown(context([plain], [], undefined, undefined, false)[1].marks(plain));
+  assert.ok(off5.every((m) => m === "S>S:type"));
+  for (const numeral of ["Ⅷ", "ⅷ", "〇", "٥", "Ⅷ〇"]) {
+    const text = withNumeral(numeral);
+    const [fold, found] = context([text]);
+    assert.deepEqual(shown(found.marks(text)), want, numeral);
+    assert.deepEqual([fold.counts(numeral), fold.counts("##number##")], [fold5.counts("5"), fold5.counts("5")], numeral);
+    assert.deepEqual([fold.distinct, fold.pairs], [fold5.distinct, fold5.pairs], numeral);
+    assert.deepEqual([found.written(numeral), found.written("5")], [none, none], numeral);
+    assert.deepEqual(found.collocations.map((c) => [c.first, c.second]),
+      context5.collocations.map((c) => [c.first, c.second]), numeral);
+    assert.deepEqual(shown(context([text], [], undefined, undefined, false)[1].marks(text)), off5, numeral);
+  }
+
+  // A terminator standing alone (a question mark set apart by a space, a full stop on its own) is no token and gets
+  // no mark; what follows it is in doubt, as after the same mark written against its word.
+  const detached = "Is it so ? Yes it is ! Yes we do . Then we left";
+  const attached = "Is it so? Yes it is! Yes we do. Then we left";
+  const [apart, saidApart] = context([detached]);
+  const [joined, saidJoined] = context([attached]);
+  for (const word of ["yes", "it", "then"]) assert.deepEqual(saidApart.written(word), saidJoined.written(word), word);
+  assert.deepEqual([saidApart.written("yes"), saidApart.written("then")], [upper, upper]);
+  assert.deepEqual([apart.tokens, apart.sure, joined.tokens, joined.sure], [12, 0, 12, 1]);
+  assert.deepEqual(saidApart.marks(detached), []);
+  // No pair is counted across one, and the full stop before one keeps its tag.
+  assert.equal(context(["On 5 ! Mai we met J ? Smith there."], ["inc"])[0].pairs, 0);
+  const set = "We saw the cat. We wrote to Acme Inc. ! The cat sat. We met J. ? Smith there.";
+  assert.deepEqual(shown(context([set], ["inc"])[1].marks(set)),
+    ["S>S:type", "A>A:type", "S>S:type", "S>S:type", "S>S:type"]);
+  // A token with no letter, numeral or terminator is still nothing at all.
+  const dashed = "We saw the cat. We wrote to Acme Inc. — The cat sat.";
+  assert.deepEqual(shown(context([dashed], ["inc"])[1].marks(dashed)), ["S>S:type", "A>AS:orthographic", "S>S:type"]);
+  for (const value of held) value.free();
+});
+
+test("PunktMark is the type of a mark's record, and a starter and a collocation are the records their getters declare, field for field", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const types = readFileSync(join(here, "node_modules/@fastwsp/fastwsp/pkg/fastwsp.d.ts"), "utf8");
+  const fields = (what, pattern) => {
+    const declared = types.match(pattern);
+    assert.ok(declared, `pkg/fastwsp.d.ts declares ${what}`);
+    return [...declared[1].matchAll(/(\w+):/g)].map((f) => f[1]);
+  };
+  const mark = fields("the type PunktMark", /export type PunktMark = \{([^}]*)\}/);
+  // A starter and a collocation are Rust's tuples: no type of their own, the record written at the getter.
+  const [starter, collocation] = ["starters", "collocations"].map((getter) =>
+    fields(`the records ${getter} gives`, new RegExp(`readonly ${getter}: readonly \\{([^}]*)\\}\\[\\];`)));
+  assert.deepEqual(mark, ["stop", "end", "first", "tag", "reason", "endsSentence"]);
+  assert.deepEqual(starter, ["word", "counts", "ratio"]);
+  assert.deepEqual(collocation, ["first", "second", "counts", "ratio"]);
+  const { PunktContextFold, Splitter, punktMarks } = ground.lex;
+  const splitter = Splitter.read(readFileSync(join(here, "lex-splitter.txt"), "utf8"));
+  const text = "We saw J. Lee. ".repeat(30) + "Then we left. ".repeat(30) + "We wrote to Acme Inc. Then we left.";
+  const fold = new PunktContextFold(splitter, ["inc"]);
+  fold.add(text);
+  const found = fold.result();
+  const marks = found.marks(text);
+  assert.ok(marks.length === 92 && found.starters.length > 0 && found.collocations.length > 0);
+  for (const m of [...marks, ...punktMarks(splitter, text)]) assert.deepEqual(Object.keys(m), mark);
+  for (const s of found.starters) assert.deepEqual(Object.keys(s), starter);
+  for (const c of found.collocations) assert.deepEqual(Object.keys(c), collocation);
+  assert.deepEqual(found.starters.map((s) => s.word), ["then"]);
+  assert.deepEqual(found.collocations.map((c) => [c.first, c.second]), [["j", "lee"]]);
+  assert.deepEqual([marks.at(-2).tag, marks.at(-2).reason], ["AS", "starter"]);
+  for (const value of [fold, found, splitter]) value.free();
+  assert.match(types, /export function lex_punkt_marks\(splitter: Splitter, text: string\): readonly PunktMark\[\];/);
+  assert.match(types, /marks\(text: string\): readonly PunktMark\[\];/);
+  const index = readFileSync(join(here, "node_modules/@fastwsp/fastwsp/js/index.d.ts"), "utf8");
+  assert.match(index, /namespace lex \{[^}]*type PunktMark = m\.PunktMark;/);
+  for (const file of [types, index]) assert.doesNotMatch(file, /PunktStarter|PunktCollocation/);
 });
 
 test("TextTiling's block scores and depth stage are Python's, a text of two subjects cut where it changes", () => {
@@ -2516,8 +2866,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 136);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11875);
+  assert.equal(caps.length, 137);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 11962);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -2530,7 +2880,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 327);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 331);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);

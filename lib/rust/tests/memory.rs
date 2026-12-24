@@ -45,7 +45,9 @@
 //! `i` the type `t` followed by `7919i mod 5,000`, with a full stop where `i mod 7` is 0: the fold
 //! of the text, then its result; `likelihood`, the log-likelihood ratio of 10,000 pairs of words
 //! among 1,000,000 tokens, pair `i` counted `i mod 97` times, its first word `97 + i` times and
-//! its second `97 + i mod 89`, the last ratio kept.
+//! its second `97 + i mod 89`, the last ratio kept; `punkt-token`, Punkt's token stage over the
+//! `punkt` case's text with a capital `T` after each full stop and, where `i mod 11` is 5, the
+//! numeral `i mod 13` for the type: the fold of the text, its result, and the text's marks.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -64,7 +66,8 @@ use fastwsp::ground::bits::Bits;
 use fastwsp::ground::block::Block;
 use fastwsp::ground::graph::Rows;
 use fastwsp::ground::lex::{
-    block_scores, hashed_counts, pair_likelihood, tile, Cutoff, PunktFold, Splitter, SuffixRules,
+    block_scores, hashed_counts, pair_likelihood, tile, Cutoff, PunktContextFold, PunktFold,
+    Splitter, SuffixRules,
 };
 use fastwsp::ground::net::{evaluate, scaled, Mode};
 use fastwsp::ground::num::Rational;
@@ -471,7 +474,7 @@ fn main() {
     });
     assert_eq!((types.tokens(), types.types().len()), (100_000, 5000));
     print("punkt", (peak, held));
-    drop((splitter, text, types));
+    drop((text, types));
 
     let (peak, held, last) = measure(|| {
         let mut last = None;
@@ -482,6 +485,31 @@ fn main() {
     });
     assert_eq!(last.counts(), (8, 10_096, 120, 989_904));
     print("likelihood", (peak, held));
+
+    let text = (0..100_000_usize)
+        .map(|i| {
+            let stop = if i % 7 == 0 { "." } else { "" };
+            if i % 11 == 5 {
+                format!("{}{stop}", i % 13)
+            } else {
+                format!(
+                    "{}{}{stop}",
+                    if i % 7 == 1 { 'T' } else { 't' },
+                    i * 7919 % 5000
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (peak, held, (context, marks)) = measure(|| {
+        let mut fold = PunktContextFold::new(&splitter, &[] as &[&str]).expect("the fold");
+        fold.add(&text).expect("the text counted");
+        let context = fold.result().expect("the context");
+        let marks = context.marks(&text);
+        (context, marks)
+    });
+    assert_eq!((context.tokens(), marks.len()), (100_000, 14_286));
+    print("punkt-token", (peak, held));
 }
 
 /// The words of the lex case's text: Porter's examples, 48 of them.

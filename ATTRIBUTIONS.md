@@ -299,13 +299,20 @@ In order of publication. The notebook cites each one in the section that uses it
   paper takes corpora already cut into tokens, so the rule that cuts a text into them is the crate's own reading. Two
   rows of their Table 2 differ from their equations, which the crate follows: `1990s` prints 0.26 where its counts
   give 0.03, and `mo`, printed 0.30 and set above the table's line, comes to 0.2989, below it. The two hypotheses
-  compared are theirs; the likelihood ratio they revise is Dunning's (1993), credited above. Their second stage,
-  which the crate does not hold, uses his ratio unrevised for a pair of words, from the counts C(w1), C(w2),
-  C(w1, w2) and N, with a condition of their own added (§2.2, eq. 7): the second word must follow the first more
-  often than it follows any token. `LEX-DUNNING` credits them beside Dunning for that: `pair_likelihood` takes those
-  four counts, and the condition is its ordering, decided by whole numbers. Their Table 1 comes out as printed to
-  four places but for one digit: with the 847,207 tokens their Table 7 gives the corpus, `erstens` is 82.1378 where
-  82.1377 is printed, and with the 847,206 of their text the other three rows differ.
+  compared are theirs; the likelihood ratio they revise is Dunning's (1993), credited above. Their second stage
+  decides each full stop from the token after it (§4): an orthographic heuristic over how a type is written in the
+  text (§4.1.1, Table 3, Figure 3); a collocation heuristic and a list of frequent sentence starters, both by
+  Dunning's ratio unrevised for a pair of words, from the counts C(w1), C(w2), C(w1, w2) and N, with a condition of
+  their own added (§2.2, eq. 7), that the second word must follow the first more often than it follows any token, and
+  with the thresholds 7.88 and 30 (§4.1.2, §4.1.3); and the rules that apply the three to abbreviations, ellipses,
+  possible initials and possible ordinal numbers (§4.2, §4.3, Figure 1). Credited in `LEX-PUNKT-TOKEN`, extended: the
+  counts exact, each tie taken only where its enclosed ratio clears the threshold and counted where it does not, and
+  every mark given with the heuristic that set it. What the paper leaves open is the crate's reading: a pair is
+  counted wherever its two types meet, a token after a question mark is in doubt, and an ellipsis standing alone is
+  tagged. `LEX-DUNNING` credits them beside Dunning for the pair: `pair_likelihood` takes those four counts, and the
+  condition is its ordering, decided by whole numbers. Their Table 1 comes out as printed to four places but for one
+  digit: with the 847,207 tokens their Table 7 gives the corpus, `erstens` is 82.1378 where 82.1377 is printed, and
+  with the 847,206 of their text the other three rows differ.
 - Weinberger, K., Dasgupta, A., Langford, J., Smola, A., & Attenberg, J. (2009). [Feature hashing for large scale
   multitask learning](https://doi.org/10.1145/1553374.1553516). ICML 2009, 1113–1120. Each feature is added, with a
   sign from a second hash, to the slot one hash gives. Credited in `LEX-HASHING`, extended: one 64-bit FNV-1a hash

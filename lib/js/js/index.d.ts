@@ -49,8 +49,13 @@ export declare namespace ground {
     type LogLikelihood = m.LogLikelihood;
     const Pieces: typeof m.Pieces;
     type Pieces = m.Pieces;
+    const PunktContext: typeof m.PunktContext;
+    type PunktContext = m.PunktContext;
+    const PunktContextFold: typeof m.PunktContextFold;
+    type PunktContextFold = m.PunktContextFold;
     const PunktFold: typeof m.PunktFold;
     type PunktFold = m.PunktFold;
+    type PunktMark = m.PunktMark;
     type PunktType = m.PunktType;
     type PunktTypes = m.PunktTypes;
     const Splitter: typeof m.Splitter;
@@ -68,6 +73,7 @@ export declare namespace ground {
     const hashedCounts: typeof m.lex_hashed_counts;
     const logLikelihood: typeof m.lex_log_likelihood;
     const pairLikelihood: typeof m.lex_pair_likelihood;
+    const punktMarks: typeof m.lex_punkt_marks;
     const punktTypes: typeof m.lex_punkt_types;
     const tile: typeof m.lex_tile;
   }

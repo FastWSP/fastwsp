@@ -2225,6 +2225,323 @@ fn lex_pair_likelihood(
         .map_err(refused)
 }
 
+/// One token-final full stop as Punkt's two stages tag it (LEX-PUNKT-TOKEN). `stop` is the index
+/// of the full stop in the text, the first of them where it is an ellipsis, and `end` the index
+/// just past its token, both counted in characters as a `str` is indexed: `text[m.stop]` is the
+/// full stop and `text[:m.end]` ends with the token. `first` is the type stage's tag and `tag`
+/// the final one, each `"A"`, `"E"`, `"S"`, `"AS"` or `"ES"` as the paper writes them. `reason`
+/// says which evidence gave the final tag: `"type"`, `"orthographic"`, `"starter"`,
+/// `"collocation"` or `"initial"`. `ends_sentence` is whether a sentence ends here.
+#[pyclass(frozen, module = "fastwsp.ground.lex", name = "PunktMark")]
+struct PyPunktMark {
+    stop: usize,
+    end: usize,
+    mark: lex::PunktMark,
+}
+
+#[pymethods]
+impl PyPunktMark {
+    /// The index of the full stop, in characters.
+    #[getter]
+    fn stop(&self) -> usize {
+        self.stop
+    }
+
+    /// The index just past the full stop's token, in characters.
+    #[getter]
+    fn end(&self) -> usize {
+        self.end
+    }
+
+    /// The type stage's tag: `"A"`, `"E"` or `"S"`.
+    #[getter]
+    fn first(&self) -> &'static str {
+        self.mark.first().as_str()
+    }
+
+    /// The final tag: `"A"`, `"E"`, `"S"`, `"AS"` or `"ES"`.
+    #[getter]
+    fn tag(&self) -> &'static str {
+        self.mark.tag().as_str()
+    }
+
+    /// Which evidence gave the final tag.
+    #[getter]
+    fn reason(&self) -> &'static str {
+        self.mark.reason().as_str()
+    }
+
+    /// Whether a sentence ends here: the tags `"S"`, `"AS"` and `"ES"`.
+    #[getter]
+    fn ends_sentence(&self) -> bool {
+        self.mark.ends_sentence()
+    }
+
+    fn __eq__(&self, other: &PyPunktMark) -> bool {
+        (
+            self.stop,
+            self.end,
+            self.mark.first(),
+            self.mark.tag(),
+            self.mark.reason(),
+        ) == (
+            other.stop,
+            other.end,
+            other.mark.first(),
+            other.mark.tag(),
+            other.mark.reason(),
+        )
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "PunktMark(stop={}, end={}, first='{}', tag='{}', reason='{}')",
+            self.stop,
+            self.end,
+            self.mark.first().as_str(),
+            self.mark.tag().as_str(),
+            self.mark.reason().as_str()
+        )
+    }
+}
+
+/// A text's marks with their offsets counted in characters, as Python indexes a `str`. The marks
+/// come in order, each one's stop before its end and its end no later than the next one's stop,
+/// so one pass over the text counts them all.
+fn punkt_marks_of(text: &str, marks: Vec<lex::PunktMark>) -> Vec<PyPunktMark> {
+    let (mut byte, mut chars) = (0, 0);
+    let mut at = |to: usize| {
+        chars += text[byte..to].chars().count();
+        byte = to;
+        chars
+    };
+    marks
+        .into_iter()
+        .map(|mark| PyPunktMark {
+            stop: at(mark.stop()),
+            end: at(mark.end()),
+            mark,
+        })
+        .collect()
+}
+
+/// What a text's own counts say of its full stops (LEX-PUNKT-TOKEN): the result of a
+/// `PunktContextFold`. `marks(text)` gives one `PunktMark` for every token-final full stop of a
+/// text, in order. `starters` is the frequent sentence starters, each a type and its
+/// `LogLikelihood`; `collocations` each a single letter or `"##number##"`, the type after it,
+/// and their `LogLikelihood`; `undecided` how many ratios held their threshold inside their
+/// interval and were not taken. `written(word)` gives the four facts the orthographic heuristic
+/// reads of a type, or `None` for a type never counted; `is_starter(word)` whether it is a
+/// starter. `tokens` and `sure` are the tokens counted and those directly after a sure sentence
+/// boundary; `thresholds` the two values the fold was made with, as `Fraction`s; `ordinals`
+/// whether a number with a full stop is treated as a possible ordinal; `abbreviations()` the
+/// list it was given.
+#[pyclass(frozen, module = "fastwsp.ground.lex", name = "PunktContext")]
+struct PyPunktContext(lex::PunktContext);
+
+#[pymethods]
+impl PyPunktContext {
+    /// The tokens counted.
+    #[getter]
+    fn tokens(&self) -> u64 {
+        self.0.tokens()
+    }
+
+    /// The tokens counted directly after a sure sentence boundary.
+    #[getter]
+    fn sure(&self) -> u64 {
+        self.0.sure()
+    }
+
+    /// Whether a number with a full stop is treated as a possible ordinal.
+    #[getter]
+    fn ordinals(&self) -> bool {
+        self.0.ordinals()
+    }
+
+    /// The thresholds of a collocation and of a frequent sentence starter, two `Fraction`s.
+    #[getter]
+    fn thresholds<'py>(&self, py: Python<'py>) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
+        let (collocation, starter) = self.0.thresholds();
+        Ok((fraction(py, &collocation)?, fraction(py, &starter)?))
+    }
+
+    /// The frequent sentence starters, in order, each with its ratio.
+    #[getter]
+    fn starters(&self) -> Vec<(String, PyLogLikelihood)> {
+        let starters = self.0.starters().iter();
+        starters
+            .map(|(word, ratio)| (word.clone(), PyLogLikelihood(*ratio)))
+            .collect()
+    }
+
+    /// The collocations, in order, each with its ratio.
+    #[getter]
+    fn collocations(&self) -> Vec<(String, String, PyLogLikelihood)> {
+        let collocations = self.0.collocations().iter();
+        collocations
+            .map(|(first, second, ratio)| (first.clone(), second.clone(), PyLogLikelihood(*ratio)))
+            .collect()
+    }
+
+    /// How many ratios held their threshold inside their interval and were not taken.
+    #[getter]
+    fn undecided(&self) -> usize {
+        self.0.undecided()
+    }
+
+    /// The abbreviations it was given, in order.
+    fn abbreviations(&self) -> Vec<String> {
+        self.0.abbreviations()
+    }
+
+    /// Four facts of a type, or `None` for one never counted: written with an upper-case first
+    /// letter somewhere; with a lower-case one somewhere; upper-case clearly inside a sentence;
+    /// lower-case after a sure sentence boundary.
+    fn written(&self, word: &str) -> Option<(bool, bool, bool, bool)> {
+        self.0.written(word).map(|[a, b, c, d]| (a, b, c, d))
+    }
+
+    /// Whether a type is a frequent sentence starter.
+    fn is_starter(&self, word: &str) -> bool {
+        self.0.is_starter(word)
+    }
+
+    /// One `PunktMark` for every token-final full stop of a text, in order.
+    fn marks(&self, text: &str) -> Vec<PyPunktMark> {
+        punkt_marks_of(text, self.0.marks(text))
+    }
+
+    fn __eq__(&self, other: &PyPunktContext) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "PunktContext(tokens={}, sure={}, starters={}, collocations={}, undecided={})",
+            self.0.tokens(),
+            self.0.sure(),
+            self.0.starters().len(),
+            self.0.collocations().len(),
+            self.0.undecided()
+        )
+    }
+}
+
+/// The counts of Punkt's token stage (LEX-PUNKT-TOKEN; Kiss & Strunk 2006, §2.2 and §4), a fold:
+/// what the texts counted say of how their types are written, which of them start sentences, and
+/// which follow a single letter or a number. `PunktContextFold(splitter, abbreviations)` takes
+/// the splitter's first terminator as the full stop, the list the type stage learnt
+/// (`PunktTypes.abbreviations()`), one delivered, or both, and the paper's values; an
+/// abbreviation is written as the type stage writes a type, and every type it learns is taken.
+/// `collocation` and `starter` (ints or Fractions) give other thresholds, and `ordinals=False`
+/// treats a number with a full stop as a word like any other in the marks; the counts are the
+/// same either way. `add(text)` counts a text, whose
+/// first token is in doubt: a caller who knows where a heading or a paragraph ends adds each as
+/// a text of its own. `merge(other)` adds another fold's counts. `counts(word)` gives how often
+/// a type was counted, and how often directly after a sure sentence boundary. `result()` gives
+/// the `PunktContext`.
+#[pyclass(frozen, module = "fastwsp.ground.lex", name = "PunktContextFold")]
+struct PyPunktContextFold(std::sync::Mutex<lex::PunktContextFold>);
+
+#[pymethods]
+impl PyPunktContextFold {
+    #[new]
+    #[pyo3(signature = (splitter, abbreviations, collocation=None, starter=None, ordinals=true))]
+    fn new(
+        splitter: &PySplitter,
+        abbreviations: Vec<String>,
+        collocation: Option<Exact>,
+        starter: Option<Exact>,
+        ordinals: bool,
+    ) -> PyResult<Self> {
+        let paper = lex::PunktContextFold::new(&splitter.0, &abbreviations)
+            .map_err(refused)?
+            .result()
+            .map_err(refused)?
+            .thresholds();
+        let fold = lex::PunktContextFold::with(
+            &splitter.0,
+            &abbreviations,
+            collocation.map_or(paper.0, |c| c.0),
+            starter.map_or(paper.1, |s| s.0),
+            ordinals,
+        );
+        Ok(Self(std::sync::Mutex::new(fold.map_err(refused)?)))
+    }
+
+    /// Counts a text.
+    fn add(&self, text: &str) -> PyResult<()> {
+        let added = locked(&self.0).add(text);
+        added.map_err(refused)
+    }
+
+    /// Adds every count of `other`, a fold made with the same splitter, abbreviations,
+    /// thresholds and treatment of numbers.
+    fn merge(&self, other: &PyPunktContextFold) -> PyResult<()> {
+        let theirs = locked(&other.0).clone();
+        let merged = locked(&self.0).merge(&theirs);
+        merged.map_err(refused)
+    }
+
+    /// The tokens counted so far.
+    #[getter]
+    fn tokens(&self) -> u64 {
+        locked(&self.0).tokens()
+    }
+
+    /// The tokens counted directly after a sure sentence boundary.
+    #[getter]
+    fn sure(&self) -> u64 {
+        locked(&self.0).sure()
+    }
+
+    /// The distinct types held so far that are not numbers.
+    #[getter]
+    fn distinct(&self) -> usize {
+        locked(&self.0).distinct()
+    }
+
+    /// The distinct pairs held so far, each a single letter or a number and a type after it.
+    #[getter]
+    fn pairs(&self) -> usize {
+        locked(&self.0).pairs()
+    }
+
+    /// How often a type was counted, and how often directly after a sure sentence boundary.
+    fn counts(&self, word: &str) -> (u64, u64) {
+        locked(&self.0).counts(word)
+    }
+
+    /// The evidence decided: the `PunktContext`.
+    fn result(&self) -> PyResult<PyPunktContext> {
+        let result = locked(&self.0).result();
+        result.map(PyPunktContext).map_err(refused)
+    }
+
+    fn __repr__(&self) -> String {
+        let fold = locked(&self.0);
+        format!(
+            "PunktContextFold(tokens={}, sure={}, distinct={}, pairs={})",
+            fold.tokens(),
+            fold.sure(),
+            fold.distinct(),
+            fold.pairs()
+        )
+    }
+}
+
+/// Punkt's two stages over one text (LEX-PUNKT-TOKEN): the abbreviations by `punkt_types`, the
+/// evidence by a `PunktContextFold` with the paper's values, and one `PunktMark` for every
+/// token-final full stop of the text. It gives the marks alone: how many ties were left
+/// undecided is a `PunktContext`'s `undecided`, read from the fold built by hand.
+#[pyfunction]
+fn lex_punkt_marks(splitter: &PySplitter, text: &str) -> PyResult<Vec<PyPunktMark>> {
+    lex::punkt_marks(&splitter.0, text)
+        .map(|marks| punkt_marks_of(text, marks))
+        .map_err(refused)
+}
+
 /// A text already cut into paragraphs of sentences (LEX-SPLIT): what `Splitter.split` gives, or
 /// what a splitter outside fastwsp gave. `Pieces(paragraphs)` takes a list of paragraphs, each a
 /// list of sentences, and refuses with `OutsideDomain` an empty paragraph, or a sentence that is
@@ -4855,7 +5172,9 @@ impl PyRuleList {
         Self(self.0.normal_form())
     }
 
-    /// The answer at `x`.
+    /// The answer at `x`, one whole number for each input. A value that is not whole is
+    /// `OutsideDomain`: `x <= c` is stored as `x < c + 1`, the same comparison only on whole
+    /// numbers, so a reading has no answer between them.
     fn decide(&self, x: Vec<Exact>) -> PyResult<usize> {
         let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
         self.0.decide(&x).map_err(refused)
@@ -4876,7 +5195,8 @@ impl PyRuleList {
 }
 
 /// The grade of a reading of a network on a domain: `(agreement, size)`, the agreement an exact
-/// `Fraction`.
+/// `Fraction`. A domain holding a value that is not whole is `OutsideDomain`, as a reading has
+/// no answer there.
 #[pyfunction]
 fn read_grade<'py>(
     py: Python<'py>,
@@ -8632,6 +8952,10 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("lex_LogLikelihood", py.get_type::<PyLogLikelihood>())?;
     m.add_function(wrap_pyfunction!(lex_log_likelihood, m)?)?;
     m.add_function(wrap_pyfunction!(lex_pair_likelihood, m)?)?;
+    m.add("lex_PunktContextFold", py.get_type::<PyPunktContextFold>())?;
+    m.add("lex_PunktContext", py.get_type::<PyPunktContext>())?;
+    m.add("lex_PunktMark", py.get_type::<PyPunktMark>())?;
+    m.add_function(wrap_pyfunction!(lex_punkt_marks, m)?)?;
     m.add("vec_Int8Vectors", py.get_type::<PyInt8Vectors>())?;
     m.add_function(wrap_pyfunction!(lp_maximize, m)?)?;
     m.add_function(wrap_pyfunction!(lp_verify, m)?)?;

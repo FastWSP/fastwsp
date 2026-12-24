@@ -2,7 +2,7 @@
 # tools/platform.sh: what every wheel platform must pass, run on that platform (LLD §8, §9.3).
 #
 #   tools/platform.sh rust <out-dir> [<target>]
-#       lib/rust's tests, with the notebook's 125 checks, then the seed sweep, then the identity run, whose one line
+#       lib/rust's tests, with the notebook's 165 checks, then the seed sweep, then the identity run, whose one line
 #       goes to <out-dir>/identity.txt, then the timing run in a release build, to <out-dir>/timing-rust.txt, and
 #       the memory run, to <out-dir>/memory-rust.txt. A
 #       <target> such as x86_64-unknown-linux-musl builds for it; its tests must run on this machine.
