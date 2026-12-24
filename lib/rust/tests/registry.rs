@@ -122,6 +122,41 @@ fn a_relation_reads_as_one_word_and_its_departure() {
 }
 
 #[test]
+fn the_alignments_and_the_scans_are_credited_to_the_papers_read_by_page() {
+    let [edit, diff, trie, machine] =
+        ["ALIGN-EDIT", "ALIGN-DIFF", "SCAN-TRIE", "SCAN-AHO-CORASICK"]
+            .map(|code| registry::find(code).expect("indexed"));
+    assert_eq!(
+        [edit.credit, diff.credit, trie.credit, machine.credit],
+        [
+            "Wagner & Fischer 1974",
+            "Wagner & Fischer 1974",
+            "Fredkin 1960",
+            "Aho & Corasick 1975"
+        ]
+    );
+    for c in [edit, diff, trie, machine] {
+        let read = format!("{} {}", c.method, c.relation.departure());
+        assert!(matches!(c.relation, Relation::Extended(_)), "{}", c.code);
+        assert!(read.contains("p. "), "{}: read by page: {read}", c.code);
+        for unread in [
+            "not yet read",
+            "abstract",
+            "dictionary",
+            "from its definition",
+            "from the definition",
+        ] {
+            assert!(!read.contains(unread), "{}: {unread}: {read}", c.code);
+        }
+    }
+    // Algorithm Y tries a deletion first, so the canonical script is the crate's choice.
+    assert!(edit.relation.departure().contains("Algorithm Y"));
+    // The longest common subsequence from the same table is the paper's own, in its §5.
+    assert!(diff.relation.departure().contains("§5 (p. 173)"));
+    assert!(machine.method.contains("Algorithm 1"));
+}
+
+#[test]
 fn an_entry_is_a_list_of_paths_in_its_own_module() {
     let ident = |w: &str| {
         w.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
@@ -794,7 +829,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [354, 119, 48]
+        [356, 119, 48]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));

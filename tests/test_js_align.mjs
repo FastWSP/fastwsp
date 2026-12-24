@@ -1,7 +1,10 @@
 // ground.align from Node, against the packed npm package: the fewest edits between two token sequences and the script
 // that reaches them, the longest common subsequence and its script of deletions and insertions, and every refusal.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { dirname } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { ground } from "@fastwsp/fastwsp";
 
 const { Script, commonLength, diffScript, editDistance, editScript, errorRate } = ground.align;
@@ -261,4 +264,138 @@ test("ground.align.Script.check: a count past the platform's word is never cut t
       && e.reason.includes(`the sequences have ${first.length} and ${second.length}`), String(runs));
     script.free();
   }
+});
+
+test("ground.align: a table refused for its size copies no token into the module's memory", () => {
+  // The module's memory never shrinks, so a refusal that first copied every token would leave it grown for good. The
+  // case runs in a process of its own, so that no earlier test has grown the memory already.
+  const child = `
+    import { createRequire } from "node:module";
+    import { dirname, join } from "node:path";
+    import { pathToFileURL } from "node:url";
+    import { ground } from "@fastwsp/fastwsp";
+    const { commonLength, diffScript, editDistance, editScript, errorRate } = ground.align;
+    const dir = dirname(createRequire(join(process.cwd(), "here.js")).resolve("@fastwsp/fastwsp/package.json"));
+    const wasm = await (await import(pathToFileURL(join(dir, "pkg/fastwsp.js")).href)).default();
+    const bytes = () => wasm.memory.buffer.byteLength;
+    const many = Array.from({ length: 1_000_000 }, (_, i) => "token " + (i % 1000));
+    editDistance(["a"], ["b"], 4);
+    const before = bytes();
+    const reasons = [];
+    for (const call of [editDistance, editScript, errorRate, commonLength, diffScript]) {
+      try { call(many, many, 0); reasons.push(call.name + " was not refused"); }
+      catch (e) { reasons.push(e.name + ": " + e.reason); }
+    }
+    console.log(JSON.stringify({ grown: bytes() - before, reasons }));
+  `;
+  const out = execFileSync(process.execPath, ["--input-type=module", "-e", child],
+    { cwd: dirname(fileURLToPath(import.meta.url)), encoding: "utf8" });
+  const { grown, reasons } = JSON.parse(out);
+  assert.equal(reasons.length, 5);
+  for (const reason of reasons) {
+    assert.ok(reason.startsWith("OutsideDomain: ") && reason.includes("1000002000001 cells")
+      && reason.includes("limit is 0"), reason);
+  }
+  // A million tokens a side copied would be tens of megabytes; nothing copied leaves at most a page or two.
+  assert.ok(grown <= 2 * 65536, `the module grew by ${grown} bytes`);
+  // The same refusals, word for word, as with tokens that fit in memory: the core's own.
+  assert.throws(() => editDistance(["a", "b"], ["c"], 5), (e) => refused("OutsideDomain")(e)
+    && e.reason.includes("a table of 6 cells, and the limit is 5"));
+});
+
+// Algorithm X of Wagner & Fischer 1974 (pp. 171-172) as printed: the whole table D, a change costing change(x, y)
+// and a deletion or an insertion 1.
+function algorithmX(a, b, change) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j - 1] + change(a[i - 1], b[j - 1]), d[i - 1][j] + 1, d[i][j - 1] + 1);
+    }
+  }
+  return d;
+}
+
+// Algorithm Y (p. 172) as printed, read forward as runs: a deletion where its test holds, else an insertion where its
+// test holds, else the pair (i, j) printed, kept or changed; the rest touched by no line once i or j is 0.
+function algorithmY(a, b, d) {
+  let [i, j] = [a.length, b.length];
+  const [back, pairs] = [[], []];
+  while (i !== 0 && j !== 0) {
+    if (d[i][j] === d[i - 1][j] + 1) {
+      back.push("delete");
+      i--;
+    } else if (d[i][j] === d[i][j - 1] + 1) {
+      back.push("insert");
+      j--;
+    } else {
+      pairs.push([i, j]);
+      back.push(a[i - 1] === b[j - 1] ? "keep" : "substitute");
+      i--;
+      j--;
+    }
+  }
+  back.push(...Array(i).fill("delete"), ...Array(j).fill("insert"));
+  const runs = [];
+  for (const step of back.reverse()) {
+    if (runs.length && runs.at(-1)[0] === step) runs.at(-1)[1]++;
+    else runs.push([step, 1]);
+  }
+  return { runs, pairs: pairs.reverse() };
+}
+
+const unit = (x, y) => Number(x !== y);
+const every = (letters, longest) => {
+  const all = [[]];
+  for (let from = 0; all.at(-1).length < longest;) {
+    const until = all.length;
+    for (let at = from; at < until; at++) for (const c of letters) all.push([...all[at], c]);
+    from = until;
+  }
+  return all;
+};
+
+test("ground.align: Wagner and Fischer's trace (p. 169) and its split (p. 171)", () => {
+  const [a, b] = [chars("xyzwtwxzx"), chars("ywxzxyxw")];
+  // The lines (2, 1), (3, 4), (4, 5) and (6, 8): w changed to x, five positions of A deleted, four of B inserted.
+  const trace = new Script("edit", [["delete", 1], ["keep", 1], ["insert", 2], ["keep", 1], ["substitute", 1],
+    ["delete", 1], ["insert", 2], ["keep", 1], ["delete", 3]]);
+  assert.equal(trace.check(a, b), undefined);
+  assert.deepEqual([trace.cost, trace.substituted, trace.deleted, trace.inserted], [10, 1, 5, 4]);
+  const first = new Script("edit", [["delete", 1], ["keep", 1], ["insert", 2]]);
+  const second = new Script("edit", [["keep", 1], ["substitute", 1], ["delete", 1], ["insert", 2], ["keep", 1], ["delete", 3]]);
+  assert.equal(first.check(a.slice(0, 2), b.slice(0, 3)), undefined);
+  assert.equal(second.check(a.slice(2), b.slice(3)), undefined);
+  assert.deepEqual([first.cost, second.cost, first.cost + second.cost], [3, 7, trace.cost]);
+  // The paper draws a trace, not a least one: Algorithm X gives 6.
+  assert.equal(algorithmX(a, b, unit)[9][8], 6);
+  assert.deepEqual([editDistance(a, b, TOP), editScript(a, b, TOP).cost], [6, 6]);
+});
+
+test("ground.align: Algorithm Y (p. 172) reaches the least cost by another least script, and §5 (p. 173)", () => {
+  const two = (x, y) => 2 * Number(x !== y);
+  const all = every("ab", 4);
+  assert.equal(all.length, 31);
+  let parted = 0;
+  for (const a of all) {
+    for (const b of all) {
+      const d = algorithmX(a, b, unit);
+      const { runs, pairs } = algorithmY(a, b, d);
+      const [paper, here] = [new Script("edit", runs), editScript(a, b, TOP)];
+      assert.equal(paper.check(a, b), undefined);
+      assert.deepEqual([paper.cost, here.cost, editDistance(a, b, TOP)], [d[a.length][b.length], d[a.length][b.length], d[a.length][b.length]]);
+      assert.equal(paper.kept + paper.substituted, pairs.length);
+      if (paper.text() !== here.text()) parted++;
+      // §5: a change of two unequal symbols costs 2, and a least trace costs |A| + |B| - 2ρ.
+      const lcs = algorithmX(a, b, two);
+      const rho = commonLength(a, b, TOP);
+      assert.equal(lcs[a.length][b.length], a.length + b.length - 2 * rho);
+      assert.equal(diffScript(a, b, TOP).cost, lcs[a.length][b.length]);
+      const common = algorithmY(a, b, lcs);
+      assert.ok(common.pairs.every(([i, j]) => a[i - 1] === b[j - 1]) && common.pairs.length === rho);
+    }
+  }
+  assert.ok(parted > 0);
+  // A deletion is tried first by Algorithm Y, a kept token first here.
+  assert.deepEqual(algorithmY(["a"], ["a", "a"], algorithmX(["a"], ["a", "a"], unit)), { runs: [["keep", 1], ["insert", 1]], pairs: [[1, 1]] });
+  assert.equal(written(editScript(["a"], ["a", "a"], TOP)), "insert 1, keep 1");
 });

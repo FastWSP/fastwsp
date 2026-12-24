@@ -27,18 +27,28 @@
 //! back from `(m, n)`, a kept token is taken before a substitution, a substitution before a
 //! deletion, and a deletion before an insertion.
 //!
+//! **The paper.** The distance is Wagner and Fischer's (1974): the least cost of a sequence of
+//! changes, deletions and insertions (their §2, p. 169), by the table of their Theorems 2 and 3
+//! (p. 171), which their Algorithm X fills (pp. 171–172); here every edit costs 1, where they
+//! allow any nonnegative cost. Their Algorithm Y (p. 172) reads a least trace back from the table
+//! trying a deletion first and then an insertion, so `a` against `aa` is `keep 1, insert 1` by it
+//! and `insert 1, keep 1` here. The longest common subsequence from the same table, a change of
+//! two unequal symbols priced 2, is their §5 (p. 173); here it is a kind of script, and the common
+//! length is also computed directly.
+//!
 //! **Memory and refusal.** A value ([`edit_distance`], [`common_length`], [`error_rate`]) needs
 //! two rows along the shorter sequence. A script needs one byte for each of the
-//! `(m + 1) x (n + 1)` cells. Every function takes the caller's stated product `cells` and
-//! refuses, before any work, a table of more cells; the two script functions refuse past
-//! [`MAX_CELLS`] whatever the caller states. Tokens are compared whole, by their own equality,
-//! and never hashed.
+//! `(m + 1) x (n + 1)` cells and the same two rows. Every function takes the caller's stated
+//! product `cells` and refuses, before any work, a table of more cells; the two script functions
+//! refuse past [`MAX_CELLS`] whatever the caller states. Tokens are compared whole, by their own
+//! equality, and never hashed.
 
 use crate::ground::num::Rational;
 use crate::ground::text::{hex, sha256};
 use crate::Error;
 
-/// The most cells a script's table may have, 67,108,864: one byte a cell, so 64 MiB.
+/// The most cells a script's table may have, 67,108,864: one byte a cell, so 64 MiB, beside two
+/// rows of counts along the shorter sequence.
 ///
 /// # Example
 ///
@@ -670,7 +680,11 @@ fn least_cost<T: Eq>(first: &[T], second: &[T], kind: Kind) -> Result<u64, Error
 }
 
 /// The canonical least script of a kind: the table's steps, one byte a cell, read back from its
-/// end.
+/// end. The costs are kept in two rows along the shorter sequence, so the table is filled row by
+/// row when the second sequence is the shorter and column by column when the first is: each cell
+/// comes from the same three cells either way and takes the same step, so the table, and the
+/// script read from it, do not depend on the way it was filled. Its memory is
+/// `(m + 1)·(n + 1) + 16·(min(m, n) + 1)` bytes and 16 bytes a run.
 fn least_script<T: Eq>(first: &[T], second: &[T], cells: u64, kind: Kind) -> Result<Script, Error> {
     let (m, n) = (first.len(), second.len());
     admit(m, n, cells.min(MAX_CELLS))?;
@@ -681,33 +695,52 @@ fn least_script<T: Eq>(first: &[T], second: &[T], cells: u64, kind: Kind) -> Res
     taken
         .try_reserve_exact(size)
         .map_err(|_| reserved("a table of one byte a cell"))?;
-    let (mut previous, mut current) = two_rows(n)?;
-    for (j, cell) in previous.iter_mut().enumerate() {
-        *cell = j as u64;
+    // Row 0 only inserts, column 0 only deletes.
+    taken.resize(size, Step::Insert);
+    for i in 1..=m {
+        taken[i * width] = Step::Delete;
     }
-    // The step the rule takes at each cell is fixed when the cell is filled. Row 0 only inserts,
-    // column 0 only deletes.
-    taken.resize(width, Step::Insert);
-    for (i, a) in first.iter().enumerate() {
-        current[0] = i as u64 + 1;
-        taken.push(Step::Delete);
-        for (j, b) in second.iter().enumerate() {
-            let (cost, step) = if a == b {
-                (previous[j], Step::Keep)
-            } else {
-                let (substitute, delete, insert) = (previous[j], previous[j + 1], current[j]);
-                if kind == Kind::Edit && substitute <= delete && substitute <= insert {
-                    (substitute + 1, Step::Substitute)
-                } else if delete <= insert {
-                    (delete + 1, Step::Delete)
-                } else {
-                    (insert + 1, Step::Insert)
-                }
-            };
-            current[j + 1] = cost;
-            taken.push(step);
+    // The step the rule takes at a cell, from the costs of the cell before both tokens, the cell
+    // before the first's token and the cell before the second's.
+    let rule = |same: bool, substitute: u64, delete: u64, insert: u64| {
+        if same {
+            (substitute, Step::Keep)
+        } else if kind == Kind::Edit && substitute <= delete && substitute <= insert {
+            (substitute + 1, Step::Substitute)
+        } else if delete <= insert {
+            (delete + 1, Step::Delete)
+        } else {
+            (insert + 1, Step::Insert)
         }
-        std::mem::swap(&mut previous, &mut current);
+    };
+    if n <= m {
+        let (mut previous, mut current) = two_rows(n)?;
+        for (j, cell) in previous.iter_mut().enumerate() {
+            *cell = j as u64;
+        }
+        for (i, a) in first.iter().enumerate() {
+            current[0] = i as u64 + 1;
+            for (j, b) in second.iter().enumerate() {
+                let (cost, step) = rule(a == b, previous[j], previous[j + 1], current[j]);
+                current[j + 1] = cost;
+                taken[(i + 1) * width + j + 1] = step;
+            }
+            std::mem::swap(&mut previous, &mut current);
+        }
+    } else {
+        let (mut previous, mut current) = two_rows(m)?;
+        for (i, cell) in previous.iter_mut().enumerate() {
+            *cell = i as u64;
+        }
+        for (j, b) in second.iter().enumerate() {
+            current[0] = j as u64 + 1;
+            for (i, a) in first.iter().enumerate() {
+                let (cost, step) = rule(a == b, previous[i], current[i], previous[i + 1]);
+                current[i + 1] = cost;
+                taken[(i + 1) * width + j + 1] = step;
+            }
+            std::mem::swap(&mut previous, &mut current);
+        }
     }
     let mut runs: Vec<(Step, u64)> = Vec::new();
     let (mut i, mut j) = (m, n);
@@ -1549,5 +1582,178 @@ mod tests {
         assert_eq!(MAX_CELLS, 67_108_864);
         // A script's table holds one step a cell, and a step is one byte.
         assert_eq!(std::mem::size_of::<Step>(), 1);
+    }
+
+    /// Algorithm X of Wagner & Fischer 1974 (pp. 171–172), as printed: the whole table `D`,
+    /// under the cost `change` of a change and 1 for a deletion or an insertion.
+    fn algorithm_x(a: &[u8], b: &[u8], change: impl Fn(u8, u8) -> u64) -> Vec<Vec<u64>> {
+        let mut d = vec![vec![0u64; b.len() + 1]; a.len() + 1];
+        for i in 1..=a.len() {
+            d[i][0] = d[i - 1][0] + 1;
+        }
+        for j in 1..=b.len() {
+            d[0][j] = d[0][j - 1] + 1;
+        }
+        for i in 1..=a.len() {
+            for j in 1..=b.len() {
+                let m1 = d[i - 1][j - 1] + change(a[i - 1], b[j - 1]);
+                let m2 = d[i - 1][j] + 1;
+                let m3 = d[i][j - 1] + 1;
+                d[i][j] = m1.min(m2).min(m3);
+            }
+        }
+        d
+    }
+
+    /// A script's runs.
+    type Runs = Vec<(Step, u64)>;
+
+    /// Algorithm Y (p. 172), as printed, and read forward as a script: from `(|A|, |B|)` a
+    /// deletion where its test holds, else an insertion where its test holds, else the pair
+    /// `(i, j)` is printed, kept or changed; where `i` or `j` reaches 0 the rest of the other
+    /// sequence is touched by no line. Gives the script's runs and the pairs printed.
+    fn algorithm_y(a: &[u8], b: &[u8], d: &[Vec<u64>]) -> (Runs, Vec<(usize, usize)>) {
+        let (mut i, mut j) = (a.len(), b.len());
+        let (mut back, mut pairs) = (Vec::new(), Vec::new());
+        while i != 0 && j != 0 {
+            if d[i][j] == d[i - 1][j] + 1 {
+                back.push(Step::Delete);
+                i -= 1;
+            } else if d[i][j] == d[i][j - 1] + 1 {
+                back.push(Step::Insert);
+                j -= 1;
+            } else {
+                pairs.push((i, j));
+                back.push(if a[i - 1] == b[j - 1] {
+                    Step::Keep
+                } else {
+                    Step::Substitute
+                });
+                (i, j) = (i - 1, j - 1);
+            }
+        }
+        back.extend(std::iter::repeat_n(Step::Delete, i));
+        back.extend(std::iter::repeat_n(Step::Insert, j));
+        let mut runs: Vec<(Step, u64)> = Vec::new();
+        for step in back.into_iter().rev() {
+            match runs.last_mut() {
+                Some((last, count)) if *last == step => *count += 1,
+                _ => runs.push((step, 1)),
+            }
+        }
+        pairs.reverse();
+        (runs, pairs)
+    }
+
+    fn unit(x: u8, y: u8) -> u64 {
+        u64::from(x != y)
+    }
+
+    #[test]
+    fn wagner_and_fischer_page_169_a_trace_and_page_171_its_split() {
+        // The trace of p. 169, from A = xyzwtwxzx to B = ywxzxyxw, with the lines (2, 1), (3, 4),
+        // (4, 5) and (6, 8): its edit sequence (P1, p. 170) changes w at 4 to x, deletes the five
+        // positions of A that no line touches and inserts the four of B. At a cost of 1 an edit
+        // it costs 10, and the least is 6: the paper draws a trace, not a least one.
+        let (a, b) = (b"xyzwtwxzx", b"ywxzxyxw");
+        let (keep, change, delete, insert) =
+            (Step::Keep, Step::Substitute, Step::Delete, Step::Insert);
+        let trace = [(delete, 1), (keep, 1), (insert, 2), (keep, 1), (change, 1)]
+            .into_iter()
+            .chain([(delete, 1), (insert, 2), (keep, 1), (delete, 3)]);
+        let trace = Script::new(Kind::Edit, &trace.collect::<Vec<_>>()).unwrap();
+        assert_eq!(trace.check(a, b), Ok(()));
+        assert_eq!(
+            (
+                trace.cost(),
+                trace.substituted(),
+                trace.deleted(),
+                trace.inserted()
+            ),
+            (10, 1, 5, 4)
+        );
+        // Split after A(2) and B(3), as p. 171 draws it: A1 = xy, B1 = ywx and A2 = zwtwxzx,
+        // B2 = zxyxw. cost(T) = cost(T1) + cost(T2).
+        let first = Script::new(Kind::Edit, &[(delete, 1), (keep, 1), (insert, 2)]).unwrap();
+        let second = [
+            (keep, 1),
+            (change, 1),
+            (delete, 1),
+            (insert, 2),
+            (keep, 1),
+            (delete, 3),
+        ];
+        let second = Script::new(Kind::Edit, &second).unwrap();
+        assert_eq!(first.check(&a[..2], &b[..3]), Ok(()));
+        assert_eq!(second.check(&a[2..], &b[3..]), Ok(()));
+        assert_eq!((first.cost(), second.cost()), (3, 7));
+        assert_eq!(first.cost() + second.cost(), trace.cost());
+        // Algorithm X gives the least, 6, and the script given here reaches it.
+        assert_eq!(algorithm_x(a, b, unit)[9][8], 6);
+        let least = edit_script(a, b, ROOM).unwrap();
+        assert_eq!((least.cost(), least.check(a, b)), (6, Ok(())));
+        assert_eq!(edit_distance(a, b, ROOM), Ok(6));
+    }
+
+    #[test]
+    fn wagner_and_fischer_algorithms_x_and_y_give_the_least_cost_and_another_least_script() {
+        // Algorithm X is the distance. Algorithm Y's trace tries a deletion first, then an
+        // insertion, and the crate's walk tries a kept token first: both reach the least cost,
+        // and they part where a kept token and a deletion or an insertion tie. `a` against `aa`
+        // is `keep 1, insert 1` by Algorithm Y and `insert 1, keep 1` here.
+        let every = sequences(3, 4);
+        let mut parted = 0;
+        for a in &every {
+            for b in &every {
+                let d = algorithm_x(a, b, unit);
+                assert_eq!(edit_distance(a, b, ROOM), Ok(d[a.len()][b.len()]));
+                let (runs, pairs) = algorithm_y(a, b, &d);
+                let paper = Script::new(Kind::Edit, &runs).unwrap();
+                assert_eq!(paper.check(a, b), Ok(()), "{a:?} {b:?}");
+                assert_eq!(paper.cost(), d[a.len()][b.len()]);
+                assert_eq!(paper.kept() + paper.substituted(), pairs.len() as u64);
+                let here = edit_script(a, b, ROOM).unwrap();
+                assert_eq!(here.cost(), paper.cost());
+                parted += usize::from(here != paper);
+            }
+        }
+        assert_eq!(every.len() * every.len(), 14_641);
+        assert!(parted > 0, "{parted}");
+        let (a, aa) = (b"a", b"aa");
+        let (runs, pairs) = algorithm_y(a, aa, &algorithm_x(a, aa, unit));
+        assert_eq!(
+            (runs, pairs),
+            (vec![(Step::Keep, 1), (Step::Insert, 1)], vec![(1, 1)])
+        );
+        assert_eq!(
+            written(&edit_script(a, aa, ROOM).unwrap()),
+            "insert 1, keep 1"
+        );
+    }
+
+    #[test]
+    fn wagner_and_fischer_page_173_the_longest_common_subsequence_from_the_same_table() {
+        // §5: an insertion or a deletion costs 1, and a change 0 where the two symbols are
+        // equal and 2 where they are not. A least trace then costs |A| + |B| − 2ρ(A, B), and
+        // Algorithm Y prints only equal pairs, a longest common subsequence. The diff script
+        // is that table's least, and the common length is ρ.
+        let two = |x: u8, y: u8| 2 * u64::from(x != y);
+        let every = sequences(3, 4);
+        for a in &every {
+            for b in &every {
+                let d = algorithm_x(a, b, two);
+                let (m, n) = (a.len() as u64, b.len() as u64);
+                let rho = common_length(a, b, ROOM).unwrap();
+                assert_eq!(d[a.len()][b.len()], m + n - 2 * rho, "{a:?} {b:?}");
+                assert_eq!(diff_script(a, b, ROOM).unwrap().cost(), d[a.len()][b.len()]);
+                let (runs, pairs) = algorithm_y(a, b, &d);
+                assert!(pairs.iter().all(|&(i, j)| a[i - 1] == b[j - 1]));
+                assert_eq!(pairs.len() as u64, rho);
+                assert!(runs.iter().all(|&(step, _)| step != Step::Substitute));
+            }
+        }
+        let (a, b) = (b"xyzwtwxzx", b"ywxzxyxw");
+        assert_eq!(common_length(a, b, ROOM), Ok(5));
+        assert_eq!(algorithm_x(a, b, two)[9][8], 9 + 8 - 2 * 5);
     }
 }

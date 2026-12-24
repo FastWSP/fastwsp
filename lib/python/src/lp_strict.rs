@@ -3,7 +3,28 @@
 use super::{fraction, fractions, items, lp_rows, outside, refused, Exact, PyRow};
 use fastwsp::ground::{lp, num};
 use pyo3::prelude::*;
-use pyo3::types::PyBytes;
+use pyo3::types::{PyBool, PyBytes};
+
+/// The marks of strict rows: a list or a tuple of `True` and `False`. Anything else is refused
+/// with `OutsideDomain`, as JavaScript refuses it, and never with a `TypeError` of the binding's.
+fn marks(strict: &Bound<'_, PyAny>) -> PyResult<Vec<bool>> {
+    let what = "the marks of strict rows";
+    let shown = |ob: &Bound<'_, PyAny>| ob.repr().map_or_else(|_| "?".into(), |r| r.to_string());
+    let list =
+        items(strict).ok_or_else(|| outside(what, format!("{} is not a list", shown(strict))))?;
+    list.iter()
+        .map(|mark| {
+            if mark.is_instance_of::<PyBool>() {
+                mark.extract::<bool>()
+            } else {
+                Err(outside(
+                    what,
+                    format!("{} is not True or False", shown(mark)),
+                ))
+            }
+        })
+        .collect()
+}
 
 /// An answer as its tuple, `("point", x, gap)` or `("none", y)`, every number a `Fraction`.
 fn feasible_out<'py>(py: Python<'py>, answer: &lp::Feasible) -> PyResult<Bound<'py, PyAny>> {
@@ -81,27 +102,31 @@ fn feasible_given(ob: &Bound<'_, PyAny>) -> PyResult<lp::Feasible> {
 /// Refused with `OutsideDomain` when the marks are not as many as the rows, a row's width is not
 /// the first row's, or `m` rows of `n` numbers need more than 1,048,576 numbers, counted as
 /// `(m + 1)(n + 2) + (n + 1)(m + n + 3)`; and with `Overflow` when a number past 128 bits is
-/// needed.
+/// needed. The rows are taken in one order of their own, so the order they are given in decides
+/// nothing: the same rows get the same answer, its multipliers following their rows.
 #[pyfunction]
 fn lp_feasible<'py>(
     py: Python<'py>,
     rows: Vec<PyRow>,
-    strict: Vec<bool>,
+    strict: &Bound<'_, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
+    let strict = marks(strict)?;
     feasible_out(py, &lp::feasible(&lp_rows(rows), &strict).map_err(refused)?)
 }
 
 /// The reasons an answer of `feasible` does not hold for `rows` and the marks `strict`, checked
 /// exactly against them alone; empty when it holds. An answer that does not read, or a vector of
 /// the wrong length, is a reason. Refused with `OutsideDomain` when the marks are not as many as
-/// the rows or a row's width is not the first row's, and with `Overflow` when a product, or a sum
-/// over the common denominator of its fractions, needs more than 128 bits.
+/// the rows or a row's width is not the first row's. Every sum is exact past 128 bits, in whole
+/// numbers of up to 4,096 limbs, and `Overflow` only past them, which no answer of `feasible`
+/// reaches.
 #[pyfunction]
 fn lp_verify_feasible(
     rows: Vec<PyRow>,
-    strict: Vec<bool>,
+    strict: &Bound<'_, PyAny>,
     answer: &Bound<'_, PyAny>,
 ) -> PyResult<Vec<String>> {
+    let strict = marks(strict)?;
     let answer = match feasible_in(answer) {
         Ok(a) => a,
         Err(reason) => return Ok(vec![format!("the answer does not read: {reason}")]),

@@ -38,8 +38,11 @@
 //! [`maximize`]'s certificates. [`verify_feasible`] checks an answer against the rows and the
 //! marks alone, and [`Feasible`] has canonical bytes and a digest.
 
+use std::cmp::Ordering;
+
 use crate::ground::num::Rational;
 use crate::ground::text::{hex, Sha256};
+use crate::ground::wide::{WideInteger, WideRational, MAX_LIMBS};
 use crate::Error;
 
 /// A row `a · x ≤ β`: its coefficients and its right side.
@@ -715,6 +718,36 @@ pub fn feasible_digest(answer: &Feasible) -> String {
 /// The most numbers [`feasible`] lets its program and the tableau that solves it hold.
 const STRICT_CELLS: usize = 1_048_576;
 
+/// The bits a number is written in: those of its numerator's magnitude and of its denominator.
+fn written_bits(v: &Rational) -> u32 {
+    let magnitude = v.numerator().unsigned_abs();
+    (128 - magnitude.leading_zeros()) + (128 - v.denominator().unsigned_abs().leading_zeros())
+}
+
+/// The order [`feasible`] takes rows in: by the bits their numbers are written in, fewest first,
+/// so that the simplex method's first pivots are on the smallest numbers; then by the numbers
+/// themselves, the coefficients in turn and the right side, least first; then a row that is not
+/// strict before the same row strict. Rows that are the same in all three keep the order they
+/// were given in, and are the same row twice.
+fn canonical_order(rows: &[Row], strict: &[bool]) -> Vec<usize> {
+    let size = |(a, b): &Row| -> u64 {
+        a.iter()
+            .chain(std::iter::once(b))
+            .map(|v| u64::from(written_bits(v)))
+            .sum()
+    };
+    let sizes: Vec<u64> = rows.iter().map(size).collect();
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by(|&r, &s| {
+        sizes[r]
+            .cmp(&sizes[s])
+            .then_with(|| rows[r].0.cmp(&rows[s].0))
+            .then_with(|| rows[r].1.cmp(&rows[s].1))
+            .then_with(|| strict[r].cmp(&strict[s]))
+    });
+    order
+}
+
 /// Whether one point meets rows `a_r · x ≤ β_r`, those marked in `strict` as `a_r · x < β_r`,
 /// with what proves the answer: [`Feasible::Point`], a point and the gap it keeps from every
 /// strict row, or [`Feasible::None`], multipliers that combine the rows to `0 ≤ a negative
@@ -724,6 +757,13 @@ const STRICT_CELLS: usize = 1_048_576;
 /// every strict row must keep, `a_r · x + δ ≤ β_r`, up to 1: a largest gap above zero gives the
 /// point, and otherwise the program's own certificate, cut to the rows, is the refutation. So
 /// the gap is the largest there is up to 1, and it is 1 where no row is strict.
+///
+/// The rows are taken in one order of their own: by the bits their numbers are written in,
+/// fewest first, so that the first pivots are on the smallest numbers; then by the numbers, the
+/// coefficients in turn and the right side; then a row not strict before the same row strict. So
+/// the same rows given in any order get the same answer, its multipliers following their rows,
+/// or the same refusal. A row given twice is one row: which copy carries its multiplier may
+/// follow the order.
 ///
 /// Refused with `OutsideDomain` when the marks are not as many as the rows, when a row's width
 /// is not the first row's, and when `m` rows of `n` numbers need more than 1,048,576 numbers,
@@ -773,39 +813,101 @@ pub fn feasible(rows: &[Row], strict: &[bool]) -> Result<Feasible, Error> {
             "{m} rows of {n} numbers need more than {STRICT_CELLS} cells"
         )));
     }
+    // The rows in one order of their own, so that the order they are given in decides nothing.
+    let order = canonical_order(rows, strict);
     // The gap program: each row with the gap's column, 1 where it is strict; the cap δ ≤ 1;
     // and the objective δ.
     let mut program: Vec<Row> = Vec::with_capacity(m + 1);
-    for ((a, b), mark) in rows.iter().zip(strict) {
+    for &r in &order {
+        let (a, b) = &rows[r];
         let mut wide = Vec::with_capacity(n + 1);
         wide.extend_from_slice(a);
-        wide.push(if *mark { Rational::ONE } else { Rational::ZERO });
+        wide.push(if strict[r] {
+            Rational::ONE
+        } else {
+            Rational::ZERO
+        });
         program.push((wide, *b));
     }
+    // The multipliers of the rows taken in that order, given back in the rows' own.
+    let given_back = |taken: &[Rational]| {
+        let mut y = vec![Rational::ZERO; m];
+        for (k, &r) in order.iter().enumerate() {
+            y[r] = taken[k];
+        }
+        y
+    };
     let mut g = Vec::with_capacity(n + 1);
     g.resize(n, Rational::ZERO);
     g.push(Rational::ONE);
     program.push((g.clone(), Rational::ONE));
     match maximize(&program, &g)? {
         // The gap's column of Σ y_r a_r = 0 leaves the cap and every strict row at 0.
-        Solution::Infeasible { mut y } => {
-            y.truncate(m);
-            Ok(Feasible::None { y })
-        }
+        Solution::Infeasible { y } => Ok(Feasible::None { y: given_back(&y) }),
         Solution::Optimal { value, mut x, .. } if value > Rational::ZERO => {
             x.truncate(n);
             Ok(Feasible::Point { x, gap: value })
         }
         // No gap above zero: Σ u_r a_r = 0 over the rows, and Σ u_r β_r is the value less the
         // cap's multiplier, so below zero, or zero with the strict multipliers summing to 1.
-        Solution::Optimal { mut u, .. } => {
-            u.truncate(m);
-            Ok(Feasible::None { y: u })
-        }
+        Solution::Optimal { u, .. } => Ok(Feasible::None { y: given_back(&u) }),
         // The cap row forbids it: a ray would need δ ≤ 0 from the cap and δ > 0 from the objective.
         Solution::Unbounded { .. } => Err(refuse(
             "the gap is capped, so its program cannot be unbounded, which cannot happen".into(),
         )),
+    }
+}
+
+/// A sum of products of fractions, held exactly past 128 bits for the checker: `N / E`, `E` the
+/// least common multiple of the products' denominators, each a whole number of at most
+/// [`MAX_LIMBS`] limbs. A product is added in time linear in the limbs held, since the wide
+/// numbers are only multiplied and divided by numbers of at most four limbs.
+struct Exact {
+    numerator: WideInteger,
+    denominator: WideInteger,
+}
+
+impl Exact {
+    fn wide(value: i128) -> Result<WideInteger, Error> {
+        WideInteger::new(value, MAX_LIMBS)
+    }
+
+    fn zero() -> Result<Self, Error> {
+        Ok(Self {
+            numerator: Self::wide(0)?,
+            denominator: Self::wide(1)?,
+        })
+    }
+
+    /// Adds `u · v`. A product with a zero in it adds nothing.
+    fn add(&mut self, u: &Rational, v: &Rational) -> Result<(), Error> {
+        if *u == Rational::ZERO || *v == Rational::ZERO {
+            return Ok(());
+        }
+        let w = Self::wide;
+        let top = w(u.numerator())?.checked_mul(&w(v.numerator())?)?;
+        let bottom = w(u.denominator())?.checked_mul(&w(v.denominator())?)?;
+        let shared = self.denominator.gcd(&bottom)?;
+        let widen = bottom.div_rem(&shared)?.quotient;
+        let share = self.denominator.div_rem(&shared)?.quotient;
+        self.numerator = self
+            .numerator
+            .checked_mul(&widen)?
+            .checked_add(&top.checked_mul(&share)?)?;
+        self.denominator = self.denominator.checked_mul(&widen)?;
+        Ok(())
+    }
+
+    /// How the sum stands to `b`.
+    fn cmp(&self, b: &Rational) -> Result<Ordering, Error> {
+        let left = self.numerator.checked_mul(&Self::wide(b.denominator())?)?;
+        let right = Self::wide(b.numerator())?.checked_mul(&self.denominator)?;
+        Ok(left.cmp(&right))
+    }
+
+    /// The sum in lowest terms, written as a fraction is written.
+    fn text(&self) -> Result<String, Error> {
+        Ok(WideRational::new(&self.numerator, &self.denominator)?.to_string())
     }
 }
 
@@ -820,12 +922,16 @@ pub fn feasible(rows: &[Row], strict: &[bool]) -> Result<Feasible, Error> {
 /// reason, given alone.
 ///
 /// Refused with `OutsideDomain` when the marks are not as many as the rows or a row's width is
-/// not the first row's, and with `Overflow` when a sum or a product of its own needs more than
-/// 128 bits, the reasons found before it not given. Each `a_r · x` is added from the first
-/// coefficient on, the rows in order; `Σ y_r a_r` a column at a time, and then `Σ y_r β_r`. Two
-/// fractions are added over their common denominator, as [`Rational`] adds them, so a sum is
-/// refused there too where its lowest terms would fit 128 bits. So an answer [`feasible`] gave
-/// is passed, or the check ends in `Overflow`: it is never given a reason.
+/// not the first row's. Every sum is exact: each `a_r · x`, each column of `Σ y_r a_r`, and
+/// `Σ y_r β_r` is added over the least common multiple of its products' denominators in whole
+/// numbers of up to [`MAX_LIMBS`] (4,096) limbs of 64 bits, so no product and no part of a sum is
+/// cut to 128 bits. Past that ceiling the check ends in `Overflow`, the reasons found before it
+/// not given, and no answer [`feasible`] gives comes near it: a system it decides has at most
+/// 1,020 variables, so its `x` and its gap are at most 1,021 numbers, and its `y` has at most
+/// `n + 2` entries other than zero, one for each row of the simplex tableau and one for the
+/// column that entered. A sum of `k` products of two numbers of 128 bits, compared with a third,
+/// needs at most `254·(k + 1) + 137` bits, which for `k ≤ 1,022` is 259,979, under the ceiling's
+/// 262,144. So every answer [`feasible`] gives is passed.
 ///
 /// # Example
 ///
@@ -854,13 +960,16 @@ pub fn verify_feasible(
         operation: "rows with strict ones",
         reason,
     };
-    // A sum or a product past 128 bits ends the check: the reasons found before it are not given.
+    // A number past the ceiling ends the check: the reasons found before it are not given.
     let past = |_: Error| Error::Overflow {
         operation: "rows with strict ones",
     };
-    let plus = |sum: Rational, a: &Rational, b: &Rational| {
-        sum.checked_add(&a.checked_mul(b).map_err(past)?)
-            .map_err(past)
+    let sum = |pairs: &mut dyn Iterator<Item = (&Rational, &Rational)>| {
+        let mut total = Exact::zero()?;
+        for (u, v) in pairs {
+            total.add(u, v)?;
+        }
+        Ok::<Exact, Error>(total)
     };
     let m = rows.len();
     if strict.len() != m {
@@ -883,15 +992,14 @@ pub fn verify_feasible(
                 reasons.push(format!("the gap {gap} is not above zero"));
             }
             for (r, ((a, b), mark)) in rows.iter().zip(strict).enumerate() {
-                let mut ax = Rational::ZERO;
-                for (c, v) in a.iter().zip(x) {
-                    ax = plus(ax, c, v)?;
-                }
-                if ax > *b {
+                let mut ax = sum(&mut a.iter().zip(x)).map_err(past)?;
+                if ax.cmp(b).map_err(past)? == Ordering::Greater {
+                    let ax = ax.text().map_err(past)?;
                     reasons.push(format!("x does not meet row {r}: a · x = {ax} > {b}"));
                 } else if *mark {
-                    let kept = ax.checked_add(gap).map_err(past)?;
-                    if kept > *b {
+                    ax.add(gap, &Rational::ONE).map_err(past)?;
+                    if ax.cmp(b).map_err(past)? == Ordering::Greater {
+                        let kept = ax.text().map_err(past)?;
                         reasons.push(format!(
                             "x does not meet strict row {r} by the gap: a · x + gap = {kept} > {b}"
                         ));
@@ -911,24 +1019,24 @@ pub fn verify_feasible(
             // Σ y_r a_r, a column at a time, and then Σ y_r β_r, the rows in order.
             let mut cancels = true;
             for j in 0..n {
-                let mut sum = Rational::ZERO;
-                for (v, (a, _)) in y.iter().zip(rows) {
-                    sum = plus(sum, v, &a[j])?;
-                }
-                cancels &= sum == Rational::ZERO;
+                let column =
+                    sum(&mut y.iter().zip(rows.iter().map(|(a, _)| &a[j]))).map_err(past)?;
+                cancels &= column.numerator.signum() == 0;
             }
             if !cancels {
                 reasons.push("the rows combined by y are not 0".into());
             }
-            let mut t = Rational::ZERO;
-            for (v, (_, b)) in y.iter().zip(rows) {
-                t = plus(t, v, b)?;
-            }
+            let t = sum(&mut y.iter().zip(rows.iter().map(|(_, b)| b))).map_err(past)?;
             let used = |(v, mark): (&Rational, &bool)| *mark && *v > Rational::ZERO;
-            if t > Rational::ZERO {
-                reasons.push(format!("Σ y_r β_r = {t} is above zero"));
-            } else if t == Rational::ZERO && !y.iter().zip(strict).any(used) {
-                reasons.push("Σ y_r β_r = 0 and y uses no strict row".into());
+            match t.numerator.signum() {
+                1 => {
+                    let t = t.text().map_err(past)?;
+                    reasons.push(format!("Σ y_r β_r = {t} is above zero"));
+                }
+                0 if !y.iter().zip(strict).any(used) => {
+                    reasons.push("Σ y_r β_r = 0 and y uses no strict row".into());
+                }
+                _ => {}
             }
         }
     }
@@ -1203,6 +1311,7 @@ mod tests {
 mod strict_tests {
     use super::*;
     use crate::ground::seed::Seed;
+    use crate::ground::wide::WideInteger;
 
     const MAX: i128 = i128::MAX;
     const MIN: i128 = i128::MIN;
@@ -1493,30 +1602,54 @@ mod strict_tests {
         overflow(feasible(&r, &[true]).unwrap_err());
         let r = rows(&[(&[MAX, 0], 1), (&[0, MAX], 1), (&[-1, -1], -1)]);
         overflow(feasible(&r, &[false, false, true]).unwrap_err());
-        // So is a sum or a product of the checker's, under its own name.
-        let own = |e: Error| match e {
-            Error::Overflow { operation } => assert_eq!(operation, "rows with strict ones"),
-            other => panic!("{other:?}"),
+        // The checker's sums are exact past 128 bits: a part past them is compared, never refused.
+        let said = |r: &[Row], marks: &[bool], answer: &Feasible| {
+            verify_feasible(r, marks, answer).unwrap_or_else(|e| panic!("{r:?} {answer:?}: {e:?}"))
         };
         let r: Vec<Row> = vec![(ints(&[MAX]), Rational::ZERO)];
-        own(verify_feasible(&r, &[false], &point(ints(&[2]), one)).unwrap_err());
-        let r = rows(&[(&[MAX], 0), (&[MAX], 0)]);
-        own(verify_feasible(&r, &[false, false], &none(ints(&[1, 1]))).unwrap_err());
-        let r: Vec<Row> = vec![(ints(&[1]), int(MAX))];
-        own(verify_feasible(&r, &[true], &point(ints(&[MAX]), one)).unwrap_err());
-        // The sums are added in order, so a part may pass 128 bits where the whole would fit.
-        let r: Vec<Row> = vec![(ints(&[MAX, MAX, -MAX]), int(MAX))];
-        own(verify_feasible(&r, &[false], &point(ints(&[1, 1, 1]), one)).unwrap_err());
         assert_eq!(
-            verify_feasible(&r, &[false], &point(ints(&[1, -1, 1]), one)).unwrap(),
-            Vec::<String>::new()
+            said(&r, &[false], &point(ints(&[2]), one)),
+            ["x does not meet row 0: a · x = 340282366920938463463374607431768211454 > 0"]
         );
-        // It ends the check: the reasons found before it are not given.
         let r = rows(&[(&[MAX], 0), (&[MAX], 0)]);
-        own(verify_feasible(&r, &[false, false], &none(ints(&[-1, -1]))).unwrap_err());
-        // The columns come before the right sides: here only the right sides pass 128 bits.
+        assert_eq!(
+            said(&r, &[false, false], &none(ints(&[1, 1]))),
+            [
+                "the rows combined by y are not 0",
+                "Σ y_r β_r = 0 and y uses no strict row"
+            ]
+        );
+        let r: Vec<Row> = vec![(ints(&[1]), int(MAX))];
+        assert_eq!(
+            said(&r, &[true], &point(ints(&[MAX]), one)),
+            [format!(
+                "x does not meet strict row 0 by the gap: a · x + gap = {} > {MAX}",
+                1_u128 << 127
+            )]
+        );
+        // A part of a sum may pass 128 bits where the whole fits: the whole is what is compared.
+        let r: Vec<Row> = vec![(ints(&[MAX, MAX, -MAX]), int(MAX))];
+        assert!(said(&r, &[false], &point(ints(&[1, 1, 1]), one)).is_empty());
+        assert!(said(&r, &[false], &point(ints(&[1, -1, 1]), one)).is_empty());
+        // Every reason is given, in the checker's order.
+        let r = rows(&[(&[MAX], 0), (&[MAX], 0)]);
+        assert_eq!(
+            said(&r, &[false, false], &none(ints(&[-1, -1]))),
+            [
+                "y[0] = -1 is negative",
+                "y[1] = -1 is negative",
+                "the rows combined by y are not 0",
+                "Σ y_r β_r = 0 and y uses no strict row"
+            ]
+        );
         let r: Vec<Row> = vec![(ints(&[1]), int(MAX)), (ints(&[1]), int(MAX))];
-        own(verify_feasible(&r, &[false, false], &none(ints(&[1, 1]))).unwrap_err());
+        assert_eq!(
+            said(&r, &[false, false], &none(ints(&[1, 1]))),
+            [
+                "the rows combined by y are not 0".to_string(),
+                format!("Σ y_r β_r = {} is above zero", 2 * (MAX as u128))
+            ]
+        );
     }
 
     #[test]
@@ -1769,18 +1902,17 @@ mod strict_tests {
     }
 
     #[test]
-    fn a_sum_is_refused_over_its_common_denominator_where_its_lowest_terms_would_fit() {
+    fn a_sum_is_exact_where_its_parts_over_a_common_denominator_pass_128_bits() {
         // x < MAX and x ≥ MAX. By a half and one, the right sides add to MAX/2 − MAX = −MAX/2,
-        // which fits; added over the common denominator 2 it is MAX − 2·MAX, which does not.
+        // which fits; over the common denominator 2 it is MAX − 2·MAX, which does not, and is
+        // still exact. The column, 1/2 − 1, is not 0.
         let r = rows(&[(&[1], MAX), (&[-1], -MAX)]);
         let marks = [true, false];
         let forged = none(vec![q(1, 2), Rational::ONE]);
-        assert!(matches!(
-            verify_feasible(&r, &marks, &forged),
-            Err(Error::Overflow {
-                operation: "rows with strict ones"
-            })
-        ));
+        assert_eq!(
+            verify_feasible(&r, &marks, &forged).unwrap(),
+            ["the rows combined by y are not 0"]
+        );
         // By two halves both sums fit both ways, and the rows are refuted: 0 < 0.
         let halves = none(vec![q(1, 2), q(1, 2)]);
         assert_eq!(
@@ -1799,22 +1931,25 @@ mod strict_tests {
     /// Whole numbers at and beside both ends of 128 bits, and around zero.
     const ENDS: [i128; 7] = [MIN, MIN + 1, -1, 0, 1, MAX - 1, MAX];
 
-    /// The checker's result beside one worked apart: the same reasons, or `Overflow` where the
-    /// working apart met a whole number past 128 bits.
-    fn same(got: Result<Vec<String>, Error>, want: Option<Vec<String>>, what: &str) {
-        match (got, want) {
-            (Ok(reasons), Some(want)) => assert_eq!(reasons, want, "{what}"),
-            (Err(Error::Overflow { operation }), None) => {
-                assert_eq!(operation, "rows with strict ones", "{what}");
-            }
-            (got, want) => panic!("{what}: {got:?}, not {want:?}"),
-        }
+    /// A whole number wider than 128 bits, for working the checker's answers apart from it.
+    fn wide(v: i128) -> WideInteger {
+        WideInteger::new(v, 8).unwrap()
+    }
+
+    /// The checker's result beside one worked apart: the same reasons.
+    fn same(got: Result<Vec<String>, Error>, want: Vec<String>, what: &str) {
+        assert_eq!(
+            got.unwrap_or_else(|e| panic!("{what}: {e:?}")),
+            want,
+            "{what}"
+        );
     }
 
     #[test]
-    fn the_checker_at_the_ends_of_128_bits_says_what_checked_whole_numbers_say() {
+    fn the_checker_at_the_ends_of_128_bits_says_what_exact_whole_numbers_say() {
         // One row a · x ≤ β in one variable, every number from the ends, the row strict and not:
-        // what the checker must say is worked here in checked whole numbers, apart from it.
+        // what the checker must say is worked here in whole numbers wider than 128 bits, by
+        // multiplying, adding and comparing, apart from it.
         for (a, b, x, gap) in ENDS
             .iter()
             .flat_map(|&a| ENDS.iter().map(move |&b| (a, b)))
@@ -1822,28 +1957,20 @@ mod strict_tests {
             .flat_map(|(a, b, x)| ENDS.iter().map(move |&gap| (a, b, x, gap)))
         {
             for mark in [false, true] {
-                let mut want = Some(Vec::new());
-                let mut say = |reason: String| {
-                    if let Some(reasons) = want.as_mut() {
-                        reasons.push(reason);
-                    }
-                };
+                let mut want = Vec::new();
                 if gap <= 0 {
-                    say(format!("the gap {gap} is not above zero"));
+                    want.push(format!("the gap {gap} is not above zero"));
                 }
-                match (a.checked_mul(x), mark) {
-                    (None, _) => want = None,
-                    (Some(ax), _) if ax > b => {
-                        say(format!("x does not meet row 0: a · x = {ax} > {b}"));
-                    }
-                    (Some(ax), true) => match ax.checked_add(gap) {
-                        None => want = None,
-                        Some(kept) if kept > b => say(format!(
+                let ax = wide(a).checked_mul(&wide(x)).unwrap();
+                if ax > wide(b) {
+                    want.push(format!("x does not meet row 0: a · x = {ax} > {b}"));
+                } else if mark {
+                    let kept = ax.checked_add(&wide(gap)).unwrap();
+                    if kept > wide(b) {
+                        want.push(format!(
                             "x does not meet strict row 0 by the gap: a · x + gap = {kept} > {b}"
-                        )),
-                        Some(_) => {}
-                    },
-                    (Some(_), false) => {}
+                        ));
+                    }
                 }
                 let answer = point(ints(&[x]), Rational::integer(gap));
                 let got = verify_feasible(&rows(&[(&[a], b)]), &[mark], &answer);
@@ -1860,32 +1987,27 @@ mod strict_tests {
         for ((a0, a1), (b0, b1)) in pairs().flat_map(|a| pairs().map(move |b| (a, b))) {
             for (y0, y1) in pairs() {
                 for marks in [[false, false], [true, false], [false, true]] {
-                    let mut want = Some(Vec::new());
+                    let mut want = Vec::new();
                     for (r, y) in [y0, y1].into_iter().enumerate() {
                         if y < 0 {
-                            want = want.map(|mut reasons| {
-                                reasons.push(format!("y[{r}] = {y} is negative"));
-                                reasons
-                            });
+                            want.push(format!("y[{r}] = {y} is negative"));
                         }
                     }
-                    let sum = |u: i128, v: i128| y0.checked_mul(u)?.checked_add(y1.checked_mul(v)?);
-                    // The column first, and then the right sides: the first past 128 bits ends it.
-                    match (sum(a0, a1), sum(b0, b1)) {
-                        (Some(column), Some(t)) => {
-                            let used = (marks[0] && y0 > 0) || (marks[1] && y1 > 0);
-                            if let Some(reasons) = want.as_mut() {
-                                if column != 0 {
-                                    reasons.push("the rows combined by y are not 0".into());
-                                }
-                                if t > 0 {
-                                    reasons.push(format!("Σ y_r β_r = {t} is above zero"));
-                                } else if t == 0 && !used {
-                                    reasons.push("Σ y_r β_r = 0 and y uses no strict row".into());
-                                }
-                            }
-                        }
-                        _ => want = None,
+                    let sum = |u: i128, v: i128| {
+                        let first = wide(y0).checked_mul(&wide(u)).unwrap();
+                        first
+                            .checked_add(&wide(y1).checked_mul(&wide(v)).unwrap())
+                            .unwrap()
+                    };
+                    let (column, t) = (sum(a0, a1), sum(b0, b1));
+                    let used = (marks[0] && y0 > 0) || (marks[1] && y1 > 0);
+                    if column.signum() != 0 {
+                        want.push("the rows combined by y are not 0".into());
+                    }
+                    if t.signum() > 0 {
+                        want.push(format!("Σ y_r β_r = {t} is above zero"));
+                    } else if t.signum() == 0 && !used {
+                        want.push("Σ y_r β_r = 0 and y uses no strict row".into());
                     }
                     let got = verify_feasible(
                         &rows(&[(&[a0], b0), (&[a1], b1)]),
@@ -1906,7 +2028,8 @@ mod strict_tests {
     fn the_method_at_the_ends_of_128_bits_gives_a_proved_answer_or_refuses_with_overflow() {
         // Every system of one or two rows in one variable with its numbers from the ends, and of
         // one or two rows in two variables from the ends and around zero: an answer that its
-        // checker passes or cannot add up, or `Overflow`; never another refusal, never a panic.
+        // checker passes, or `Overflow`; never another refusal, never a panic. And the same rows
+        // turned round give the same answer, the multipliers turned round with them.
         let few = [MIN, -1, 0, 1, MAX];
         let ones: Vec<(Vec<i128>, i128, bool)> = ENDS
             .iter()
@@ -1931,6 +2054,15 @@ mod strict_tests {
                     .map(|(a, b, _)| (ints(a), Rational::integer(*b)))
                     .collect();
                 let marks: Vec<bool> = system.iter().map(|(_, _, mark)| *mark).collect();
+                // A row given twice is one row: which copy carries its multiplier may follow the order.
+                let (given, back) = (feasible(&r, &marks), turned(&r, &marks));
+                if system.len() < 2 || system[0] != system[1] {
+                    assert_eq!(back, given, "{r:?} {marks:?}");
+                } else {
+                    let kind =
+                        |answer: &Result<Feasible, Error>| answer.as_ref().map(is_point).ok();
+                    assert_eq!(kind(&back), kind(&given), "{r:?} {marks:?}");
+                }
                 match feasible(&r, &marks) {
                     Ok(answer) => {
                         answered += 1;
@@ -1938,7 +2070,6 @@ mod strict_tests {
                             Ok(reasons) => {
                                 assert!(reasons.is_empty(), "{r:?} {marks:?} {answer:?}")
                             }
-                            Err(Error::Overflow { .. }) => {}
                             Err(other) => panic!("{r:?} {marks:?} {answer:?}: {other:?}"),
                         }
                         assert_eq!(Feasible::read(&answer.bytes()).unwrap(), answer);
@@ -1949,5 +2080,148 @@ mod strict_tests {
             }
         }
         assert!(answered > 10_000 && refused > 1_000, "{answered} {refused}");
+    }
+
+    /// The answer to the same rows given the other way round, its multipliers turned back.
+    fn turned(r: &[Row], marks: &[bool]) -> Result<Feasible, Error> {
+        let back: Vec<Row> = r.iter().rev().cloned().collect();
+        let back_marks: Vec<bool> = marks.iter().rev().copied().collect();
+        Ok(match feasible(&back, &back_marks)? {
+            Feasible::None { y } => none(y.into_iter().rev().collect()),
+            answer => answer,
+        })
+    }
+
+    #[test]
+    fn every_answer_feasible_gives_is_passed_even_where_a_term_passes_128_bits() {
+        // x_1 ≤ MIN and 2^126 x_0 − x_1 < MAX: the point (−1/2^125, MIN) keeps the gap 1 exactly,
+        // and the checker forms (−1) · MIN = 2^127 on the way.
+        let r = rows(&[(&[0, 1], MIN), (&[1 << 126, -1], MAX)]);
+        let answer = feasible(&r, &[false, true]).unwrap();
+        assert_eq!(
+            answer,
+            point(vec![q(-1, 1 << 125), Rational::integer(MIN)], Rational::ONE)
+        );
+        assert_eq!(
+            verify_feasible(&r, &[false, true], &answer).unwrap(),
+            Vec::<String>::new()
+        );
+        // 2^62 (x_0 + x_1) ≤ 2^62 and MAX x_0 ≤ 2^64 − 1: a product with no lowest terms in 128
+        // bits, its sum exact.
+        let r = rows(&[(&[1 << 62, 1 << 62], 1 << 62), (&[MAX, 0], (1 << 64) - 1)]);
+        assert!(is_point(&decided(&r, &[false, false])));
+    }
+
+    #[test]
+    fn rows_turned_round_are_decided_the_same() {
+        // Decided in one order and refused in the other before 0.9.6: the rows are now taken in
+        // one order of their own, so the order they are given in decides nothing.
+        let r = rows(&[(&[1], 0), (&[MIN], 0)]);
+        assert_eq!(
+            decided(&r, &[false, false]),
+            point(ints(&[0]), Rational::ONE)
+        );
+        let back = rows(&[(&[MIN], 0), (&[1], 0)]);
+        assert_eq!(
+            decided(&back, &[false, false]),
+            point(ints(&[0]), Rational::ONE)
+        );
+        let r = rows(&[
+            (&[0], MIN),
+            (&[0], MIN),
+            (&[-(1 << 64)], 1 << 126),
+            (&[0], 1 << 100),
+        ]);
+        let marks = [false, true, false, true];
+        assert_eq!(turned(&r, &marks), feasible(&r, &marks));
+        let answer = decided(&r, &marks);
+        assert!(!is_point(&answer), "{answer:?}");
+        // Every order of three rows gives the one answer, its multipliers following their rows.
+        let r = rows(&[(&[1, 1], 2), (&[-1, 0], -3), (&[0, -1], 0)]);
+        let marks = [true, false, true];
+        let first = decided(&r, &marks);
+        for order in [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ] {
+            let taken: Vec<Row> = order.iter().map(|&k| r[k].clone()).collect();
+            let taken_marks: Vec<bool> = order.iter().map(|&k| marks[k]).collect();
+            let answer = match decided(&taken, &taken_marks) {
+                Feasible::None { y } => {
+                    let mut back = vec![Rational::ZERO; 3];
+                    for (k, v) in order.iter().zip(y) {
+                        back[*k] = v;
+                    }
+                    none(back)
+                }
+                answer => answer,
+            };
+            assert_eq!(answer, first, "{order:?}");
+        }
+    }
+
+    /// The first `count` primes, by a sieve.
+    fn primes(count: usize) -> Vec<i128> {
+        let mut composite = vec![false; 20_000];
+        let mut out = Vec::new();
+        for p in 2..composite.len() {
+            if !composite[p] {
+                out.push(p as i128);
+                for k in (p * p..composite.len()).step_by(p) {
+                    composite[k] = true;
+                }
+            }
+        }
+        assert!(out.len() >= count);
+        out.truncate(count);
+        out
+    }
+
+    #[test]
+    fn the_checker_is_exact_where_a_thousand_denominators_share_no_factor() {
+        // 1,020 variables, the most a system that feasible decides has, and every number the
+        // largest power of a prime of its own up to 2^126, so that no two denominators share a
+        // factor: each sum runs to about 254 · 1,021 bits, under the ceiling of 4,096 limbs.
+        let n = 1_020;
+        let power = |p: i128| {
+            let mut v = p;
+            while let Some(next) = v.checked_mul(p).filter(|w| *w <= 1 << 126) {
+                v = next;
+            }
+            v
+        };
+        let m = n + 2;
+        let ps = primes(2 * m + 1);
+        let x: Vec<Rational> = (0..n).map(|j| q(1, power(ps[j]))).collect();
+        let a: Vec<Rational> = (0..n).map(|j| q(1, power(ps[n + j]))).collect();
+        let gap = q(1, power(ps[2 * n]));
+        let r = vec![(a.clone(), Rational::ONE)];
+        assert!(verify_feasible(&r, &[true], &point(x.clone(), gap))
+            .unwrap()
+            .is_empty());
+        // The same sum is above 0: −a · x ≤ 0 holds, exactly.
+        let below: Vec<Rational> = a.iter().map(|v| v.checked_neg().unwrap()).collect();
+        assert!(
+            verify_feasible(&[(below, Rational::ZERO)], &[false], &point(x, gap))
+                .unwrap()
+                .is_empty()
+        );
+        // 1,022 multipliers, the most a refutation feasible gives can use, on rows of one
+        // variable, each a power of a prime of its own: the column and the right sides exact.
+        let ys: Vec<Rational> = (0..m).map(|k| q(1, power(ps[k]))).collect();
+        let rows_of: Vec<Row> = (0..m)
+            .map(|k| (vec![q(1, power(ps[m + k]))], Rational::ZERO))
+            .collect();
+        assert_eq!(
+            verify_feasible(&rows_of, &vec![false; m], &none(ys)).unwrap(),
+            [
+                "the rows combined by y are not 0",
+                "Σ y_r β_r = 0 and y uses no strict row"
+            ]
+        );
     }
 }

@@ -7,6 +7,7 @@ from fractions import Fraction
 from pathlib import Path
 
 import fastwsp
+from fastwsp import registry
 from fastwsp.ground.align import Script, common_length, diff_script, edit_distance, edit_script, error_rate
 
 
@@ -502,6 +503,118 @@ class Reference(unittest.TestCase):
                 read += 1
         self.assertGreater(len(texts), 5_000)
         self.assertGreater(read, 100)
+
+
+def algorithm_x(a, b, change):
+    """Algorithm X of Wagner & Fischer 1974 (pp. 171-172) as printed: the whole table D, a change costing change(x, y)
+    and a deletion or an insertion 1."""
+    d = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+    for i in range(1, len(a) + 1):
+        d[i][0] = d[i - 1][0] + 1
+    for j in range(1, len(b) + 1):
+        d[0][j] = d[0][j - 1] + 1
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            d[i][j] = min(d[i - 1][j - 1] + change(a[i - 1], b[j - 1]), d[i - 1][j] + 1, d[i][j - 1] + 1)
+    return d
+
+
+def algorithm_y(a, b, d):
+    """Algorithm Y (p. 172) as printed, read forward as runs: a deletion where its test holds, else an insertion where
+    its test holds, else the pair (i, j) printed, kept or changed; the rest of either sequence touched by no line once
+    i or j is 0. Gives the runs and the pairs printed."""
+    i, j, back, pairs = len(a), len(b), [], []
+    while i != 0 and j != 0:
+        if d[i][j] == d[i - 1][j] + 1:
+            back.append("delete")
+            i -= 1
+        elif d[i][j] == d[i][j - 1] + 1:
+            back.append("insert")
+            j -= 1
+        else:
+            pairs.append((i, j))
+            back.append("keep" if a[i - 1] == b[j - 1] else "substitute")
+            i, j = i - 1, j - 1
+    back += ["delete"] * i + ["insert"] * j
+    runs = []
+    for step in reversed(back):
+        if runs and runs[-1][0] == step:
+            runs[-1] = (step, runs[-1][1] + 1)
+        else:
+            runs.append((step, 1))
+    return runs, pairs[::-1]
+
+
+def unit(x, y):
+    return int(x != y)
+
+
+class ThePaper(unittest.TestCase):
+    """Wagner & Fischer 1974, read by page: its one worked example, the trace of p. 169 and its split on p. 171, and
+    its Algorithms X and Y and §5 written out as printed."""
+
+    def test_the_trace_of_page_169_and_its_split_on_page_171(self):
+        a, b = list("xyzwtwxzx"), list("ywxzxyxw")
+        # The lines (2, 1), (3, 4), (4, 5) and (6, 8): w changed to x, five positions of A deleted, four of B inserted.
+        trace = Script("edit", [("delete", 1), ("keep", 1), ("insert", 2), ("keep", 1), ("substitute", 1),
+                                ("delete", 1), ("insert", 2), ("keep", 1), ("delete", 3)])
+        self.assertIsNone(trace.check(a, b))
+        self.assertEqual((trace.cost, trace.substituted, trace.deleted, trace.inserted), (10, 1, 5, 4))
+        first = Script("edit", [("delete", 1), ("keep", 1), ("insert", 2)])
+        second = Script("edit", [("keep", 1), ("substitute", 1), ("delete", 1), ("insert", 2), ("keep", 1),
+                                 ("delete", 3)])
+        self.assertIsNone(first.check(a[:2], b[:3]))
+        self.assertIsNone(second.check(a[2:], b[3:]))
+        self.assertEqual((first.cost, second.cost, first.cost + second.cost), (3, 7, trace.cost))
+        # The paper draws a trace, not a least one: Algorithm X gives 6.
+        self.assertEqual(algorithm_x(a, b, unit)[9][8], 6)
+        self.assertEqual((edit_distance(a, b, TOP), edit_script(a, b, TOP).cost), (6, 6))
+
+    def test_algorithm_y_reaches_the_least_cost_by_another_least_script(self):
+        every = sequences("abc", 4)
+        parted = 0
+        for a in every:
+            for b in every:
+                d = algorithm_x(a, b, unit)
+                runs, pairs = algorithm_y(a, b, d)
+                paper, here = Script("edit", runs), edit_script(a, b, TOP)
+                self.assertIsNone(paper.check(a, b))
+                self.assertEqual((paper.cost, here.cost, edit_distance(a, b, TOP)), (d[-1][-1],) * 3)
+                self.assertEqual(paper.kept + paper.substituted, len(pairs))
+                parted += paper != here
+        self.assertGreater(parted, 0)
+        # A deletion is tried first by Algorithm Y, a kept token first here.
+        self.assertEqual(algorithm_y(["a"], ["a", "a"], algorithm_x(["a"], ["a", "a"], unit)),
+                         ([("keep", 1), ("insert", 1)], [(1, 1)]))
+        self.assertEqual(written(edit_script(["a"], ["a", "a"], TOP)), "insert 1, keep 1")
+
+    def test_section_5_on_page_173_gives_the_longest_common_subsequence(self):
+        def two(x, y):
+            return 2 * (x != y)
+
+        every = sequences("abc", 4)
+        for a in every:
+            for b in every:
+                d = algorithm_x(a, b, two)
+                rho = common_length(a, b, TOP)
+                self.assertEqual(d[-1][-1], len(a) + len(b) - 2 * rho)
+                self.assertEqual(diff_script(a, b, TOP).cost, d[-1][-1])
+                runs, pairs = algorithm_y(a, b, d)
+                self.assertTrue(all(a[i - 1] == b[j - 1] for i, j in pairs))
+                self.assertEqual(len(pairs), rho)
+                self.assertNotIn("substitute", [step for step, _ in runs])
+
+    def test_both_capabilities_are_credited_to_the_paper_read_by_page(self):
+        found = {c.code: c for c in registry.capabilities() if c.code.startswith("ALIGN-")}
+        self.assertEqual({code: (c.credit, c.relation) for code, c in found.items()},
+                         {"ALIGN-EDIT": ("Wagner & Fischer 1974", "extended"),
+                          "ALIGN-DIFF": ("Wagner & Fischer 1974", "extended")})
+        for code, c in found.items():
+            read = f"{c.method} {c.departure}"
+            self.assertIn("p. ", read, code)
+            self.assertNotIn("abstract", read, code)
+        self.assertIn("Algorithm Y", found["ALIGN-EDIT"].departure)
+        self.assertIn("§5 (p. 173)", found["ALIGN-DIFF"].departure)
 
 
 if __name__ == "__main__":

@@ -83,6 +83,8 @@ BUILT = {
     "fastwsp.ground.graph.Propagated.slack ->": FRACTION,
     "fastwsp.ground.lp.verify(solution)": "tuple[Any, ...]",
     "fastwsp.ground.lp.feasible ->": FEASIBLE,
+    "fastwsp.ground.lp.feasible(strict)": "Sequence[bool]",
+    "fastwsp.ground.lp.verify_feasible(strict)": "Sequence[bool]",
     "fastwsp.ground.lp.feasible_read ->": FEASIBLE,
     "fastwsp.ground.lp.verify_feasible(answer)": "tuple[Any, ...]",
     "fastwsp.ground.lp.feasible_bytes(answer)": "tuple[Any, ...]",

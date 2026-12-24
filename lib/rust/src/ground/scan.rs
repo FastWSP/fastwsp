@@ -10,16 +10,28 @@
 //! names in increasing byte order, whatever order they were given in, and is named by the SHA-256
 //! digest of its bytes.
 //!
-//! A [`Matcher`] reads a text once and gives every occurrence of every name as a [`Hit`]: where
-//! it starts, where it ends and which name it is. A name that ends inside a longer match is given
-//! too: at each node of the table the matcher holds a link to the longest proper suffix that is
-//! a node, and a link to the nearest such suffix that is a name, and the hits that end at a
-//! position are read off that second chain. Leaving the chain out would lose exactly the names
-//! that end inside longer ones.
+//! **The table** is Fredkin's trie memory (1960, pp. 490–492): a node for each beginning of a
+//! name, names that begin alike sharing nodes, and a name read by following its path from the
+//! root. It is made once from all its names, where trie memory is written and deleted one word
+//! at a time, and a node holds only the children it has, in byte order, where Fredkin's register
+//! holds a cell for every character.
+//!
+//! A [`Matcher`] is Aho and Corasick's pattern matching machine (1975): it reads a text once and
+//! gives every occurrence of every name as a [`Hit`], where it starts, where it ends and which
+//! name it is. The table is the machine's goto function (p. 334). At each node the matcher holds
+//! the failure function, a link to the longest proper suffix that is a node (their Lemma 1,
+//! p. 337), and the output function as a linked list (their Theorem 4, p. 338), a link to the
+//! nearest such suffix that is a name; the hits that end at a position are read off that second
+//! chain. Leaving the chain out would lose exactly the names that end inside longer ones. The
+//! moves are their Algorithm 1 (p. 334), with failures; the next-move function of their
+//! Algorithm 4 (p. 339) is not made.
 //!
 //! **The boundary rule** is data handed in: a class of byte values. An occurrence stands when the
 //! byte before it and the byte after it are both outside the class, or the text ends there. With
-//! no class every occurrence stands. The rule reads those two neighbours and nothing else.
+//! no class every occurrence stands. The rule reads those two neighbours and nothing else. Under
+//! a class, the second link goes to the nearest suffix that is a name and stands inside the
+//! node, its byte before being one of the node's own, so that a byte settles in one step for its
+//! node and one for each hit it gives.
 //!
 //! A text may arrive in chunks, cut anywhere: a [`ScanState`] carries the scan between them, and
 //! is written as bytes that name no node, so another build can take it over. Each call of
@@ -702,9 +714,10 @@ pub struct Matcher {
     names: Names,
     /// Byte value `v` is in the class iff bit `v mod 8` of byte `v div 8` is set.
     class: [u8; 32],
-    /// Each node's longest proper suffix that is a node.
+    /// Each node's longest proper suffix that is a node: the failure function.
     fail: Vec<u32>,
-    /// Each node's longest proper suffix that is a name, or `NONE`.
+    /// Each node's longest proper suffix that is a name, or `NONE`: the output function as a
+    /// linked list. Under a class, the longest that is a name and stands inside the node.
     inner: Vec<u32>,
     /// Each name's length.
     len_of: Vec<u32>,
@@ -738,23 +751,29 @@ impl Matcher {
         let nodes = names.nodes();
         let mut fail = vec![0u32; nodes];
         let mut inner = vec![NONE; nodes];
+        // The byte before each node's longest proper suffix in the node's own path: the last
+        // byte where that suffix is the root. The suffix is the child of `fail[prev]` for some
+        // `prev` on the parent's chain, and the byte before it is the byte before `fail[prev]`
+        // in `prev`, which is `before[prev]`.
+        let mut before = vec![0u8; nodes];
         for node in 1..nodes {
             let (above, b) = (names.parent[node], names.label[node]);
-            let mut suffix = 0;
+            let (mut suffix, mut byte) = (0, b);
             if above != 0 {
-                let mut from = fail[above as usize];
+                let (mut prev, mut from) = (above, fail[above as usize]);
                 loop {
                     if let Some(next) = names.child(from, b) {
-                        suffix = next;
+                        (suffix, byte) = (next, before[prev as usize]);
                         break;
                     }
                     if from == 0 {
                         break;
                     }
-                    from = fail[from as usize];
+                    (prev, from) = (from, fail[from as usize]);
                 }
             }
             fail[node] = suffix;
+            before[node] = byte;
             inner[node] = if names.name_of[suffix as usize] == NONE {
                 inner[suffix as usize]
             } else {
@@ -786,6 +805,23 @@ impl Matcher {
             longest = longest.max(deep);
         }
         drop((depth, ending));
+        // Under a class, whether a name inside a node stands is the node's to say: the byte
+        // before it is one of the node's own. So each link moves on to the longest proper suffix
+        // that is a name and stands there, and a settled byte walks past no name it does not
+        // give. Every suffix of a node is shallower, so its link has moved already. With no
+        // class every name stands, and the links stay as they are.
+        if !boundary.is_empty() {
+            let outside = |b: u8| class[usize::from(b / 8)] & (1 << (b % 8)) == 0;
+            for node in 1..nodes {
+                let suffix = fail[node];
+                inner[node] = if names.name_of[suffix as usize] != NONE && outside(before[node]) {
+                    suffix
+                } else {
+                    inner[suffix as usize]
+                };
+            }
+        }
+        drop(before);
         let window = if boundary.is_empty() || names.is_empty() {
             0
         } else {
@@ -921,10 +957,13 @@ impl Matcher {
     /// bytes read, and the caller pushes the rest of the chunk again. No copy of the chunk is
     /// made, and the list holds 24 bytes a hit.
     ///
-    /// The cost is fewer than two moves a byte, however many names there are, and one step for
-    /// each name that ends where a byte settles, taken twice: once to count it against the
-    /// budget and once to give it. With no class every such step gives a hit. With a class, a
-    /// name whose byte before is inside the class costs its steps and gives nothing.
+    /// The cost is fewer than two moves a byte, however many names there are. A byte that
+    /// settles then takes one step for its node and one for each hit it gives, twice: once to
+    /// count the hits against the budget and once to give them. A name inside the node whose
+    /// byte before is inside the class is never walked: that byte is one of the node's own, and
+    /// the links pass over the name. So a push of `n` bytes that gives `h` hits takes fewer than
+    /// `2n` moves and at most `2(n + h)` steps, and where it stops before a byte, one count more
+    /// of at most [`Matcher::most_at_once`] + 1 steps.
     ///
     /// Refused, the state unchanged: `OutsideDomain` for a state of another matcher; `Overflow`
     /// where the position would pass `u64::MAX`; `BudgetSpent` where the first byte of the chunk
@@ -1198,16 +1237,13 @@ impl Matcher {
 
     /// The names that end at `node`, the text read to `end`, longest first, each given to `put`
     /// if the byte before it is outside the class or it starts the text. `bits` is the window,
-    /// or `None` with no class.
+    /// or `None` with no class. The node's own name is tested against the window, its byte
+    /// before lying outside the node; every name the links reach stands, so the walk takes one
+    /// step a hit given and one more.
     fn settle(&self, node: u32, end: u64, bits: Option<&[u8]>, mut put: impl FnMut(Hit)) {
-        let mut at = if self.names.name_of[node as usize] == NONE {
-            self.inner[node as usize]
-        } else {
-            node
-        };
-        while at != NONE {
-            let pattern = self.names.name_of[at as usize];
-            let start = end.saturating_sub(u64::from(self.len_of[pattern as usize]));
+        let own = self.names.name_of[node as usize];
+        if own != NONE {
+            let start = end.saturating_sub(u64::from(self.len_of[own as usize]));
             let stands = match bits {
                 Some(bits) if start > 0 => {
                     bits[((start - 1) % u64::from(self.window)) as usize] == 0
@@ -1218,9 +1254,18 @@ impl Matcher {
                 put(Hit {
                     start,
                     end,
-                    pattern,
+                    pattern: own,
                 });
             }
+        }
+        let mut at = self.inner[node as usize];
+        while at != NONE {
+            let pattern = self.names.name_of[at as usize];
+            put(Hit {
+                start: end.saturating_sub(u64::from(self.len_of[pattern as usize])),
+                end,
+                pattern,
+            });
             at = self.inner[at as usize];
         }
     }
@@ -2033,5 +2078,204 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The names the links reach from `node`, after the node itself, and the names that stand
+    /// inside it: each proper suffix of its path that is a name and whose byte before, one of
+    /// the path's own, is outside the class. Both longest first.
+    fn reached_and_standing(m: &Matcher, node: u32) -> (Vec<u32>, Vec<u32>) {
+        let mut reached = Vec::new();
+        let mut at = m.inner[node as usize];
+        while at != NONE {
+            reached.push(m.names.name_of[at as usize]);
+            at = m.inner[at as usize];
+        }
+        let path = m.names.path(node);
+        let standing = (1..path.len())
+            .rev()
+            .filter_map(|len| {
+                let name = m.names.number(&path[path.len() - len..])?;
+                (!m.inside(path[path.len() - len - 1])).then_some(name)
+            })
+            .collect();
+        (reached, standing)
+    }
+
+    #[test]
+    fn under_a_class_the_links_reach_exactly_the_names_that_stand_inside_a_node() {
+        // Under the class of `a`, the names `xa`, `xaxa` and so on: inside each, the byte before
+        // every shorter one is an `a`, so none stands there, and the links reach none of them.
+        let repeats: Vec<Vec<u8>> = (1..=12).map(|j| b"xa".repeat(j)).collect();
+        let mut tables = sets();
+        tables.push(repeats.clone());
+        tables.push(
+            ["a", "aa", "aaa", "ba", "aba", "baba"]
+                .map(|n| n.as_bytes().to_vec())
+                .to_vec(),
+        );
+        tables.push(E1.map(|n| n.as_bytes().to_vec()).to_vec());
+        tables.push(E3.map(|n| n.as_bytes().to_vec()).to_vec());
+        let mut reached_in_all = 0;
+        for set in &tables {
+            let t = table(set);
+            for class in [&b""[..], b"a", b"b", b"ab", b"x", b"s", b"ae", b"xa"] {
+                let m = Matcher::new(t.clone(), class);
+                for node in 0..t.nodes() as u32 {
+                    let (reached, standing) = reached_and_standing(&m, node);
+                    assert_eq!(reached, standing, "{set:?} {class:?} node {node}");
+                    reached_in_all += reached.len();
+                }
+            }
+        }
+        assert!(reached_in_all > 1000, "{reached_in_all}");
+        let m = Matcher::new(table(&repeats), b"a");
+        assert!(m.inner.iter().all(|&link| link == NONE));
+        assert_eq!(m.most_at_once(), 12);
+    }
+
+    // Aho & Corasick 1975, Fig. 1 (p. 334), for the keywords he, she, his and hers: each state
+    // by the string that represents it (p. 337), in the order Algorithm 2 enters them (p. 336).
+    const STATES: [&str; 10] = ["", "h", "he", "s", "sh", "she", "hi", "his", "her", "hers"];
+
+    fn node_of(t: &Names, path: &str) -> u32 {
+        path.bytes()
+            .try_fold(0, |node, b| t.child(node, b))
+            .expect("a state")
+    }
+
+    /// The string that represents the state a scan stands in: the suffix its bytes carry.
+    fn standing_in(m: &Matcher, state: &ScanState) -> Vec<u8> {
+        let bytes = m.state_bytes(state).unwrap();
+        bytes[64..64 + le(&bytes, 48) as usize].to_vec()
+    }
+
+    #[test]
+    fn aho_corasick_page_334_figure_1_the_goto_failure_and_output_functions() {
+        let t = table(&E1);
+        let m = Matcher::new(t.clone(), b"");
+        // (a) The goto function: a node for each state, and an edge for each of the nine arrows;
+        // from state 0 every other symbol leads back to 0.
+        let arrows = [
+            (0, b'h', 1),
+            (1, b'e', 2),
+            (0, b's', 3),
+            (3, b'h', 4),
+            (4, b'e', 5),
+        ]
+        .into_iter()
+        .chain([(1, b'i', 6), (6, b's', 7), (2, b'r', 8), (8, b's', 9)]);
+        let arrows: Vec<(usize, u8, usize)> = arrows.collect();
+        assert_eq!(t.nodes(), STATES.len());
+        for (s, state) in STATES.iter().enumerate() {
+            for b in 0..=u8::MAX {
+                let to = arrows.iter().find(|&&(from, on, _)| (from, on) == (s, b));
+                let want = to.map(|&(_, _, to)| node_of(&t, STATES[to]));
+                assert_eq!(t.child(node_of(&t, state), b), want, "g({s}, {b})");
+            }
+        }
+        for b in (0..=u8::MAX).filter(|b| !b"hs".contains(b)) {
+            assert_eq!(m.step(0, b), 0);
+        }
+        // (b) The failure function, f(1) to f(9).
+        for (s, to) in [0, 0, 0, 1, 2, 0, 3, 0, 3].into_iter().enumerate() {
+            let at = node_of(&t, STATES[s + 1]) as usize;
+            assert_eq!(m.fail[at], node_of(&t, STATES[to]), "f({})", s + 1);
+        }
+        // (c) The output function: output(2) = {he}, output(5) = {she, he}, output(7) = {his}
+        // and output(9) = {hers}, every other set empty; a state's own name, then its links.
+        for (s, state) in STATES.iter().enumerate() {
+            let mut out = Vec::new();
+            m.settle(node_of(&t, state), state.len() as u64, None, |hit| {
+                out.push(t.name(hit.pattern()).unwrap());
+            });
+            let want: &[&str] = match s {
+                2 => &["he"],
+                5 => &["she", "he"],
+                7 => &["his"],
+                9 => &["hers"],
+                _ => &[],
+            };
+            let want: Vec<Vec<u8>> = want.iter().map(|n| n.as_bytes().to_vec()).collect();
+            assert_eq!(out, want, "output({s})");
+        }
+    }
+
+    #[test]
+    fn aho_corasick_page_334_figure_2_and_page_339_figure_3_the_moves_on_ushers() {
+        let m = Matcher::new(table(&E1), b"");
+        // Fig. 2: the states after each symbol of "ushers", 0 0 3 4 5 8 9; from 5 on r the
+        // machine fails to 2 and goes to 8. "she" and "he" are found at the end of position four.
+        let mut state = m.start();
+        let mut moves = vec![standing_in(&m, &state)];
+        let mut found = Vec::new();
+        for &b in b"ushers" {
+            found.extend(m.push(&mut state, &[b], 2).unwrap().0);
+            moves.push(standing_in(&m, &state));
+        }
+        let want = [0, 0, 3, 4, 5, 8, 9].map(|s| STATES[s].as_bytes().to_vec());
+        assert_eq!(moves, want);
+        assert_eq!(found, hits(&[(1, 4, 3), (2, 4, 0), (2, 6, 1)]));
+        // Fig. 3: the next move of each state on each symbol, the dot standing for every symbol
+        // not named above it. With the failure function the machine reaches the same states.
+        type Moves = (&'static [usize], &'static [(u8, usize)]);
+        let next: [Moves; 7] = [
+            (&[0], &[(b'h', 1), (b's', 3)]),
+            (&[1], &[(b'e', 2), (b'i', 6), (b'h', 1), (b's', 3)]),
+            (&[9, 7, 3], &[(b'h', 4), (b's', 3)]),
+            (&[5, 2], &[(b'r', 8), (b'h', 1), (b's', 3)]),
+            (&[6], &[(b's', 7), (b'h', 1)]),
+            (&[4], &[(b'e', 5), (b'i', 6), (b'h', 1), (b's', 3)]),
+            (&[8], &[(b's', 9), (b'h', 1)]),
+        ];
+        let mut cells = 0;
+        for (states, moves) in next {
+            for &s in states {
+                for b in 0..=u8::MAX {
+                    let mut state = m.start();
+                    m.push(&mut state, STATES[s].as_bytes(), u32::MAX).unwrap();
+                    m.push(&mut state, &[b], u32::MAX).unwrap();
+                    let to = moves
+                        .iter()
+                        .find(|&&(on, _)| on == b)
+                        .map_or(0, |&(_, to)| to);
+                    assert_eq!(
+                        standing_in(&m, &state),
+                        STATES[to].as_bytes(),
+                        "δ({s}, {b})"
+                    );
+                    cells += 1;
+                }
+            }
+        }
+        assert_eq!(cells, 10 * 256);
+    }
+
+    #[test]
+    fn fredkin_page_490_figure_1_nine_words_in_seventeen_registers() {
+        // Fredkin 1960, Fig. 1 (p. 490): DAB, BAD, BADE, BE, BED, BEAD, CAB, CAD and A, stored in
+        // the portal register and sixteen more: a node for each register.
+        let words = ["DAB", "BAD", "BADE", "BE", "BED", "BEAD", "CAB", "CAD", "A"];
+        let t = table(&words);
+        assert_eq!((t.len(), t.nodes()), (9, 17));
+        let mut sorted = words;
+        sorted.sort_unstable();
+        for (i, word) in sorted.iter().enumerate() {
+            assert_eq!(t.number(word.as_bytes()), Some(i as u32));
+        }
+        // The portal register uses its cells A, B, C and D.
+        let portal: Vec<u8> = (0..=u8::MAX).filter(|&b| t.child(0, b).is_some()).collect();
+        assert_eq!(portal, b"ABCD");
+        // Reading follows the path (p. 491): "DE... and A..., for example, do not have paths in
+        // Fig. 1", and a path that ends at no word is no member.
+        let d = t.child(0, b'D').unwrap();
+        assert_eq!(t.child(d, b'E'), None);
+        let a = t.child(0, b'A').unwrap();
+        assert!((0..=u8::MAX).all(|b| t.child(a, b).is_none()));
+        for other in [
+            "B", "BA", "BEA", "C", "CA", "D", "DA", "DE", "AB", "BEDS", "E",
+        ] {
+            assert_eq!(t.number(other.as_bytes()), None, "{other}");
+        }
+        assert_eq!(t.longest_prefix(b"BEADS"), t.number(b"BEAD"));
     }
 }

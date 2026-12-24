@@ -157,6 +157,25 @@ test("ground.span.UnitIndex: what is refused, and as what; a lone surrogate reac
   assert.equal(checkIndex(E1, UnitIndex.read(forged)), false);
 });
 
+test("ground.span: a whole number from 2^53 given as a number is not exact, and is refused as outside the domain", () => {
+  // The reader of counts refuses a number past 2^53 - 1 as OutsideDomain, since it is not exact; the same number as
+  // a BigInt is Overflow, as every whole number from 2^32 below 2^53 is.
+  for (const value of [2 ** 53, 2 ** 64, 1e300]) {
+    assert.throws(() => new Span(value, value, 0), { name: "OutsideDomain" }, String(value));
+  }
+  for (const value of [2 ** 32, 2 ** 53 - 1, 2n ** 64n]) {
+    assert.throws(() => new Span(value, value, 0), { name: "Overflow" }, String(value));
+  }
+});
+
+test("ground.span.UnitIndex: a text of the same bytes is the caller's to vouch for, with checkIndex", () => {
+  const ix = new UnitIndex("aé", 1);
+  assert.equal(checkIndex("éa", ix), false);
+  assert.equal(ix.convert("éa", 1, "scalar", "byte"), 1);
+  assert.equal(new UnitIndex("éa", 1).convert("éa", 1, "scalar", "byte"), 2);
+  assert.throws(() => new UnitIndex("aé€😀z", 4).convert("😀€éaz", 7, "byte", "scalar"), { name: "OutsideDomain" });
+});
+
 test("ground.span.cover: the worked cover, its bytes and digest, and what does not change it", () => {
   const given = spans([2, 6, 7], [4, 9, 3], [6, 9, 7], [10, 10, 5]);
   assert.deepEqual([given[0].start, given[0].end, given[0].label], [2, 6, 7]);

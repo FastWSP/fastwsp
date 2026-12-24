@@ -297,3 +297,16 @@ test("ground.graph: weighted rows are written as Rust and Python write them, and
   }
   for (const r of [rows, back, none, most, mostBack, weighted]) r.free();
 });
+
+test("measure.rank.Collection: a count past 2^53 - 1 is a BigInt, exact, as Rust and Python hold it", () => {
+  // Before 0.9.6 the counts were cast to a double: 9007199254740993 was told as 9007199254740992.
+  const far = collectionRead(written([["record", "collection"], ["documents", "9007199254740993"],
+    ["length", "9007199254740993"]]));
+  assert.equal(far.documents, 9007199254740993n);
+  assert.equal(far.length, 9007199254740993n);
+  assert.equal(far.terms, 0);
+  const near = collectionRead(written([["record", "collection"], ["documents", "9007199254740991"],
+    ["length", "9007199254740991"]]));
+  assert.equal(near.documents, 9007199254740991);
+  assert.equal(typeof new Collection().documents, "number");
+});

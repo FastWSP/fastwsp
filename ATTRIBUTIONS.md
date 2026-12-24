@@ -118,6 +118,23 @@ In order of publication. The notebook cites each one in the section that uses it
   [Cook (2012)](https://emis.univie.ac.at/journals/DMJDMV/vol-ismp/38_cook-bill.html), "Markowitz and Manne +
   Eastman + Land and Doig = Branch and Bound", Documenta Mathematica, Extra Volume: Optimization Stories, 227–238,
   shares the credit for branch and bound among Markowitz and Manne, Eastman, and Land and Doig.
+- Fredkin, E. (1960). [Trie Memory](https://doi.org/10.1145/367390.367400). Communications of the ACM, 3(9),
+  490–499. Words stored in registers, one for each beginning of a stored word, words that begin alike sharing them,
+  each register with a cell for every character of the alphabet and one for the space that ends a word (p. 490); a
+  word is read by following the path its characters designate from the portal register, and "If we find ourselves in
+  due course back in register 1, we know that the word is a member of the stored set" (p. 491); writing begins by
+  reading, and a character found is not written again (p. 491). Its Fig. 1 (p. 490) stores DAB, BAD, BADE, BE, BED,
+  BEAD, CAB, CAD and A in seventeen registers, the portal register among them, which the crate's tests hold as a table
+  of seventeen nodes. Credited in `SCAN-TRIE`, extended: the table is made once from all its names and is static,
+  where trie memory is written and deleted one word at a time (pp. 491–493); a node holds only the children it has,
+  in byte order, where a register holds a cell for every character; a name is marked at the node where it ends,
+  where the end-of-word cell of its last register points back to the portal register (pp. 490–491); the names are
+  numbered in byte order; and the table has canonical bytes and a digest. The paper says that "Many essential
+  features of trie memory were mentioned by de la Briandais [1]" (p. 490), its reference 1 being "File searching
+  using variable length keys", Proceedings, Western Joint Computer Conference, 1959, pp. 295–298 (p. 499), and that
+  its own development was "described in memorandum form in January 1959 [2]", an informal memorandum of Bolt Beranek
+  and Newman; neither has been read here. Its first page carries the editor's note "'Trie' is apparently derived
+  from reTRIEval."
 - Dantzig, G. B. (1963). [Linear Programming and Extensions](http://www.rand.org/pubs/reports/R366.html). RAND
   Corporation, R-366-PR. The simplex method in two phases (§5-2), and a program and its dual, either of which may be
   infeasible, and both (§6-3). Credited in `LP-SIMPLEX`.
@@ -157,22 +174,48 @@ In order of publication. The notebook cites each one in the section that uses it
   Credited in `NUM-LOG2-FIXED`, extended: each iteration squares a 62-bit fixed-point value and is truncated, so the
   result is never above the floor and at most one unit below it.
 - Wagner, R. A., & Fischer, M. J. (1974). [The String-to-String Correction
-  Problem](https://doi.org/10.1145/321796.321811). Journal of the ACM, 21(1), 168–173. The least cost of turning one
-  string into another by changing, deleting and inserting single symbols, found in time proportional to the product
-  of the two lengths. That much is its abstract, which is the earliest record of the method that has been read; the
-  paper itself has not yet been read here, so the table as built is derived in the design and proved by an
-  exhaustive comparison, and none of the paper's own examples is a test. Credited in `ALIGN-EDIT`, extended: every
-  edit costs 1, where the abstract speaks of the least cost of a sequence of edits, and of several least scripts the
-  one read back from the end of the table is given. Credited in `ALIGN-DIFF`, extended: no substitution, the same
-  table with a substitution priced as a deletion and an insertion.
+  Problem](https://doi.org/10.1145/321796.321811). Journal of the ACM, 21(1), 168–173. The edit distance from one
+  string to another: the least cost of a sequence of changes, deletions and insertions of single characters, under
+  "an arbitrary cost function which assigns to each edit operation a → b a nonnegative real number" (its §2, p. 169);
+  traces, which keep what an edit sequence does and leave out the order (its §3, pp. 169–170), the distance being the
+  least cost of a trace (Theorem 1, p. 171); the table D(i, j) as the least of three cases (Theorem 2, p. 171) from
+  its first row and column (Theorem 3, p. 171), filled by Algorithm X in time O(|A| × |B|) (pp. 171–172); and
+  Algorithm Y, which reads a least trace back from the table, trying a deletion first, then an insertion, and
+  otherwise printing the pair (p. 172), in time O(|A| + |B|) (p. 173). Its §5 (p. 173) gives the longest common
+  subsequence from the same table: an insertion or a deletion costs 1, and a change 0 between equal characters and 2
+  between unequal ones, so a least trace costs |A| + |B| − 2ρ(A, B), ρ(A, B) being the length of the longest common
+  subsequence, and the subsequence itself is read from such a trace, which Algorithm Y gives. Its one worked example
+  is a trace drawn on p. 169 and split in two on p. 171; it prints no table of numbers. The crate's tests hold that
+  trace, its split and the costs of the two parts, and Algorithms X and Y and the costs of its §5 written out as
+  printed. Credited in `ALIGN-EDIT`, extended: every edit costs 1; tokens are compared whole; the distance is
+  computed in two rows; and of several least scripts the one read back from the end of the table with a kept token
+  before a substitution before a deletion before an insertion is given, where Algorithm Y tries a deletion first, so
+  that one `a` against two is `insert 1, keep 1` here and `keep 1, insert 1` by Algorithm Y. Credited in
+  `ALIGN-DIFF`, extended: the relation of its §5 is the paper's, and the crate adds a script of deletions and
+  insertions only, read back in the same order with no substitution, and the common length computed directly. The
+  operations are three of the four that Morgan (1970), Spelling correction in systems programs, Communications of the
+  ACM, 13(2), 90–94, considers (p. 168); that paper has not been read here.
 - Aho, A. V., & Corasick, M. J. (1975). [Efficient string matching: an aid to bibliographic
-  search](https://doi.org/10.1145/360825.360855). Communications of the ACM, 18(6), 333–340. A machine built from a
-  set of keywords that finds every occurrence of each in one pass over a text; its abstract calls it a "pattern
-  matching machine". Credited in `SCAN-AHO-CORASICK`, extended. Only the record of the paper and its abstract have
-  been read here, not its body: the machine is built from the definition, with a link from each node to its longest
-  proper suffix that is a node, and every hit is checked against the text and counted against a plain search. A
-  boundary rule from a class of bytes handed in, the state carried across chunks, and the budget of hits are the
-  crate's.
+  search](https://doi.org/10.1145/360825.360855). Communications of the ACM, 18(6), 333–340. A pattern matching
+  machine for a finite set of keywords, its behaviour "dictated by three functions: a goto function g, a failure
+  function f, and an output function output" (p. 334), which reads a text once and gives every place a keyword ends,
+  overlapping ones included (Algorithm 1, p. 334). The goto function is the tree of the keywords with a loop on the
+  start state (Algorithm 2, p. 336); the failure and output functions are completed breadth first (Algorithm 3,
+  p. 336), f(s) being the state of the longest proper suffix that is a prefix of some keyword (Lemma 1, p. 337) and
+  output(s) the keywords that are suffixes of the string of s (Lemma 2, p. 337). Algorithm 1 makes fewer than 2n state
+  transitions on a text of length n (Theorem 2, p. 337); with linked lists the output sets are merged in constant time
+  (Theorem 4, p. 338); and Algorithm 4 makes a next-move function with no failure transitions (p. 339). Fig. 1 gives
+  the three functions for he, she, his and hers and Fig. 2 the states on "ushers" (p. 334), and Fig. 3 the next-move
+  function (p. 339); the crate's tests hold all three. Credited in `SCAN-AHO-CORASICK`, extended: Algorithm 1 is run
+  with the failure function, and Algorithm 4 is not made; each output set is held as Theorem 4's linked list, a link
+  from each node to the nearest proper suffix that is a name. The crate adds a boundary rule from a class of bytes
+  handed in, an occurrence standing where neither neighbour is in the class, applied to the hits, with each output link
+  under a class going to the nearest name that stands; the state carried across chunks; the budget of hits; and the
+  checker, which reads the hits against the text and counts against a plain search. Its §7 (p. 339) tells of a search
+  program in which a keyword may be required to be preceded or followed by a punctuation character, by a class of
+  punctuation characters written into the keyword syntax. Algorithm 1 is "patterned after the Knuth-Morris-Pratt
+  algorithm" and "can be viewed as an extension of the 'trie' search" of Knuth's Fundamental Algorithms (p. 335);
+  neither has been read here.
 - Bland, R. G. (1977). [New finite pivoting rules for the simplex method](https://doi.org/10.1287/moor.2.2.103).
   Mathematics of Operations Research, 2(2), 103–107. Rule I: the entering variable is the first whose reduced cost is
   negative, and among the rows tied for leaving, the one whose basic variable has the least index; under it the
@@ -518,16 +561,6 @@ In order of publication. The notebook cites each one in the section that uses it
 - Tjeng, V., Xiao, K., & Tedrake, R. (2019). [Evaluating Robustness of Neural Networks with Mixed Integer
   Programming](https://arxiv.org/abs/1711.07356). ICLR 2019. The terms stably active, stably inactive and unstable.
   Credited in `BOUND-UNIT-STATUS`.
-- Black, P. E. (2019). [trie](https://xlinux.nist.gov/dads/HTML/trie.html). In P. E. Black (Ed.), Dictionary of
-  Algorithms and Data Structures, National Institute of Standards and Technology; entry modified 12 February 2019. Its
-  definition: "A tree for storing strings in which there is one node for every common prefix. The strings are stored
-  in extra leaf nodes." Credited in `SCAN-TRIE` as the earliest record of the trie that has been read, extended: the
-  table is static, a name is marked at the node where it ends with no leaf beside it, the names are numbered in byte
-  order, and the table has canonical bytes and a digest. It is not the origin. Under "More information" it lists de
-  la Briandais (1959), File Searching Using Variable Length Keys, Proceedings of the AFIPS Western Joint Computer
-  Conference, 15, 295–298, and Fredkin (1960), [Trie memory](https://doi.org/10.1145/367390.367400), Communications
-  of the ACM, 3(9), 490–499, and it prints a note Fredkin wrote in 2008 on the name he gave it: "As defined by me,
-  nearly 50 years ago". Neither paper has yet been read here.
 - Opitz, J., & Burst, S. (2019). [Macro F1 and Macro F1](https://arxiv.org/abs/1911.03347). arXiv:1911.03347. Two
   formulas both called macro F1, the mean of the per-class F1 ("Averaged F1") and the F1 of the mean precision and
   the mean recall ("F1 of averages"), the second never the smaller (the theorem of their §2), and a share with a

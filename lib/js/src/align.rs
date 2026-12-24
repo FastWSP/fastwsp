@@ -2,6 +2,7 @@
 
 use super::{count, exact_out, frozen, list, outside, refused, s, show, tally, Out};
 use fastwsp::ground::align;
+use js_sys::Array;
 use wasm_bindgen::prelude::*;
 
 /// Tokens: an array of texts, each carried whole. A JavaScript text that holds a lone surrogate
@@ -24,6 +25,37 @@ fn align_tokens(v: &JsValue) -> Out<Vec<String>> {
             None => Err(outside("tokens", format!("{} is not a text", show(token)))),
         })
         .collect()
+}
+
+/// The core's own refusal of a table too large, asked before a token is copied into this
+/// module's memory, which never shrinks. Where both arguments are arrays and `cells` is a count,
+/// and `(first.length + 1) * (second.length + 1)` is past `cells` (or past `limit`), the core is
+/// called on tokens that hold nothing, `()`, of the same lengths: they take no memory, and the
+/// refusal is the core's, word for word. Anything else is left to the call itself.
+fn refuse_first<R>(
+    first: &JsValue,
+    second: &JsValue,
+    cells: &JsValue,
+    limit: u64,
+    call: impl FnOnce(&[()], &[()], u64) -> Result<R, fastwsp::Error>,
+) -> Out<()> {
+    let length =
+        |v: &JsValue| Array::is_array(v).then(|| u64::from(v.unchecked_ref::<Array>().length()));
+    let (Some(m), Some(n), Ok(stated)) = (length(first), length(second), count::<u64>(cells))
+    else {
+        return Ok(());
+    };
+    let fits = (m + 1)
+        .checked_mul(n + 1)
+        .is_some_and(|size| size <= stated.min(limit));
+    if fits {
+        return Ok(());
+    }
+    let none = |k: u64| vec![(); usize::try_from(k).unwrap_or(usize::MAX)];
+    match call(&none(m), &none(n), stated) {
+        Err(e) => Err(refused(e)),
+        Ok(_) => Ok(()),
+    }
 }
 
 /// A kind by its word.
@@ -207,6 +239,13 @@ pub fn align_edit_distance(
     #[wasm_bindgen(unchecked_param_type = "readonly string[]")] second: JsValue,
     #[wasm_bindgen(unchecked_param_type = "number | bigint")] cells: JsValue,
 ) -> Out<JsValue> {
+    refuse_first(
+        &first,
+        &second,
+        &cells,
+        u64::MAX,
+        align::edit_distance::<()>,
+    )?;
     align::edit_distance(
         &align_tokens(&first)?,
         &align_tokens(&second)?,
@@ -226,6 +265,13 @@ pub fn align_edit_script(
     #[wasm_bindgen(unchecked_param_type = "readonly string[]")] second: JsValue,
     #[wasm_bindgen(unchecked_param_type = "number | bigint")] cells: JsValue,
 ) -> Out<JsScript> {
+    refuse_first(
+        &first,
+        &second,
+        &cells,
+        align::MAX_CELLS,
+        align::edit_script::<()>,
+    )?;
     align::edit_script(
         &align_tokens(&first)?,
         &align_tokens(&second)?,
@@ -244,6 +290,13 @@ pub fn align_error_rate(
     #[wasm_bindgen(unchecked_param_type = "readonly string[]")] hypothesis: JsValue,
     #[wasm_bindgen(unchecked_param_type = "number | bigint")] cells: JsValue,
 ) -> Out<JsValue> {
+    refuse_first(
+        &reference,
+        &hypothesis,
+        &cells,
+        u64::MAX,
+        align::error_rate::<()>,
+    )?;
     align::error_rate(
         &align_tokens(&reference)?,
         &align_tokens(&hypothesis)?,
@@ -262,6 +315,13 @@ pub fn align_common_length(
     #[wasm_bindgen(unchecked_param_type = "readonly string[]")] second: JsValue,
     #[wasm_bindgen(unchecked_param_type = "number | bigint")] cells: JsValue,
 ) -> Out<JsValue> {
+    refuse_first(
+        &first,
+        &second,
+        &cells,
+        u64::MAX,
+        align::common_length::<()>,
+    )?;
     align::common_length(
         &align_tokens(&first)?,
         &align_tokens(&second)?,
@@ -280,6 +340,13 @@ pub fn align_diff_script(
     #[wasm_bindgen(unchecked_param_type = "readonly string[]")] second: JsValue,
     #[wasm_bindgen(unchecked_param_type = "number | bigint")] cells: JsValue,
 ) -> Out<JsScript> {
+    refuse_first(
+        &first,
+        &second,
+        &cells,
+        align::MAX_CELLS,
+        align::diff_script::<()>,
+    )?;
     align::diff_script(
         &align_tokens(&first)?,
         &align_tokens(&second)?,

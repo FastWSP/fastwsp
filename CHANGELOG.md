@@ -7,6 +7,87 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Fixed
+
+- `ground::lp::verify_feasible` refused with `Overflow` true answers that `feasible` itself gave, where a product or
+  a part of a sum of the check passed 128 bits: `x_1 ≤ −2¹²⁷` with `2¹²⁶ x_0 − x_1 < M` at `(−1/2¹²⁵, −2¹²⁷)`, or a
+  product with no lowest terms in 128 bits. Every sum of the check is now exact, held over the least common
+  multiple of its products' denominators in whole numbers of up to 4,096 limbs (`ground::wide`), and a product is
+  added in time linear in the limbs held. No answer of `feasible` comes near that ceiling, so every one is passed; a
+  forged answer that used to end in `Overflow` now gets its reasons, `M/2 − M` is `−M/2` and `M + M − M` is `M`.
+  LP-STRICT now rests on WIDE-INTEGER and WIDE-RATIONAL
+  ([§6.43 of the design](FASTWSP-SPEC-LLD.md#643-rows-with-strict-ones-a-point-or-multipliers-that-refute-them-lp-strict)).
+- `ground::lp::feasible` took the rows as given, and Bland's rule follows the order of the columns, so turning two
+  rows round could decide a system one way and refuse it with `Overflow` the other: `x ≤ 0` with `−2¹²⁷ x ≤ 0`. The
+  rows are now taken in one order of their own, by the bits their numbers are written in, fewest first, then by the
+  numbers, then a row not strict before the same row strict, and the multipliers are given back in the rows' order.
+  The same rows in any order get the same answer, or the same refusal. Every answer the tests pinned is unchanged.
+- In Python a mark of `feasible` or `verify_feasible` that is not `True` or `False` raised the binding's own
+  `TypeError`; it is now refused with `OutsideDomain`, under the operation `the marks of strict rows`, as JavaScript
+  refuses it.
+- `ground::align::edit_script` and `diff_script` kept their two rows of counts along the second sequence, so a
+  script of none against many tokens took 16 bytes a cell more than the byte a cell the documents state: up to 1 GiB
+  at the ceiling. The rows now run along the shorter sequence: the table is filled row by row when the second is the
+  shorter and column by column when the first is, each cell from the same three cells and taking the same step, so
+  the script is the same. A script's memory is `(m + 1)(n + 1) + 16·(min(m, n) + 1)` bytes and 16 bytes a run, and the
+  memory run holds a script of 4,000,000 tokens against none, both ways round, within a byte a cell and 4 KiB
+  ([§6.41 of the design](FASTWSP-SPEC-LLD.md#641-two-token-sequences-side-by-side-align-edit-align-diff)).
+- In JavaScript the five functions of `ground.align` copied both token arrays into the module's memory before the
+  size of the table was tested, so a call refused for its size first grew that memory, by 65 MB for a million tokens
+  a side, and WebAssembly memory never shrinks. The size is now tested from the arrays' lengths first, with the
+  core's own refusal word for word, and a refused call copies no token.
+- `ground::lex::PunktContextFold::read`, and `Splitter::read` under it, tested each terminator against every one
+  before it, so a record of many terminators was read in time quadratic in them: 2.4 s for 1.6 MB in release. A
+  repeat is now found in a set, and 320,000 terminators read in 0.1 s
+  ([§6.44 of the design](FASTWSP-SPEC-LLD.md#644-a-fold-written-carried-and-gone-on-with-lex-fold-bytes-graph-rows-bytes-rank-collection-bytes)).
+- `ground::lex::PunktFold::read` took a type made of nothing but the full stop, which no call makes, and
+  `result()` then divided by its length of 0: it refused with the error of an interval, or gave a type of length 0.
+  It is now refused with the other types a fold cannot hold.
+- In JavaScript `measure.rank.Collection`'s `documents`, `length`, `terms` and `containing()` were cast to a
+  double, so a collection read with a count past 2⁵³ − 1 told it rounded: 9007199254740993 as 9007199254740992.
+  Each is now a number, or a `BigInt` past 2⁵³ − 1, exact, as every other count of the binding is.
+- Sentences of `ground::span` that said more than the code does. `convert` and `neighbours` refuse a text of
+  another length in bytes and one the marks are found not to fit while it is read; any other text is the
+  caller's to vouch for, with `check_index`, and the documents of the three surfaces now say so. In Python a text
+  with a lone surrogate is refused by Python itself, with `UnicodeEncodeError`, before the crate reads a byte; in
+  JavaScript a number from 2⁵³ is not exact and is refused with `OutsideDomain`, a `BigInt` past the range with
+  `Overflow`; and the TypeScript type of the spans of `cover`, `checkCover`, `nest` and `checkNesting` now takes
+  the records with `start`, `end` and `label` that the binding reads. Each is pinned by a test
+  ([§6.42 of the design](FASTWSP-SPEC-LLD.md#642-offsets-in-three-units-a-tiling-and-a-forest-of-spans-span-units-span-cover-span-nest)).
+- `ground::scan::Matcher::push`, `close` and `find` (SCAN-AHO-CORASICK) under a class walked, at each byte that
+  settles, every name inside the longest match, and tested each against the byte before it, so a text could cost its
+  length times `most_at_once()` and give few hits: with the names `xa`, `xaxa` and so on to 1,000 repeats under the
+  class of `a`, 400,000 bytes of `xa` took a second. Whether a name inside a node stands is fixed by a byte of the
+  node's own, so each node's link to the names inside it now goes, under a class, to the longest that stands, and the
+  walk passes over every name that does not. A push of `n` bytes that gives `h` hits takes fewer than `2n` moves and
+  at most `2(n + h)` steps, and the case above takes 2.5 ms. The hits, the bytes and the digests of tables, matchers,
+  states and lists of hits are unchanged, and so are `most_at_once()` and the memory a matcher holds; while it is made
+  it holds one byte a node more
+  ([§6.45 of the design](FASTWSP-SPEC-LLD.md#645-a-table-of-names-and-every-place-they-stand-in-a-text-scan-trie-scan-aho-corasick)).
+
+### Changed
+
+- The credits of ALIGN-EDIT and ALIGN-DIFF are written again from Wagner & Fischer (1974), read by page: the distance
+  is their table, filled by Algorithm X; their Algorithm Y reads a least trace back trying a deletion first, so the
+  canonical script, which takes a kept token first, is the crate's choice; and the longest common subsequence from the
+  same table, a change priced 2, is their §5, which ALIGN-DIFF no longer claims as its own. SCAN-TRIE is credited to
+  Fredkin (1960), trie memory, in place of a dictionary entry, and SCAN-AHO-CORASICK to Aho & Corasick (1975) read by
+  page: the goto, failure and output functions and Algorithms 1 to 4 as the paper numbers them, with what the crate
+  adds, the boundary class, the scan across chunks, the budget of hits and the checker. The registry, the index, the
+  attributions and the design say so
+  ([§6.41](FASTWSP-SPEC-LLD.md#641-two-token-sequences-side-by-side-align-edit-align-diff) and
+  [§6.45 of the design](FASTWSP-SPEC-LLD.md#645-a-table-of-names-and-every-place-they-stand-in-a-text-scan-trie-scan-aho-corasick)).
+
+### Tests
+
+- The papers' own examples, in Rust, Python and JavaScript: Wagner & Fischer's trace (p. 169) and its split (p. 171),
+  with Algorithms X and Y and the costs of their §5 written out as printed; Aho & Corasick's Fig. 1 (p. 334), the goto,
+  failure and output functions for `he`, `she`, `his` and `hers`, Fig. 2, the states on `ushers`, and Fig. 3
+  (p. 339), the next move of each state on each byte; and Fredkin's Fig. 1 (p. 490), nine words in seventeen nodes.
+  In the crate, every node's links under a class reach exactly the names that stand inside it.
+
 ## 0.9.5
 
 ### Added

@@ -338,7 +338,10 @@ impl UnitIndex {
     /// Refused with `OutsideDomain`: an offset past the end; an offset inside a character (a
     /// byte offset that is not at the start of one, or a UTF-16 offset between the two units of
     /// one), the reason giving the two boundaries beside it, and that also where `from` and `to`
-    /// are the same unit; a text of another length in bytes; and a text the marks do not fit.
+    /// are the same unit; a text of another length in bytes; and a text the marks are found not to
+    /// fit while it is read. Any other text is the caller's to vouch for, with [`check_index`]: a
+    /// text of the same length in bytes that the index was not built from may be answered for the
+    /// text the index was built from.
     pub fn convert(&self, text: &str, offset: usize, from: Unit, to: Unit) -> Result<usize, Error> {
         let (lo, hi) = self.locate(text, offset, from)?;
         if lo != hi {
@@ -2718,5 +2721,19 @@ mod tests {
         many.push(sp(0, 1, 0));
         assert!(cover(1, &many).is_err());
         assert!(!check_cover(1, &many, &one));
+    }
+
+    #[test]
+    fn a_text_of_the_same_bytes_is_the_callers_to_vouch_for() {
+        // "éa" has as many bytes as "aé": the index of "aé" answers for "aé", and only
+        // check_index tells.
+        let index = UnitIndex::new("aé", 1).unwrap();
+        assert!(!check_index("éa", &index));
+        assert_eq!(index.convert("éa", 1, Unit::Scalar, Unit::Byte), Ok(1));
+        let own = UnitIndex::new("éa", 1).unwrap();
+        assert_eq!(own.convert("éa", 1, Unit::Scalar, Unit::Byte), Ok(2));
+        // Where the marks are found not to fit while the text is read, it is refused.
+        let ix = UnitIndex::new("aé€😀z", 4).unwrap();
+        assert!(ix.convert("😀€éaz", 7, Unit::Byte, Unit::Scalar).is_err());
     }
 }

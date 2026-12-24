@@ -2,7 +2,7 @@
 
 # Levels and the tree
 
-The 162 capabilities declare 354 edges they rest on, 214 of them in the tree; 119 they carry; and 48 to a capability that checks them. They fall into 8 levels.
+The 162 capabilities declare 356 edges they rest on, 215 of them in the tree; 119 they carry; and 48 to a capability that checks them. They fall into 8 levels.
 
 A capability rests on the capabilities its result is built from. Level 0 rests on nothing, and level i on something of level i − 1 and nothing higher (Parnas, Proc. 3rd ICSE, 1978, p. 269). The tree keeps each edge that no longer path implies, the transitive reduction (Aho, Garey & Ullman, SIAM J. Comput. 1(2), 1972); the edges it drops are listed beside it.
 
@@ -49,7 +49,7 @@ A capability rests on the capabilities its result is built from. Level 0 rests o
 | LEX-PUNKT-TOKEN | 3 | LEX-PUNKT, LEX-DUNNING | NUM-RATIONAL, LEX-SPLIT |  |  |
 | VEC-INT8 | 1 | NUM-RATIONAL, NUM-COS-FIXED |  |  |  |
 | LP-SIMPLEX | 1 | NUM-RATIONAL |  |  |  |
-| LP-STRICT | 2 | LP-SIMPLEX | NUM-RATIONAL |  |  |
+| LP-STRICT | 2 | LP-SIMPLEX, WIDE-RATIONAL | NUM-RATIONAL, WIDE-INTEGER |  |  |
 | GRAPH-ROWS | 1 | NUM-RATIONAL |  |  |  |
 | GRAPH-PROPAGATE | 2 | GRAPH-ROWS | NUM-RATIONAL |  |  |
 | BITS-SET | 0 |  |  |  |  |

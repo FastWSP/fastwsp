@@ -50,7 +50,9 @@
 //! numeral `i mod 13` for the type: the fold of the text, its result, and the text's marks;
 //! `align`, two sequences of 1,000 tokens, token `i` of the first `t` followed by `i mod 97` and of
 //! the second by `7i mod 89`: their least edit script, dropped, then their least script of
-//! deletions and insertions only, a table of a byte a cell each time;
+//! deletions and insertions only, a table of a byte a cell each time; and, held to a bound and not
+//! printed, the script of 4,000,000 tokens against none, both ways round, each within a byte a
+//! cell and 4 KiB;
 //! `span`, the unit index of a text of 1 MiB at a stride of 64, and the cover and the nesting of
 //! 100,000 spans, 50,000 nested pairs along a line of 1,000,000 positions;
 //! `strict`, rows with strict ones decided and the answer checked: 64 rows of 8 numbers, row `r`'s
@@ -582,6 +584,30 @@ fn main() {
     });
     assert_eq!(costs, (985, 1_640, 180));
     print("align", (peak, held));
+    // A script's table is a byte a cell and its two rows of counts run along the shorter
+    // sequence, so its peak is the same whichever of the two sequences is the long one.
+    let long = vec![1_u8; 4_000_000];
+    let none: [u8; 0] = [];
+    let (tall, _, tall_cost) = measure(|| {
+        edit_script(&long, &none, u64::MAX)
+            .expect("a script")
+            .cost()
+    });
+    let (wide, _, wide_cost) = measure(|| {
+        edit_script(&none, &long, u64::MAX)
+            .expect("a script")
+            .cost()
+    });
+    assert_eq!((tall_cost, wide_cost), (4_000_000, 4_000_000));
+    assert!(
+        tall <= 4_000_001 + 4_096,
+        "a script of 4,000,000 tokens against none: {tall}"
+    );
+    assert!(
+        wide <= 4_000_001 + 4_096,
+        "a script of none against 4,000,000 tokens: {wide}"
+    );
+    drop(long);
     drop((splitter, text));
 
     let mut text = "aé€😀z".repeat(95_325);

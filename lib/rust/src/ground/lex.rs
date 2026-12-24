@@ -106,14 +106,16 @@ fn items<'a>(line: &'a str, name: &str) -> Result<Vec<&'a str>, String> {
     }
 }
 
-/// Items that are one character each, distinct and not spaces.
+/// Items that are one character each, distinct and not spaces. A repeat is found in a set, so
+/// reading `k` items takes time in `k log k`, never `k²`.
 fn chars(items: &[&str], what: &str) -> Result<Vec<char>, String> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(items.len());
+    let mut seen = BTreeSet::new();
     for item in items {
         let mut cs = item.chars();
         match (cs.next(), cs.next()) {
             (Some(c), None) if !c.is_whitespace() => {
-                if out.contains(&c) {
+                if !seen.insert(c) {
                     return Err(format!("{what}: `{c}` is listed twice"));
                 }
                 out.push(c);
@@ -3940,8 +3942,8 @@ impl PunktFold {
     /// [`Error::OutsideDomain`], naming the first field that does not read: bytes that are not
     /// ledger fields; a field missing, out of place or past the end; a number that does not
     /// read; a full stop that is not one character a [`Splitter`] takes as a terminator; an
-    /// alternative not between 0 and 1; a type that is empty, holds a space or is not
-    /// lower-cased, out of order or twice; `periods` that is not the sum of the types' tokens
+    /// alternative not between 0 and 1; a type that is empty, holds a space, is not lower-cased
+    /// or holds nothing but the full stop, out of order or twice; `periods` that is not the sum of the types' tokens
     /// with a full stop; `tokens` below the sum of the types' tokens; and bytes that are not the
     /// one canonical spelling. A type that ends in the full stop is read: [`PunktFold::add`]
     /// makes one where a letter's lower case ends in it, though [`PunktFold::add_counts`]
@@ -3997,8 +3999,13 @@ impl PunktFold {
                 )));
             };
             // A type as `add` makes one: the lower case of a run with no space. It may end in the
-            // full stop, where a letter's lower case does, so that is not asked of it.
-            if word.is_empty() || word.chars().any(char::is_whitespace) || lower(word) != word {
+            // full stop, where a letter's lower case does, so that is not asked of it; but it holds
+            // a character other than the full stop, as every type `add` and `add_counts` make does.
+            if word.is_empty()
+                || word.chars().any(char::is_whitespace)
+                || lower(word) != word
+                || word.chars().all(|c| c == stop)
+            {
                 return Err(f.unread(format!(
                     "the type `{word}` is not written as a fold holds a type"
                 )));
@@ -7752,5 +7759,76 @@ mod fold_bytes_tests {
         fields.push(("pair", "1 ##number## the"));
         fields.push(("pair", "1 a ##number##"));
         assert!(PunktContextFold::read(&rec(&fields)).is_ok());
+    }
+
+    /// The reader judges every mark once, so a record of many terminators takes time in its
+    /// length: 320,000 marks, 1.6 MB, read in milliseconds where a repeat test against every
+    /// earlier mark took seconds in a release build and minutes in a debug one.
+    #[test]
+    fn a_type_of_full_stops_alone_is_refused() {
+        // No call makes one: `add`'s word is the lower case of a run that begins with an
+        // alphanumeric, and `add_counts` refuses a word that ends in the full stop. Its length
+        // would be 0, which `result()` divides by.
+        let head = b"record 10\npunkt-fold\nstop 1\n.\nalternative 6\n99/100\nthreshold 4\n3/10\n";
+        for (tokens, periods, ty) in [
+            ("2", "1", "1 1 ."),
+            ("1", "1", "1 0 ."),
+            ("4", "1", "1 3 ..."),
+        ] {
+            let mut b = head.to_vec();
+            b.extend(
+                format!(
+                    "tokens {}\n{tokens}\nperiods {}\n{periods}\ntype {}\n{ty}\n",
+                    tokens.len(),
+                    periods.len(),
+                    ty.len()
+                )
+                .into_bytes(),
+            );
+            let refused = PunktFold::read(&b).unwrap_err();
+            assert!(
+                matches!(&refused, Error::OutsideDomain { reason, .. }
+                    if reason.contains("is not written as a fold holds a type")),
+                "{ty}: {refused:?}"
+            );
+        }
+        // A type that holds a letter beside the full stop still reads.
+        let mut b = head.to_vec();
+        b.extend(b"tokens 1\n1\nperiods 1\n1\ntype 6\n1 0 .a\n");
+        assert!(PunktFold::read(&b).is_ok());
+    }
+
+    #[test]
+    fn a_context_fold_of_many_terminators_reads_in_linear_time() {
+        let marks: Vec<String> = (0u32..=0x10FFFF)
+            .filter_map(char::from_u32)
+            .filter(|c| !c.is_alphanumeric() && !c.is_whitespace())
+            .take(320_000)
+            .map(|c| c.to_string())
+            .collect();
+        let joined = marks.join(" ");
+        let fields = [
+            ("record", "punkt-context-fold"),
+            ("stop", marks[0].as_str()),
+            ("terminators", joined.as_str()),
+            ("abbreviations", ""),
+            ("collocation", "197/25"),
+            ("starter", "30"),
+            ("ordinals", "yes"),
+            ("tokens", "0"),
+            ("sure", "0"),
+            ("number", "0 0 0"),
+        ];
+        let bytes = rec(&fields);
+        let start = std::time::Instant::now();
+        let fold = PunktContextFold::read(&bytes).expect("a fold of 320,000 terminators");
+        let took = start.elapsed();
+        assert_eq!(fold.bytes(), bytes);
+        let bound = if cfg!(debug_assertions) {
+            20_000
+        } else {
+            1_000
+        };
+        assert!(took < std::time::Duration::from_millis(bound), "{took:?}");
     }
 }

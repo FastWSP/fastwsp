@@ -2090,27 +2090,28 @@ impl JsCollection {
         self.0.merge(&other.0).map_err(refused)
     }
 
-    /// The number of documents, `N`.
-    #[wasm_bindgen(getter)]
-    pub fn documents(&self) -> f64 {
-        self.0.documents() as f64
+    /// The number of documents, `N`: a number, or a `BigInt` past 2⁵³ − 1.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn documents(&self) -> JsValue {
+        tally(self.0.documents())
     }
 
-    /// The documents' summed length, `L`.
-    #[wasm_bindgen(getter)]
-    pub fn length(&self) -> f64 {
-        self.0.length() as f64
+    /// The documents' summed length, `L`: a number, or a `BigInt` past 2⁵³ − 1.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn length(&self) -> JsValue {
+        tally(self.0.length())
     }
 
-    /// The number of distinct terms.
-    #[wasm_bindgen(getter)]
-    pub fn terms(&self) -> f64 {
-        self.0.terms() as f64
+    /// The number of distinct terms: a number, or a `BigInt` past 2⁵³ − 1.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn terms(&self) -> JsValue {
+        tally(self.0.terms() as u64)
     }
 
-    /// The number of documents that contain `term`, `n`.
-    pub fn containing(&self, term: JsValue) -> Out<f64> {
-        Ok(self.0.containing(count(&term)?) as f64)
+    /// The number of documents that contain `term`, `n`: a number, or a `BigInt` past 2⁵³ − 1.
+    #[wasm_bindgen(unchecked_return_type = "number | bigint")]
+    pub fn containing(&self, term: JsValue) -> Out<JsValue> {
+        Ok(tally(self.0.containing(count(&term)?)))
     }
 
     /// The BM25 score of `document` for `query`, at `2^fracBits`, as decimal text.

@@ -74,7 +74,9 @@ impl JsUnitIndex {
 
     /// The offset counted in `source`, as counted in `target`. Refused with `OutsideDomain`: an
     /// offset past the end, an offset inside a character (the reason gives the two boundaries
-    /// beside it), a unit that is not one of the three, and a text the index was not built from.
+    /// beside it), a unit that is not one of the three, a text of another length in bytes, and a
+    /// text the marks are found not to fit while it is read. Any other text is the caller's to
+    /// vouch for, with `check_index`.
     pub fn convert(
         &self,
         text: &str,
@@ -257,7 +259,10 @@ impl JsCover {
 #[wasm_bindgen]
 pub fn span_cover(
     #[wasm_bindgen(unchecked_param_type = "number")] length: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "readonly Span[]")] spans: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "readonly (Span | { start: number; end: number; label: number })[]"
+    )]
+    spans: JsValue,
 ) -> Out<JsCover> {
     span::cover(count(&length)?, &spans_of(&spans)?)
         .map(JsCover)
@@ -271,7 +276,10 @@ pub fn span_cover(
 #[wasm_bindgen]
 pub fn span_check_cover(
     #[wasm_bindgen(unchecked_param_type = "number")] length: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "readonly Span[]")] spans: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "readonly (Span | { start: number; end: number; label: number })[]"
+    )]
+    spans: JsValue,
     cover: &JsCover,
 ) -> Out<bool> {
     Ok(span::check_cover(
@@ -417,7 +425,10 @@ impl JsForest {
 /// span, which contains no position, and more than 2^22 spans.
 #[wasm_bindgen]
 pub fn span_nest(
-    #[wasm_bindgen(unchecked_param_type = "readonly Span[]")] spans: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "readonly (Span | { start: number; end: number; label: number })[]"
+    )]
+    spans: JsValue,
 ) -> Out<JsNesting> {
     span::nest(&spans_of(&spans)?)
         .map(|nesting| JsNesting(Rc::new(nesting)))
@@ -429,7 +440,10 @@ pub fn span_nest(
 /// its child, and the children of each parent, and the roots, do not overlap.
 #[wasm_bindgen]
 pub fn span_check_nesting(
-    #[wasm_bindgen(unchecked_param_type = "readonly Span[]")] spans: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "readonly (Span | { start: number; end: number; label: number })[]"
+    )]
+    spans: JsValue,
     nesting: &JsNesting,
 ) -> Out<bool> {
     Ok(span::check_nesting(&spans_of(&spans)?, &nesting.0))

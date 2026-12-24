@@ -187,26 +187,59 @@ class StrictRows(unittest.TestCase):
                              ([([TOP, 0], 1), ([0, TOP], 1), ([-1, -1], -1)], [False, False, True])):
             with self.assertRaises(Overflow):
                 feasible(rows, strict)
-        for rows, strict, answer in (([([TOP], 0)], [False], ("point", [2], 1)),
-                                     ([([TOP], 0), ([TOP], 0)], [False, False], ("none", [1, 1])),
-                                     ([([1], TOP)], [True], ("point", [TOP], 1))):
-            with self.assertRaises(Overflow) as caught:
-                verify_feasible(rows, strict, answer)
-            self.assertEqual(caught.exception.operation, "rows with strict ones")
-        # A sum is taken over the common denominator of its two fractions: TOP/2 - TOP is refused there, though
-        # -TOP/2 fits; by two halves both sums fit, and the rows are refuted.
+        # The checker's sums are exact past 128 bits: a part past them is compared, never refused.
+        for rows, strict, answer, reasons in (
+                ([([TOP], 0)], [False], ("point", [2], 1), [f"x does not meet row 0: a · x = {2 * TOP} > 0"]),
+                ([([TOP], 0), ([TOP], 0)], [False, False], ("none", [1, 1]),
+                 ["the rows combined by y are not 0", "Σ y_r β_r = 0 and y uses no strict row"]),
+                ([([1], TOP)], [True], ("point", [TOP], 1),
+                 [f"x does not meet strict row 0 by the gap: a · x + gap = {TOP + 1} > {TOP}"]),
+                ([([1], TOP), ([1], TOP)], [False, False], ("none", [1, 1]),
+                 ["the rows combined by y are not 0", f"Σ y_r β_r = {2 * TOP} is above zero"])):
+            self.assertEqual(verify_feasible(rows, strict, answer), reasons)
+            self.assertEqual(reference.check(rows, strict, answer), reasons)
+            self.assertFalse(reference.overflows(rows, strict, answer))
+        # TOP/2 - TOP over the common denominator 2 passes 128 bits and is still exact; by two halves the rows are
+        # refuted.
         between = [([1], TOP), ([-1], -TOP)]
-        with self.assertRaises(Overflow):
-            verify_feasible(between, [True, False], ("none", [F(1, 2), 1]))
+        self.assertEqual(verify_feasible(between, [True, False], ("none", [F(1, 2), 1])),
+                         ["the rows combined by y are not 0"])
         self.assertEqual(verify_feasible(between, [True, False], ("none", [F(1, 2), F(1, 2)])), [])
-        # The sums are added in order, so a part may pass 128 bits where the whole would fit.
+        # A part of a sum may pass 128 bits where the whole fits: the whole is what is compared.
         wide = [([TOP, TOP, -TOP], TOP)]
-        with self.assertRaises(Overflow):
-            verify_feasible(wide, [False], ("point", [1, 1, 1], 1))
+        self.assertEqual(verify_feasible(wide, [False], ("point", [1, 1, 1], 1)), [])
         self.assertEqual(verify_feasible(wide, [False], ("point", [1, -1, 1], 1)), [])
+        # Every answer feasible gives is passed, where a product of the checker's passes 128 bits.
+        for rows, strict in (([([0, 1], LOW), ([1 << 126, -1], TOP)], [False, True]),
+                             ([([1 << 62, 1 << 62], 1 << 62), ([TOP, 0], (1 << 64) - 1)], [False, False])):
+            answer = feasible(rows, strict)
+            self.assertEqual(answer[0], "point")
+            self.assertEqual(verify_feasible(rows, strict, answer), [])
+            self.assertEqual(reference.check(rows, strict, answer), [])
+        # The rows are taken in one order of their own: turned round, they are decided the same.
+        for rows, strict in (([([1], 0), ([LOW], 0)], [False, False]),
+                             ([([0], LOW), ([0], LOW), ([-(1 << 64)], 1 << 126), ([0], 1 << 100)],
+                              [False, True, False, True])):
+            given = feasible(rows, strict)
+            turned = feasible(rows[::-1], strict[::-1])
+            self.assertEqual(given[0], turned[0])
+            self.assertEqual(given[1:], turned[1:] if given[0] == "point" else (turned[1][::-1],))
         # A number that no 128 bits hold does not cross at all.
         with self.assertRaises(Overflow):
             feasible([([1 << 127], 0)], [False])
+
+    def test_a_mark_that_is_not_true_or_false_is_refused_as_outside_the_domain(self):
+        # As JavaScript refuses it: OutsideDomain under the marks' own name, never a TypeError of the binding's.
+        for strict, reason in (([1], "1 is not True or False"), ([None], "None is not True or False"),
+                               (["yes"], "'yes' is not True or False"), ("ab", "'ab' is not a list")):
+            for run in (lambda: feasible([([1], 1)], strict),
+                        lambda: verify_feasible([([1], 1)], strict, ("point", [0], 1))):
+                with self.assertRaises(OutsideDomain) as caught:
+                    run()
+                self.assertEqual((caught.exception.operation, caught.exception.reason),
+                                 ("the marks of strict rows", reason))
+        answer = feasible([([1], 1)], (True,))
+        self.assertEqual((answer[0], verify_feasible([([1], 1)], (True,), answer)), ("point", []))
 
     def test_the_bytes_and_digests_are_the_ones_stated(self):
         for answer, length, header, digest in BYTES:
@@ -295,8 +328,8 @@ def small_rows(n):
 
 def checked(case, rows, strict, answer):
     """The checker's result beside the reference's: the same reasons word for word, or Overflow exactly where a
-    product or a partial sum of the checker's stated order needs more than 128 bits. Returns the reasons, or None
-    for an overflow."""
+    number of the checker's sums needs more than 4,096 limbs, which none of these reach. Returns the reasons, or
+    None for an overflow."""
     if reference.overflows(rows, strict, answer):
         with case.assertRaises(Overflow, msg=(rows, strict, answer)) as caught:
             verify_feasible(rows, strict, answer)

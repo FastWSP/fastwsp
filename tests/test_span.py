@@ -182,6 +182,26 @@ class Units(unittest.TestCase):
             ix.convert(E1, 2**64 - 1, "scalar", "byte")
         self.assertEqual(UnitIndex(E1, 2**64 - 1).marks, 0)
 
+    def test_a_lone_surrogate_is_refused_by_python_before_the_crate(self):
+        # A str with a lone surrogate has no UTF-8: Python refuses it before the crate reads a byte, with its own
+        # UnicodeEncodeError and none of the six refusals. JavaScript replaces it with U+FFFD (test_js_span.mjs).
+        lone, ix = "a\ud800b", UnitIndex("abc", 1)
+        for call in (lambda: UnitIndex(lone, 1), lambda: ix.convert(lone, 0, "byte", "byte"),
+                     lambda: ix.neighbours(lone, 0, "byte"), lambda: check_index(lone, ix)):
+            with self.assertRaises(UnicodeEncodeError):
+                call()
+
+    def test_a_text_of_the_same_bytes_is_the_callers_to_vouch_for(self):
+        # "éa" has the bytes of "aé" in number: the index of "aé" answers for "aé", and only check_index tells.
+        ix = UnitIndex("aé", 1)
+        self.assertFalse(check_index("éa", ix))
+        self.assertEqual(ix.convert("éa", 1, "scalar", "byte"), 1)
+        self.assertEqual(UnitIndex("éa", 1).convert("éa", 1, "scalar", "byte"), 2)
+        # Where the marks are found not to fit while the text is read, it is refused.
+        with self.assertRaises(OutsideDomain):
+            UnitIndex("aé€😀z", 4).convert("😀€éaz", 7, "byte", "scalar")
+        self.assertEqual(ix.convert("aé", 1, "byte", "scalar"), 1)
+
     def test_bytes_that_are_not_canonical_are_refused(self):
         good = UnitIndex(E1, 4).bytes()
         for data, word in ((b"", "header"), (b"span-units 2\n", "header"), (good[:20], "the bytes end inside the stride"),

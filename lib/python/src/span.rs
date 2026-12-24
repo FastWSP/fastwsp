@@ -50,14 +50,18 @@ impl PyUnitIndex {
         self.0.marks()
     }
 
-    /// The text's length in `unit`; `length("scalar")` is `len(text)`.
+    /// The text's length in `unit`; `length("scalar")` is `len(text)`. A text with a lone surrogate
+    /// has no UTF-8, and Python refuses it with its own `UnicodeEncodeError` before the crate reads
+    /// a byte, in every call that takes a text.
     fn length(&self, unit: &str) -> PyResult<usize> {
         Ok(self.0.len(unit_of(unit)?))
     }
 
     /// The offset counted in `source`, as counted in `target`. Refused with `OutsideDomain`: an
     /// offset past the end, an offset inside a character (the reason gives the two boundaries
-    /// beside it), a unit that is not one of the three, and a text the index was not built from.
+    /// beside it), a unit that is not one of the three, a text of another length in bytes, and a
+    /// text the marks are found not to fit while it is read. Any other text is the caller's to
+    /// vouch for, with `check_index`.
     fn convert(
         &self,
         text: &str,

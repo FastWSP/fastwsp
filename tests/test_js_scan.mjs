@@ -294,3 +294,63 @@ test("ground.scan: each whole number that crosses is taken, or refused by name",
   assert.equal(hitsBytes([{ start: 2n ** 32n, end: 2n ** 64n - 1n, pattern: 2 ** 32 - 1 }]).length, 32);
   assert.deepEqual([t.name(2 ** 32 - 1), m.find(u8("he"), 2 ** 32 - 1)], [undefined, hits([[0, 2, 0]])]);
 });
+
+// Aho & Corasick 1975, Fig. 1 (p. 334): each state of the machine for he, she, his and hers by the string that
+// represents it (p. 337), in the order Algorithm 2 enters them (p. 336).
+const STATES = ["", "h", "he", "s", "sh", "she", "hi", "his", "her", "hers"];
+// The string that represents the state a scan stands in, after the chunks: the suffix the state's bytes carry.
+function after(m, ...chunks) {
+  const s = m.start();
+  for (const chunk of chunks) m.push(s, chunk, 2 ** 32 - 1);
+  const b = m.stateBytes(s);
+  return text(b.slice(64, 64 + Number(new DataView(b.buffer, b.byteOffset).getBigUint64(48, true))));
+}
+
+test("ground.scan: Aho and Corasick's Fig. 1 (p. 334), the goto, failure and output functions", () => {
+  const m = new Matcher(table(E1, 100), u8(""));
+  assert.equal(m.names().nodes(), STATES.length);
+  // (a) Each state is reached by its string, and from state 0 every symbol but h and s leads back to 0.
+  for (const u of STATES) assert.equal(after(m, u8(u)), u);
+  const away = [];
+  for (let b = 0; b < 256; b++) if (after(m, Uint8Array.of(b)) !== "") away.push(b);
+  assert.deepEqual(away, [..."hs"].map((c) => c.charCodeAt(0)));
+  // (b) f(s) is the state of the longest proper suffix that begins a keyword (Lemma 1, p. 337).
+  [0, 0, 0, 1, 2, 0, 3, 0, 3].forEach((f, i) => assert.equal(after(m, u8(STATES[i + 1].slice(1))), STATES[f], `f(${i + 1})`));
+  // (c) The output function: the keywords that end where the state's string ends.
+  const output = { 2: ["he"], 5: ["she", "he"], 7: ["his"], 9: ["hers"] };
+  STATES.forEach((u, s) => {
+    const ending = m.find(u8(u), 9).filter((h) => h.end === u.length).map((h) => text(m.names().name(h.pattern)));
+    assert.deepEqual(ending, output[s] ?? [], `output(${s})`);
+  });
+});
+
+test("ground.scan: Aho and Corasick's Fig. 2 (p. 334) on ushers and Fig. 3 (p. 339), the next moves", () => {
+  const m = new Matcher(table(E1, 100), u8(""));
+  const ushers = "ushers";
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((i) => after(m, u8(ushers.slice(0, i)))), [0, 0, 3, 4, 5, 8, 9].map((s) => STATES[s]));
+  assert.deepEqual(m.find(u8(ushers), 3), hits([[1, 4, 3], [2, 4, 0], [2, 6, 1]]));
+  const moves = [[[0], { h: 1, s: 3 }], [[1], { e: 2, i: 6, h: 1, s: 3 }], [[9, 7, 3], { h: 4, s: 3 }],
+    [[5, 2], { r: 8, h: 1, s: 3 }], [[6], { s: 7, h: 1 }], [[4], { e: 5, i: 6, h: 1, s: 3 }], [[8], { s: 9, h: 1 }]];
+  let cells = 0;
+  for (const [states, named] of moves) {
+    for (const s of states) {
+      for (let b = 0; b < 256; b++) {
+        const to = named[String.fromCharCode(b)] ?? 0;
+        assert.equal(after(m, u8(STATES[s]), Uint8Array.of(b)), STATES[to], `δ(${s}, ${b})`);
+        cells++;
+      }
+    }
+  }
+  assert.equal(cells, 10 * 256);
+});
+
+test("ground.scan.Names: Fredkin's Fig. 1 (p. 490), nine words in seventeen registers", () => {
+  const words = ["DAB", "BAD", "BADE", "BE", "BED", "BEAD", "CAB", "CAD", "A"];
+  const t = table(words, 17);
+  assert.deepEqual([t.len(), t.nodes()], [9, 17]);
+  [...words].sort().forEach((w, i) => assert.equal(t.number(u8(w)), i));
+  // "DE... and A..., for example, do not have paths in Fig. 1" (p. 491), and a path that ends at no word is none.
+  for (const other of ["B", "BA", "BEA", "C", "CA", "D", "DA", "DE", "AB", "BEDS", "E"]) assert.equal(t.number(u8(other)), undefined, other);
+  assert.equal(t.longestPrefix(u8("BEADS")), t.number(u8("BEAD")));
+  assert.throws(() => table(words, 16), refused("OutsideDomain"));
+});

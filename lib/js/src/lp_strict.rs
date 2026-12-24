@@ -97,7 +97,8 @@ fn feasible_given(v: &JsValue) -> Out<lp::Feasible> {
 /// Refused with `OutsideDomain` when the marks are not as many as the rows, a row's width is not
 /// the first row's, or `m` rows of `n` numbers need more than 1,048,576 numbers, counted as
 /// `(m + 1)(n + 2) + (n + 1)(m + n + 3)`; and with `Overflow` when a number past 128 bits is
-/// needed.
+/// needed. The rows are taken in one order of their own, so the order they are given in decides
+/// nothing: the same rows get the same answer, its multipliers following their rows.
 #[wasm_bindgen]
 pub fn lp_feasible(rows: JsValue, strict: JsValue) -> Out<JsValue> {
     feasible_out(&lp::feasible(&lp_rows(&rows)?, &marks(&strict)?).map_err(refused)?)
@@ -106,8 +107,9 @@ pub fn lp_feasible(rows: JsValue, strict: JsValue) -> Out<JsValue> {
 /// The reasons an answer of `feasible` does not hold for `rows` and the marks `strict`, checked
 /// exactly against them alone; empty when it holds. An answer that does not read, or a vector of
 /// the wrong length, is a reason. Refused with `OutsideDomain` when the marks are not as many as
-/// the rows or a row's width is not the first row's, and with `Overflow` when a product, or a sum
-/// over the common denominator of its fractions, needs more than 128 bits.
+/// the rows or a row's width is not the first row's. Every sum is exact past 128 bits, in whole
+/// numbers of up to 4,096 limbs, and `Overflow` only past them, which no answer of `feasible`
+/// reaches.
 #[wasm_bindgen]
 pub fn lp_verify_feasible(rows: JsValue, strict: JsValue, answer: JsValue) -> Out<Vec<String>> {
     let (rows, strict) = (lp_rows(&rows)?, marks(&strict)?);

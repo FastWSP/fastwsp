@@ -410,6 +410,11 @@ class Refusals(unittest.TestCase):
             # Out of order, or twice.
             (collection_read, written(fields(E4)[:3] + [("term", "1 2"), ("term", "0 1")]), "the term 0 is out of order or twice"),
             (punkt_fold_read, more(E2, ("type", "2 0 dr")), "the type `dr` is out of order or twice"),
+            # A type of full stops alone, which no call makes.
+            (punkt_fold_read, more(changed(changed(E1, 4, ("tokens", "1")), 5, ("periods", "1")), ("type", "1 0 .")),
+             "the type `.` is not written as a fold holds a type"),
+            (punkt_fold_read, more(changed(changed(E1, 4, ("tokens", "4")), 5, ("periods", "1")), ("type", "1 3 ...")),
+             "the type `...` is not written as a fold holds a type"),
             # What a value's own counting keeps.
             (collection_read, written(fields(E4)[:3] + [("term", "0 4")]), "the term 0 is in 4 of 3 documents"),
             (collection_read, changed(E5, 2, ("length", "5")), "`length` is 5 where there is no document"),

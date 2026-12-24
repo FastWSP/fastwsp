@@ -549,11 +549,85 @@ class Reference(unittest.TestCase):
             self.assertEqual((hits_bytes(hits), hits_digest(hits)), (R.hits_bytes(hits), R.digest(R.hits_bytes(hits))))
 
 
+# Aho & Corasick 1975, Fig. 1 (p. 334): each state of the machine for he, she, his and hers by the string that
+# represents it (p. 337), in the order Algorithm 2 enters them (p. 336).
+STATES = [b"", b"h", b"he", b"s", b"sh", b"she", b"hi", b"his", b"her", b"hers"]
+
+
+def standing_in(m, s):
+    """The string that represents the state a scan stands in: the suffix the state's bytes carry."""
+    b = m.state_bytes(s)
+    return b[64:64 + int.from_bytes(b[48:56], "little")]
+
+
+def after(m, *chunks):
+    s = m.start()
+    for chunk in chunks:
+        m.push(s, chunk, 2**32 - 1)
+    return standing_in(m, s)
+
+
+class ThePapers(unittest.TestCase):
+    def test_aho_and_corasick_figure_1_on_page_334(self):
+        m = Matcher(Names(E1, 100), b"")
+        self.assertEqual(m.names().nodes(), len(STATES))
+        # (a) Each state is reached by its string, and from state 0 every symbol but h and s leads back to 0.
+        for u in STATES:
+            self.assertEqual(after(m, u), u)
+        self.assertEqual([b for b in range(256) if after(m, bytes([b])) != b""], list(b"hs"))
+        # (b) The failure function: f(s) is the state of the longest proper suffix that begins a keyword (Lemma 1,
+        # p. 337), which the machine reaches on the string less its first symbol.
+        for s, f in zip(range(1, 10), [0, 0, 0, 1, 2, 0, 3, 0, 3]):
+            self.assertEqual(after(m, STATES[s][1:]), STATES[f], s)
+        # (c) The output function: the keywords that end where the state's string ends.
+        output = {2: [b"he"], 5: [b"she", b"he"], 7: [b"his"], 9: [b"hers"]}
+        for s, u in enumerate(STATES):
+            ending = [m.names().name(j) for start, end, j in m.find(u, 9) if end == len(u)]
+            self.assertEqual(ending, output.get(s, []), s)
+
+    def test_aho_and_corasick_figure_2_on_page_334_and_figure_3_on_page_339(self):
+        m = Matcher(Names(E1, 100), b"")
+        text = b"ushers"
+        self.assertEqual([after(m, text[:i]) for i in range(7)], [STATES[s] for s in (0, 0, 3, 4, 5, 8, 9)])
+        # "she" and "he" at the end of position four.
+        self.assertEqual(m.find(text, 3), [(1, 4, 3), (2, 4, 0), (2, 6, 1)])
+        # Fig. 3: the next move of each state on each symbol, the dot standing for every symbol not named above it.
+        moves = [((0,), {b"h": 1, b"s": 3}), ((1,), {b"e": 2, b"i": 6, b"h": 1, b"s": 3}),
+                 ((9, 7, 3), {b"h": 4, b"s": 3}), ((5, 2), {b"r": 8, b"h": 1, b"s": 3}),
+                 ((6,), {b"s": 7, b"h": 1}), ((4,), {b"e": 5, b"i": 6, b"h": 1, b"s": 3}), ((8,), {b"s": 9, b"h": 1})]
+        cells = 0
+        for states, named in moves:
+            for s in states:
+                for b in range(256):
+                    self.assertEqual(after(m, STATES[s], bytes([b])), STATES[named.get(bytes([b]), 0)], (s, b))
+                    cells += 1
+        self.assertEqual(cells, 10 * 256)
+
+    def test_fredkin_figure_1_on_page_490(self):
+        # DAB, BAD, BADE, BE, BED, BEAD, CAB, CAD and A, in the portal register and sixteen more.
+        words = [b"DAB", b"BAD", b"BADE", b"BE", b"BED", b"BEAD", b"CAB", b"CAD", b"A"]
+        t = Names(words, 17)
+        self.assertEqual((len(t), t.nodes()), (9, 17))
+        self.assertEqual([t.number(w) for w in sorted(words)], list(range(9)))
+        # "DE... and A..., for example, do not have paths in Fig. 1" (p. 491), and a path that ends at no word is none.
+        for other in (b"B", b"BA", b"BEA", b"C", b"CA", b"D", b"DA", b"DE", b"AB", b"BEDS", b"E"):
+            self.assertIsNone(t.number(other), other)
+        self.assertEqual(t.longest_prefix(b"BEADS"), t.number(b"BEAD"))
+        with self.assertRaises(fastwsp.OutsideDomain):
+            Names(words, 16)
+
+
 class TheCredit(unittest.TestCase):
-    def test_neither_capability_is_left_without_the_record_it_was_built_from(self):
-        credits = {c.code: (c.credit, c.relation) for c in registry.capabilities() if c.code.startswith("SCAN-")}
-        self.assertEqual(credits, {"SCAN-TRIE": ("Black 2019", "extended"),
-                                   "SCAN-AHO-CORASICK": ("Aho & Corasick 1975", "extended")})
+    def test_each_capability_is_credited_to_the_paper_read_by_page(self):
+        found = {c.code: c for c in registry.capabilities() if c.code.startswith("SCAN-")}
+        self.assertEqual({code: (c.credit, c.relation) for code, c in found.items()},
+                         {"SCAN-TRIE": ("Fredkin 1960", "extended"),
+                          "SCAN-AHO-CORASICK": ("Aho & Corasick 1975", "extended")})
+        for code, c in found.items():
+            read = f"{c.method} {c.departure}"
+            self.assertIn("p. ", read, code)
+            for unread in ("not yet read", "abstract", "dictionary", "from the definition", "from its definition"):
+                self.assertNotIn(unread, read, code)
 
 
 if __name__ == "__main__":

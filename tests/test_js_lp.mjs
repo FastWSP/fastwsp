@@ -123,18 +123,30 @@ test("ground.lp: what rows with strict ones refuse keeps its name and its words"
   // A number past 128 bits, in a step of the program or in a sum of the checker's.
   refusal(() => feasible([[[LOW], 0]], [true]), "Overflow");
   refusal(() => feasible([[[TOP, 0], 1], [[0, TOP], 1], [[-1, -1], -1]], [false, false, true]), "Overflow");
-  refusal(() => verifyFeasible([[[TOP], 0]], [false], ["point", [2], 1]), "Overflow", { operation: "rows with strict ones" });
-  refusal(() => verifyFeasible([[[TOP], 0], [[TOP], 0]], [false, false], ["none", [1, 1]]), "Overflow",
-    { operation: "rows with strict ones" });
-  // A sum is taken over the common denominator of its two fractions: TOP/2 - TOP is refused there, though
-  // -TOP/2 fits; by two halves both sums fit, and the rows are refuted.
+  // The checker's sums are exact past 128 bits: a part past them is compared, never refused.
+  assert.deepEqual(verifyFeasible([[[TOP], 0]], [false], ["point", [2], 1]),
+    [`x does not meet row 0: a · x = ${2n * TOP} > 0`]);
+  assert.deepEqual(verifyFeasible([[[TOP], 0], [[TOP], 0]], [false, false], ["none", [1, 1]]),
+    ["the rows combined by y are not 0", "Σ y_r β_r = 0 and y uses no strict row"]);
+  assert.deepEqual(verifyFeasible([[[1], TOP]], [true], ["point", [TOP], 1]),
+    [`x does not meet strict row 0 by the gap: a · x + gap = ${TOP + 1n} > ${TOP}`]);
+  // TOP/2 - TOP over the common denominator 2 passes 128 bits and is still exact; by two halves the rows are refuted.
   const between = [[[1], TOP], [[-1], -TOP]];
-  refusal(() => verifyFeasible(between, [true, false], ["none", ["1/2", 1]]), "Overflow",
-    { operation: "rows with strict ones" });
+  assert.deepEqual(verifyFeasible(between, [true, false], ["none", ["1/2", 1]]), ["the rows combined by y are not 0"]);
   assert.deepEqual(verifyFeasible(between, [true, false], ["none", ["1/2", "1/2"]]), []);
-  // The sums are added in order, so a part may pass 128 bits where the whole would fit.
-  refusal(() => verifyFeasible([[[TOP, TOP, -TOP], TOP]], [false], ["point", [1, 1, 1], 1]), "Overflow");
+  // A part of a sum may pass 128 bits where the whole fits: the whole is what is compared.
+  assert.deepEqual(verifyFeasible([[[TOP, TOP, -TOP], TOP]], [false], ["point", [1, 1, 1], 1]), []);
   assert.deepEqual(verifyFeasible([[[TOP, TOP, -TOP], TOP]], [false], ["point", [1, -1, 1], 1]), []);
+  // Every answer feasible gives is passed, where a product of the checker's passes 128 bits; and rows turned round
+  // are decided the same, since they are taken in one order of their own.
+  for (const [rows, strict] of [[[[[0, 1], LOW], [[1n << 126n, -1], TOP]], [false, true]],
+    [[[[1n << 62n, 1n << 62n], 1n << 62n], [[TOP, 0], (1n << 64n) - 1n]], [false, false]]]) {
+    const answer = feasible(rows, strict);
+    assert.equal(answer[0], "point");
+    assert.deepEqual(verifyFeasible(rows, strict, answer), []);
+  }
+  assert.deepEqual(feasible([[[1], 0], [[LOW], 0]], [false, false]), ["point", ["0"], "1"]);
+  assert.deepEqual(feasible([[[LOW], 0], [[1], 0]], [false, false]), ["point", ["0"], "1"]);
   // A number that 128 bits do not hold is refused in the rows, and in an answer it does not read.
   for (const wide of [1n << 127n, -(1n << 127n) - 1n, `1/${1n << 127n}`]) {
     refusal(() => feasible([[[wide], 1]], [false]), "Overflow");

@@ -9,9 +9,8 @@ words of the checker's documentation, in `Fraction`s that never overflow.
 - `largest_gap(rows, strict)`: the largest gap at most 1 that a point keeps from every strict row, by elimination
   on the rows with the gap as one more unknown; `None` where no point meets the rows even without their marks.
 - `check(rows, strict, answer)`: the checker's reasons, word for word; `Refused` where the input itself is refused.
-- `overflows(rows, strict, answer)`: whether a product or a partial sum of the checker, in its stated order,
-  needs more than 128 bits: a product in lowest terms, a sum as two fractions are added, over their common
-  denominator.
+- `overflows(rows, strict, answer)`: whether a number of the checker's sums needs more than 4,096 limbs of 64
+  bits, each sum held over the least common multiple of its products' denominators.
 - `to_bytes(answer)`, `read(data)`, `digest(answer)`: the canonical bytes, their strict reading and their SHA-256.
 """
 
@@ -129,46 +128,60 @@ def fits(value):
     return LOW <= value.numerator <= TOP and value.denominator <= TOP
 
 
-def added(a, b):
-    """The sum of two fractions as they are added over their common denominator, or `None` where a numerator
-    brought to that denominator, the two added, or the denominator itself needs more than 128 bits. A zero is
-    added as it stands."""
-    if a == 0 or b == 0:
-        return a + b
-    shared = math.gcd(a.denominator, b.denominator)
-    left, right = a.numerator * (b.denominator // shared), b.numerator * (a.denominator // shared)
-    if not all(LOW <= v <= TOP for v in (left, right, left + right, a.denominator * (b.denominator // shared))):
-        return None
-    return a + b
+LIMBS = 4096
+
+
+def limbs(v):
+    """The 64-bit limbs a whole number's magnitude needs."""
+    return (abs(v).bit_length() + 63) // 64
 
 
 def overflows(rows, strict, answer):
-    """True where a product or a partial sum of the checker needs more than 128 bits: a product in lowest terms,
-    a sum as `added` adds it. Its order: each `a_r · x` from column 0 upward, each product formed and then added,
-    then the gap added on a strict row that `x` meets; `Σ y_r a_r` a column at a time, rows ascending; then
-    `Σ y_r β_r`, rows ascending."""
+    """True where a number of the checker's sums needs more than 4,096 limbs. A sum is `N / E`, `E` the least
+    common multiple of its products' denominators: a product `u · v` with no zero in it is `c / d`, its numerator
+    and denominator multiplied unreduced; with `g = gcd(E, d)`, `N` becomes `N · (d / g) + c · (E / g)` and `E`
+    becomes `E · (d / g)`; a sum is compared with a right side `β` as `N · den(β)` against `num(β) · E`. Its
+    order: each `a_r · x`, with the gap added on a strict row that `x` meets; `Σ y_r a_r` a column at a time;
+    then `Σ y_r β_r`. A product is refused from its parts' limbs before it is formed, where they add to more than
+    the ceiling and one."""
     m, n = shape(rows, strict)
 
-    def total(pairs):
-        value = Fraction(0)
-        for u, v in pairs:
-            product = Fraction(u) * Fraction(v)
-            if not fits(product):
+    def product(a, b):
+        if a and b and limbs(a) + limbs(b) - 1 > LIMBS:
+            return None
+        v = a * b
+        return None if limbs(v) > LIMBS else v
+
+    def total(pairs, beta=None, gap=None):
+        top, bottom = 0, 1
+        terms = list(pairs) + ([(gap, 1)] if gap is not None else [])
+        for u, v in terms:
+            u, v = Fraction(u), Fraction(v)
+            if u == 0 or v == 0:
+                continue
+            c, d = product(u.numerator, v.numerator), product(u.denominator, v.denominator)
+            if c is None or d is None:
                 return None
-            value = added(value, product)
-            if value is None:
+            g = math.gcd(bottom, d)
+            parts = (product(top, d // g), product(c, bottom // g), product(bottom, d // g))
+            if None in parts or limbs(parts[0] + parts[1]) > LIMBS:
                 return None
-        return value
+            top, bottom = parts[0] + parts[1], parts[2]
+        if beta is not None:
+            beta = Fraction(beta)
+            if product(top, beta.denominator) is None or product(beta.numerator, bottom) is None:
+                return None
+        return top, bottom
 
     if answer[0] == "point":
         _, x, gap = answer
         if len(x) != n:
             return False
         for r, (a, beta) in enumerate(rows):
-            ax = total(zip(a, x))
-            if ax is None:
+            if total(zip(a, x), beta) is None:
                 return True
-            if ax <= Fraction(beta) and strict[r] and added(ax, Fraction(gap)) is None:
+            met = sum((Fraction(u) * Fraction(v) for u, v in zip(a, x)), Fraction(0)) <= Fraction(beta)
+            if met and strict[r] and total(zip(a, x), beta, gap) is None:
                 return True
         return False
     _, y = answer
