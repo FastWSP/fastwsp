@@ -53,7 +53,8 @@
 //! the second by `7i mod 89`: their least edit script, dropped, then their least script of
 //! deletions and insertions only, a table of a byte a cell each time; and, held to a bound and not
 //! printed, the script of 4,000,000 tokens against none, both ways round, each within a byte a
-//! cell and 4 KiB;
+//! cell and 4 KiB, and `kitten` against `sitting` with each allocation of each script function in
+//! turn not given, refused before any two tokens are compared, and with all given, made after 42;
 //! `span`, the unit index of a text of 1 MiB at a stride of 64, and the cover and the nesting of
 //! 100,000 spans, 50,000 nested pairs along a line of 1,000,000 positions;
 //! `strict`, rows with strict ones decided and the answer checked: 64 rows of 8 numbers, row `r`'s
@@ -204,20 +205,33 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use workload::{domain, networks, points};
 
 /// The system's allocator, counting: the bytes allocated now, and the most at once since the last
-/// reset.
+/// reset; and, where asked, not giving one allocation, as an allocator that has run out does not.
 struct Counting;
 
 static NOW: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
+/// While not 0, the number, counted from 1 in `ASKED`, of the one allocation that is not given.
+static WITHHELD: AtomicUsize = AtomicUsize::new(0);
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether an allocation is given: every one is, but the one `WITHHELD` names.
+fn given() -> bool {
+    let withheld = WITHHELD.load(Relaxed);
+    withheld == 0 || ASKED.fetch_add(1, Relaxed) + 1 != withheld
+}
 
 fn grew(by: usize) {
     let now = NOW.fetch_add(by, Relaxed) + by;
     PEAK.fetch_max(now, Relaxed);
 }
 
-// SAFETY: every call is passed unchanged to the system's allocator; only the counts are added.
+// SAFETY: every call is passed unchanged to the system's allocator, but the one `WITHHELD` names,
+// which is answered with null as a failed allocation is; only the counts are added.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        if !given() {
+            return std::ptr::null_mut();
+        }
         // SAFETY: the caller's contract for `alloc`, passed on.
         let p = unsafe { System.alloc(layout) };
         if !p.is_null() {
@@ -227,6 +241,9 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        if !given() {
+            return std::ptr::null_mut();
+        }
         // SAFETY: the caller's contract for `alloc_zeroed`, passed on.
         let p = unsafe { System.alloc_zeroed(layout) };
         if !p.is_null() {
@@ -242,6 +259,9 @@ unsafe impl GlobalAlloc for Counting {
     }
 
     unsafe fn realloc(&self, p: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        if !given() {
+            return std::ptr::null_mut();
+        }
         // SAFETY: the caller's contract for `realloc`, passed on.
         let q = unsafe { System.realloc(p, layout, size) };
         if !q.is_null() {
@@ -266,6 +286,21 @@ fn measure<T>(work: impl FnOnce() -> T) -> (usize, usize, T) {
     let (peak, now) = (PEAK.load(Relaxed), NOW.load(Relaxed));
     (peak - start, now.saturating_sub(start), out)
 }
+
+/// How often two `Compared` tokens have been compared since the count was set.
+static COMPARED: AtomicUsize = AtomicUsize::new(0);
+
+/// A token that counts each comparison of two of its kind.
+struct Compared(u8);
+
+impl PartialEq for Compared {
+    fn eq(&self, other: &Self) -> bool {
+        COMPARED.fetch_add(1, Relaxed);
+        self.0 == other.0
+    }
+}
+
+impl Eq for Compared {}
 
 fn print(case: &str, (peak, held): (usize, usize)) {
     println!(
@@ -680,6 +715,34 @@ fn main() {
         "a script of none against 4,000,000 tokens: {wide}"
     );
     drop(long);
+    // Each work of a script is known before its first cell: with each of its allocations in turn
+    // not given, both script functions are refused before any two tokens are compared, and with
+    // every allocation given they make their scripts.
+    for script in [edit_script::<Compared>, diff_script::<Compared>] {
+        let first: Vec<Compared> = b"kitten".iter().map(|&b| Compared(b)).collect();
+        let second: Vec<Compared> = b"sitting".iter().map(|&b| Compared(b)).collect();
+        let mut withheld = 1;
+        loop {
+            COMPARED.store(0, Relaxed);
+            ASKED.store(0, Relaxed);
+            WITHHELD.store(withheld, Relaxed);
+            let made = script(&first, &second, u64::MAX);
+            WITHHELD.store(0, Relaxed);
+            let compared = COMPARED.load(Relaxed);
+            match made {
+                Ok(made) => {
+                    assert!(withheld > 1 && made.cost() > 0 && compared == 42);
+                    break;
+                }
+                Err(fastwsp::Error::OutsideDomain { reason, .. }) => assert!(
+                    compared == 0 && reason.ends_with("cannot be reserved"),
+                    "allocation {withheld} not given: refused after {compared} comparisons, {reason}"
+                ),
+                Err(other) => panic!("allocation {withheld} not given: {other}"),
+            }
+            withheld += 1;
+        }
+    }
     drop((splitter, text));
 
     let mut text = "aé€😀z".repeat(95_325);

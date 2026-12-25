@@ -120,6 +120,23 @@ test("ground.lex: the two Punkt folds are written as Rust and Python write them,
     assert.throws(more, (e) => e.name === "Overflow");
   }
   assert.equal(text(punktFoldBytes(farRead)), text(farBytes));
+  // Where a ratio leaves i128, past the 2^63 tokens below which result says it never does: the
+  // number token twice, once after each of two sure boundaries, among all the tokens there can be.
+  // One token fewer, and every count the same, the ratio is decided.
+  const tokenStage = (n) => punktContextFoldRead(written([["record", "punkt-context-fold"], ["stop", "."],
+    ["terminators", "."], ["abbreviations", ""], ["collocation", "197/25"], ["starter", "30"], ["ordinals", "yes"],
+    ["tokens", `${n}`], ["sure", "2"], ["number", "2 1 2"]]));
+  const overflowing = tokenStage(MOST);
+  assert.throws(() => overflowing.result(),
+    (e) => e.name === "Overflow" && e.message === "Punkt's token stage would overflow");
+  overflowing.free();
+  for (const n of [2n ** 63n - 1n, 2n ** 63n, MOST - 1n]) {
+    const decided = tokenStage(n);
+    const found = decided.result();
+    assert.equal(BigInt(found.tokens), n);
+    found.free();
+    decided.free();
+  }
 
   // Refused, each naming what does not read.
   const types = "a Punkt fold read from bytes";

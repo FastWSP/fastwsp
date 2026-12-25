@@ -7,6 +7,17 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Fixed
+
+- `ground::align::edit_script` and `diff_script`, and the same functions in Python and JavaScript, reserve the room
+  for a script's runs, `2·min(m, n) + 1` of 16 bytes each, the most a script can have, with the table and the two
+  rows, before the first cell. A reservation of the runs that failed was refused after the whole table had been
+  filled; every refusal for want of memory is now made before any two tokens are compared, as [§6.41 of the
+  design](FASTWSP-SPEC-LLD.md#641-two-token-sequences-side-by-side-align-edit-align-diff) says. The scripts are the
+  same.
+
 ## 0.9.16
 
 ### Added

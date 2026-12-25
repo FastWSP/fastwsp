@@ -707,8 +707,12 @@ fn least_cost<T: Eq>(first: &[T], second: &[T], kind: Kind) -> Result<u64, Error
 /// end. The costs are kept in two rows along the shorter sequence, so the table is filled row by
 /// row when the second sequence is the shorter and column by column when the first is: each cell
 /// comes from the same three cells either way and takes the same step, so the table, and the
-/// script read from it, do not depend on the way it was filled. Its memory is
-/// `(m + 1)·(n + 1) + 16·(min(m, n) + 1)` bytes and 16 bytes a run.
+/// script read from it, do not depend on the way it was filled. Every run but one of deletions
+/// takes a token of the second sequence and no two runs of deletions are neighbours, so a script
+/// has at most `n` runs of the other steps and `n + 1` of deletions; the same holds of insertions
+/// and the first sequence, so it has at most `2·min(m, n) + 1` runs, and room for that many is
+/// reserved with the table and the two rows, before the first cell. Its memory is
+/// `(m + 1)·(n + 1) + 16·(min(m, n) + 1) + 16·(2·min(m, n) + 1)` bytes.
 fn least_script<T: Eq>(first: &[T], second: &[T], cells: u64, kind: Kind) -> Result<Script, Error> {
     let (m, n) = (first.len(), second.len());
     admit(OP, m, n, cells.min(MAX_CELLS))?;
@@ -719,6 +723,14 @@ fn least_script<T: Eq>(first: &[T], second: &[T], cells: u64, kind: Kind) -> Res
     taken
         .try_reserve_exact(size)
         .map_err(|_| reserved("a table of one byte a cell"))?;
+    let shorter = m.min(n);
+    let mut runs: Vec<(Step, u64)> = Vec::new();
+    runs.try_reserve_exact(2 * shorter + 1)
+        .map_err(|_| reserved("a script's runs"))?;
+    let (mut previous, mut current) = two_rows(shorter)?;
+    for (k, cell) in previous.iter_mut().enumerate() {
+        *cell = k as u64;
+    }
     // Row 0 only inserts, column 0 only deletes.
     taken.resize(size, Step::Insert);
     for i in 1..=m {
@@ -738,10 +750,6 @@ fn least_script<T: Eq>(first: &[T], second: &[T], cells: u64, kind: Kind) -> Res
         }
     };
     if n <= m {
-        let (mut previous, mut current) = two_rows(n)?;
-        for (j, cell) in previous.iter_mut().enumerate() {
-            *cell = j as u64;
-        }
         for (i, a) in first.iter().enumerate() {
             current[0] = i as u64 + 1;
             for (j, b) in second.iter().enumerate() {
@@ -752,10 +760,6 @@ fn least_script<T: Eq>(first: &[T], second: &[T], cells: u64, kind: Kind) -> Res
             std::mem::swap(&mut previous, &mut current);
         }
     } else {
-        let (mut previous, mut current) = two_rows(m)?;
-        for (i, cell) in previous.iter_mut().enumerate() {
-            *cell = i as u64;
-        }
         for (j, b) in second.iter().enumerate() {
             current[0] = j as u64 + 1;
             for (i, a) in first.iter().enumerate() {
@@ -766,7 +770,6 @@ fn least_script<T: Eq>(first: &[T], second: &[T], cells: u64, kind: Kind) -> Res
             std::mem::swap(&mut previous, &mut current);
         }
     }
-    let mut runs: Vec<(Step, u64)> = Vec::new();
     let (mut i, mut j) = (m, n);
     while i > 0 || j > 0 {
         let step = taken[i * width + j];
@@ -777,11 +780,8 @@ fn least_script<T: Eq>(first: &[T], second: &[T], cells: u64, kind: Kind) -> Res
         }
         match runs.last_mut() {
             Some((last, count)) if *last == step => *count += 1,
-            _ => {
-                runs.try_reserve(1)
-                    .map_err(|_| reserved("a script's runs"))?;
-                runs.push((step, 1));
-            }
+            // Within the room reserved: a script has at most `2·min(m, n) + 1` runs.
+            _ => runs.push((step, 1)),
         }
     }
     runs.reverse();
@@ -2508,7 +2508,7 @@ mod tests {
         // Alphabet of 3, lengths 0 to 5: 364 sequences, 132,496 ordered pairs.
         let all = sequences(3, 5);
         assert_eq!(all.len(), 364);
-        let (mut edits, mut diffs) = (0u64, 0u64);
+        let (mut edits, mut diffs, mut fullest) = (0u64, 0u64, 0u64);
         for a in &all {
             for b in &all {
                 let (m, n) = (a.len() as u64, b.len() as u64);
@@ -2544,12 +2544,21 @@ mod tests {
                 // Law 11.
                 assert_eq!(Script::read(&edit.text()).unwrap(), edit);
                 assert_eq!(Script::new(Kind::Diff, diff.runs()).unwrap(), diff);
+                // The room reserved for a script's runs, before its first cell.
+                let room = 2 * m.min(n) + 1;
+                for script in [&edit, &diff] {
+                    let runs = script.runs().len() as u64;
+                    assert!(runs <= room, "{a:?} {b:?}: {runs} runs, room for {room}");
+                    fullest += u64::from(runs == room);
+                }
                 edits += distance;
                 diffs += diff.cost();
             }
         }
         // The sums a reference written apart gives for these 132,496 pairs.
         assert_eq!((edits, diffs), (399_384, 568_026));
+        // The room is met: 3,684 of the 264,992 scripts have exactly that many runs.
+        assert_eq!(fullest, 3_684);
     }
 
     #[test]

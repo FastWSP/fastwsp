@@ -177,10 +177,21 @@ class Examples(unittest.TestCase):
             with self.assertRaises(Overflow):
                 more()
         self.assertEqual(punkt_context_fold_bytes(read), data)
-        try:
-            read.result()
-        except (Overflow, OutsideDomain):
-            pass
+        self.assertEqual(read.result().tokens, MOST)
+        # Where a ratio leaves i128, past the 2^63 tokens below which result says it never does:
+        # the number token twice, once after each of two sure boundaries, among all the tokens
+        # there can be. One token fewer, and every count the same, the ratio is decided.
+        def result(tokens):
+            return punkt_context_fold_read(written([
+                ("record", "punkt-context-fold"), ("stop", "."), ("terminators", "."), ("abbreviations", ""),
+                ("collocation", "197/25"), ("starter", "30"), ("ordinals", "yes"), ("tokens", str(tokens)),
+                ("sure", "2"), ("number", "2 1 2")])).result()
+        with self.assertRaises(Overflow) as refused:
+            result(MOST)
+        self.assertEqual((str(refused.exception), refused.exception.operation),
+                         ("Punkt's token stage would overflow", "Punkt's token stage"))
+        for tokens in (2**63 - 1, 2**63, MOST - 1):
+            self.assertEqual(result(tokens).tokens, tokens)
 
 
 class HandOver(unittest.TestCase):

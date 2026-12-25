@@ -7217,12 +7217,41 @@ mod fold_bytes_tests {
         ));
         assert!(matches!(read.merge(&before), Err(Error::Overflow { .. })));
         assert_eq!(read, before);
-        match read.result() {
-            Ok(context) => assert_eq!(context.tokens(), u64::MAX),
-            Err(e) => assert!(matches!(
-                e,
-                Error::Overflow { .. } | Error::OutsideDomain { .. }
-            )),
+        assert_eq!(read.result().expect("the context").tokens(), u64::MAX);
+        // Where a ratio leaves `i128`, past the `2^63` tokens below which `result` says it never
+        // does: the number token twice, once after each of two sure boundaries, among all the
+        // tokens there can be. One token fewer, and every count the same, the ratio is decided.
+        let fields = |tokens| {
+            rec(&[
+                ("record", "punkt-context-fold"),
+                ("stop", "."),
+                ("terminators", "."),
+                ("abbreviations", ""),
+                ("collocation", "197/25"),
+                ("starter", "30"),
+                ("ordinals", "yes"),
+                ("tokens", tokens),
+                ("sure", "2"),
+                ("number", "2 1 2"),
+            ])
+        };
+        let result = |tokens| {
+            PunktContextFold::read(&fields(tokens))
+                .expect("read")
+                .result()
+        };
+        assert_eq!(
+            result("18446744073709551615").err(),
+            Some(Error::Overflow {
+                operation: OP_PUNKT_TOKEN
+            })
+        );
+        for tokens in [
+            "9223372036854775807",
+            "9223372036854775808",
+            "18446744073709551614",
+        ] {
+            assert!(result(tokens).is_ok(), "{tokens}");
         }
     }
 
