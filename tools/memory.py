@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `vectors-int16`, `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association` and `meeting`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association`, `meeting` and `seed-choice`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -40,7 +40,7 @@ CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "ta
          "pattern-growth", "pattern-shared",
          "claim-record", "in-force", "exposure",
          "many-coders", "block-test",
-         "tally-association", "meeting"]
+         "tally-association", "meeting", "seed-choice"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -681,6 +681,16 @@ def case(name):
         met = meet(space, a, space, b)
         if met.shared != 33334 or verify_meeting(space, a, space, b, met):
             raise SystemExit("memory: meeting met other slots")
+    elif name == "seed-choice":
+        try:
+            from fastwsp.ground.seed import choose, verify_choice
+        except ImportError:
+            return None  # a release from before the weighted draw: no line
+        ones = [1] * (1 << 20)
+        before = peak_rss()
+        choice = choose(ones, "plain", 7, "choice", 0, 64)
+        if choice.index != 866739 or verify_choice(ones, 7, "choice", choice):
+            raise SystemExit("memory: seed-choice drew another option")
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

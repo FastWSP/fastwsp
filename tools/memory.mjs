@@ -21,7 +21,7 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "pattern-growth", "pattern-shared",
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
-  "tally-association", "meeting"];
+  "tally-association", "meeting", "seed-choice"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -719,6 +719,18 @@ if (isMainThread) {
       space.free();
     } else {
       line = false; // a release from before spaces
+    }
+  } else if (name === "seed-choice") {
+    if (ground.seed?.choose) {
+      const ones = new Array(1 << 20).fill(1);
+      before = memory();
+      const choice = ground.seed.choose(ones, "plain", 7, "choice", 0, 64);
+      if (choice.index !== 866739 || ground.seed.verifyChoice(ones, 7, "choice", choice).length !== 0) {
+        throw new Error("memory: seed-choice drew another option");
+      }
+      choice.free();
+    } else {
+      line = false; // a release from before the weighted draw
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

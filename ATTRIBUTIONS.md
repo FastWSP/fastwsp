@@ -631,6 +631,19 @@ In order of publication. The notebook cites each one in the section that uses it
   zero denominator set to 0. Credited in `SCORE-CONFUSION`, extended: the mean over the classes is given both over
   the classes where the share is defined and over all with none counted as 0, and only the first of the two
   formulas is given; their four printed tables are among its tests.
+- Canonne, C. L., Kamath, G., & Steinke, T. (2020). [The Discrete Gaussian for Differential
+  Privacy](https://arxiv.org/abs/2004.00010). arXiv:2004.00010; published at NeurIPS 2020. Its Algorithm 1 draws a
+  coin of bias exp(−γ) for a rational γ from coins of rational bias alone, with no exponential computed (Proposition
+  33). Credited in `SEED-CHOICE`, extended: each coin of bias γ/K is two uniform draws; the coin accepts a uniformly
+  picked option or refuses it, which gives a draw in proportion to exp of each weight (or to the weight itself,
+  accepted with its share of the largest); a budget, a record of the words read and a checker. They write that the
+  procedure "is based on a technique of von Neumann", citing Von Neumann, J. (1951), "various techniques used in
+  connection with random digits", Appl. Math Ser 12, and Forsythe, G. E. (1972), Von Neumann's comparison method for
+  random sampling from the normal and other distributions, Mathematics of Computation, 26(120), 817–826. Neither has
+  yet been read here. The draw of `SEED-CHOICE`, an option picked uniformly and then accepted or refused, is
+  rejection sampling, which they use and describe ("reject and retry") without naming its origin; it is credited to
+  them here as the earliest record of rejection sampling that has been read, and not its origin, which has not been
+  read.
 - U.S. Census Bureau (2021). [Historical Perspective](https://www.census.gov/topics/public-sector/congressional-apportionment/about/historical-perspective.html).
   Congressional apportionment pages, last revised 22 November 2021. The earliest record read here of three ways
   to share whole seats out by claims, and not their origin: a "Jefferson method" in which "Fractional remainders
@@ -641,6 +654,15 @@ In order of publication. The notebook cites each one in the section that uses it
   extended: the seats are given and the ratio is whatever fills them, where the page selects a ratio for the
   first two; a tie is given as the whole set of fair answers, with a checker; and the conditions that make an
   answer fair under a tie are the crate's own derivation.
+- Croci, M., Fasi, M., Higham, N. J., Mary, T., & Mikaitis, M. (2022). [Stochastic rounding: implementation, error
+  analysis and applications](https://doi.org/10.1098/rsos.211631). Royal Society Open Science, 9(3), 211631.
+  Credited in `SEED-ROUND` as the earliest record of stochastic rounding that has been read, and not its origin: it
+  "randomly maps a real number x to one of the two nearest values in a finite precision number system", each with
+  probability "1 minus their relative distance to x". Extended: onto any grid of exact fractions, the chance an exact
+  fraction, a pure function of a stream and a position. They name as "the earliest proposal of SR" "a one-paragraph
+  abstract of a communication presented by Forsythe in 1949 at the 52nd meeting of the American Mathematical
+  Society", which they list as Forsythe, G. E. (1950), Round-off errors in numerical integration on automatic
+  machinery, Bull. Am. Math. Soc. 56, 55-64; that source has not been read here.
 - Dettmers, T., Lewis, M., Belkada, Y., & Zettlemoyer, L. (2022). [LLM.int8(): 8-bit Matrix Multiplication for
   Transformers at Scale](https://arxiv.org/abs/2208.07339). NeurIPS 2022. Absmax quantization into [−127, 127], with a
   scale for each vector. Credited in `VEC-INT8` and `VEC-INT16`, extended: the scale is the least 24-bit dyadic

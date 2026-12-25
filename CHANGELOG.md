@@ -7,6 +7,49 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::num::Shown`, `Side`, `verify_reading` and `MAX_SHOWN_DIGITS` (NUM-SHOWN): a decimal as shown, read as
+  every value that rounds to it. `Shown::read` takes a text of the form `-?[0-9]+(\.[0-9]+)?` with at most 36
+  digits and gives its exact value with the two ends `lo` and `hi`, half a unit of its last place either side, which
+  hold every value that any rule of rounding to nearest shows as that text; `Shown::new(value, digits)` takes a value
+  already on its places, and `decimal()` writes it back. `against(q)` says whether every such value is below `q`, at
+  or above it, or the text cannot tell, and never refuses. A shown number has canonical bytes and a SHA-256 digest,
+  and `verify_reading` holds the ends and the side against the text by a scan of its own, calling nothing of the
+  method
+  ([§6.63 of the design](FASTWSP-SPEC-LLD.md#663-a-decimal-as-shown-a-fraction-rounded-by-chance-and-an-option-drawn-by-its-weight-num-shown-seed-round-seed-choice)).
+- `ground::seed::round_onto`, `verify_rounded` and `Rounded` (SEED-ROUND): a fraction rounded onto a grid, up with
+  the exact chance of its remainder, `(x - low) / grid`, decided by one uniform draw below its denominator, so the
+  mean of the result is the fraction: stochastic rounding as Croci, Fasi, Higham, Mary & Mikaitis (2022) describe it,
+  onto a grid of exact fractions. The answer is a pure function of the stream and the position it reads from, which
+  it does not move, and records the words it read; `verify_rounded` replays the draw from the words.
+- `ground::seed::choose`, `verify_choice`, `Choice`, `Scale` and `MAX_CHOICES` (SEED-CHOICE): one option of up to
+  2²⁰ drawn in proportion to its weight, or to exp of it, with no float. An option is picked uniformly and accepted
+  with its share of the largest weight, or by a coin of bias exp of its gap to the largest, made from uniform draws
+  alone by Algorithm 1 of Canonne, Kamath & Steinke (2020), each of its coins of bias γ/K two draws; a refused round
+  draws again, under a budget of draws. The answer records the position, the words read, the draws and the refused
+  rounds, and `verify_choice` replays it at the level of words.
+- Python `fastwsp.ground.num.Shown` and `verify_reading`, and `fastwsp.ground.seed.Rounded`, `round_onto`,
+  `verify_rounded`, `Choice`, `choose` and `verify_choice`, a stream given as a seed and a name and a fraction a
+  `Fraction`; JavaScript `ground.num.Shown` and `verifyReading`, and `ground.seed.Rounded`, `roundOnto`,
+  `verifyRounded`, `Choice`, `choose` and `verifyChoice`, a fraction exact text and a position a `BigInt`.
+- The memory case `seed-choice`, in Rust, Python and JavaScript: one draw from 2²⁰ weights of 1 and its check, held
+  in Rust to at most 256 bytes and to nothing held.
+- `tests/reference/num_shown.py`, a plain reference for a decimal as shown, written apart from the method in
+  standard-library Python, which reads the text character by character; `tests/test_num_shown_reference.py` holds the
+  built package to it on every decimal of up to two digits each side of the point and every whole number below
+  10,000, either sign, on every text of up to four characters over the digits, the sign, the point and characters a
+  decimal is not written with, on 36 digits split at every place and one more, on every value of up to four places
+  `Shown::new` takes or refuses, and on every end and side forged.
+- `tests/reference/seed_draw.py`, a plain reference for a rounding onto a grid and a weighted draw, written apart
+  from the method in standard-library Python, its stream ported from the design of the seeded streams and held to
+  `Seed.draw`; `tests/test_seed_draw_reference.py` holds the built package to it on every small fraction on six
+  grids and every list of up to three weights or gaps at 65 positions of four streams, with their budgets, scalings
+  and shifts, on weights at the extremes and 2²⁰ of them and one more, on every refusal in its order and its words,
+  and on every field of 204 roundings and 208 draws forged in turn.
+
 ## 0.9.12
 
 ### Added

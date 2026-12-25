@@ -144,9 +144,12 @@ export declare namespace ground {
     type Interval = m.Interval;
     const Rational: typeof m.Rational;
     type Rational = m.Rational;
+    const Shown: typeof m.num_Shown;
+    type Shown = m.num_Shown;
     const cosFixed: typeof m.num_cos_fixed;
     const floatError: typeof m.num_float_error;
     const log2Fixed: typeof m.num_log2_fixed;
+    const verifyReading: typeof m.num_verify_reading;
   }
   namespace pattern {
     const Automaton: typeof m.pattern_Automaton;
@@ -180,8 +183,16 @@ export declare namespace ground {
     const verifyShares: typeof m.pick_verify_shares;
   }
   namespace seed {
+    const Choice: typeof m.seed_Choice;
+    type Choice = m.seed_Choice;
+    const Rounded: typeof m.seed_Rounded;
+    type Rounded = m.seed_Rounded;
     const Seed: typeof m.Seed;
     type Seed = m.Seed;
+    const choose: typeof m.seed_choose;
+    const roundOnto: typeof m.seed_round_onto;
+    const verifyChoice: typeof m.seed_verify_choice;
+    const verifyRounded: typeof m.seed_verify_rounded;
   }
   namespace span {
     const Cover: typeof m.Cover;

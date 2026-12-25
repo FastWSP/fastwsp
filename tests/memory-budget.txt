@@ -61,6 +61,7 @@ rust many-coders 1730560
 rust block-test 865280
 rust tally-association 1024
 rust meeting 1024
+rust seed-choice 1024
 js load 1376256
 js forward 655360
 js stream 327680
@@ -118,3 +119,4 @@ js many-coders 1966080
 js block-test 8585216
 js tally-association 65536
 js meeting 8388608
+js seed-choice 37027840

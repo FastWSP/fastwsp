@@ -122,9 +122,11 @@
 //! arrangements drawn from seed 1 on the stream `memory`, under both tails;
 //! `tally-association`, 100,000 associations of counts drawn from `h = 2654435761 i mod 2^32`,
 //! each made with both enclosures, its bytes and its order against the one before, then dropped,
-//! run also at 10,000 to peak the same; and `meeting`, two rows of 100,000 entries in one unhashed
+//! run also at 10,000 to peak the same; `meeting`, two rows of 100,000 entries in one unhashed
 //! space of 2^20 slots counted, entry `k` of the first at slot `2 k` with the value `k − 50,000`
-//! and of the second at slot `3 k` with 1, met, then the check of that meeting.
+//! and of the second at slot `3 k` with 1, met, then the check of that meeting; and
+//! `seed-choice`, one weighted draw from 2^20 weights of 1 on the stream `choice` of seed 7, then
+//! the check of that draw.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -155,7 +157,7 @@ use fastwsp::ground::num::Rational;
 use fastwsp::ground::pattern::{Automaton, Pattern, MAX_STATES};
 use fastwsp::ground::pick::{apportion, decide, Method, Rule};
 use fastwsp::ground::scan::{Matcher, Names, MAX_NODES};
-use fastwsp::ground::seed::Seed;
+use fastwsp::ground::seed::{choose, verify_choice, Scale, Seed, MAX_CHOICES};
 use fastwsp::ground::span::{cover, nest, Span, UnitIndex};
 use fastwsp::ground::tally::{order, Association, HeavyFold, PairFold};
 use fastwsp::ground::text::parse;
@@ -1389,6 +1391,17 @@ fn main() {
         measure(|| verify_meeting(&space, &a, &space, &b, &met).expect("reasons"));
     assert!(reasons.is_empty());
     assert!(peak <= 4_096);
+
+    // The draw reads the weights three times and holds nothing that grows with them.
+    let ones = vec![Rational::ONE; MAX_CHOICES];
+    let stream = Seed(7).stream("choice");
+    let (peak, held, choice) =
+        measure(|| choose(&ones, Scale::Plain, &stream, 0, 64).expect("a draw"));
+    assert_eq!((choice.index(), choice.draws(), held), (866_739, 1, 0));
+    assert!(peak <= 256);
+    let (check, _, reasons) = measure(|| verify_choice(&ones, &stream, &choice).expect("reasons"));
+    assert!(reasons.is_empty() && check <= 256);
+    print("seed-choice", (peak.max(check), held));
 }
 
 /// The association case's counts for draw `i`: from `h = 2654435761 i mod 2^32`, the tokens

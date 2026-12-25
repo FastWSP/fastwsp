@@ -7,6 +7,7 @@
 //! - NUM-FLOAT float mode with an error bound: [`float_error`], [`Float`], implemented
 //! - NUM-LOG2-FIXED binary logarithm in fixed point, by squaring: [`log2_fixed`], [`LOG2_FRAC_BITS`], implemented
 //! - NUM-COS-FIXED cosine in fixed point, exact: [`cos_fixed`], [`COS_FRAC_BITS`], implemented
+//! - NUM-SHOWN a decimal as shown, read as every value that rounds to it: [`Shown`], [`Side`], [`verify_reading`], [`MAX_SHOWN_DIGITS`], implemented
 //!
 //! [`Float`] is the number type of float mode: an `f64` whose tanh is computed in the crate, so
 //! that every platform gets the same bits. [`float_error`] bounds how far it lies from the exact
@@ -21,7 +22,9 @@
 //! alone, so their bits are the same on every platform, where a float's last bits may differ
 //! and flip a near tie.
 
+use crate::error::amount;
 use crate::ground::net::{grid, to_float, Act, Network};
+use crate::ground::text::{hex, sha256};
 use crate::Error;
 use std::cmp::Ordering;
 use std::fmt;
@@ -1249,6 +1252,358 @@ pub fn cos_fixed(dot: i128, norm2_a: i128, norm2_b: i128, frac_bits: u32) -> Res
     Ok(if dot < 0 { -c } else { c })
 }
 
+/// The most digits a shown number may have, before and after the point together, leading zeros
+/// counted. Within it every value, end and scale of a [`Shown`] fits in an `i128`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{Shown, MAX_SHOWN_DIGITS};
+///
+/// assert_eq!(MAX_SHOWN_DIGITS, 36);
+/// assert!(Shown::read(&"9".repeat(36)).is_ok());
+/// assert!(Shown::read(&"9".repeat(37)).is_err());
+/// ```
+pub const MAX_SHOWN_DIGITS: u32 = 36;
+
+const OP_SHOWN: &str = "a shown number";
+
+/// Where a fraction lies against every value a shown number may stand for: all of them below
+/// it, all of them at or above it, or some on each side, so that the text cannot tell.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Side;
+///
+/// assert_eq!(Side::read("at-or-above")?, Side::AtOrAbove);
+/// assert_eq!(Side::CannotTell.as_str(), "cannot-tell");
+/// assert_eq!(Side::ALL.map(Side::as_str), ["below", "at-or-above", "cannot-tell"]);
+/// assert!(Side::read("above").is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Side {
+    /// Every value that rounds to the text is below the fraction.
+    Below,
+    /// Every value that rounds to the text is at or above the fraction.
+    AtOrAbove,
+    /// Some values that round to the text lie on each side of the fraction.
+    CannotTell,
+}
+
+impl Side {
+    /// The three sides, in this order.
+    pub const ALL: [Side; 3] = [Side::Below, Side::AtOrAbove, Side::CannotTell];
+
+    /// The side's word: `below`, `at-or-above` or `cannot-tell`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Side::Below => "below",
+            Side::AtOrAbove => "at-or-above",
+            Side::CannotTell => "cannot-tell",
+        }
+    }
+
+    /// The side a word names.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`] for any other word.
+    pub fn read(word: &str) -> Result<Self, Error> {
+        Side::ALL
+            .into_iter()
+            .find(|s| s.as_str() == word)
+            .ok_or_else(|| Error::OutsideDomain {
+                operation: OP_SHOWN,
+                reason: format!("{word:?} is not below, at-or-above or cannot-tell"),
+            })
+    }
+}
+
+/// A decimal as it was shown, with its two ends: the value its digits name, how many digits
+/// stand after the point, and the closed interval of every value that rounds to it, half a
+/// unit of the last digit either side. The interval is closed because a rule for ties decides
+/// each end, so it holds every value that any rounding to nearest shows as this text.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{Rational, Shown, Side};
+///
+/// let shown = Shown::read("0.50")?;
+/// assert_eq!((shown.value(), shown.digits()), (&Rational::new(1, 2)?, 2));
+/// assert_eq!((shown.lo(), shown.hi()), (&Rational::new(99, 200)?, &Rational::new(101, 200)?));
+/// assert_eq!(shown.against(&Rational::new(51, 100)?), Side::Below);
+/// assert_eq!(shown.against(&Rational::new(1, 2)?), Side::CannotTell);
+/// assert_eq!(shown.decimal(), "0.50");
+/// assert_eq!(shown.text(), "num-shown\nvalue 1/2\ndigits 2\nlo 99/200\nhi 101/200\n");
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Shown {
+    value: Rational,
+    digits: u32,
+    lo: Rational,
+    hi: Rational,
+}
+
+impl Shown {
+    /// The decimal text `-?[0-9]+(\.[0-9]+)?`, in ASCII digits, read as shown: leading zeros
+    /// and `-0` are read, and every digit counts towards [`MAX_SHOWN_DIGITS`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GrammarError`] for a text outside the grammar, then [`Error::OutsideDomain`] for
+    /// more than [`MAX_SHOWN_DIGITS`] digits.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::num::{Rational, Shown};
+    ///
+    /// let shown = Shown::read("-1.25")?;
+    /// assert_eq!(shown.lo(), &Rational::new(-251, 200)?);
+    /// assert_eq!(Shown::read("007.10")?.decimal(), "7.10");
+    /// assert_eq!(Shown::read("1e3").unwrap_err().name(), "GrammarError");
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn read(decimal: &str) -> Result<Self, Error> {
+        let body = decimal.strip_prefix('-').unwrap_or(decimal);
+        let (whole, places) = body.split_once('.').unwrap_or((body, ""));
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if !digits(whole) || (body.contains('.') && !digits(places)) {
+            return Err(Error::GrammarError {
+                errors: vec![(
+                    1,
+                    format!("{decimal:?} is not a decimal of the form -?[0-9]+(.[0-9]+)?"),
+                )],
+            });
+        }
+        let count = whole.len() + places.len();
+        if count > MAX_SHOWN_DIGITS as usize {
+            return Err(Error::OutsideDomain {
+                operation: OP_SHOWN,
+                reason: format!("{count} digits; a shown number has at most {MAX_SHOWN_DIGITS}"),
+            });
+        }
+        // At most 36 digits, at least one before the point: the value and its scale fit.
+        let value: Rational = decimal.parse()?;
+        Self::around(value, places.len() as u32)
+    }
+
+    /// A value already rounded to `digits` places after the point, at most 35.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`] when `digits` is above 35, when `value` is not a whole number
+    /// of units of the last place, or when that number has more than [`MAX_SHOWN_DIGITS`]
+    /// digits.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::num::{Rational, Shown};
+    ///
+    /// let quarter = Shown::new(Rational::new(1, 4)?, 2)?;
+    /// assert_eq!((quarter.lo(), quarter.hi()), (&Rational::new(49, 200)?, &Rational::new(51, 200)?));
+    /// assert_eq!(quarter.decimal(), "0.25");
+    /// assert!(Shown::new(Rational::new(1, 3)?, 2).is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn new(value: Rational, digits: u32) -> Result<Self, Error> {
+        let refuse = |reason: String| Error::OutsideDomain {
+            operation: OP_SHOWN,
+            reason,
+        };
+        let most = MAX_SHOWN_DIGITS - 1;
+        if digits > most {
+            return Err(refuse(format!(
+                "{digits} places; a shown number has at most {most}"
+            )));
+        }
+        // The value has a decimal at these places exactly when its denominator divides 10^digits,
+        // asked before any product is formed; then the product is the whole number m.
+        let scale = 10i128.pow(digits);
+        if scale % value.denominator() != 0 {
+            return Err(refuse(format!(
+                "{value} has no decimal of {}",
+                amount(digits, "place")
+            )));
+        }
+        let units = value
+            .checked_mul(&Rational::integer(scale))
+            .map_err(|_| refuse(format!("{value} has more than {MAX_SHOWN_DIGITS} digits")))?;
+        if units.numerator().unsigned_abs() >= 10u128.pow(MAX_SHOWN_DIGITS) {
+            return Err(refuse(format!(
+                "{value} has more than {MAX_SHOWN_DIGITS} digits"
+            )));
+        }
+        Self::around(value, digits)
+    }
+
+    /// The shown number of `value` at `digits` places, its ends half a unit either side.
+    fn around(value: Rational, digits: u32) -> Result<Self, Error> {
+        let half = Rational::new(1, 2 * 10i128.pow(digits))?;
+        Ok(Self {
+            value,
+            digits,
+            lo: value.checked_sub(&half)?,
+            hi: value.checked_add(&half)?,
+        })
+    }
+
+    /// The value the digits name.
+    pub fn value(&self) -> &Rational {
+        &self.value
+    }
+
+    /// How many digits stand after the point.
+    pub fn digits(&self) -> u32 {
+        self.digits
+    }
+
+    /// The lower end, `value − 1/(2 · 10^digits)`.
+    pub fn lo(&self) -> &Rational {
+        &self.lo
+    }
+
+    /// The upper end, `value + 1/(2 · 10^digits)`.
+    pub fn hi(&self) -> &Rational {
+        &self.hi
+    }
+
+    /// The one decimal text of this value with this many places: a `-` exactly when the value
+    /// is below 0, one digit at least before the point and no other leading zero, and no point
+    /// when `digits` is 0. [`Shown::read`] reads it back as this value.
+    pub fn decimal(&self) -> String {
+        let (n, d) = (
+            self.value.numerator(),
+            self.value.denominator().unsigned_abs(),
+        );
+        let (whole, mut rest) = (n.unsigned_abs() / d, n.unsigned_abs() % d);
+        let mut out = String::with_capacity(MAX_SHOWN_DIGITS as usize + 2);
+        if n < 0 {
+            out.push('-');
+        }
+        out.push_str(&whole.to_string());
+        if self.digits > 0 {
+            out.push('.');
+        }
+        // The denominator divides 10^digits, so the long division ends after the last place,
+        // and no remainder reaches 10^36.
+        for _ in 0..self.digits {
+            rest *= 10;
+            out.push(char::from(b'0' + (rest / d) as u8));
+            rest %= d;
+        }
+        out
+    }
+
+    /// Where `q` lies against every value that rounds to this text: [`Side::Below`] when the
+    /// upper end is below `q`, [`Side::AtOrAbove`] when the lower end is at or above it, and
+    /// otherwise [`Side::CannotTell`]. Never refused.
+    pub fn against(&self, q: &Rational) -> Side {
+        if self.hi < *q {
+            Side::Below
+        } else if self.lo >= *q {
+            Side::AtOrAbove
+        } else {
+            Side::CannotTell
+        }
+    }
+
+    /// Its canonical text: the lines `num-shown`, `value`, `digits`, `lo` and `hi`, each value
+    /// after one space and each line ended by a line feed.
+    pub fn text(&self) -> String {
+        format!(
+            "num-shown\nvalue {}\ndigits {}\nlo {}\nhi {}\n",
+            self.value, self.digits, self.lo, self.hi
+        )
+    }
+
+    /// [`text`](Self::text) as UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.text().into_bytes()
+    }
+
+    /// The SHA-256 of [`bytes`](Self::bytes), in lower-case hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// The reasons `lo`, `hi` and `side` are not the reading of `decimal` against `q`, empty when
+/// they are. Written apart from [`Shown`]: it scans the text again and forms each end as a
+/// whole number over `10^(k + 1)`, for `k` digits after the point.
+///
+/// # Errors
+///
+/// What [`Shown::read`] refuses: [`Error::GrammarError`] for a text outside the grammar, then
+/// [`Error::OutsideDomain`] for more than [`MAX_SHOWN_DIGITS`] digits.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{verify_reading, Rational, Side};
+///
+/// let (lo, hi) = (Rational::new(9, 20)?, Rational::new(11, 20)?);
+/// let q = Rational::new(1, 2)?;
+/// assert!(verify_reading("0.5", &q, &lo, &hi, Side::CannotTell)?.is_empty());
+/// assert!(!verify_reading("0.5", &q, &lo, &hi, Side::Below)?.is_empty());
+/// assert!(!verify_reading("0.50", &q, &lo, &hi, Side::CannotTell)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn verify_reading(
+    decimal: &str,
+    q: &Rational,
+    lo: &Rational,
+    hi: &Rational,
+    side: Side,
+) -> Result<Vec<String>, Error> {
+    let negative = decimal.starts_with('-');
+    let rest = &decimal.as_bytes()[usize::from(negative)..];
+    let (whole, places) = match rest.iter().position(|&b| b == b'.') {
+        Some(p) => (&rest[..p], Some(&rest[p + 1..])),
+        None => (rest, None),
+    };
+    let digits = |s: &[u8]| !s.is_empty() && s.iter().all(u8::is_ascii_digit);
+    if !digits(whole) || places.is_some_and(|p| !digits(p)) {
+        let errors = vec![(1, format!("{decimal:?} is not a shown decimal"))];
+        return Err(Error::GrammarError { errors });
+    }
+    let places = places.unwrap_or_default();
+    let count = whole.len() + places.len();
+    if count > MAX_SHOWN_DIGITS as usize {
+        let reason = format!("{count} digits; at most {MAX_SHOWN_DIGITS}");
+        let operation = "a shown number";
+        return Err(Error::OutsideDomain { operation, reason });
+    }
+    // |m| < 10^36, so 10 · |m| + 5 and 10^(k + 1) <= 10^36 fit in an i128.
+    let k = places.len() as u32;
+    let m = (whole.iter().chain(places)).fold(0i128, |m, &b| 10 * m + i128::from(b - b'0'));
+    let m = if negative { -m } else { m };
+    let low = Rational::new(10 * m - 5, 10i128.pow(k + 1))?;
+    let high = Rational::new(10 * m + 5, 10i128.pow(k + 1))?;
+    let mut reasons = Vec::new();
+    for (name, given, want) in [("lower", lo, &low), ("upper", hi, &high)] {
+        if given != want {
+            let why = format!("the {name} end is {given}, and {decimal} gives {want}");
+            reasons.push(why);
+        }
+    }
+    let not = match side {
+        Side::Below if high >= *q => "are not all below",
+        Side::AtOrAbove if low < *q => "are not all at or above",
+        Side::CannotTell if *q <= low || high < *q => "lie all below or all at or above",
+        _ => return Ok(reasons),
+    };
+    reasons.push(format!("the values from {low} to {high} {not} {q}"));
+    Ok(reasons)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2306,5 +2661,479 @@ mod tests {
         }
         // It misses on both sides, so the enclosure cannot be read off that quotient.
         assert!(below > 0 && above > 0, "{below} below, {above} above");
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+
+    fn r(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn sides(s: &Shown, qs: &[Rational]) -> Vec<&'static str> {
+        qs.iter().map(|q| s.against(q).as_str()).collect()
+    }
+
+    #[test]
+    fn the_worked_readings_hold_to_the_byte() {
+        // N1.
+        let s = Shown::read("0.50").unwrap();
+        assert_eq!(
+            (s.value(), s.digits(), s.lo(), s.hi()),
+            (&r(1, 2), 2, &r(99, 200), &r(101, 200))
+        );
+        let qs = [r(1, 2), r(101, 200), r(51, 100), r(99, 200), r(49, 100)];
+        assert_eq!(
+            sides(&s, &qs),
+            [
+                "cannot-tell",
+                "cannot-tell",
+                "below",
+                "at-or-above",
+                "at-or-above"
+            ]
+        );
+        assert_eq!(
+            s.text(),
+            "num-shown\nvalue 1/2\ndigits 2\nlo 99/200\nhi 101/200\n"
+        );
+        assert_eq!(s.bytes().len(), 50);
+        assert_eq!(
+            s.digest(),
+            "7eaa6993f80ed1e801a41c305ed97d4ea00d82483aa4542bedf60d601ebdbb90"
+        );
+        // N2, with S5 against 27/50.
+        let s = Shown::read("0.5").unwrap();
+        assert_eq!((s.lo(), s.hi()), (&r(9, 20), &r(11, 20)));
+        assert_eq!(
+            sides(&s, &[r(1, 2), r(11, 20), r(9, 20), r(14, 25)]),
+            ["cannot-tell", "cannot-tell", "at-or-above", "below"]
+        );
+        assert_eq!(s.against(&r(27, 50)), Side::CannotTell);
+        assert_eq!(
+            Shown::read("0.50").unwrap().against(&r(27, 50)),
+            Side::Below
+        );
+        // N3.
+        let s = Shown::read("-0.0").unwrap();
+        assert_eq!(
+            (s.value(), s.digits(), s.lo(), s.hi()),
+            (&Rational::ZERO, 1, &r(-1, 20), &r(1, 20))
+        );
+        assert_eq!(s.decimal(), "0.0");
+        assert_eq!(
+            sides(&s, &[Rational::ZERO, r(1, 20), r(-1, 20), r(1, 10)]),
+            ["cannot-tell", "cannot-tell", "at-or-above", "below"]
+        );
+        // N4, against the ends of i128.
+        let s = Shown::read("7").unwrap();
+        assert_eq!((s.digits(), s.lo(), s.hi()), (0, &r(13, 2), &r(15, 2)));
+        let qs = [
+            r(13, 2),
+            r(15, 2),
+            Rational::integer(8),
+            Rational::integer(i128::MAX),
+            Rational::integer(i128::MIN),
+        ];
+        assert_eq!(
+            sides(&s, &qs),
+            [
+                "at-or-above",
+                "cannot-tell",
+                "below",
+                "below",
+                "at-or-above"
+            ]
+        );
+        // N5: what Rational::round gives for 1/4 at one place, and the tie is inside.
+        assert_eq!(r(1, 4).round(1).unwrap(), r(1, 5));
+        let s = Shown::read("0.2").unwrap();
+        assert_eq!(
+            (s.lo(), s.hi(), s.against(&r(1, 4))),
+            (&r(3, 20), &r(1, 4), Side::CannotTell)
+        );
+        // N6.
+        let s = Shown::read("-1.25").unwrap();
+        assert_eq!(
+            (s.value(), s.lo(), s.hi()),
+            (&r(-5, 4), &r(-251, 200), &r(-249, 200))
+        );
+        assert_eq!(
+            sides(&s, &[r(-5, 4), r(-249, 200), r(-251, 200)]),
+            ["cannot-tell", "cannot-tell", "at-or-above"]
+        );
+        assert_eq!(
+            s.text(),
+            "num-shown\nvalue -5/4\ndigits 2\nlo -251/200\nhi -249/200\n"
+        );
+        assert_eq!(s.bytes().len(), 54);
+        assert_eq!(
+            s.digest(),
+            "f7f0e7f2478e8eb07c31d0d9276e1bbf0dd20f86c19190c0ff2268bfeb00ce27"
+        );
+        // N7.
+        let s = Shown::read("007.10").unwrap();
+        assert_eq!(
+            (s.value(), s.digits(), s.lo(), s.hi()),
+            (&r(71, 10), 2, &r(1419, 200), &r(1421, 200))
+        );
+        assert_eq!(s.decimal(), "7.10");
+    }
+
+    #[test]
+    fn the_widest_readings_and_the_values_given_whole() {
+        // N8: 36 nines, and the same with a sign.
+        let nines = "9".repeat(36);
+        let s = Shown::read(&nines).unwrap();
+        let lo = r(1_999_999_999_999_999_999_999_999_999_999_999_997, 2);
+        let hi = r(1_999_999_999_999_999_999_999_999_999_999_999_999, 2);
+        assert_eq!((s.lo(), s.hi()), (&lo, &hi));
+        let s = Shown::read(&format!("-{nines}")).unwrap();
+        assert_eq!(
+            (s.lo(), s.hi()),
+            (&hi.checked_neg().unwrap(), &lo.checked_neg().unwrap())
+        );
+        assert_eq!(s.decimal(), format!("-{nines}"));
+        // N9: 35 places, one digit before the point.
+        let text = format!("0.{}1", "0".repeat(34));
+        let s = Shown::read(&text).unwrap();
+        let unit = 10i128.pow(35);
+        assert_eq!(
+            (s.value(), s.lo(), s.hi()),
+            (&r(1, unit), &r(1, 2 * unit), &r(3, 2 * unit))
+        );
+        assert_eq!(s.against(&Rational::ZERO), Side::AtOrAbove);
+        assert_eq!(s.decimal(), text);
+        // N10.
+        let s = Shown::new(r(1, 4), 2).unwrap();
+        assert_eq!(
+            (s.lo(), s.hi(), s.decimal()),
+            (&r(49, 200), &r(51, 200), "0.25".into())
+        );
+        let s = Shown::new(Rational::integer(5), 0).unwrap();
+        assert_eq!(
+            (s.lo(), s.hi(), s.decimal()),
+            (&r(9, 2), &r(11, 2), "5".into())
+        );
+        let s = Shown::new(Rational::integer(10i128.pow(36) - 1), 0).unwrap();
+        assert_eq!((s.lo(), s.hi()), (&lo, &hi));
+        assert_eq!(s, Shown::read(&nines).unwrap());
+        // 35 places of 0, and the smallest unit at 35 places.
+        assert_eq!(
+            Shown::new(Rational::ZERO, 35).unwrap().decimal(),
+            format!("0.{}", "0".repeat(35))
+        );
+        assert_eq!(
+            Shown::new(r(-1, unit), 35).unwrap().decimal(),
+            format!("-0.{}1", "0".repeat(34))
+        );
+    }
+
+    #[test]
+    fn every_refusal_by_its_name_in_order() {
+        let name = |t: &str| Shown::read(t).unwrap_err().name();
+        for t in [
+            "", "-", "1e3", "+1", ".5", "5.", "1/2", "1,5", " 1", "1 ", "--1", "0x10", "1.2.3",
+            "١", "1.٢", "-.5",
+        ] {
+            assert_eq!(name(t), "GrammarError", "{t:?}");
+            assert_eq!(
+                verify_reading(
+                    t,
+                    &Rational::ZERO,
+                    &Rational::ZERO,
+                    &Rational::ZERO,
+                    Side::Below
+                )
+                .unwrap_err()
+                .name(),
+                "GrammarError",
+                "{t:?}"
+            );
+        }
+        let long = [
+            "9".repeat(37),
+            format!("0.{}", "0".repeat(36)),
+            i128::MAX.to_string(),
+            i128::MIN.to_string(),
+            // A text outside the grammar is refused as that, however long.
+            format!("{}x", "9".repeat(40)),
+        ];
+        for (i, t) in long.iter().enumerate() {
+            let want = if i == 4 {
+                "GrammarError"
+            } else {
+                "OutsideDomain"
+            };
+            assert_eq!(name(t), want, "{t}");
+            assert_eq!(
+                verify_reading(
+                    t,
+                    &Rational::ZERO,
+                    &Rational::ZERO,
+                    &Rational::ZERO,
+                    Side::Below
+                )
+                .unwrap_err()
+                .name(),
+                want
+            );
+        }
+        let e = Shown::read(&"9".repeat(37)).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "a shown number is not defined here: 37 digits; a shown number has at most 36"
+        );
+        let new = |v: Rational, d: u32| Shown::new(v, d).unwrap_err().name();
+        for (v, d) in [
+            (r(1, 3), 2),
+            (r(1, 4), 1),
+            (Rational::integer(10i128.pow(36)), 0),
+            (r(1, 10i128.pow(36)), 36),
+            (Rational::integer(i128::MAX), 0),
+            (Rational::integer(i128::MIN), 0),
+            (Rational::ZERO, 36),
+            (Rational::ONE, u32::MAX),
+            (r(1, i128::MAX), 35),
+            (Rational::integer(i128::MAX), 35),
+            (Rational::integer(-(10i128.pow(36))), 0),
+        ] {
+            assert_eq!(new(v, d), "OutsideDomain", "{v} {d}");
+        }
+        assert_eq!(Side::read("above").unwrap_err().name(), "OutsideDomain");
+        assert_eq!(Side::read("Below").unwrap_err().name(), "OutsideDomain");
+        for s in Side::ALL {
+            assert_eq!(Side::read(s.as_str()).unwrap(), s);
+        }
+        // Not refusals: leading zeros, a negative zero, the widest of each form.
+        for t in [
+            "000",
+            "-0",
+            "-0.000",
+            "0.00000000000000000000000000000000001",
+        ] {
+            assert!(Shown::read(t).is_ok(), "{t}");
+        }
+    }
+
+    #[test]
+    fn the_ends_hold_every_value_that_rounds_to_the_text() {
+        // S1 and S2 on every p/d for p from -400 to 400 at 0, 1 and 2 places.
+        let mut cases = 0;
+        for d in [1, 2, 3, 4, 5, 7, 8, 16, 20, 40, 200, 400, 1000, 2000] {
+            for p in -400..=400 {
+                let x = r(p, d);
+                for k in 0..3u32 {
+                    let shown = x.round(k as i32).unwrap();
+                    let s = Shown::new(shown, k).unwrap();
+                    assert!(*s.lo() <= x && x <= *s.hi(), "{x} at {k}");
+                    assert_eq!(s.hi().checked_sub(s.lo()).unwrap(), r(1, 10i128.pow(k)));
+                    assert_eq!(
+                        s.lo().checked_add(s.hi()).unwrap(),
+                        shown.checked_mul(&Rational::integer(2)).unwrap()
+                    );
+                    // The other way: x lies strictly inside the ends of no other value at k places,
+                    // since only the two neighbours' ends meet these.
+                    let unit = r(1, 10i128.pow(k));
+                    for other in [
+                        shown.checked_sub(&unit).unwrap(),
+                        shown.checked_add(&unit).unwrap(),
+                    ] {
+                        let o = Shown::new(other, k).unwrap();
+                        assert!(!(*o.lo() < x && x < *o.hi()), "{x} at {k} inside {other}");
+                    }
+                    assert_eq!(Shown::read(&s.decimal()).unwrap(), s);
+                    assert_eq!(s.decimal().parse::<Rational>().unwrap(), *s.value());
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!(cases, 33_642);
+    }
+
+    #[test]
+    fn the_side_moves_once_as_q_rises() {
+        // S3 and S4 on every m from -60 to 60 at 0 to 3 places, against every a/b given.
+        let qs: Vec<Rational> = (-40..=40)
+            .flat_map(|a| [1, 2, 3, 4, 5, 8, 10, 20, 40].map(|b| r(a, b)))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for k in 0..4u32 {
+            for m in -60i128..=60 {
+                let text = if k == 0 {
+                    m.to_string()
+                } else {
+                    format!(
+                        "{}{}.{:0>w$}",
+                        if m < 0 { "-" } else { "" },
+                        m.abs() / 10i128.pow(k),
+                        m.abs() % 10i128.pow(k),
+                        w = k as usize
+                    )
+                };
+                let s = Shown::read(&text).unwrap();
+                let mut last = 0;
+                for q in &qs {
+                    let side = s.against(q);
+                    let want = if *s.hi() < *q {
+                        Side::Below
+                    } else if *s.lo() >= *q {
+                        Side::AtOrAbove
+                    } else {
+                        Side::CannotTell
+                    };
+                    assert_eq!(side, want);
+                    assert_eq!(side == Side::CannotTell, *s.lo() < *q && *q <= *s.hi());
+                    let rank = Side::ALL
+                        .iter()
+                        .position(|x| *x == side)
+                        .map(|i| [2, 0, 1][i])
+                        .unwrap();
+                    assert!(rank >= last, "{text} against {q}");
+                    last = rank;
+                    // S7: the true reading passes, and every other side does not.
+                    assert_eq!(
+                        verify_reading(&text, q, s.lo(), s.hi(), side).unwrap(),
+                        Vec::<String>::new()
+                    );
+                    for other in Side::ALL.into_iter().filter(|o| *o != side) {
+                        assert!(!verify_reading(&text, q, s.lo(), s.hi(), other)
+                            .unwrap()
+                            .is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_zero_appended_narrows_the_ends_and_keeps_each_firm_side() {
+        // S5.
+        let qs: Vec<Rational> = (-30..=30).map(|a| r(a, 40)).collect();
+        for t in [
+            "0",
+            "0.5",
+            "-1.25",
+            "7",
+            "-0.0",
+            "12.345",
+            "99999999999999999999999999999999999",
+        ] {
+            let longer = if t.contains('.') {
+                format!("{t}0")
+            } else {
+                format!("{t}.0")
+            };
+            let (a, b) = (Shown::read(t).unwrap(), Shown::read(&longer).unwrap());
+            assert_eq!((b.value(), b.digits()), (a.value(), a.digits() + 1));
+            assert!(*a.lo() < *b.lo() && *b.hi() < *a.hi());
+            for q in &qs {
+                if a.against(q) != Side::CannotTell {
+                    assert_eq!(b.against(q), a.against(q));
+                }
+            }
+        }
+        // At the cap the longer text is refused.
+        assert!(Shown::read(&format!("{}.0", "9".repeat(36))).is_err());
+    }
+
+    #[test]
+    fn a_forged_end_or_side_gives_a_reason() {
+        // S7, each end replaced by a neighbour and by an extreme.
+        for (t, q) in [
+            ("0.50", r(1, 2)),
+            ("-1.25", r(-5, 4)),
+            ("7", Rational::integer(8)),
+            ("-0.0", Rational::ZERO),
+        ] {
+            let s = Shown::read(t).unwrap();
+            let side = s.against(&q);
+            assert!(verify_reading(t, &q, s.lo(), s.hi(), side)
+                .unwrap()
+                .is_empty());
+            let tiny = r(1, 10i128.pow(30));
+            for other in [
+                s.lo().checked_add(&tiny).unwrap(),
+                s.lo().checked_sub(&tiny).unwrap(),
+                Rational::integer(i128::MAX),
+                Rational::integer(i128::MIN),
+                *s.hi(),
+            ] {
+                assert!(
+                    !verify_reading(t, &q, &other, s.hi(), side)
+                        .unwrap()
+                        .is_empty(),
+                    "{t} lo {other}"
+                );
+                if other != *s.hi() {
+                    assert!(
+                        !verify_reading(t, &q, s.lo(), &other, side)
+                            .unwrap()
+                            .is_empty(),
+                        "{t} hi {other}"
+                    );
+                }
+            }
+            // A q moved inside its side's range keeps the reading true.
+            let moved = if side == Side::Below {
+                s.hi().checked_add(&Rational::ONE).unwrap()
+            } else {
+                q
+            };
+            assert!(verify_reading(t, &moved, s.lo(), s.hi(), s.against(&moved))
+                .unwrap()
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn each_reason_and_refusal_says_what_is_wrong() {
+        // A false side is said of the values against q, in the side's own sense.
+        let (lo, hi, half) = (r(9, 20), r(11, 20), r(1, 2));
+        let reasons = |q: &Rational, side| verify_reading("0.5", q, &lo, &hi, side).unwrap();
+        assert_eq!(
+            reasons(&half, Side::Below),
+            ["the values from 9/20 to 11/20 are not all below 1/2"]
+        );
+        assert_eq!(
+            reasons(&half, Side::AtOrAbove),
+            ["the values from 9/20 to 11/20 are not all at or above 1/2"]
+        );
+        assert_eq!(
+            reasons(&Rational::ONE, Side::CannotTell),
+            ["the values from 9/20 to 11/20 lie all below or all at or above 1"]
+        );
+        // A value with no decimal at its places is refused as that, even where the product on
+        // the way would pass i128, and a count of one is in the singular.
+        let third = Rational::new(1 << 100, 3i128.pow(60)).unwrap();
+        let e = Shown::new(third, 10).unwrap_err().to_string();
+        assert!(
+            e.ends_with(&format!("{third} has no decimal of 10 places")),
+            "{e}"
+        );
+        let e = Shown::new(r(1, 4), 1).unwrap_err().to_string();
+        assert!(e.ends_with(": 1/4 has no decimal of 1 place"), "{e}");
+        let e = Shown::new(Rational::integer(10i128.pow(36)), 0).unwrap_err();
+        assert!(e.to_string().ends_with("has more than 36 digits"), "{e}");
+    }
+
+    #[test]
+    fn the_checker_shares_nothing_with_the_method() {
+        // The source as it is checked out, and with a carriage return before every line feed, as
+        // a checkout on Windows writes it.
+        let source = include_str!("num.rs");
+        for text in [source.to_string(), source.replace('\n', "\r\n")] {
+            let start = text.find("pub fn verify_reading").expect("the checker");
+            let body = &text[start..start + text[start..].find("\n}").expect("its end") + 2];
+            assert!(body.lines().count() <= 50, "{}", body.lines().count());
+            for name in [
+                "Shown", "against(", "around(", ".parse", "OP_SHOWN", ".round(",
+            ] {
+                assert!(!body.contains(name), "the checker names {name}");
+            }
+        }
     }
 }

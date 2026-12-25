@@ -1225,6 +1225,60 @@ def graph_components():
             run(lambda: fold.merge(ComponentsFold(5))), run(lambda: Components.from_parts([0], [], [0]))]
 
 
+@case("ground.num.Shown", "ground.num.verify_reading")
+def num_shown():
+    """Decimals as shown, at the widest and one past it, each against fractions either side, and their certificates."""
+    from fastwsp.ground.num import Shown, verify_reading
+    most = 2**127 - 1
+    texts = ["0.50", "0.5", "-0.0", "7", "-1.25", "007.10", "9" * 36, "-" + "9" * 36, "0." + "0" * 34 + "1"]
+    out = []
+    for t in texts:
+        s = Shown.read(t)
+        out.append((s.value, s.digits, s.lo, s.hi, s.decimal(), s.text(), s.bytes(), s.digest(), repr(s),
+                    [s.against(q) for q in (s.lo, s.value, s.hi, most, -most - 1)],
+                    verify_reading(t, s.value, s.lo, s.hi, s.against(s.value)),
+                    len(verify_reading(t, s.value, s.hi, s.lo, "below")), Shown(s.value, s.digits) == s))
+    out += [run(lambda t=t: Shown.read(t)) for t in ("", "1e3", ".5", "9" * 37, str(most))]
+    out += [run(lambda v=v, d=d: Shown(v, d)) for v, d in ((F(1, 3), 2), (10**36, 0), (0, 36), (1, -1))]
+    out.append(run(lambda: verify_reading("1", 0, 0, 0, "above")))
+    return out
+
+
+@case("ground.seed.round_onto", "ground.seed.verify_rounded", "ground.seed.Rounded", "ground.seed.choose",
+      "ground.seed.verify_choice", "ground.seed.Choice")
+def seed_draw():
+    """Fractions rounded onto grids and weighted draws, on both scales, at the ends of the integers and of a stream's
+    positions, with their records, their certificates and their refusals."""
+    from fastwsp.ground.seed import Choice, Rounded, choose, round_onto, verify_choice, verify_rounded
+    most, last = 2**127 - 1, 2**64 - 1
+
+    def rounded(r):
+        return (r.x, r.grid, r.low, r.high, r.chance, r.at, r.used, r.up, r.result, r.text(), r.digest(), repr(r))
+
+    def drawn(c):
+        return (c.scale, c.options, c.index, c.at, c.used, c.draws, c.refused, c.text(), c.digest(), repr(c))
+    out = []
+    for x, grid, seed, at in ((F(7, 3), F(1, 2), 7, 0), (F(-1, 4), 1, 7, last), (5, 1, 0, 0), (-most, 2, last, 3),
+                              (F(1, 2**63 + 1), 1, 7, 2), (F(15432, 125), F(1, 100), 20261204, 9)):
+        r = round_onto(x, grid, seed, "round", at)
+        out.append((rounded(r), verify_rounded(seed, "round", r),
+                    len(verify_rounded(seed, "round", Rounded(r.x, r.grid, r.high, r.low, r.chance, r.at, r.used,
+                                                              r.up)))))
+    for weights, scale, seed, at in (([1, 2, 3], "plain", 7, 0), ([0, -1, F(-1, 2)], "exp", 3, last),
+                                     ([0, 0, 4], "plain", 7, 5), ([0, F(-5, 2)], "exp", 7, 0),
+                                     ([most, most], "exp", last, 1), ([1, F(1, last)], "plain", 7, 0)):
+        c = choose(weights, scale, seed, "choice", at, 64)
+        forged = Choice(c.scale, c.options, (c.index + 1) % c.options, c.at, c.used, c.draws, c.refused)
+        out.append((drawn(c), verify_choice(weights, seed, "choice", c), len(verify_choice(weights, seed, "choice", forged))))
+    out += [run(lambda a=a: round_onto(*a, 7, "round", 0)) for a in ((1, 0), (most, 2), (F(1, 2**64), 1))]
+    out += [run(lambda a=a: choose(*a, 7, "choice", 0, 64)) for a in (([], "plain"), ([1, -1], "plain"),
+                                                                       ([0, 0], "plain"), ([1, F(1, 2**64)], "plain"),
+                                                                       ([-1, -most - 1], "exp"), ([1], "softmax"))]
+    out += [run(lambda: choose([1, 2, 3], "plain", 3, "choice", 0, 1)), run(lambda: Rounded(1, 1, 1, 1, 1, 0, 1, False)),
+            run(lambda: Choice("plain", 3, 3, 0, 1, 1, 0))]
+    return out
+
+
 @case("law.count.compiled_size", "law.count.edit_share", "law.count.edit_size", "law.count.params")
 def count_sizes():
     from fastwsp.law.count import compiled_size, edit_share, edit_size, params

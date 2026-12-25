@@ -17,11 +17,13 @@ mod ledger_exposure;
 mod ledger_supersede;
 mod logic;
 mod lp_strict;
+mod num_shown;
 mod pattern;
 mod pick;
 mod sample;
 mod scan;
 mod score;
+mod seed_draw;
 mod span;
 mod stat_block;
 mod stat_coders;
@@ -9054,5 +9056,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     stat_block::register(m)?;
     vec_int16::register(m)?;
     vec_space::register(m)?;
+    num_shown::register(m)?;
+    seed_draw::register(m)?;
     Ok(())
 }
