@@ -7,6 +7,7 @@
 //! - every `fastwsp::Error` variant is an exception of the same name, a subclass of `Refused`.
 
 mod align;
+mod assign;
 mod bayes_prefix;
 mod bytes;
 mod fact;
@@ -9058,5 +9059,6 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     vec_space::register(m)?;
     num_shown::register(m)?;
     seed_draw::register(m)?;
+    assign::register(m)?;
     Ok(())
 }

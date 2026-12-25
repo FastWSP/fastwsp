@@ -97,11 +97,23 @@ In order of publication. The notebook cites each one in the section that uses it
   coders, their labels pooled. Credited in `STAT-SCOTT-PI`, extended: the index alone, exact, with no standard error
   or test. Not yet checked against the published paper: credited from Artstein & Poesio's account of it (2008,
   §2.4), which quotes it (pp. 322–323).
+- Kuhn, H. W. (1955). [The Hungarian method for the assignment problem](https://doi.org/10.1002/nav.3800020109).
+  Naval Research Logistics Quarterly, 2(1-2), 83–97. The problem is "the quest for an assignment of persons to jobs
+  so that the sum of the n scores so obtained is as large as possible", met by a method drawn from "ideas latent in
+  the work of two Hungarian mathematicians". That much is its abstract, which is what has been read; the paper itself
+  has not yet been read here, so the method as built is derived in the design and proved by its prices, and none of
+  the paper's own examples is a test. Credited in `ASSIGN-COST`, extended: the least total where the abstract asks for
+  the largest; forbidden pairs; of several cheapest the least in order; whether it is the only one, proved either way.
 - Chow, C. K. (1957). [An optimum character recognition system using decision
   functions](https://doi.org/10.1109/TEC.1957.5222035). IRE Transactions on Electronic Computers, EC-6(4), 247–254.
   The decision to reject, and a test that rejects when the second-highest output comes within a set fraction of the
   highest (p. 248). Credited in `NET-REJECT-OPTION`, in `STAT-SELECTIVE-LEAN`, whose lean is the highest output
   such a test turns down, and in `PICK-DECIDE`, whose decision may likewise say nothing.
+- Munkres, James (1957). [Algorithms for the Assignment and Transportation Problems](https://doi.org/10.1137/0105003).
+  Journal of the Society for Industrial and Applied Mathematics, 5(1), 32–38. Its opening, which is what has been
+  read, states the problem ("An optimal assignment is one which makes the sum of the men's ratings for their assigned
+  jobs a maximum") and that of the n! assignments "several may be optimal". The paper itself has not yet been read
+  here. Credited in `ASSIGN-COST`, extended as above.
 - Brooks, S. H. (1958). [A discussion of random methods for seeking maxima](https://doi.org/10.1287/opre.6.2.244).
   Operations Research, 6(2), 244–251. Random search with a stated number of trials. Credited in `ARM-RANDOM-SEARCH`.
 - Sunaga, T. (1958). Theory of an interval algebra and its application to numerical analysis. RAAG Memoirs, 2,
@@ -188,6 +200,20 @@ In order of publication. The notebook cites each one in the section that uses it
   The paper says that the notion of a derivative of a set "(under different names) was introduced previously [10, 14,
   15], but was not applied to regular expressions" (p. 482), its references being Rabin and Scott (1959), Raney (1958)
   and Elgot and Rutledge (1961) (p. 494); none of them has been read here.
+- Edmonds, Jack (1965). Maximum Matching and a Polyhedron With 0,1-Vertices. Journal of Research of the National
+  Bureau of Standards, B. Mathematics and Mathematical Physics, 69B(1 and 2), 125–130. A matching in a graph is "a
+  subset of edges in G such that no two meet the same node in G" (p. 125). Where each edge carries a weight, the
+  linear program over the matchings has a dual: a price at every node and at every set of an odd number of nodes,
+  none below 0, the prices of an edge's two nodes and of the odd sets that hold both together at least its weight
+  ((5) to (7), p. 126); "W ≤ U for all admissible vectors" (p. 126), and a matching has the largest weight-sum "if
+  and only if that weight-sum equals U for some" admissible prices (pp. 126–127). The optimum assignment problem is
+  its "bipartite" case, for which "the algorithm becomes a variant of the Hungarian method" (p. 125). Credited in
+  `ASSIGN-MATCHING` as the source that McConnell, Mehlhorn, Näher & Schweitzer (2011) name for the certificate of a
+  largest matching, read on these pages, extended: a two-sided relation with every weight one, where prices of whole
+  numbers with no odd set are a cover of the nodes and U is its size, so that W ≤ U is the bound a cover gives, a
+  reading that is the library's; the cover returned is the one that holds every left node a smallest cover can hold,
+  and a checker reads the relation and the answer alone. The case where all the positive weights are one, the paper
+  says, "is treated in detail in [2] and [6]" (p. 125); neither has been read here.
 - Moore, R. E. (1966). Interval Analysis. Prentice-Hall. Interval arithmetic, with outward rounding, for computing on
   a machine. Credited in `NUM-INTERVAL` and `BOUND-INTERVAL`.
 - Lovins, J. B. (1968). [Development of a stemming
@@ -200,11 +226,28 @@ In order of publication. The notebook cites each one in the section that uses it
   IEEE Transactions on Information Theory, IT-16(1), 41–46. The error, reject and acceptance rates, with correct
   recognition equal to one less error and reject (eqs. 7–8), and the trade-off between error and reject. Credited in
   `STAT-SELECTIVE` and `STAT-SELECTIVE-LEAN`.
+- Tomizawa, N. (1971). [On some techniques useful for solution of transportation network problems](https://doi.org/10.1002/net.3230010206).
+  Networks, 1(2), 173–194. Known here by its abstract: the stages that raise the potentials are changed "in such a
+  way that negative-cost arcs are removed so that the Dijkstra's algorithm may be applied", as an improvement over
+  "the existing algorithms of the 'primal-dual' type", which the abstract names by their numbers only, [3] and [5],
+  and which have not been read; and the method "requires at most n3 additions and comparisons when applied to an
+  n-by-n assignment problem". The paper itself has not yet been read here. Credited in `ASSIGN-COST` as one of the
+  two earliest records of shortest paths over costs that prices keep from going negative that have been read.
+- Edmonds, Jack, & Karp, Richard M. (1972). [Theoretical Improvements in Algorithmic Efficiency for Network Flow Problems](https://doi.org/10.1145/321694.321699).
+  Journal of the ACM, 19(2), 248–264. Known here by its abstract: an algorithm for the minimum-cost flow problem "in
+  which all shortest-path computations are performed on networks with all weights nonnegative". The paper itself has
+  not yet been read here. Credited in `ASSIGN-COST`, as the entry above.
 - Majithia, J. C., & Levan, D. (1973). [A note on base-2 logarithm
   computations](https://doi.org/10.1109/PROC.1973.9318). Proceedings of the IEEE, 61(10), 1519–1520. Compares
   techniques then proposed for the binary logarithm with an iterative method of a fixed number of iterations.
   Credited in `NUM-LOG2-FIXED`, extended: each iteration squares a 62-bit fixed-point value and is truncated, so the
   result is never above the floor and at most one unit below it.
+- Hopcroft, John E., & Karp, Richard M. (1973). [An n^{5/2} Algorithm for Maximum Matchings in Bipartite Graphs](https://doi.org/10.1137/0202019).
+  SIAM Journal on Computing, 2(4), 225–231. "The present paper shows how to construct a maximum matching in a
+  bipartite graph with n vertices and m edges in a number of computation steps proportional to (m + n)√n." That is
+  its abstract, whole, which is what has been read; the paper itself has not yet been read here, so the method as
+  built is derived in the design, its bound is not claimed, and none of the paper's own examples is a test. Credited
+  in `ASSIGN-MATCHING`, extended: the answer carries a cover of its size and a checker.
 - Wagner, R. A., & Fischer, M. J. (1974). [The String-to-String Correction
   Problem](https://doi.org/10.1145/321796.321811). Journal of the ACM, 21(1), 168–173. The edit distance from one
   string to another: the least cost of a sequence of changes, deletions and insertions of single characters, under
@@ -558,6 +601,13 @@ In order of publication. The notebook cites each one in the section that uses it
   every vertex of a component but one having a lower-numbered neighbour, checked edge by edge (§2.2, Tutorial Example
   2, pp. 9–10 of the preprint), which cites no source for it. Credited in `GRAPH-COMPONENTS`, extended: each component
   named by its least node, and each vertex given a parent edge and a depth in place of a number within its component.
+  Its Lemma 6 (§8.1.1, p. 37 of the preprint): for a bipartite graph, a matching M and a node cover C, "Then
+  |M| ≤ |C|. If |M| = |C|, M is a maximum cardinality matching in G." It gives the lemma as "a special case of the
+  discussion in Section 2.5", where it credits Edmonds with "the first efficient algorithm for maximum cardinality
+  matchings" and bounds a matching in any graph by an odd-set cover after his paper of 1965 (Theorem 1, pp. 12–13),
+  which has been read for what it states (above). Credited also in `ASSIGN-MATCHING`, extended: the cover returned
+  is the one that holds every left node a smallest cover can hold, and a checker reads the relation and the answer
+  alone. Its one example of a pairing with a cover is a drawing (Figure 9, p. 38), not read as a test.
 - Stafford, D. (2011, September 28). [Better Bit Mixing - Improving on MurmurHash3's 64-bit
   Finalizer](http://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html). Twiddling the Bits (blog). The
   Mix13 finalizer. Credited in `SEED-STREAMS`.

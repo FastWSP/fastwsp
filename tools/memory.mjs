@@ -21,7 +21,7 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "pattern-growth", "pattern-shared",
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
-  "tally-association", "meeting", "seed-choice"];
+  "tally-association", "meeting", "seed-choice", "pairing", "cheapest"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -731,6 +731,31 @@ if (isMainThread) {
       choice.free();
     } else {
       line = false; // a release from before the weighted draw
+    }
+  } else if (name === "pairing") {
+    if (ground.assign?.matching) {
+      const pairs = Array.from({ length: 65536 }, (_, k) => [k >> 4, (17 * (k >> 4) + 257 * (k & 15)) % 4096]);
+      before = memory();
+      held = ground.assign.matching(4096, 4096, pairs);
+      if (held.size !== 4096 || ground.assign.verifyMatching(4096, 4096, pairs, held).length !== 0) {
+        throw new Error("memory: the pairing is not whole");
+      }
+    } else {
+      line = false; // a release from before pairings
+    }
+  } else if (name === "cheapest") {
+    if (ground.assign?.cheapest) {
+      const n = 128;
+      const costs = Array.from({ length: n * n }, (_, k) =>
+        (k === 0 ? null : (7 * Math.floor(k / n) * (k % n) + Math.floor(k / n) + 3 * (k % n)) % 101));
+      before = memory();
+      const answer = ground.assign.cheapest(n, costs);
+      if (answer[0] !== "found" || ground.assign.verifyCheapest(n, costs, answer).length !== 0) {
+        throw new Error("memory: the table has no cheapest assignment");
+      }
+      held = answer[1];
+    } else {
+      line = false; // a release from before assignments
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

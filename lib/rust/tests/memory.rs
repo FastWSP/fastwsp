@@ -124,9 +124,12 @@
 //! each made with both enclosures, its bytes and its order against the one before, then dropped,
 //! run also at 10,000 to peak the same; `meeting`, two rows of 100,000 entries in one unhashed
 //! space of 2^20 slots counted, entry `k` of the first at slot `2 k` with the value `k − 50,000`
-//! and of the second at slot `3 k` with 1, met, then the check of that meeting; and
-//! `seed-choice`, one weighted draw from 2^20 weights of 1 on the stream `choice` of seed 7, then
-//! the check of that draw.
+//! and of the second at slot `3 k` with 1, met, then the check of that meeting; `seed-choice`,
+//! one weighted draw from 2^20 weights of 1 on the stream `choice` of seed 7, then the check of
+//! that draw; `pairing`, a largest pairing of 65,536 pairs between sides of 4,096, left node `a`
+//! with the right nodes `(17 a + 257 t) mod 4,096` for `t` below 16, then its check; and
+//! `cheapest`, a cheapest assignment of a table of side 128, cell `(i, j)` of cost
+//! `(7 i j + i + 3 j) mod 101` and cell `(0, 0)` forbidden, then its check.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -142,6 +145,9 @@
 mod workload;
 
 use fastwsp::ground::align::{diff_script, edit_script};
+use fastwsp::ground::assign::{
+    cheapest, matching, verify_cheapest, verify_matching, Assignment, Cheapest, Only,
+};
 use fastwsp::ground::bits::Bits;
 use fastwsp::ground::block::Block;
 use fastwsp::ground::fact::{merge, Fact, Found, Store, Value, MAX_FACTS, MAX_PAGE};
@@ -1402,6 +1408,57 @@ fn main() {
     let (check, _, reasons) = measure(|| verify_choice(&ones, &stream, &choice).expect("reasons"));
     assert!(reasons.is_empty() && check <= 256);
     print("seed-choice", (peak.max(check), held));
+
+    // The design's bound for a pairing: beyond the input and the answer, 12 bytes a pair of it, at
+    // most 4 p + 24 l + 4 r + 4 bytes; its check 4 l + (l + r) / 4 + 64 and its reasons.
+    let (l, r) = (4_096usize, 4_096usize);
+    let pairs: Vec<(u32, u32)> = (0..l as u32)
+        .flat_map(|a| (0..16u32).map(move |t| (a, (17 * a + 257 * t) % 4_096)))
+        .collect();
+    let (peak, held, m) = measure(|| matching(l, r, &pairs).expect("a pairing"));
+    assert_eq!((m.size(), pairs.len()), (4_096, 65_536));
+    assert!(peak <= 4 * pairs.len() + 24 * l + 4 * r + 4 + 12 * m.size());
+    print("pairing", (peak, held));
+    let (peak, _, reasons) = measure(|| verify_matching(l, r, &pairs, &m).expect("reasons"));
+    assert!(reasons.is_empty());
+    assert!(peak <= 4 * l + (l + r) / 4 + 64);
+
+    // The design's bound for a cheapest assignment with a cell forbidden: 12 bytes an allowed
+    // cell, the pairing's own 28 n + 4, and 256 n + 512, beyond the input and the answer's 40 n;
+    // its check 8 n + n / 2 + 64 and its reasons.
+    let n = 128usize;
+    let costs: Vec<Option<i128>> = (0..n * n)
+        .map(|k| (k != 0).then(|| ((7 * (k / n) * (k % n) + k / n + 3 * (k % n)) % 101) as i128))
+        .collect();
+    let (peak, held, answer) = measure(|| cheapest(n, &costs).expect("an assignment"));
+    let Cheapest::Found(a) = &answer else {
+        panic!("the table seats every row")
+    };
+    assert_eq!(a.side(), n);
+    assert!(peak <= 12 * (n * n - 1) + 28 * n + 4 + 256 * n + 512 + 40 * n);
+    print("cheapest", (peak, held));
+    let (peak, _, reasons) = measure(|| verify_cheapest(n, &costs, &answer).expect("reasons"));
+    assert!(reasons.is_empty());
+    assert!(peak <= 8 * n + n / 2 + 64);
+
+    // With no cell forbidden: at most 256 n + 512 bytes beyond the input and the answer.
+    let open: Vec<Option<i128>> = costs.iter().map(|c| c.or(Some(5))).collect();
+    let (peak, held, answer) = measure(|| cheapest(n, &open).expect("an assignment"));
+    assert!(matches!(&answer, Cheapest::Found(a) if a.side() == n));
+    assert!(peak <= 256 * n + 512 + held, "{peak} {held}");
+    eprintln!("cheapest, no cell forbidden, side {n}: peak {peak}, held {held}");
+
+    // The check of an answer that is not the only one, at the largest side: 8 n + n / 2 + 64.
+    let n = 1_024usize;
+    let zeros = vec![Some(0i128); n * n];
+    let second = (0..n as u32).map(|i| (i + 1) % n as u32).collect();
+    let rows = (0..n as u32).collect();
+    let a = Assignment::new(rows, 0, vec![0; n], vec![0; n], Only::No { second }).expect("a value");
+    let answer = Cheapest::Found(a);
+    let (peak, _, reasons) = measure(|| verify_cheapest(n, &zeros, &answer).expect("reasons"));
+    assert!(reasons.is_empty());
+    assert!(peak <= 8 * n + n / 2 + 64, "{peak}");
+    eprintln!("verify_cheapest of a second, side {n}: peak {peak}");
 }
 
 /// The association case's counts for draw `i`: from `h = 2654435761 i mod 2^32`, the tokens

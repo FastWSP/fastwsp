@@ -15,6 +15,7 @@
 //! counts and indices as numbers.
 
 mod align;
+mod assign;
 mod bayes_prefix;
 mod bytes;
 mod fact;

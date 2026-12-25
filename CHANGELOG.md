@@ -7,6 +7,43 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::assign::matching`, `verify_matching`, `Matching`, `MAX_NODES` and `MAX_PAIRS` (ASSIGN-MATCHING): a
+  largest pairing of a two-sided relation, left nodes and right nodes numbered apart, with a cover of its size, a set
+  of nodes that holds an end of every pair, which proves the pairing largest. The cover is the one that holds every
+  left node some smallest cover holds and every right node all of them hold, so it is the same whichever largest
+  pairing is found. The pairing is found by passes of shortest augmenting paths, each search with a stack of its own.
+  `verify_matching` reads the relation and the answer alone, tests that every pair of the answer is a pair of the
+  relation before it counts, and calls nothing of `matching`. Canonical bytes, a SHA-256 digest and `read`
+  ([§6.64 of the design](FASTWSP-SPEC-LLD.md#664-pairings-proved-by-a-cover-and-assignments-proved-by-their-prices-assign-matching-assign-cost)).
+- `ground::assign::cheapest`, `verify_cheapest`, `Cheapest`, `Assignment`, `Only`, `cheapest_bytes`,
+  `cheapest_read`, `cheapest_digest`, `MAX_SIDE`, `MAX_COST` and `MAX_PRICE` (ASSIGN-COST): a cheapest one-to-one
+  assignment of the rows of a square table of whole-number costs to its columns, some cells forbidden, with a price
+  for every row and column that proves it cheapest. Of several cheapest the least in order is given, with the
+  greatest prices of the rows that are at most 0, and whether it is the only one is proved either way, by an order of
+  the rows or by a second cheapest assignment. Where the allowed cells cannot seat every row, the answer is a largest
+  pairing of them with its cover. Costs are at most `2^100` in size, so no sum leaves 128 bits; `verify_cheapest`
+  reads the table and the answer alone and calls nothing of `cheapest`.
+- Python `fastwsp.ground.assign`: `Matching`, `matching`, `verify_matching`, `Assignment`, `cheapest`,
+  `verify_cheapest`, `cheapest_bytes`, `cheapest_read` and `cheapest_digest`, a forbidden cell `None` and an answer
+  the tuple `("found", Assignment)` or `("short", Matching)`; JavaScript `ground.assign`, the same names in
+  camelCase, a cost, a price and a total a `BigInt`, a forbidden cell `null` or `undefined`, and an answer a frozen
+  pair.
+- The memory cases `pairing` and `cheapest`, in Rust, Python and JavaScript: a largest pairing of 65,536 pairs
+  between sides of 4,096, at a peak of 425,988 bytes in Rust, and a cheapest assignment of side 128 with one cell
+  forbidden, at a peak of 201,720 bytes in Rust, each then checked.
+- `tests/reference/assign.py` is a plain reference for the pairing and the assignment, the slow and obvious method
+  in standard-library Python, written apart from the crate: a largest pairing by trying every pairing, the fixed
+  cover by trying every set of left nodes, the least cheapest assignment by trying every permutation, the greatest
+  prices by their definition, and each checker's verdict. `tests/test_assign_reference.py` holds the built package to
+  it on every relation of up to 4 by 4, every table of side up to 3 over three costs and a forbidden cell, every table
+  of side 4 over one cost and a forbidden cell, seeded tables of side 4 and 5, the sizes at their limits and one past,
+  every refusal in its order and its words, and forged pairings, assignments and shortfalls, each refused while the
+  true ones pass.
+
 ## 0.9.13
 
 ### Added

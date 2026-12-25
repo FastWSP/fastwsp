@@ -62,6 +62,8 @@ rust block-test 865280
 rust tally-association 1024
 rust meeting 1024
 rust seed-choice 1024
+rust pairing 468992
+rust cheapest 222208
 js load 1376256
 js forward 655360
 js stream 327680
@@ -120,3 +122,5 @@ js block-test 8585216
 js tally-association 65536
 js meeting 8388608
 js seed-choice 37027840
+js pairing 2293760
+js cheapest 1638400

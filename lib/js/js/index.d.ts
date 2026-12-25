@@ -27,6 +27,19 @@ export declare namespace ground {
     const editScript: typeof m.align_edit_script;
     const errorRate: typeof m.align_error_rate;
   }
+  namespace assign {
+    const Assignment: typeof m.assign_Assignment;
+    type Assignment = m.assign_Assignment;
+    const Matching: typeof m.assign_Matching;
+    type Matching = m.assign_Matching;
+    const cheapest: typeof m.assign_cheapest;
+    const cheapestBytes: typeof m.assign_cheapest_bytes;
+    const cheapestDigest: typeof m.assign_cheapest_digest;
+    const cheapestRead: typeof m.assign_cheapest_read;
+    const matching: typeof m.assign_matching;
+    const verifyCheapest: typeof m.assign_verify_cheapest;
+    const verifyMatching: typeof m.assign_verify_matching;
+  }
   namespace bits {
     const Bits: typeof m.Bits;
     type Bits = m.Bits;

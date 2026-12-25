@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 178 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 180 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -70,6 +70,8 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`FACT-STORE`](crate::ground::fact::Store) | a set of typed statements over numbers, each with its source and sureness: one order, one digest | exact | 90 |
 | [`FACT-MERGE`](crate::ground::fact::merge) | two sets of statements joined, nothing overwritten: agreements and clashes with both witnesses | exact | 90 |
 | [`PATTERN-DERIVATIVE`](crate::ground::pattern::Pattern) | regular patterns with intersection and complement, matched by derivatives under a budget of states | exact | 76 |
+| [`ASSIGN-MATCHING`](crate::ground::assign::matching) | a largest pairing of a two-sided relation, proved by a cover of its size | exact | 90 |
+| [`ASSIGN-COST`](crate::ground::assign::cheapest) | a cheapest one-to-one assignment with its prices, and whether it is the only one | exact | 90 |
 
 ## [`law`]
 

@@ -528,6 +528,41 @@ def lp_strict():
             run(lambda: feasible_digest(("point", [1]))))
 
 
+@case("ground.assign.Matching", "ground.assign.matching", "ground.assign.verify_matching")
+def assign_matching():
+    from fastwsp.ground.assign import Matching, matching, verify_matching
+    relations = [(3, 3, [(0, 0), (0, 1), (1, 0), (2, 0)]), (0, 0, []), (2, 2, []), (1, 1, [(0, 0), (0, 0)]),
+                 (3, 2, [(0, 0), (1, 0), (1, 1), (2, 1)]), (2, 3, [(0, 2), (1, 2)]),
+                 (4, 4, [(0, 1), (1, 0), (1, 1), (2, 1), (2, 3), (3, 2), (3, 3)]),
+                 (4, 4, [(0, 0), (0, 1), (1, 1), (1, 2), (2, 2), (2, 3), (3, 0)])]
+    answers = [matching(*r) for r in relations]
+    forged = Matching(3, 3, [(1, 0), (2, 0)], [0], [0])
+    return (answers, [a.bytes().hex() for a in answers], [a.digest() for a in answers],
+            [verify_matching(*r, a) for r, a in zip(relations, answers)], verify_matching(*relations[0], forged),
+            Matching.read(answers[0].bytes()) == answers[0], run(lambda: matching((1 << 20) + 1, 0, [])),
+            run(lambda: matching(1, 1, [(0, 1)])), run(lambda: matching(1, 1, [(1 << 32, 0)])),
+            run(lambda: Matching(2, 2, [(1, 0), (0, 1)], [], [])), run(lambda: Matching.read(b"assign-matching 1\n")))
+
+
+@case("ground.assign.Assignment", "ground.assign.cheapest", "ground.assign.verify_cheapest",
+      "ground.assign.cheapest_bytes", "ground.assign.cheapest_read", "ground.assign.cheapest_digest",
+      "ground.assign.Matching")
+def assign_cheapest():
+    from fastwsp.ground.assign import Assignment, cheapest, cheapest_bytes, cheapest_digest, cheapest_read, verify_cheapest
+    x = 1 << 100
+    tables = [(3, [4, 1, 3, 2, 0, 5, 3, 2, 2]), (2, [1, 2, 2, 3]), (1, [7]), (2, [None, 1, 2, None]), (2, [x, -x, -x, x]),
+              (3, [0] * 9), (2, [-5, -3, -4, -1]), (3, [1, None, None, None, 1, 5, None, 2, None]), (0, []), (1, [None]),
+              (3, [5, None, None, None, None, 6, None, None, 7]), (3, [0, 0, None, None, 0, 0, 0, None, 0])]
+    answers = [cheapest(*t) for t in tables]
+    forged = ("found", Assignment([0, 1], 4, [0, 0], [2, 3], second=[1, 0]))
+    return (answers, [cheapest_bytes(a).hex() for a in answers], [cheapest_digest(a) for a in answers],
+            [verify_cheapest(*t, a) for t, a in zip(tables, answers)], [cheapest_read(cheapest_bytes(a)) for a in answers],
+            verify_cheapest(2, [1, 2, 2, 3], forged), verify_cheapest(1, [7], ("other", None)),
+            run(lambda: cheapest(1025, [])), run(lambda: cheapest(2, [0, 0, 0])), run(lambda: cheapest(1, [x + 1])),
+            run(lambda: cheapest(1, [1 << 127])), run(lambda: Assignment([0], 0, [0], [0])),
+            run(lambda: cheapest_read(b"assign-short 1\n")), run(lambda: cheapest_bytes(("found", None))))
+
+
 @case("ground.graph.Rows", "ground.graph.Propagated", "ground.graph.propagate")
 def graph_rows_and_propagate():
     from fastwsp.ground.graph import Rows, propagate

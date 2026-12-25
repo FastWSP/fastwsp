@@ -50,6 +50,8 @@ LP = ('tuple[Literal["optimal"], Fraction, list[Fraction], list[Fraction]]'
       ' | tuple[Literal["infeasible"], list[Fraction]]')  # an answer of a linear program, with its certificate
 FEASIBLE = ('tuple[Literal["point"], list[Fraction], Fraction]'
             ' | tuple[Literal["none"], list[Fraction]]')  # an answer for rows with strict ones: a point, or multipliers
+CHEAPEST = ('tuple[Literal["found"], {PyAssignAssignment}]'
+            ' | tuple[Literal["short"], {PyAssignMatching}]')  # a cheapest assignment, or a largest pairing short of it
 CLAUSES = ("tuple[int, list[tuple[list[Fraction], Fraction, bool]], int, list[list[int]],"
            " list[int]]")  # the normal form of claims: statements, base rows, definitions, clauses, tops
 BUILT = {
@@ -95,6 +97,19 @@ BUILT = {
     "fastwsp.ground.vec.Int16Vectors.bound ->": FRACTION,
     "fastwsp.ground.vec.Int16Vectors.__array_interface__ ->": "dict[str, Any]",
     "fastwsp.ground.lp.maximize ->": LP,
+    "fastwsp.ground.assign.Matching.pairs ->": "tuple[tuple[int, int], ...]",
+    "fastwsp.ground.assign.Matching.cover_left ->": "tuple[int, ...]",
+    "fastwsp.ground.assign.Matching.cover_right ->": "tuple[int, ...]",
+    "fastwsp.ground.assign.Assignment.columns ->": "tuple[int, ...]",
+    "fastwsp.ground.assign.Assignment.row_prices ->": "tuple[int, ...]",
+    "fastwsp.ground.assign.Assignment.column_prices ->": "tuple[int, ...]",
+    "fastwsp.ground.assign.Assignment.order ->": "tuple[int, ...] | None",
+    "fastwsp.ground.assign.Assignment.second ->": "tuple[int, ...] | None",
+    "fastwsp.ground.assign.cheapest ->": CHEAPEST,
+    "fastwsp.ground.assign.cheapest_read ->": CHEAPEST,
+    "fastwsp.ground.assign.verify_cheapest(answer)": "tuple[Any, ...]",
+    "fastwsp.ground.assign.cheapest_bytes(answer)": "tuple[Any, ...]",
+    "fastwsp.ground.assign.cheapest_digest(answer)": "tuple[Any, ...]",
     "fastwsp.ground.span.Run.labels ->": "tuple[int, ...]",
     "fastwsp.ground.pattern.Pattern.parts ->": "tuple[{PyPattern}, ...]",
     "fastwsp.ground.pattern.Pattern.ranges ->": "tuple[tuple[int, int], ...]",
