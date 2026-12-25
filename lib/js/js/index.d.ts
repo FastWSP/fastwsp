@@ -83,12 +83,16 @@ export declare namespace ground {
     type Propagated = m.Propagated;
     const Rows: typeof m.Rows;
     type Rows = m.Rows;
+    const StrongComponents: typeof m.StrongComponents;
+    type StrongComponents = m.StrongComponents;
     const components: typeof m.graph_components;
     const componentsCheck: typeof m.graph_components_check;
     const propagate: typeof m.graph_propagate;
     const rowsDigest: typeof m.graph_rows_digest;
     const rowsRead: typeof m.graph_rows_read;
     const rowsRecord: typeof m.graph_rows_record;
+    const strongCheck: typeof m.graph_strong_check;
+    const strongComponents: typeof m.graph_strong_components;
   }
   namespace lex {
     const LogLikelihood: typeof m.LogLikelihood;

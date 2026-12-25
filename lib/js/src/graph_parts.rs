@@ -1,5 +1,6 @@
 //! The binding of the connected parts of `fastwsp::ground::graph`: the parts with their witness,
-//! the fold that finds them online, and the check that reads the rows and the witness.
+//! the fold that finds them online, and the check that reads the rows and the witness; and the
+//! strongly connected parts with theirs, and their check.
 
 use super::{count, nodes_of, refused, JsRows, Out};
 use fastwsp::ground::graph;
@@ -135,4 +136,123 @@ pub fn graph_components(rows: &JsRows) -> JsComponents {
 #[wasm_bindgen]
 pub fn graph_components_check(rows: &JsRows, parts: &JsComponents) -> Out<()> {
     graph::components_check(&rows.0, &parts.0).map_err(refused)
+}
+
+/// The strongly connected parts of a graph (GRAPH-STRONG), numbered so that every edge between two
+/// parts goes from a lower number to a higher, with their witness: for each node `part()`, its
+/// part's number; `outParent()` and `outDepth()`, its place in a tree out of the part's least node
+/// by shortest paths inside the part; `inParent()` and `inDepth()`, the same in a tree into it; and
+/// `cycle()`, a cycle of the graph, empty where it has none; each a `Uint32Array`. `nodes()`,
+/// `count()` the number of parts, `order()` the nodes by part number and then by node, `bytes()`
+/// the canonical bytes, a `Uint8Array`, and `digest()` their SHA-256.
+/// `StrongComponents.fromParts(part, outParent, outDepth, inParent, inDepth, cycle)` makes one from
+/// its lists, so that a witness from elsewhere can be put to `strongCheck`; it refuses only unequal
+/// lengths and a part number not below the nodes.
+#[wasm_bindgen(js_name = StrongComponents)]
+pub struct JsStrongComponents(graph::StrongComponents);
+
+#[wasm_bindgen(js_class = StrongComponents)]
+impl JsStrongComponents {
+    /// Strong parts from their six lists. Nothing but the lengths and the part numbers is judged.
+    #[wasm_bindgen(js_name = fromParts)]
+    pub fn from_parts(
+        part: JsValue,
+        out_parent: JsValue,
+        out_depth: JsValue,
+        in_parent: JsValue,
+        in_depth: JsValue,
+        cycle: JsValue,
+    ) -> Out<JsStrongComponents> {
+        graph::StrongComponents::from_parts(
+            parts_list(&part, "part")?,
+            parts_list(&out_parent, "outParent")?,
+            parts_list(&out_depth, "outDepth")?,
+            parts_list(&in_parent, "inParent")?,
+            parts_list(&in_depth, "inDepth")?,
+            parts_list(&cycle, "cycle")?,
+        )
+        .map(JsStrongComponents)
+        .map_err(refused)
+    }
+
+    /// The number of nodes.
+    pub fn nodes(&self) -> usize {
+        self.0.nodes()
+    }
+
+    /// The number of parts.
+    pub fn count(&self) -> usize {
+        self.0.count()
+    }
+
+    /// For each node its part's number.
+    pub fn part(&self) -> Vec<u32> {
+        self.0.part().to_vec()
+    }
+
+    /// For each node the node before it in the tree out of its part's root; itself for the root.
+    #[wasm_bindgen(js_name = outParent)]
+    pub fn out_parent(&self) -> Vec<u32> {
+        self.0.out_parent().to_vec()
+    }
+
+    /// For each node the length of the shortest path from its part's root to it.
+    #[wasm_bindgen(js_name = outDepth)]
+    pub fn out_depth(&self) -> Vec<u32> {
+        self.0.out_depth().to_vec()
+    }
+
+    /// For each node the node after it in the tree into its part's root; itself for the root.
+    #[wasm_bindgen(js_name = inParent)]
+    pub fn in_parent(&self) -> Vec<u32> {
+        self.0.in_parent().to_vec()
+    }
+
+    /// For each node the length of the shortest path from it to its part's root.
+    #[wasm_bindgen(js_name = inDepth)]
+    pub fn in_depth(&self) -> Vec<u32> {
+        self.0.in_depth().to_vec()
+    }
+
+    /// A cycle of the graph, each node once; empty where the graph has none.
+    pub fn cycle(&self) -> Vec<u32> {
+        self.0.cycle().to_vec()
+    }
+
+    /// The nodes by part number, and by node within a part.
+    pub fn order(&self) -> Vec<u32> {
+        self.0.order()
+    }
+
+    /// The canonical bytes: the line `graph-strong <n> <count> <c>` filled to a multiple of 8
+    /// bytes, then the six lists as little-endian `u32`.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    pub fn equals(&self, other: &JsStrongComponents) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The strongly connected parts of the rows, their weights not read (GRAPH-STRONG), numbered so
+/// that every edge between two parts goes forward, each with a tree out of its least node and a
+/// tree into it, and a cycle where the graph has one.
+#[wasm_bindgen]
+pub fn graph_strong_components(rows: &JsRows) -> JsStrongComponents {
+    JsStrongComponents(graph::strong_components(&rows.0))
+}
+
+/// Checks strong parts against the rows, reading both and nothing else (GRAPH-STRONG): returns
+/// where the parts are the strongly connected parts of the rows, every edge between two going
+/// forward, and the cycle a cycle of the rows, or else the rows have none; and throws the refusal
+/// that names the first node or edge that fails.
+#[wasm_bindgen]
+pub fn graph_strong_check(rows: &JsRows, parts: &JsStrongComponents) -> Out<()> {
+    graph::strong_check(&rows.0, &parts.0).map_err(refused)
 }

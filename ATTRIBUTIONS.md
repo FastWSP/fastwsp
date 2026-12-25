@@ -237,6 +237,22 @@ In order of publication. The notebook cites each one in the section that uses it
   Journal of the ACM, 19(2), 248–264. Known here by its abstract: an algorithm for the minimum-cost flow problem "in
   which all shortest-path computations are performed on networks with all weights nonnegative". The paper itself has
   not yet been read here. Credited in `ASSIGN-COST`, as the entry above.
+- Tarjan, R. (1972). [Depth-First Search and Linear Graph Algorithms](https://doi.org/10.1137/0201010). SIAM Journal
+  on Computing, 1(2), 146–160. The strongly connected components of a directed graph found by one depth-first search
+  (§4, pp. 155–158): "LOWLINK (v) is the smallest vertex which is in the same component as v and is reachable by
+  traversing zero or more tree arcs followed by at most one frond or cross-link" (p. 156), a vertex is the root of a
+  component if and only if its LOWLINK is itself (Lemma 12, p. 156), and "the points which have been reached during
+  the search but which have not yet been placed in a component are stored on a stack" (p. 157), from which the
+  procedure STRONGCONNECT takes each component whole at its root (p. 157), in "O(V, E) space and time" (Theorem 13,
+  p. 157), correctly "on any directed graph" (Theorem 14, p. 158). Its Figure 3 (p. 158), a graph of eight vertices
+  and twelve edges with its LOWLINK values, the roots of its components and its three components, is a test.
+  Credited in `GRAPH-STRONG`, extended: the search runs with a stack of its own in place of recursion, nodes and edges
+  taken in increasing order; the components are numbered in the reverse of the order the search completes them, so
+  that every edge between two goes from a lower number to a higher; each is given with a tree out of its least node
+  and a tree into it, by shortest paths inside it, and a cycle is named where the graph has one; and a checker reads
+  the rows and the result alone. For earlier methods for the same problem it names Purdom and Munro by reference
+  number, and sets its own apart from theirs (p. 155); neither has yet been read here. The same paper is cited below
+  for the structure of the index.
 - Majithia, J. C., & Levan, D. (1973). [A note on base-2 logarithm
   computations](https://doi.org/10.1109/PROC.1973.9318). Proceedings of the IEEE, 61(10), 1519–1520. Compares
   techniques then proposed for the binary logarithm with an iterative method of a fixed number of iterations.
@@ -650,6 +666,13 @@ In order of publication. The notebook cites each one in the section that uses it
   which has been read for what it states (above). Credited also in `ASSIGN-MATCHING`, extended: the cover returned
   is the one that holds every left node a smallest cover can hold, and a checker reads the relation and the answer
   alone. Its one example of a pairing with a cover is a drawing (Figure 9, p. 38), not read as a test.
+  It holds that "there are certifying algorithms for the problems that are usually treated in an introductory algorithms
+  course, such as connected and strong connectedness" (§1, p. 6 of the preprint), and names in passing "the topological
+  sort as a certificate that a graph is a directed acyclic graph" (§9.6, p. 60 of the preprint), setting out neither on
+  the pages read. It is the earliest record read here that names that certificate, and not its origin: it names it as
+  known and gives no source for it there. Credited also in `GRAPH-STRONG`, whose order of the parts is that
+  certificate for the graph of its parts, extended: each part given with a tree out of its least node and a tree into
+  it, and a cycle named where the graph has one.
 - Stafford, D. (2011, September 28). [Better Bit Mixing - Improving on MurmurHash3's 64-bit
   Finalizer](http://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html). Twiddling the Bits (blog). The
   Mix13 finalizer. Credited in `SEED-STREAMS`.

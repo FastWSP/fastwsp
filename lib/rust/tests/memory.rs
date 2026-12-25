@@ -134,9 +134,11 @@
 //! table of 12 objects and 12 attributes in which object `g` has every attribute but `g`,
 //! listed, then the check of that listing, and the base of 2,016 rules of the table of 64
 //! objects and 64 attributes in which object `g` has attribute `g` alone, then the check of that
-//! base; and `align-runs`, two sequences of 1,000 tokens, token `i` of the first `t` followed by
+//! base; `align-runs`, two sequences of 1,000 tokens, token `i` of the first `t` followed by
 //! `i mod 97` and of the second by `i mod 89`: their shared runs of at least 1 token, then the
-//! overlap of their windows of 2.
+//! overlap of their windows of 2; and `strong`, the strongly connected parts of a ring of 100,000
+//! nodes found from its rows, each node with its part, its two trees and the cycle through every
+//! node, then the check of those parts.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -158,7 +160,7 @@ use fastwsp::ground::assign::{
 use fastwsp::ground::bits::Bits;
 use fastwsp::ground::block::Block;
 use fastwsp::ground::fact::{merge, Fact, Found, Store, Value, MAX_FACTS, MAX_PAGE};
-use fastwsp::ground::graph::{components, Rows};
+use fastwsp::ground::graph::{components, strong_check, strong_components, Rows};
 use fastwsp::ground::lex::{
     block_scores, hashed_counts, pair_likelihood, tile, Cutoff, PunktContextFold, PunktFold,
     Splitter, SuffixRules,
@@ -1589,6 +1591,22 @@ fn main() {
     assert_eq!(counts, (97, 89, 88, 10_219));
     assert!(peak <= 8 * (999 + 999), "{peak}");
     print("align-runs", (runs_peak.max(peak), runs_held.max(held)));
+
+    let n = 100_000_usize;
+    let ring: Vec<(usize, usize, u64)> = (0..n).map(|v| (v, (v + 1) % n, 1)).collect();
+    let ring = Rows::from_counts(n, &ring).expect("the ring");
+    let (peak, held, parts) = measure(|| strong_components(&ring));
+    assert_eq!(
+        (parts.nodes(), parts.count(), parts.cycle().len()),
+        (n, 1, n)
+    );
+    // The design's figures: 20 bytes a node and 4 a node of the cycle held, and at most
+    // `4 m + 24 n + 8` while it works, the ring having as many edges as nodes.
+    assert!(held == 24 * n && peak <= 28 * n + 8, "{peak} {held}");
+    let (check, _, ()) = measure(|| strong_check(&ring, &parts).expect("the check"));
+    // A root for each part and a mark for each node, in words of 64: `4 count + 8 ceil(n / 64)`.
+    assert!(check <= 4 + n.div_ceil(64) * 8, "{check}");
+    print("strong", (peak.max(check), held));
 }
 
 /// The association case's counts for draw `i`: from `h = 2654435761 i mod 2^32`, the tokens

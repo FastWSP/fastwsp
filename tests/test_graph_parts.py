@@ -1,12 +1,14 @@
-"""Connected parts with their witness (GRAPH-COMPONENTS), against the built package: the examples with the bytes and
-digests Rust gives, the fold at every cut, the check on true and on forged witnesses, and what is refused."""
+"""Connected parts with their witness (GRAPH-COMPONENTS), and strongly connected parts with theirs (GRAPH-STRONG),
+against the built package: the examples with the bytes and digests Rust gives, the fold at every cut, the laws on every
+small graph, the checks on true and on forged witnesses, and what is refused."""
 
 import hashlib
 import itertools
 import unittest
 
 from fastwsp import OutsideDomain
-from fastwsp.ground.graph import Components, ComponentsFold, Rows, components, components_check
+from fastwsp.ground.graph import (Components, ComponentsFold, Rows, StrongComponents, components, components_check,
+                                  strong_check, strong_components)
 
 TRIANGLE_PAIR_TAIL = [(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 3), (5, 4)]
 # Nodes, edges, then the labels, the parents, the depths and the first sixteen hex digits of the digest.
@@ -286,6 +288,238 @@ class Parts(unittest.TestCase):
         heavy = Rows(5, [(0, 1, 7), (1, 2, (1 << 64) - 1), (3, 3, 5), (2, 3, 0), (4, 3, 0)])
         self.assertEqual(components(heavy), components(rows(5, [(0, 1), (1, 2), (3, 3)])))
         self.assertEqual(components(heavy).labels(), [0, 0, 0, 3, 4])
+
+
+TARJAN_FIGURE_3 = [(0, 1), (1, 2), (1, 7), (2, 3), (2, 6), (3, 4), (4, 2), (4, 5), (6, 3), (6, 5), (7, 0), (7, 6)]
+# Nodes, edges, then the count, the part numbers, the parents and depths out, the parents and depths in, the cycle, the
+# order and the first sixteen hex digits of the digest.
+STRONG_EXAMPLES = [
+    (0, [], 0, [], [[], [], [], []], [], [], "6002bb0229edf4c9"),
+    (1, [], 1, [0], [[0], [0], [0], [0]], [], [0], "a3396a733908f66f"),
+    (1, [(0, 0)], 1, [0], [[0], [0], [0], [0]], [0], [0], "5eac3a7bbad1e302"),
+    (2, [(0, 1), (1, 0)], 1, [0, 0], [[0, 0], [0, 1], [0, 0], [0, 1]], [0, 1], [0, 1], "37c839947b430aff"),
+    (4, [(0, 1), (1, 2)], 4, [1, 2, 3, 0], [[0, 1, 2, 3], [0] * 4, [0, 1, 2, 3], [0] * 4], [], [3, 0, 1, 2],
+     "899643760b20d672"),
+    (6, TRIANGLE_PAIR_TAIL, 3, [1, 1, 1, 2, 2, 0],
+     [[0, 0, 1, 3, 3, 5], [0, 1, 2, 0, 1, 0], [0, 2, 0, 3, 3, 5], [0, 2, 1, 0, 1, 0]], [0, 1, 2], [5, 0, 1, 2, 3, 4],
+     "d86b6c94f07db3e7"),
+    (6, [(0, 5), (5, 3), (3, 5), (3, 4), (4, 2), (2, 4), (1, 1)], 4, [1, 0, 3, 2, 3, 2],
+     [[0, 1, 2, 3, 2, 3], [0, 0, 0, 0, 1, 1], [0, 1, 2, 3, 2, 3], [0, 0, 0, 0, 1, 1]], [1], [1, 0, 3, 5, 2, 4],
+     "59abe5bb1bfb44ed"),
+    (5, [(3, 1), (4, 1), (2, 0)], 5, [4, 3, 2, 1, 0], [[0, 1, 2, 3, 4], [0] * 5, [0, 1, 2, 3, 4], [0] * 5], [],
+     [4, 3, 2, 1, 0], "4d46a35292c5ed0a"),
+    (8, TARJAN_FIGURE_3, 3, [0, 0, 1, 1, 1, 2, 1, 0],
+     [[0, 0, 2, 2, 3, 5, 2, 1], [0, 1, 0, 1, 2, 0, 1, 2], [0, 7, 2, 4, 2, 5, 3, 0], [0, 2, 0, 2, 1, 0, 3, 1]],
+     [0, 1, 7], [0, 1, 7, 2, 3, 4, 6, 5], "fdfafebc7a088858"),
+]
+
+
+def strong_lists(parts):
+    return [parts.part(), parts.out_parent(), parts.out_depth(), parts.in_parent(), parts.in_depth()]
+
+
+def reach(n, edges):
+    """Each node's set of the nodes it reaches along one edge or more, by closure, apart from the package."""
+    out = [set() for _ in range(n)]
+    for u, v in edges:
+        out[u].add(v)
+    changed = True
+    while changed:
+        changed = False
+        for v in range(n):
+            more = set().union(*(out[w] for w in out[v])) - out[v] if out[v] else set()
+            if more:
+                out[v] |= more
+                changed = True
+    return out
+
+
+def far(edges, part, root, forward):
+    """The shortest path inside the part of root from it to each node (forward) or from each node to it."""
+    dist = {root: 0}
+    layer = [root]
+    while layer:
+        nxt = []
+        for x in layer:
+            for u, v in edges:
+                near, there = (u, v) if forward else (v, u)
+                if near == x and part[u] == part[v] and there not in dist:
+                    dist[there] = dist[x] + 1
+                    nxt.append(there)
+        layer = nxt
+    return dist
+
+
+class StrongParts(unittest.TestCase):
+    def test_the_examples_give_their_parts_their_trees_their_cycles_and_their_digests(self):
+        for n, edges, count, part, trees, cycle, order, digest in STRONG_EXAMPLES:
+            with self.subTest(edges=edges):
+                graph = rows(n, edges)
+                parts = strong_components(graph)
+                self.assertEqual((parts.nodes(), parts.count()), (n, count))
+                self.assertEqual(strong_lists(parts), [part, *trees])
+                self.assertEqual((parts.cycle(), parts.order()), (cycle, order))
+                line = f"graph-strong {n} {count} {len(cycle)}".encode()
+                head = (len(line) + 1 + 7) // 8 * 8
+                raw = parts.bytes()
+                self.assertIsInstance(raw, bytes)
+                self.assertEqual(raw[:head], line + b" " * (head - len(line) - 1) + b"\n")
+                self.assertEqual(len(raw), head + 20 * n + 4 * len(cycle))
+                self.assertEqual(parts.digest(), hashlib.sha256(raw).hexdigest())
+                self.assertEqual(parts.digest()[:16], digest)
+                self.assertIsNone(strong_check(graph, parts))
+                made = StrongComponents.from_parts(part, *trees, cycle)
+                self.assertEqual(made, parts)
+                self.assertEqual(made.bytes(), raw)
+        self.assertIn("StrongComponents(nodes=8, count=3)", repr(strong_components(rows(8, TARJAN_FIGURE_3))))
+
+    def test_the_graph_of_tarjans_figure_three_has_its_three_components(self):
+        # Tarjan 1972, Fig. 3, p. 158, vertices 1 to 8 as 0 to 7: the components of (c), {1, 2, 8}, {3, 4, 5, 7} and
+        # {6}, rooted at the vertices (b) marks, 1, 3 and 6.
+        parts = strong_components(rows(8, TARJAN_FIGURE_3))
+        named = [sorted(v + 1 for v in range(8) if parts.part()[v] == p) for p in range(parts.count())]
+        self.assertEqual(named, [[1, 2, 8], [3, 4, 5, 7], [6]])
+        self.assertEqual([v + 1 for v in range(8) if parts.out_depth()[v] == 0], [1, 3, 6])
+
+    def test_the_bytes_of_a_loop_are_the_forty_eight_written_out(self):
+        self.assertEqual(strong_components(rows(1, [(0, 0)])).bytes().hex(),
+                         "67726170682d7374726f6e6720312031203120202020200a" + "00" * 24)
+        self.assertEqual(strong_components(rows(0, [])).bytes(), b"graph-strong 0 0 0     \n")
+
+    def test_every_graph_of_up_to_three_nodes_keeps_the_laws_and_passes_the_check(self):
+        for n in range(4):
+            pairs = [(u, v) for u in range(n) for v in range(n)]
+            for chosen in itertools.product((False, True), repeat=len(pairs)):
+                edges = [pair for pair, on in zip(pairs, chosen) if on]
+                with self.subTest(edges=edges):
+                    graph = rows(n, edges)
+                    parts = strong_components(graph)
+                    part = parts.part()
+                    reached = reach(n, edges)
+                    for u in range(n):
+                        for v in range(n):
+                            self.assertEqual(part[u] == part[v], u == v or (v in reached[u] and u in reached[v]))
+                    self.assertTrue(all(part[u] <= part[v] for u, v in edges))
+                    self.assertEqual(sorted(parts.order()), list(range(n)))
+                    self.assertEqual(sorted(set(part)), list(range(parts.count())))
+                    for v in range(n):
+                        root = min(w for w in range(n) if part[w] == part[v])
+                        self.assertEqual(parts.out_depth()[v], far(edges, part, root, True)[v])
+                        self.assertEqual(parts.in_depth()[v], far(edges, part, root, False)[v])
+                    cyclic = any(v in reached[v] for v in range(n))
+                    self.assertEqual(parts.cycle() == [], not cyclic)
+                    cycle = parts.cycle()
+                    self.assertEqual(len(set(cycle)), len(cycle))
+                    self.assertTrue(all((cycle[i], cycle[(i + 1) % len(cycle)]) in edges for i in range(len(cycle))))
+                    self.assertIsNone(strong_check(graph, parts))
+                    labels = components(graph).labels()
+                    self.assertTrue(all(labels[u] == labels[v] for u in range(n) for v in range(n) if part[u] == part[v]))
+
+    def test_what_is_refused_is_refused(self):
+        for short in range(5):
+            given = [[0, 0] for _ in range(5)]
+            given[short].pop()
+            with self.assertRaises(OutsideDomain) as caught:
+                StrongComponents.from_parts(*given, [])
+            self.assertIn("graph strong", str(caught.exception))
+            self.assertIn("each node has one of each", str(caught.exception))
+        with self.assertRaises(OutsideDomain) as caught:
+            StrongComponents.from_parts([0], [], [0], [0], [0], [])
+        self.assertIn("lists of lengths 1, 0, 1, 1 and 1 for the part numbers, the parents and depths out and the "
+                      "parents and depths in: each node has one of each", str(caught.exception))
+        most = (1 << 32) - 1
+        for part in ([1], [0, 0, 3], [most]):
+            n = len(part)
+            with self.assertRaises(OutsideDomain) as caught:
+                StrongComponents.from_parts(part, [0] * n, [0] * n, [0] * n, [0] * n, [])
+            self.assertIn(f"its part number {part[-1]} is not below {n}, the number of nodes", str(caught.exception))
+        # A list holds whole numbers below 2^32: the largest is taken, and judged by the check alone.
+        wide = StrongComponents.from_parts([0], [most], [most], [most], [most], [most] * 3)
+        self.assertEqual((wide.nodes(), wide.count(), wide.cycle()), (1, 1, [most] * 3))
+        with self.assertRaises(OutsideDomain) as caught:
+            strong_check(rows(1, []), wide)
+        self.assertIn("graph strong check", str(caught.exception))
+        # What is no whole number below 2^32 is refused in every list, as the lists of Components refuse it.
+        for bad in NOT_COUNTS + (1 << 32,):
+            with self.subTest(bad=bad):
+                refusal = kind(lambda bad=bad: Components.from_parts([bad], [0], [0]))
+                self.assertIsNotNone(refusal)
+                for at in range(6):
+                    given = [[0], [0], [0], [0], [0], [0]]
+                    given[at] = [bad]
+                    self.assertIs(kind(lambda given=given: StrongComponents.from_parts(*given)), refusal)
+        self.assertEqual(StrongComponents.from_parts([], [], [], [], [], []), strong_components(rows(0, [])))
+        for wrong in (lambda: strong_components([]), lambda: strong_check(rows(1, []), [0]),
+                      lambda: strong_check(rows(1, []), components(rows(1, [])))):
+            self.assertIs(kind(wrong), TypeError)
+
+    def test_the_check_refuses_a_witness_that_is_not_true_and_passes_the_true_one(self):
+        rows6 = rows(6, TRIANGLE_PAIR_TAIL)
+        truth = strong_components(rows6)
+        self.assertIsNone(strong_check(rows6, truth))
+
+        def forged(change, against=rows6):
+            given, cycle = strong_lists(truth), truth.cycle()
+            change(given, cycle)
+            with self.assertRaises(OutsideDomain) as caught:
+                strong_check(against, StrongComponents.from_parts(*given, cycle))
+            self.assertIn("graph strong check", str(caught.exception))
+            return str(caught.exception)
+
+        def shorter(given, cycle):
+            for one in given:
+                one.pop()
+
+        def reversed_edge(given, cycle):
+            given[1][1], given[1][2], given[2][1], given[2][2] = 2, 0, 2, 1
+
+        def merged_parts(given, cycle):
+            given[0][3:5] = [1, 1]
+
+        def swapped(given, cycle):
+            given[0][:] = [2, 2, 2, 1, 1, 0]
+
+        def twice(given, cycle):
+            cycle[:] = [3, 4, 3, 4]
+
+        self.assertIn("nodes: 5 in the value, 6 in the rows", forged(shorter))
+        self.assertIn("node 1: no edge from its parent 2 in the tree out", forged(reversed_edge))
+        self.assertIn("the cycle's step (0, 2) is no edge", forged(lambda g, c: c.__setitem__(slice(None), [0, 2, 1])))
+        self.assertIn("node 2: its place in the tree out does not follow", forged(lambda g, c: g[2].__setitem__(2, 1)))
+        self.assertIn("part 1: two roots, 0 and 3", forged(merged_parts))
+        self.assertIn("the edge (2, 3) goes back from part 2 to 1", forged(swapped))
+        self.assertIn("the edge (0, 1) lies in part 1, and no cycle is named", forged(lambda g, c: c.clear()))
+        self.assertIn("the cycle holds 3 twice", forged(twice))
+        self.assertIn("the cycle's node 6, at 1, is not below 6", forged(lambda g, c: c.__setitem__(1, 6)))
+        with self.assertRaises(OutsideDomain) as caught:
+            strong_check(rows(2, [(0, 1), (1, 0)]), StrongComponents.from_parts([0, 0], [1, 1], [1, 0], [1, 1], [1, 0],
+                                                                                  [0, 1]))
+        self.assertIn("node 0: below its part's root 1", str(caught.exception))
+        with self.assertRaises(OutsideDomain) as caught:
+            strong_check(rows(1, [(0, 0)]), StrongComponents.from_parts([0], [0], [(1 << 32) - 1], [0], [0], [0]))
+        self.assertIn("node 0: its place in the tree out does not follow", str(caught.exception))
+        # Another true witness passes: the cycle named from another of its nodes.
+        cycle3 = rows(3, [(0, 1), (1, 2), (2, 0)])
+        self.assertIsNone(strong_check(cycle3, StrongComponents.from_parts([0] * 3, [0, 0, 1], [0, 1, 2], [0, 2, 0],
+                                                                           [0, 2, 1], [1, 2, 0])))
+        with self.assertRaises(OutsideDomain) as caught:
+            strong_check(rows(6, [(0, 1)]), truth)
+        self.assertIn("node 1: no edge to its parent 2 in the tree in", str(caught.exception))
+
+    def test_a_long_path_and_ring_need_no_recursion_and_weights_are_not_read(self):
+        n = 200_000
+        path = Rows(n, [(v - 1, v, 1) for v in range(1, n)])
+        parts = strong_components(path)
+        self.assertEqual((parts.count(), parts.part(), parts.cycle()), (n, list(range(n)), []))
+        self.assertIsNone(strong_check(path, parts))
+        ring = Rows(n, [(v - 1, v, 1) for v in range(1, n)] + [(n - 1, 0, 1)])
+        parts = strong_components(ring)
+        self.assertEqual((parts.count(), parts.out_depth(), parts.cycle()), (1, list(range(n)), list(range(n))))
+        self.assertEqual(parts.in_depth(), [(n - v) % n for v in range(n)])
+        self.assertIsNone(strong_check(ring, parts))
+        heavy = Rows(5, [(0, 1, 7), (1, 0, (1 << 64) - 1), (3, 3, 5), (2, 3, 0), (4, 3, 0)])
+        self.assertEqual(strong_components(heavy), strong_components(rows(5, [(0, 1), (1, 0), (3, 3)])))
+        self.assertEqual(strong_components(heavy).part(), [3, 3, 2, 1, 0])
 
 
 if __name__ == "__main__":

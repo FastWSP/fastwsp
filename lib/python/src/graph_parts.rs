@@ -1,5 +1,6 @@
 //! The binding of the connected parts of `fastwsp::ground::graph`: the parts with their witness,
-//! the fold that finds them online, and the check that reads the rows and the witness.
+//! the fold that finds them online, and the check that reads the rows and the witness; and the
+//! strongly connected parts with theirs, and their check.
 
 use super::{locked, refused, Count, PyRows};
 use fastwsp::ground::graph;
@@ -153,11 +154,139 @@ fn graph_components_check(rows: &PyRows, parts: &PyComponents) -> PyResult<()> {
     graph::components_check(&rows.0, &parts.0).map_err(refused)
 }
 
+/// The strongly connected parts of a graph (GRAPH-STRONG), numbered so that every edge between two
+/// parts goes from a lower number to a higher, with their witness: for each node `part()`, its
+/// part's number; `out_parent()` and `out_depth()`, its place in a tree out of the part's least
+/// node by shortest paths inside the part; `in_parent()` and `in_depth()`, the same in a tree into
+/// it; and `cycle()`, a cycle of the graph, empty where it has none. `nodes()`, `count()` the
+/// number of parts, `order()` the nodes by part number and then by node, `bytes()` the canonical
+/// bytes and `digest()` their SHA-256. `StrongComponents.from_parts(part, out_parent, out_depth,
+/// in_parent, in_depth, cycle)` makes one from its lists, so that a witness from elsewhere can be
+/// put to `strong_check`; it refuses only unequal lengths and a part number not below the nodes.
+#[pyclass(frozen, module = "fastwsp.ground.graph", name = "StrongComponents")]
+struct PyStrongComponents(graph::StrongComponents);
+
+#[pymethods]
+impl PyStrongComponents {
+    /// Strong parts from their six lists. Nothing but the lengths and the part numbers is judged.
+    #[staticmethod]
+    fn from_parts(
+        part: Vec<Count<u32>>,
+        out_parent: Vec<Count<u32>>,
+        out_depth: Vec<Count<u32>>,
+        in_parent: Vec<Count<u32>>,
+        in_depth: Vec<Count<u32>>,
+        cycle: Vec<Count<u32>>,
+    ) -> PyResult<Self> {
+        graph::StrongComponents::from_parts(
+            parts_list(part),
+            parts_list(out_parent),
+            parts_list(out_depth),
+            parts_list(in_parent),
+            parts_list(in_depth),
+            parts_list(cycle),
+        )
+        .map(Self)
+        .map_err(refused)
+    }
+
+    /// The number of nodes.
+    fn nodes(&self) -> usize {
+        self.0.nodes()
+    }
+
+    /// The number of parts.
+    fn count(&self) -> usize {
+        self.0.count()
+    }
+
+    /// For each node its part's number.
+    fn part(&self) -> Vec<u32> {
+        self.0.part().to_vec()
+    }
+
+    /// For each node the node before it in the tree out of its part's root; itself for the root.
+    fn out_parent(&self) -> Vec<u32> {
+        self.0.out_parent().to_vec()
+    }
+
+    /// For each node the length of the shortest path from its part's root to it.
+    fn out_depth(&self) -> Vec<u32> {
+        self.0.out_depth().to_vec()
+    }
+
+    /// For each node the node after it in the tree into its part's root; itself for the root.
+    fn in_parent(&self) -> Vec<u32> {
+        self.0.in_parent().to_vec()
+    }
+
+    /// For each node the length of the shortest path from it to its part's root.
+    fn in_depth(&self) -> Vec<u32> {
+        self.0.in_depth().to_vec()
+    }
+
+    /// A cycle of the graph, each node once; empty where the graph has none.
+    fn cycle(&self) -> Vec<u32> {
+        self.0.cycle().to_vec()
+    }
+
+    /// The nodes by part number, and by node within a part.
+    fn order(&self) -> Vec<u32> {
+        self.0.order()
+    }
+
+    /// The canonical bytes: the line `graph-strong <n> <count> <c>` filled to a multiple of 8
+    /// bytes, then the six lists as little-endian `u32`.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    fn __eq__(&self, other: &PyStrongComponents) -> bool {
+        self.0 == other.0
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "StrongComponents(nodes={}, count={})",
+            self.0.nodes(),
+            self.0.count()
+        )
+    }
+}
+
+/// The strongly connected parts of the rows, their weights not read (GRAPH-STRONG), numbered so
+/// that every edge between two parts goes forward, each with a tree out of its least node and a
+/// tree into it, and a cycle where the graph has one.
+#[pyfunction]
+fn graph_strong_components(rows: &PyRows) -> PyStrongComponents {
+    PyStrongComponents(graph::strong_components(&rows.0))
+}
+
+/// Checks strong parts against the rows, reading both and nothing else (GRAPH-STRONG): `None`
+/// where the parts are the strongly connected parts of the rows, every edge between two going
+/// forward, and the cycle a cycle of the rows, or else the rows have none; or the refusal that
+/// names the first node or edge that fails.
+#[pyfunction]
+fn graph_strong_check(rows: &PyRows, parts: &PyStrongComponents) -> PyResult<()> {
+    graph::strong_check(&rows.0, &parts.0).map_err(refused)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add("graph_Components", py.get_type::<PyComponents>())?;
     m.add("graph_ComponentsFold", py.get_type::<PyComponentsFold>())?;
     m.add_function(wrap_pyfunction!(graph_components, m)?)?;
     m.add_function(wrap_pyfunction!(graph_components_check, m)?)?;
+    m.add(
+        "graph_StrongComponents",
+        py.get_type::<PyStrongComponents>(),
+    )?;
+    m.add_function(wrap_pyfunction!(graph_strong_components, m)?)?;
+    m.add_function(wrap_pyfunction!(graph_strong_check, m)?)?;
     Ok(())
 }

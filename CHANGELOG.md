@@ -9,6 +9,29 @@ Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHu
 
 ## Unreleased
 
+### Added
+
+- `ground::graph::strong_components`, `StrongComponents` and `strong_check` (GRAPH-STRONG): the strongly connected
+  parts of weighted rows, their edges read with direction and their weights not at all, by Tarjan's (1972)
+  depth-first search with a stack of its own in place of recursion, so that no input is too deep for it. The parts
+  are numbered so that every edge between two goes from a lower number to a higher, and `StrongComponents::order`
+  lists the nodes in that order, which, where the rows have no cycle, is an order in which every edge goes forward.
+  Each node is given with its part, its parent and depth in a tree out of its part's least node and in a tree into
+  it, by shortest paths inside the part, and a cycle is named where the rows have one: the root alone where it has an
+  edge to itself, or the path of the tree out of the root to the least node with an edge back to it, in the part of
+  least number that holds one. `strong_check(rows, parts)` reads the rows and the parts and nothing else, and passes
+  only where they are the strongly connected parts of the rows in an order the edges follow, with a cycle of the rows
+  named or none there to name; it refuses with `OutsideDomain`, naming the first node or edge that fails, and passes
+  any true witness of the same parts, not only the one `strong_components` gives. `StrongComponents::from_parts`
+  makes a value from its six lists so that a witness from elsewhere can be put to the check; it refuses lists of
+  unequal lengths and a part number not below the number of nodes. `StrongComponents::bytes` is one line and twenty
+  bytes a node and four a node of the cycle, and `digest` its SHA-256. In Python:
+  `fastwsp.ground.graph.strong_components`, `StrongComponents` and `strong_check`, the lists as lists of whole numbers.
+  In JavaScript: `ground.graph.strongComponents`, `StrongComponents` and `strongCheck`, the lists as `Uint32Array`
+  ([§6.67 of the design](FASTWSP-SPEC-LLD.md#667-strongly-connected-parts-in-an-order-the-edges-follow-and-a-cycle-where-there-is-one-graph-strong)).
+- The memory case `strong`, in Rust, Python and JavaScript: the strongly connected parts of a ring of 100,000 nodes
+  found and checked, held in Rust to the bounds the design states.
+
 ### Fixed
 
 - `ground::align::edit_script` and `diff_script`, and the same functions in Python and JavaScript, reserve the room

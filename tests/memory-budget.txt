@@ -66,6 +66,7 @@ rust pairing 468992
 rust cheapest 222208
 rust concept 181248
 rust align-runs 18432
+rust strong 3080192
 js load 1376256
 js forward 655360
 js stream 327680
@@ -128,3 +129,4 @@ js pairing 2293760
 js cheapest 1638400
 js concept 393216
 js align-runs 131072
+js strong 1441792

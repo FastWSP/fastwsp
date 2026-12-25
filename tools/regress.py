@@ -1315,6 +1315,30 @@ def graph_components():
             run(lambda: fold.merge(ComponentsFold(5))), run(lambda: Components.from_parts([0], [], [0]))]
 
 
+@case("ground.graph.strong_components", "ground.graph.StrongComponents", "ground.graph.strong_check")
+def graph_strong():
+    """Strong parts of the graph of Tarjan's Fig. 3 and of a few small ones, their witnesses forged, and the refusals."""
+    from fastwsp.ground.graph import Rows, StrongComponents, strong_check, strong_components
+
+    def lists(parts):
+        return [parts.nodes(), parts.count(), parts.part(), parts.out_parent(), parts.out_depth(), parts.in_parent(),
+                parts.in_depth(), parts.cycle(), parts.order(), parts.digest(), parts.bytes().hex(), repr(parts)]
+    figure = Rows(8, [(u, v, 1) for u, v in [(0, 1), (1, 2), (1, 7), (2, 3), (2, 6), (3, 4), (4, 2), (4, 5), (6, 3),
+                                              (6, 5), (7, 0), (7, 6)]])
+    loops = Rows(6, [(0, 5, 1), (5, 3, 1), (3, 5, 1), (3, 4, 1), (4, 2, 1), (2, 4, 1), (1, 1, 1)])
+    parts = strong_components(figure)
+    forged = StrongComponents.from_parts([0, 0, 1, 1, 1, 2, 1, 0], parts.out_parent(), parts.out_depth(),
+                                         parts.in_parent(), parts.in_depth(), [])
+    return [lists(parts), strong_check(figure, parts), lists(strong_components(loops)),
+            lists(strong_components(Rows(0, []))), lists(strong_components(Rows(1, [(0, 0, 1)]))),
+            StrongComponents.from_parts(*[getattr(parts, f)() for f in ("part", "out_parent", "out_depth", "in_parent",
+                                                                       "in_depth", "cycle")]) == parts,
+            run(lambda: strong_check(figure, forged)), run(lambda: strong_check(loops, parts)),
+            run(lambda: StrongComponents.from_parts([0], [], [0], [0], [0], [])),
+            run(lambda: StrongComponents.from_parts([1], [0], [0], [0], [0], [])),
+            run(lambda: StrongComponents.from_parts([1 << 32], [0], [0], [0], [0], []))]
+
+
 @case("ground.num.Shown", "ground.num.verify_reading")
 def num_shown():
     """Decimals as shown, at the widest and one past it, each against fractions either side, and their certificates."""

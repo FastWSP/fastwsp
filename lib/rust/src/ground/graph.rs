@@ -7,6 +7,7 @@
 //! - GRAPH-PROPAGATE a fixed number of propagation steps in integers, every floor counted: [`propagate`], [`Propagated`], [`SCALE_BITS`], implemented
 //! - GRAPH-ROWS-BYTES weighted rows as ledger fields: [`Rows::record`], [`Rows::read`], [`Rows::digest`], [`rows_record`], [`rows_digest`], [`rows_read`], implemented
 //! - GRAPH-COMPONENTS connected parts, online, each node with a parent edge and a depth: [`Components`], [`ComponentsFold`], [`components`], [`components_check`], [`PARTS_FOLD_MAX_NODES`], implemented
+//! - GRAPH-STRONG strongly connected parts in an order where every other edge goes forward, and a named cycle where there is one: [`StrongComponents`], [`strong_components`], [`strong_check`], implemented
 //!
 //! **Rows.** A graph of `n` nodes is held by its rows: for each node the nodes it points to, each
 //! with a whole weight, and the row's total. The share of an edge is its weight over its row's
@@ -37,6 +38,18 @@
 //! part. [`components_check`] reads the rows and the witness and nothing else: every parent edge
 //! is an edge of the rows, the depths fall by one along the parents, so every node walks to a
 //! root of its own label along edges of the graph, and no edge joins two labels.
+//!
+//! **Strongly connected parts.** Read with direction, two nodes are in one strong part when each
+//! reaches the other along edges. [`strong_components`] finds the parts by the depth-first search
+//! of Tarjan (1972, §4), its LOWLINK and its stack of points, run with a stack of its own in place
+//! of recursion, and numbers them in the reverse of the order the search completes them, so that
+//! every edge between two parts goes from a lower number to a higher. [`StrongComponents`] gives
+//! each part a tree out of its least node and a tree into it, by shortest paths inside the part,
+//! and names a cycle where the graph has one. [`strong_check`] reads the rows and the value and
+//! nothing else: the trees are made of edges of the rows and reach every node of their part from
+//! the root and back, so each part is strongly connected; no edge goes back to a lower number, so
+//! no two parts are; and with no cycle named, every edge goes forward, which is the order
+//! McConnell, Mehlhorn, Näher & Schweitzer (2011) name as the certificate that a graph has none.
 
 use crate::ground::num::Rational;
 use crate::ground::text::{field, fields, hex, sha256, Fields};
@@ -1208,6 +1221,570 @@ pub fn components_check(rows: &Rows, parts: &Components) -> Result<(), Error> {
     Ok(())
 }
 
+const STRONG: &str = "graph strong";
+const STRONG_CHECK: &str = "graph strong check";
+
+/// The strongly connected parts of a graph (GRAPH-STRONG), numbered so that every edge between two
+/// parts goes from a lower number to a higher, with the witness that they are so. For each node:
+/// `part`, its part's number; `out_parent` and `out_depth`, its place in a tree out of the part's
+/// least node, by shortest paths inside the part, the parent being the least node of the part one
+/// step nearer the root with an edge to it; `in_parent` and `in_depth`, the same in a tree into
+/// the least node, the parent being the least node one step nearer with an edge from it. A part's
+/// least node is its root, its own parent at depth 0 in both trees. And `cycle`: empty where the
+/// graph has no cycle; else, in the part of least number that holds one, the root alone where it
+/// has an edge to itself, or else the path of the tree out of the root to the least node with an
+/// edge back to it; the edge from the last node to the first closes it.
+///
+/// The value is its own certificate: [`strong_check`] reads it beside the rows and calls nothing
+/// that made it.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::graph::{strong_check, strong_components, Rows};
+///
+/// // A triangle 0 -> 1 -> 2 -> 0 pointing at the pair 3 <-> 4, and 5 pointing at 4.
+/// let rows = Rows::from_counts(
+///     6,
+///     &[(0, 1, 1), (1, 2, 1), (2, 0, 1), (2, 3, 1), (3, 4, 1), (4, 3, 1), (5, 4, 1)],
+/// )?;
+/// let parts = strong_components(&rows);
+/// assert_eq!((parts.nodes(), parts.count()), (6, 3));
+/// assert_eq!(parts.part(), &[1, 1, 1, 2, 2, 0]);
+/// assert_eq!(parts.out_parent(), &[0, 0, 1, 3, 3, 5]);
+/// assert_eq!(parts.out_depth(), &[0, 1, 2, 0, 1, 0]);
+/// assert_eq!(parts.in_parent(), &[0, 2, 0, 3, 3, 5]);
+/// assert_eq!(parts.in_depth(), &[0, 2, 1, 0, 1, 0]);
+/// assert_eq!(parts.cycle(), &[0, 1, 2]);
+/// assert_eq!(parts.order(), vec![5, 0, 1, 2, 3, 4]);
+/// strong_check(&rows, &parts)?;
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StrongComponents {
+    part: Vec<u32>,
+    out_parent: Vec<u32>,
+    out_depth: Vec<u32>,
+    in_parent: Vec<u32>,
+    in_depth: Vec<u32>,
+    cycle: Vec<u32>,
+    count: usize,
+}
+
+impl StrongComponents {
+    /// Strong parts from their six lists, so that a witness made elsewhere can be put to
+    /// [`strong_check`]. Refused: the five lists of the nodes of unequal lengths, and a part number
+    /// not below the number of nodes, no graph having more parts than nodes. Nothing else is
+    /// judged here: the check judges.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::graph::{strong_check, strong_components, Rows, StrongComponents};
+    ///
+    /// let rows = Rows::from_counts(2, &[(0, 1, 1)])?;
+    /// let made = StrongComponents::from_parts(vec![0, 1], vec![0, 1], vec![0, 0], vec![0, 1], vec![0, 0], vec![])?;
+    /// assert_eq!(made, strong_components(&rows));
+    /// // A witness that numbers the two parts the other way round is refused by the check.
+    /// let forged = StrongComponents::from_parts(vec![1, 0], vec![0, 1], vec![0, 0], vec![0, 1], vec![0, 0], vec![])?;
+    /// assert!(strong_check(&rows, &forged).is_err());
+    /// assert!(StrongComponents::from_parts(vec![0], vec![], vec![], vec![], vec![], vec![]).is_err());
+    /// assert!(StrongComponents::from_parts(vec![1], vec![0], vec![0], vec![0], vec![0], vec![]).is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn from_parts(
+        part: Vec<u32>,
+        out_parent: Vec<u32>,
+        out_depth: Vec<u32>,
+        in_parent: Vec<u32>,
+        in_depth: Vec<u32>,
+        cycle: Vec<u32>,
+    ) -> Result<StrongComponents, Error> {
+        let n = part.len();
+        let lengths = [
+            out_parent.len(),
+            out_depth.len(),
+            in_parent.len(),
+            in_depth.len(),
+        ];
+        if lengths.iter().any(|&length| length != n) {
+            return Err(refuse(
+                STRONG,
+                format!(
+                    "lists of lengths {n}, {}, {}, {} and {} for the part numbers, the parents \
+                     and depths out and the parents and depths in: each node has one of each",
+                    lengths[0], lengths[1], lengths[2], lengths[3]
+                ),
+            ));
+        }
+        if let Some((v, &p)) = part.iter().enumerate().find(|(_, &p)| p as usize >= n) {
+            return Err(refuse(
+                STRONG,
+                format!("node {v}: its part number {p} is not below {n}, the number of nodes"),
+            ));
+        }
+        let count = part.iter().max().map_or(0, |&p| p as usize + 1);
+        Ok(StrongComponents {
+            part,
+            out_parent,
+            out_depth,
+            in_parent,
+            in_depth,
+            cycle,
+            count,
+        })
+    }
+
+    /// The number of nodes.
+    pub fn nodes(&self) -> usize {
+        self.part.len()
+    }
+
+    /// The number of parts: 0 for no nodes, else the greatest part number and one.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// For each node its part's number.
+    pub fn part(&self) -> &[u32] {
+        &self.part
+    }
+
+    /// For each node the node before it in the tree out of its part's root; itself for the root.
+    pub fn out_parent(&self) -> &[u32] {
+        &self.out_parent
+    }
+
+    /// For each node the length of the shortest path from its part's root to it inside the part.
+    pub fn out_depth(&self) -> &[u32] {
+        &self.out_depth
+    }
+
+    /// For each node the node after it in the tree into its part's root; itself for the root.
+    pub fn in_parent(&self) -> &[u32] {
+        &self.in_parent
+    }
+
+    /// For each node the length of the shortest path from it to its part's root inside the part.
+    pub fn in_depth(&self) -> &[u32] {
+        &self.in_depth
+    }
+
+    /// A cycle of the graph, each node once, the edge from the last back to the first closing it;
+    /// empty where the graph has no cycle.
+    pub fn cycle(&self) -> &[u32] {
+        &self.cycle
+    }
+
+    /// The nodes by part number, and by node within a part: every edge goes from a node to itself,
+    /// to a node later in this order, or to one of its own part.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::graph::{strong_components, Rows};
+    ///
+    /// // 2 -> 1 -> 0: each node a part of its own, the order the edges go in.
+    /// let parts = strong_components(&Rows::from_counts(3, &[(2, 1, 1), (1, 0, 1)])?);
+    /// assert_eq!(parts.part(), &[2, 1, 0]);
+    /// assert_eq!(parts.order(), vec![2, 1, 0]);
+    /// assert!(parts.cycle().is_empty());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn order(&self) -> Vec<u32> {
+        let mut start = vec![0usize; self.count + 1];
+        for &p in &self.part {
+            start[p as usize + 1] += 1;
+        }
+        for i in 1..start.len() {
+            start[i] += start[i - 1];
+        }
+        let mut out = vec![0u32; self.part.len()];
+        for (v, &p) in self.part.iter().enumerate() {
+            out[start[p as usize]] = v as u32;
+            start[p as usize] += 1;
+        }
+        out
+    }
+
+    /// The canonical bytes: the line `graph-strong <n> <count> <c>`, `c` the cycle's length,
+    /// filled with spaces to a multiple of 8 bytes with its line feed, then the part numbers, the
+    /// parents and depths out, the parents and depths in and the cycle, each a `u32` in
+    /// little-endian order: `20·n + 4·c` bytes after the line.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::graph::{strong_components, Rows};
+    ///
+    /// let parts = strong_components(&Rows::from_counts(1, &[(0, 0, 1)])?);
+    /// let bytes = parts.bytes();
+    /// assert_eq!(&bytes[..24], b"graph-strong 1 1 1     \n");
+    /// assert_eq!(bytes.len(), 24 + 20 + 4);
+    /// assert!(parts.digest().starts_with("5eac3a7bbad1e302"));
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn bytes(&self) -> Vec<u8> {
+        let n = self.part.len();
+        let mut out = headed(format!(
+            "graph-strong {n} {} {}",
+            self.count,
+            self.cycle.len()
+        ));
+        out.reserve_exact(20 * n + 4 * self.cycle.len());
+        for list in [
+            &self.part,
+            &self.out_parent,
+            &self.out_depth,
+            &self.in_parent,
+            &self.in_depth,
+            &self.cycle,
+        ] {
+            for number in list {
+                out.extend_from_slice(&number.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// The SHA-256 of [`StrongComponents::bytes`], in lowercase hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// The strongly connected parts of the rows, their weights not read (GRAPH-STRONG): Tarjan's
+/// depth-first search, the nodes taken in increasing order and each node's edges by increasing
+/// target, with a stack of its own in place of recursion, so that no input is too deep for it. The
+/// part the search completes `i`-th of `k` is numbered `k - 1 - i`: when the search completes a
+/// part, every node its root reaches has been reached, and those outside the part were completed
+/// before it, so every edge between two parts goes from a lower number to a higher. Then the two
+/// trees of each part by breadth-first search inside it, and the cycle.
+///
+/// It cannot fail, and has no limit beyond that of the rows. It is linear in the nodes and the
+/// edges. Beyond the rows, which are not copied, it works in `24·n` bytes while it searches, then
+/// in `4·m + 24·n + 8` while it makes the trees, `m` the edges, and returns `20·n + 4·c`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::graph::{strong_check, strong_components, Rows};
+///
+/// // 0 <-> 1 -> 2, and 2 -> 2: two parts, the pair first, and the loop at 2 is not the cycle
+/// // named, the pair's part having the lower number.
+/// let rows = Rows::from_counts(3, &[(0, 1, 1), (1, 0, 1), (1, 2, 1), (2, 2, 1)])?;
+/// let parts = strong_components(&rows);
+/// assert_eq!(parts.part(), &[0, 0, 1]);
+/// assert_eq!(parts.cycle(), &[0, 1]);
+/// strong_check(&rows, &parts)?;
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn strong_components(rows: &Rows) -> StrongComponents {
+    let n = rows.nodes();
+    let targets = |v: usize| rows.row(v).0;
+    // The search: `number` is the order a node is reached in, `low` its LOWLINK, and `part` the
+    // place of its part among those completed, UNSEEN while the node is on the stack of points.
+    let mut number = vec![UNSEEN; n];
+    let mut low = vec![0u32; n];
+    let mut part = vec![UNSEEN; n];
+    let mut points: Vec<u32> = Vec::with_capacity(n);
+    // The calls the recursion would make: a node, and the place in its row it has reached.
+    let mut calls: Vec<(u32, u32)> = Vec::with_capacity(n);
+    let (mut reached, mut completed) = (0u32, 0u32);
+    for start in 0..n {
+        if number[start] != UNSEEN {
+            continue;
+        }
+        number[start] = reached;
+        low[start] = reached;
+        reached += 1;
+        points.push(start as u32);
+        calls.push((start as u32, 0));
+        while let Some(&(v, at)) = calls.last() {
+            let v = v as usize;
+            if let Some(&w) = targets(v).get(at as usize) {
+                let top = calls.len() - 1;
+                calls[top].1 += 1;
+                let w = w as usize;
+                if number[w] == UNSEEN {
+                    // A tree arc: the search goes on from w.
+                    number[w] = reached;
+                    low[w] = reached;
+                    reached += 1;
+                    points.push(w as u32);
+                    calls.push((w as u32, 0));
+                } else if part[w] == UNSEEN {
+                    // A frond or a cross-link to a point still on the stack.
+                    low[v] = low[v].min(number[w]);
+                }
+            } else {
+                calls.pop();
+                if low[v] == number[v] {
+                    // v is the root of a part: the points from v up are that part.
+                    while let Some(w) = points.pop() {
+                        part[w as usize] = completed;
+                        if w as usize == v {
+                            break;
+                        }
+                    }
+                    completed += 1;
+                }
+                if let Some(&(u, _)) = calls.last() {
+                    low[u as usize] = low[u as usize].min(low[v]);
+                }
+            }
+        }
+    }
+    drop((number, low, points, calls));
+    for p in part.iter_mut() {
+        *p = completed - 1 - *p;
+    }
+    // The edges inside each part, by target, each target's sources increasing:
+    // `inside[into[v]..into[v + 1]]`. A part holds a cycle exactly when it holds an edge.
+    let mut into = vec![0u32; n + 2];
+    let mut holding: Option<u32> = None;
+    for u in 0..n {
+        for &v in targets(u) {
+            if part[v as usize] == part[u] {
+                into[v as usize + 2] += 1;
+                holding = Some(holding.map_or(part[u], |p| p.min(part[u])));
+            }
+        }
+    }
+    for i in 2..n + 2 {
+        into[i] += into[i - 1];
+    }
+    let mut inside = vec![0u32; into[n + 1] as usize];
+    for u in 0..n {
+        for &v in targets(u) {
+            if part[v as usize] == part[u] {
+                let at = &mut into[v as usize + 1];
+                inside[*at as usize] = u as u32;
+                *at += 1;
+            }
+        }
+    }
+    let sources = |v: usize| &inside[into[v] as usize..into[v + 1] as usize];
+    // The tree out of each root, then the tree into it, by breadth-first search inside the part.
+    // A node not yet reached when the nodes are taken in increasing order is its part's least.
+    let mut queue: Vec<u32> = Vec::with_capacity(n);
+    let mut out_depth = vec![UNSEEN; n];
+    let mut in_depth = vec![UNSEEN; n];
+    for (depth, forward) in [(&mut out_depth, true), (&mut in_depth, false)] {
+        queue.clear();
+        for root in 0..n {
+            if depth[root] != UNSEEN {
+                continue;
+            }
+            depth[root] = 0;
+            let mut head = queue.len();
+            queue.push(root as u32);
+            while head < queue.len() {
+                let v = queue[head] as usize;
+                head += 1;
+                let next = if forward { targets(v) } else { sources(v) };
+                for &w in next {
+                    let w = w as usize;
+                    if part[w] == part[v] && depth[w] == UNSEEN {
+                        depth[w] = depth[v] + 1;
+                        queue.push(w as u32);
+                    }
+                }
+            }
+        }
+    }
+    drop(queue);
+    // Each parent is the least node one step nearer the root: the lists are increasing.
+    let mut out_parent: Vec<u32> = (0..n as u32).collect();
+    let mut in_parent: Vec<u32> = (0..n as u32).collect();
+    for v in 0..n {
+        let one_less = |depth: &[u32], p: &u32| depth[*p as usize] + 1 == depth[v];
+        if out_depth[v] > 0 {
+            if let Some(&p) = sources(v).iter().find(|p| one_less(&out_depth, p)) {
+                out_parent[v] = p;
+            }
+        }
+        if in_depth[v] > 0 {
+            let same = |p: &&u32| part[**p as usize] == part[v] && one_less(&in_depth, p);
+            if let Some(&p) = targets(v).iter().find(same) {
+                in_parent[v] = p;
+            }
+        }
+    }
+    drop((into, inside));
+    let cycle = match holding {
+        None => Vec::new(),
+        Some(holder) => {
+            let root = part.iter().position(|&p| p == holder).unwrap_or(0);
+            if targets(root).binary_search(&(root as u32)).is_ok() {
+                vec![root as u32]
+            } else {
+                let at = |v: &usize| part[*v] == holder && in_depth[*v] == 1;
+                let mut v = (0..n).find(at).unwrap_or(root);
+                let mut path = Vec::with_capacity(out_depth[v] as usize + 1);
+                path.push(v as u32);
+                while v != root {
+                    v = out_parent[v] as usize;
+                    path.push(v as u32);
+                }
+                path.reverse();
+                path
+            }
+        }
+    };
+    StrongComponents {
+        part,
+        out_parent,
+        out_depth,
+        in_parent,
+        in_depth,
+        cycle,
+        count: completed as usize,
+    }
+}
+
+/// Checks strong parts against the rows, reading both and nothing else (GRAPH-STRONG): `Ok` only
+/// where the parts are the strongly connected parts of the rows, every edge between two goes to a
+/// higher number, and the cycle, where one is named, is a cycle of the rows, or else the rows have
+/// none. In order: the sizes agree and every parent and every node of the cycle is a node; every
+/// parent edge and every step of the cycle, the closing step too, is an edge of the rows; in both
+/// trees a node at depth 0 is its own parent and any other node's parent is of its part, at one
+/// less depth; every part has exactly one root, the same in both trees; no edge goes from a part
+/// to a lower number; with no cycle named, every edge goes to a higher number, and else no node is
+/// twice in the cycle; no node is below its part's root. Refused with the first node or edge that
+/// fails. It holds `4·count + 8·⌈n/64⌉` bytes: a root for each part and a mark for each node, the
+/// marks in words of 64.
+///
+/// It does not prove that the depths are the shortest, the parents the least, the numbering the
+/// search's or the cycle the one [`strong_components`] names: another witness of the same parts
+/// passes.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::graph::{strong_check, strong_components, Rows, StrongComponents};
+///
+/// let rows = Rows::from_counts(3, &[(0, 1, 1), (1, 2, 1), (2, 0, 1)])?;
+/// strong_check(&rows, &strong_components(&rows))?;
+/// // Another true witness passes: the tree out of 0 is 0 -> 1 -> 2 either way, and the cycle
+/// // may be named from any of its nodes.
+/// let other = StrongComponents::from_parts(vec![0; 3], vec![0, 0, 1], vec![0, 1, 2], vec![0, 2, 0], vec![0, 2, 1], vec![1, 2, 0])?;
+/// strong_check(&rows, &other)?;
+/// // A cycle with a step the rows do not hold is refused.
+/// let forged = StrongComponents::from_parts(vec![0; 3], vec![0, 0, 1], vec![0, 1, 2], vec![0, 2, 0], vec![0, 2, 1], vec![0, 2, 1])?;
+/// assert!(strong_check(&rows, &forged).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn strong_check(rows: &Rows, parts: &StrongComponents) -> Result<(), Error> {
+    let no = |reason: String| Error::OutsideDomain {
+        operation: STRONG_CHECK,
+        reason,
+    };
+    let n = rows.nodes();
+    let (part, cycle, count) = (parts.part(), parts.cycle(), parts.count());
+    let out = (parts.out_parent(), parts.out_depth(), "out");
+    let inward = (parts.in_parent(), parts.in_depth(), "in");
+    if part.len() != n {
+        let held = part.len();
+        return Err(no(format!("nodes: {held} in the value, {n} in the rows")));
+    }
+    for (v, ((&p, &q), &a)) in out.0.iter().zip(inward.0).zip(part).enumerate() {
+        if p as usize >= n || q as usize >= n || a as usize >= count {
+            return Err(no(format!(
+                "node {v}: a parent or its part number is out of range"
+            )));
+        }
+    }
+    if let Some((i, c)) = cycle.iter().enumerate().find(|(_, &c)| c as usize >= n) {
+        return Err(no(format!(
+            "the cycle's node {c}, at {i}, is not below {n}"
+        )));
+    }
+    let edge = |u: usize, v: usize| rows.row(u).0.binary_search(&(v as u32)).is_ok();
+    for v in 0..n {
+        let (p, q) = (out.0[v] as usize, inward.0[v] as usize);
+        if out.1[v] > 0 && !edge(p, v) {
+            return Err(no(format!(
+                "node {v}: no edge from its parent {p} in the tree out"
+            )));
+        }
+        if inward.1[v] > 0 && !edge(v, q) {
+            return Err(no(format!(
+                "node {v}: no edge to its parent {q} in the tree in"
+            )));
+        }
+    }
+    for (i, &u) in cycle.iter().enumerate() {
+        let v = cycle[(i + 1) % cycle.len()];
+        if !edge(u as usize, v as usize) {
+            return Err(no(format!("the cycle's step ({u}, {v}) is no edge")));
+        }
+    }
+    for (parents, depths, tree) in [out, inward] {
+        for v in 0..n {
+            let p = parents[v] as usize;
+            let held = if depths[v] == 0 {
+                p == v
+            } else {
+                part[p] == part[v] && depths[p].checked_add(1) == Some(depths[v])
+            };
+            if !held {
+                return Err(no(format!(
+                    "node {v}: its place in the tree {tree} does not follow"
+                )));
+            }
+        }
+    }
+    let mut roots = vec![u32::MAX; count];
+    for v in 0..n {
+        let root = &mut roots[part[v] as usize];
+        if out.1[v] == 0 && *root != u32::MAX {
+            return Err(no(format!("part {}: two roots, {root} and {v}", part[v])));
+        } else if out.1[v] == 0 {
+            *root = v as u32;
+        }
+    }
+    if let Some(p) = roots.iter().position(|&root| root == u32::MAX) {
+        return Err(no(format!("part {p}: no root")));
+    }
+    for v in 0..n {
+        if (inward.1[v] == 0) != (roots[part[v] as usize] as usize == v) {
+            return Err(no(format!(
+                "node {v}: its trees in and out have other roots"
+            )));
+        }
+    }
+    for u in 0..n {
+        for &v in rows.row(u).0 {
+            let (a, b) = (part[u], part[v as usize]);
+            if a > b {
+                return Err(no(format!(
+                    "the edge ({u}, {v}) goes back from part {a} to {b}"
+                )));
+            } else if a == b && cycle.is_empty() {
+                return Err(no(format!(
+                    "the edge ({u}, {v}) lies in part {a}, and no cycle is named"
+                )));
+            }
+        }
+    }
+    let mut marks = vec![0u64; n.div_ceil(64)];
+    for &c in cycle {
+        let (word, bit) = (c as usize / 64, c % 64);
+        if marks[word] >> bit & 1 == 1 {
+            return Err(no(format!("the cycle holds {c} twice")));
+        }
+        marks[word] |= 1 << bit;
+    }
+    for v in 0..n {
+        let root = roots[part[v] as usize];
+        if root as usize > v {
+            return Err(no(format!("node {v}: below its part's root {root}")));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2367,5 +2944,712 @@ mod components_tests {
         assert!(most.push(0, PARTS_FOLD_MAX_NODES - 1).unwrap());
         assert!(!most.push(PARTS_FOLD_MAX_NODES - 1, 0).unwrap());
         assert_eq!(most.nodes() - most.count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod strong_tests {
+    use super::*;
+
+    fn rows(n: usize, edges: &[(usize, usize)]) -> Rows {
+        let counted: Vec<(usize, usize, u64)> = edges.iter().map(|&(u, v)| (u, v, 1)).collect();
+        Rows::from_counts(n, &counted).unwrap()
+    }
+
+    /// The reason the check gives, which must be its own refusal.
+    fn reason(result: Result<(), Error>) -> String {
+        match result {
+            Err(Error::OutsideDomain {
+                operation: "graph strong check",
+                reason,
+            }) => reason,
+            other => panic!("not a refusal of the check: {other:?}"),
+        }
+    }
+
+    /// Each node's reach, by closure apart from the search: bit `w` of `reach[v]` where `v`
+    /// reaches `w` along one edge or more. For 32 nodes at most.
+    fn reach(n: usize, edges: &[(usize, usize)]) -> Vec<u32> {
+        let mut reach = vec![0u32; n];
+        for &(u, v) in edges {
+            reach[u] |= 1 << v;
+        }
+        loop {
+            let before = reach.clone();
+            for v in 0..n {
+                for w in 0..n {
+                    if reach[v] >> w & 1 == 1 {
+                        reach[v] |= reach[w];
+                    }
+                }
+            }
+            if reach == before {
+                return reach;
+            }
+        }
+    }
+
+    /// The length of the shortest path inside the part of `from` from it to each node (`forward`)
+    /// or from each node to it, by rounds over the edges; `u32::MAX` where there is none.
+    fn distances(edges: &[(usize, usize)], part: &[u32], from: usize, forward: bool) -> Vec<u32> {
+        let mut far = vec![u32::MAX; part.len()];
+        far[from] = 0;
+        for round in 0..part.len() as u32 {
+            for &(u, v) in edges {
+                let (near, next) = if forward { (u, v) } else { (v, u) };
+                if part[u] == part[v] && far[near] == round && far[next] == u32::MAX {
+                    far[next] = round + 1;
+                }
+            }
+        }
+        far
+    }
+
+    /// Nodes, edges, then the count, the part numbers, the parents and depths out, the parents
+    /// and depths in, the cycle, the order and the first sixteen hex digits of the digest.
+    type Example = (
+        usize,
+        &'static [(usize, usize)],
+        usize,
+        &'static [u32],
+        [&'static [u32]; 4],
+        &'static [u32],
+        &'static [u32],
+        &'static str,
+    );
+
+    const TRIANGLE_PAIR_TAIL: &[(usize, usize)] =
+        &[(0, 1), (1, 2), (2, 0), (2, 3), (3, 4), (4, 3), (5, 4)];
+
+    /// Tarjan 1972, Fig. 3 (a), p. 158, its vertices 1 to 8 numbered 0 to 7: the twelve edges
+    /// 1 -> 2, 2 -> 3, 2 -> 8, 3 -> 4, 3 -> 7, 4 -> 5, 5 -> 3, 5 -> 6, 7 -> 4, 7 -> 6, 8 -> 1 and
+    /// 8 -> 7, each read off the figure with its arrowhead.
+    const TARJAN_FIGURE_3: &[(usize, usize)] = &[
+        (0, 1),
+        (1, 2),
+        (1, 7),
+        (2, 3),
+        (2, 6),
+        (3, 4),
+        (4, 2),
+        (4, 5),
+        (6, 3),
+        (6, 5),
+        (7, 0),
+        (7, 6),
+    ];
+
+    const EXAMPLES: &[Example] = &[
+        (
+            0,
+            &[],
+            0,
+            &[],
+            [&[], &[], &[], &[]],
+            &[],
+            &[],
+            "6002bb0229edf4c9",
+        ),
+        (
+            1,
+            &[],
+            1,
+            &[0],
+            [&[0], &[0], &[0], &[0]],
+            &[],
+            &[0],
+            "a3396a733908f66f",
+        ),
+        (
+            1,
+            &[(0, 0)],
+            1,
+            &[0],
+            [&[0], &[0], &[0], &[0]],
+            &[0],
+            &[0],
+            "5eac3a7bbad1e302",
+        ),
+        (
+            2,
+            &[(0, 1), (1, 0)],
+            1,
+            &[0, 0],
+            [&[0, 0], &[0, 1], &[0, 0], &[0, 1]],
+            &[0, 1],
+            &[0, 1],
+            "37c839947b430aff",
+        ),
+        (
+            4,
+            &[(0, 1), (1, 2)],
+            4,
+            &[1, 2, 3, 0],
+            [&[0, 1, 2, 3], &[0; 4], &[0, 1, 2, 3], &[0; 4]],
+            &[],
+            &[3, 0, 1, 2],
+            "899643760b20d672",
+        ),
+        (
+            6,
+            TRIANGLE_PAIR_TAIL,
+            3,
+            &[1, 1, 1, 2, 2, 0],
+            [
+                &[0, 0, 1, 3, 3, 5],
+                &[0, 1, 2, 0, 1, 0],
+                &[0, 2, 0, 3, 3, 5],
+                &[0, 2, 1, 0, 1, 0],
+            ],
+            &[0, 1, 2],
+            &[5, 0, 1, 2, 3, 4],
+            "d86b6c94f07db3e7",
+        ),
+        (
+            6,
+            &[(0, 5), (5, 3), (3, 5), (3, 4), (4, 2), (2, 4), (1, 1)],
+            4,
+            &[1, 0, 3, 2, 3, 2],
+            [
+                &[0, 1, 2, 3, 2, 3],
+                &[0, 0, 0, 0, 1, 1],
+                &[0, 1, 2, 3, 2, 3],
+                &[0, 0, 0, 0, 1, 1],
+            ],
+            &[1],
+            &[1, 0, 3, 5, 2, 4],
+            "59abe5bb1bfb44ed",
+        ),
+        (
+            5,
+            &[(3, 1), (4, 1), (2, 0)],
+            5,
+            &[4, 3, 2, 1, 0],
+            [&[0, 1, 2, 3, 4], &[0; 5], &[0, 1, 2, 3, 4], &[0; 5]],
+            &[],
+            &[4, 3, 2, 1, 0],
+            "4d46a35292c5ed0a",
+        ),
+        (
+            8,
+            TARJAN_FIGURE_3,
+            3,
+            &[0, 0, 1, 1, 1, 2, 1, 0],
+            [
+                &[0, 0, 2, 2, 3, 5, 2, 1],
+                &[0, 1, 0, 1, 2, 0, 1, 2],
+                &[0, 7, 2, 4, 2, 5, 3, 0],
+                &[0, 2, 0, 2, 1, 0, 3, 1],
+            ],
+            &[0, 1, 7],
+            &[0, 1, 7, 2, 3, 4, 6, 5],
+            "fdfafebc7a088858",
+        ),
+    ];
+
+    #[test]
+    fn the_examples_give_their_parts_their_trees_their_cycles_and_their_digests() {
+        for &(n, edges, count, part, trees, cycle, order, digest) in EXAMPLES {
+            let rows = rows(n, edges);
+            let parts = strong_components(&rows);
+            assert_eq!((parts.nodes(), parts.count()), (n, count), "{edges:?}");
+            assert_eq!(parts.part(), part, "{edges:?}");
+            assert_eq!(parts.out_parent(), trees[0], "{edges:?}");
+            assert_eq!(parts.out_depth(), trees[1], "{edges:?}");
+            assert_eq!(parts.in_parent(), trees[2], "{edges:?}");
+            assert_eq!(parts.in_depth(), trees[3], "{edges:?}");
+            assert_eq!(parts.cycle(), cycle, "{edges:?}");
+            assert_eq!(parts.order(), order, "{edges:?}");
+            let line = format!("graph-strong {n} {count} {}", cycle.len());
+            let bytes = parts.bytes();
+            let head = (line.len() + 1).div_ceil(8) * 8;
+            assert_eq!(bytes.len(), head + 20 * n + 4 * cycle.len());
+            assert!(bytes.starts_with(line.as_bytes()));
+            assert_eq!(&parts.digest()[..16], digest, "{edges:?}");
+            assert_eq!(parts.digest(), hex(&sha256(&bytes)));
+            strong_check(&rows, &parts).unwrap();
+            let lists = trees.map(|list| list.to_vec());
+            let [a, b, c, d] = lists;
+            let made =
+                StrongComponents::from_parts(part.to_vec(), a, b, c, d, cycle.to_vec()).unwrap();
+            assert_eq!(made, parts);
+            assert_eq!(made.bytes(), bytes);
+        }
+    }
+
+    /// Tarjan 1972, Fig. 3, p. 158: the graph of (a) has the strongly connected components of (c),
+    /// {1, 2, 8}, {3, 4, 5, 7} and {6}, and their roots, the vertices marked in (b), are 1, 3 and
+    /// 6, "v is the root of some strongly connected component of G if and only if LOWLINK (v) = v"
+    /// (Lemma 12, p. 156). The search reaches the vertices in the order of their names, as (b)
+    /// numbers them, so each root is its component's least vertex; {6} is completed first and
+    /// {1, 2, 8} last, so they are numbered 2 and 0.
+    #[test]
+    fn the_graph_of_tarjans_figure_three_has_its_three_components() {
+        let rows = rows(8, TARJAN_FIGURE_3);
+        let parts = strong_components(&rows);
+        let named = |p: u32| -> Vec<u32> {
+            let members = (0..8u32).filter(|&v| parts.part()[v as usize] == p);
+            members.map(|v| v + 1).collect()
+        };
+        assert_eq!(parts.count(), 3);
+        assert_eq!(
+            [named(0), named(1), named(2)],
+            [vec![1, 2, 8], vec![3, 4, 5, 7], vec![6]]
+        );
+        let roots: Vec<usize> = (0..8).filter(|&v| parts.out_depth()[v] == 0).collect();
+        assert_eq!(roots, [0, 2, 5]);
+        strong_check(&rows, &parts).unwrap();
+    }
+
+    #[test]
+    fn the_bytes_of_a_loop_are_the_forty_eight_written_out() {
+        let parts = strong_components(&rows(1, &[(0, 0)]));
+        let written: Vec<String> = parts.bytes().iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            written.concat(),
+            "67726170682d7374726f6e6720312031203120202020200a\
+             0000000000000000000000000000000000000000\
+             00000000"
+        );
+        // The line is 24, 32, 40 or 48 bytes with its line feed.
+        assert_eq!(
+            strong_components(&rows(0, &[])).bytes(),
+            b"graph-strong 0 0 0     \n"
+        );
+        for (line, width) in [
+            ("graph-strong 9999999 9 0", 32),
+            ("graph-strong 4294967295 4294967295 0", 40),
+            ("graph-strong 4294967295 4294967295 4294967295", 48),
+        ] {
+            assert_eq!(headed(line.into()).len(), width, "{line}");
+        }
+    }
+
+    #[test]
+    fn every_graph_of_up_to_four_nodes_keeps_the_laws_and_passes_the_check() {
+        for n in 0..=4usize {
+            for mask in 0u32..1 << (n * n) {
+                let edges: Vec<(usize, usize)> = (0..n * n)
+                    .filter(|i| (mask >> i) & 1 == 1)
+                    .map(|i| (i / n, i % n))
+                    .collect();
+                let rows = rows(n, &edges);
+                let parts = strong_components(&rows);
+                let part = parts.part();
+                let reach = reach(n, &edges);
+                let mutual = |u: usize, v: usize| reach[u] >> v & reach[v] >> u & 1 == 1;
+                for u in 0..n {
+                    for v in 0..n {
+                        assert_eq!(part[u] == part[v], u == v || mutual(u, v), "{edges:?}");
+                    }
+                }
+                // Every edge goes forward or stays in its part; the order holds every node once.
+                assert!(edges.iter().all(|&(u, v)| part[u] <= part[v]), "{edges:?}");
+                let mut order = parts.order();
+                assert!(order
+                    .windows(2)
+                    .all(|w| (part[w[0] as usize], w[0]) < (part[w[1] as usize], w[1])));
+                order.sort_unstable();
+                assert_eq!(order, (0..n as u32).collect::<Vec<_>>());
+                let numbers: std::collections::BTreeSet<u32> = part.iter().copied().collect();
+                assert_eq!(numbers.len(), parts.count());
+                assert!(numbers.iter().enumerate().all(|(i, &p)| p as usize == i));
+                // The trees by shortest paths inside the part, each parent the least it may be.
+                for v in 0..n {
+                    let root = (0..n).find(|&r| part[r] == part[v]).unwrap();
+                    let out = distances(&edges, part, root, true);
+                    let inward = distances(&edges, part, root, false);
+                    assert_eq!(parts.out_depth()[v], out[v], "{edges:?} {v}");
+                    assert_eq!(parts.in_depth()[v], inward[v], "{edges:?} {v}");
+                    let least = |far: &[u32], forward: bool| {
+                        let step = |p: usize| if forward { (p, v) } else { (v, p) };
+                        (0..n)
+                            .find(|&p| {
+                                part[p] == part[v]
+                                    && edges.contains(&step(p))
+                                    && far[p].checked_add(1) == Some(far[v])
+                            })
+                            .unwrap_or(v)
+                    };
+                    assert_eq!(
+                        parts.out_parent()[v] as usize,
+                        least(&out, true),
+                        "{edges:?}"
+                    );
+                    assert_eq!(
+                        parts.in_parent()[v] as usize,
+                        least(&inward, false),
+                        "{edges:?}"
+                    );
+                }
+                // The cycle: empty exactly where there is none, else the one the definition names.
+                let cyclic = (0..n).any(|v| reach[v] >> v & 1 == 1);
+                assert_eq!(parts.cycle().is_empty(), !cyclic, "{edges:?}");
+                if cyclic {
+                    let holder = edges
+                        .iter()
+                        .filter(|&&(u, v)| part[u] == part[v])
+                        .map(|&(u, _)| part[u])
+                        .min()
+                        .unwrap();
+                    let root = (0..n).find(|&r| part[r] == holder).unwrap();
+                    let named = if edges.contains(&(root, root)) {
+                        vec![root as u32]
+                    } else {
+                        let last = (0..n).find(|&v| part[v] == holder && parts.in_depth()[v] == 1);
+                        let mut path = vec![last.unwrap() as u32];
+                        while path[path.len() - 1] as usize != root {
+                            path.push(parts.out_parent()[path[path.len() - 1] as usize]);
+                        }
+                        path.reverse();
+                        path
+                    };
+                    assert_eq!(parts.cycle(), named, "{edges:?}");
+                    let cycle = parts.cycle();
+                    for (i, &u) in cycle.iter().enumerate() {
+                        let v = cycle[(i + 1) % cycle.len()];
+                        assert!(edges.contains(&(u as usize, v as usize)));
+                        assert!(cycle[..i].iter().all(|&w| w != u));
+                        assert!(u >= cycle[0]);
+                    }
+                }
+                strong_check(&rows, &parts).unwrap();
+                // Strong parts refine connected parts.
+                let labels = components(&rows);
+                for u in 0..n {
+                    for v in 0..n {
+                        if part[u] == part[v] {
+                            assert_eq!(labels.labels()[u], labels.labels()[v]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_refused_is_refused() {
+        let refused = |made: Result<StrongComponents, Error>| match made {
+            Err(Error::OutsideDomain {
+                operation: "graph strong",
+                reason,
+            }) => reason,
+            other => panic!("not refused: {other:?}"),
+        };
+        for short in 0..5 {
+            let mut lists = vec![vec![0u32; 2]; 5];
+            lists[short].pop();
+            let [a, b, c, d, e]: [Vec<u32>; 5] = lists.try_into().unwrap();
+            let said = refused(StrongComponents::from_parts(a, b, c, d, e, vec![]));
+            assert!(said.ends_with("each node has one of each"), "{said}");
+        }
+        let said = refused(StrongComponents::from_parts(
+            vec![0],
+            vec![],
+            vec![0],
+            vec![0],
+            vec![0],
+            vec![],
+        ));
+        assert_eq!(
+            said,
+            "lists of lengths 1, 0, 1, 1 and 1 for the part numbers, the parents and depths out \
+             and the parents and depths in: each node has one of each"
+        );
+        for (part, at, number) in [
+            (vec![1], 0, 1),
+            (vec![0, 0, 3], 2, 3),
+            (vec![u32::MAX], 0, u32::MAX),
+        ] {
+            let n = part.len();
+            let said = refused(StrongComponents::from_parts(
+                part,
+                vec![0; n],
+                vec![0; n],
+                vec![0; n],
+                vec![0; n],
+                vec![],
+            ));
+            assert_eq!(
+                said,
+                format!(
+                    "node {at}: its part number {number} is not below {n}, the number of nodes"
+                )
+            );
+        }
+        // The cycle and the parents are not judged here, and an empty value is a value.
+        let wide = StrongComponents::from_parts(
+            vec![0],
+            vec![u32::MAX],
+            vec![u32::MAX],
+            vec![u32::MAX],
+            vec![u32::MAX],
+            vec![u32::MAX; 3],
+        )
+        .unwrap();
+        assert_eq!((wide.nodes(), wide.count(), wide.cycle().len()), (1, 1, 3));
+        let empty = StrongComponents::from_parts(vec![], vec![], vec![], vec![], vec![], vec![]);
+        assert_eq!(empty.unwrap(), strong_components(&rows(0, &[])));
+    }
+
+    #[test]
+    fn the_check_refuses_a_witness_that_is_not_true_and_passes_the_true_one() {
+        let rows6 = rows(6, TRIANGLE_PAIR_TAIL);
+        let truth = strong_components(&rows6);
+        strong_check(&rows6, &truth).unwrap();
+        type Lists<'a> = (&'a mut [Vec<u32>; 5], &'a mut Vec<u32>);
+        let forged = |change: &dyn Fn(Lists)| {
+            let mut lists = [
+                truth.part().to_vec(),
+                truth.out_parent().to_vec(),
+                truth.out_depth().to_vec(),
+                truth.in_parent().to_vec(),
+                truth.in_depth().to_vec(),
+            ];
+            let mut cycle = truth.cycle().to_vec();
+            change((&mut lists, &mut cycle));
+            let [a, b, c, d, e] = lists;
+            reason(strong_check(
+                &rows6,
+                &StrongComponents::from_parts(a, b, c, d, e, cycle).unwrap(),
+            ))
+        };
+        // Sizes: a node too few; a parent that is no node; a node of the cycle that is no node.
+        let shorter = |(l, _): Lists| {
+            l.iter_mut().for_each(|list| {
+                list.pop();
+            })
+        };
+        assert_eq!(forged(&shorter), "nodes: 5 in the value, 6 in the rows");
+        let said = forged(&|(l, _): Lists| l[1][4] = 6);
+        assert_eq!(said, "node 4: a parent or its part number is out of range");
+        let said = forged(&|(l, _): Lists| l[3][2] = u32::MAX);
+        assert_eq!(said, "node 2: a parent or its part number is out of range");
+        let said = forged(&|(_, c): Lists| c[1] = 6);
+        assert_eq!(said, "the cycle's node 6, at 1, is not below 6");
+        // A tree edge reversed: 1 hung under 2 in the tree out, where the edge is 1 -> 2.
+        let reversed = |(l, _): Lists| {
+            (l[1][1], l[1][2]) = (2, 0);
+            (l[2][1], l[2][2]) = (2, 1);
+        };
+        assert_eq!(
+            forged(&reversed),
+            "node 1: no edge from its parent 2 in the tree out"
+        );
+        let said = forged(&|(l, _): Lists| l[3][1] = 0);
+        assert_eq!(said, "node 1: no edge to its parent 0 in the tree in");
+        // A cycle with a step that is no edge, and one that does not close.
+        let said = forged(&|(_, c): Lists| c.swap(1, 2));
+        assert_eq!(said, "the cycle's step (0, 2) is no edge");
+        let said = forged(&|(_, c): Lists| {
+            c.pop();
+        });
+        assert_eq!(said, "the cycle's step (1, 0) is no edge");
+        // A depth lowered; a root that is not its own parent; a parent in another part.
+        let said = forged(&|(l, _): Lists| l[2][2] = 1);
+        assert_eq!(said, "node 2: its place in the tree out does not follow");
+        let said = forged(&|(l, _): Lists| l[3][3] = 4);
+        assert_eq!(said, "node 3: its place in the tree in does not follow");
+        let across = |(l, _): Lists| {
+            (l[3][2], l[4][2]) = (3, 1);
+        };
+        assert_eq!(
+            forged(&across),
+            "node 2: its place in the tree in does not follow"
+        );
+        // A depth past the last whole number is refused, not wrapped.
+        let looped = rows(1, &[(0, 0)]);
+        let past = StrongComponents::from_parts(
+            vec![0],
+            vec![0],
+            vec![u32::MAX],
+            vec![0],
+            vec![0],
+            vec![0],
+        );
+        let said = reason(strong_check(&looped, &past.unwrap()));
+        assert_eq!(said, "node 0: its place in the tree out does not follow");
+        // Two parts merged into one number: two roots. A part number with no node: no root.
+        let merged = |(l, _): Lists| l[0][3..5].fill(1);
+        assert_eq!(forged(&merged), "part 1: two roots, 0 and 3");
+        let gap = |(l, _): Lists| {
+            l[0] = vec![2, 2, 2, 3, 3, 0];
+        };
+        assert_eq!(forged(&gap), "part 1: no root");
+        // The tree in rooted elsewhere than the tree out.
+        let elsewhere = |(l, _): Lists| {
+            l[3] = vec![1, 1, 0, 3, 3, 5];
+            l[4] = vec![1, 0, 2, 0, 1, 0];
+        };
+        assert_eq!(
+            forged(&elsewhere),
+            "node 0: its trees in and out have other roots"
+        );
+        // The part numbers of two parts swapped: an edge goes back.
+        let swapped = |(l, _): Lists| {
+            l[0] = vec![2, 2, 2, 1, 1, 0];
+        };
+        assert_eq!(
+            forged(&swapped),
+            "the edge (2, 3) goes back from part 2 to 1"
+        );
+        // No cycle named where the rows have one.
+        let said = forged(&|(_, c): Lists| c.clear());
+        assert_eq!(
+            said,
+            "the edge (0, 1) lies in part 1, and no cycle is named"
+        );
+        // A cycle that holds a node twice, every step an edge.
+        let twice = |(_, c): Lists| {
+            *c = vec![3, 4, 3, 4];
+        };
+        assert_eq!(forged(&twice), "the cycle holds 3 twice");
+        // A part rooted at a node that is not its least.
+        let pair = rows(2, &[(0, 1), (1, 0)]);
+        let high = StrongComponents::from_parts(
+            vec![0, 0],
+            vec![1, 1],
+            vec![1, 0],
+            vec![1, 1],
+            vec![1, 0],
+            vec![0, 1],
+        );
+        let said = reason(strong_check(&pair, &high.unwrap()));
+        assert_eq!(said, "node 0: below its part's root 1");
+        // The check reads the rows it is given: the true parts of other rows are refused.
+        let said = reason(strong_check(&rows(6, &[(0, 1)]), &truth));
+        assert_eq!(said, "node 1: no edge to its parent 2 in the tree in");
+    }
+
+    #[test]
+    fn a_path_and_a_ring_of_two_hundred_thousand_nodes_need_no_recursion() {
+        let n = 200_000usize;
+        let mut edges: Vec<(usize, usize, u64)> = (1..n).map(|v| (v - 1, v, 1)).collect();
+        let path = Rows::from_counts(n, &edges).unwrap();
+        let parts = strong_components(&path);
+        // Every node its own part, numbered as the path goes; no cycle.
+        assert_eq!((parts.nodes(), parts.count()), (n, n));
+        assert!(parts
+            .part()
+            .iter()
+            .enumerate()
+            .all(|(v, &p)| p as usize == v));
+        assert!(parts.out_depth().iter().all(|&depth| depth == 0));
+        assert!(parts.cycle().is_empty());
+        strong_check(&path, &parts).unwrap();
+        // Closed into a ring: one part of all the nodes, and the cycle is the whole ring.
+        edges.push((n - 1, 0, 1));
+        let ring = Rows::from_counts(n, &edges).unwrap();
+        let parts = strong_components(&ring);
+        assert_eq!(parts.count(), 1);
+        assert!(parts.part().iter().all(|&p| p == 0));
+        let out = parts.out_depth().iter().enumerate();
+        assert!(out.clone().all(|(v, &depth)| depth as usize == v));
+        let inward = parts.in_depth().iter().enumerate();
+        assert!(inward
+            .clone()
+            .all(|(v, &depth)| depth as usize == (n - v) % n));
+        assert_eq!(parts.cycle(), (0..n as u32).collect::<Vec<_>>());
+        strong_check(&ring, &parts).unwrap();
+        // The ring turned round: the search goes from 0 straight to n - 1.
+        let turned: Vec<(usize, usize, u64)> = edges.iter().map(|&(u, v, w)| (v, u, w)).collect();
+        let back = Rows::from_counts(n, &turned).unwrap();
+        let parts = strong_components(&back);
+        assert_eq!((parts.count(), parts.cycle().len()), (1, n));
+        assert_eq!(parts.cycle()[..3], [0, n as u32 - 1, n as u32 - 2]);
+        strong_check(&back, &parts).unwrap();
+    }
+
+    #[test]
+    fn no_weight_is_read_and_an_edge_of_no_weight_is_no_edge() {
+        let weighted = [(0, 1, 7), (1, 0, u64::MAX), (3, 3, 5), (2, 3, 0), (4, 3, 0)];
+        let heavy = Rows::from_counts(5, &weighted).unwrap();
+        let light = rows(5, &[(0, 1), (1, 0), (3, 3)]);
+        assert_eq!(strong_components(&heavy), strong_components(&light));
+        assert_eq!(strong_components(&heavy).part(), &[3, 3, 2, 1, 0]);
+        strong_check(&heavy, &strong_components(&light)).unwrap();
+    }
+
+    #[test]
+    fn a_loop_in_a_part_of_several_nodes_is_named_alone_at_its_root() {
+        // 0 <-> 1 with a loop at 0: the cycle is [0]; with the loop at 1 it is [0, 1].
+        let at_root = strong_components(&rows(2, &[(0, 0), (0, 1), (1, 0)]));
+        assert_eq!(at_root.cycle(), &[0]);
+        let at_other = strong_components(&rows(2, &[(1, 1), (0, 1), (1, 0)]));
+        assert_eq!(at_other.cycle(), &[0, 1]);
+        // A loop in a part of a lower number is named before a longer cycle after it.
+        let first = strong_components(&rows(3, &[(0, 0), (0, 1), (1, 2), (2, 1)]));
+        assert_eq!(
+            (first.part(), first.cycle()),
+            (&[0u32, 1, 1][..], &[0u32][..])
+        );
+        // The cycle runs the tree out to the least node with an edge back to the root.
+        let long = strong_components(&rows(4, &[(0, 1), (1, 2), (2, 3), (3, 0), (2, 0)]));
+        assert_eq!(long.cycle(), &[0, 1, 2]);
+    }
+
+    /// The source of `name`, from `pub fn name(` to the line that closes it.
+    fn body<'a>(source: &'a str, name: &str) -> &'a str {
+        let start = source.find(&format!("pub fn {name}(")).unwrap();
+        let close = if source.contains("\r\n") {
+            "\r\n}"
+        } else {
+            "\n}"
+        };
+        let end = start + source[start..].find(close).unwrap() + close.len();
+        &source[start..end]
+    }
+
+    /// What makes the strong parts, and what it calls in the module: none of it is the check's.
+    const METHOD_ITEMS: [&str; 9] = [
+        "strong_components(",
+        "headed(",
+        "refuse(",
+        "UNSEEN",
+        "STRONG",
+        "from_parts(",
+        "order(",
+        "components(",
+        "Self::",
+    ];
+
+    /// Whether `text` names `item` as a word of its own, or calls it where it ends in `(`.
+    fn names(text: &str, item: &str) -> bool {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        text.match_indices(item).any(|(at, _)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + item.len()..].chars().next();
+            let whole = item.ends_with('(') || !after.is_some_and(word);
+            !before.is_some_and(|c| word(c) || c == '.') && whole
+        })
+    }
+
+    #[test]
+    fn the_check_is_short_and_written_apart_from_the_method() {
+        let source = include_str!("graph.rs");
+        for text in [source.to_string(), source.replace('\n', "\r\n")] {
+            let checker = body(&text, "strong_check");
+            assert!(
+                checker.lines().count() <= 110,
+                "{} lines",
+                checker.lines().count()
+            );
+            assert!(checker.ends_with('}') && checker.contains("Ok(())"));
+            for item in METHOD_ITEMS {
+                assert!(!names(checker, item), "the check reaches {item}");
+            }
+        }
+        // The rule finds an item planted in the check, and passes what only looks like one.
+        let checker = body(source, "strong_check");
+        for (planted, item) in [
+            ("let x = strong_components(rows);", "strong_components("),
+            ("let x = UNSEEN;", "UNSEEN"),
+            ("let x = STRONG;", "STRONG"),
+            ("let x = headed(String::new());", "headed("),
+        ] {
+            let forged = checker.replacen("let n =", &format!("{planted}\n    let n ="), 1);
+            assert!(names(&forged, item), "{planted}");
+        }
+        assert!(!names("STRONG_CHECK", "STRONG") && !names("parts.order()", "order("));
     }
 }

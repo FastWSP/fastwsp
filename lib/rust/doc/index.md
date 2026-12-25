@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 184 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 185 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -69,6 +69,7 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`TOKEN-NAMES`](crate::ground::token::NameRules) | an identifier cut into words by a delivered rule table | exact | 95 |
 | [`LOGIC-FORMULA`](crate::ground::logic::parse) | formulas over linear comparisons: one text, one normal form of rows, clauses | exact | 90 |
 | [`GRAPH-COMPONENTS`](crate::ground::graph::Components) | connected parts, online, each node with a parent edge and a depth | exact | 90 |
+| [`GRAPH-STRONG`](crate::ground::graph::StrongComponents) | strongly connected parts in an order where every other edge goes forward, and a named cycle where there is one | exact | 95 |
 | [`FACT-STORE`](crate::ground::fact::Store) | a set of typed statements over numbers, each with its source and sureness: one order, one digest | exact | 90 |
 | [`FACT-MERGE`](crate::ground::fact::merge) | two sets of statements joined, nothing overwritten: agreements and clashes with both witnesses | exact | 90 |
 | [`PATTERN-DERIVATIVE`](crate::ground::pattern::Pattern) | regular patterns with intersection and complement, matched by derivatives under a budget of states | exact | 76 |

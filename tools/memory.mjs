@@ -21,7 +21,7 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "pattern-growth", "pattern-shared",
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
-  "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs"];
+  "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -791,6 +791,19 @@ if (isMainThread) {
       if (found !== "132 89 10219" || counts !== "97 89 88 10219") throw new Error("memory: align-runs found other runs");
     } else {
       line = false; // a release from before shared runs
+    }
+  } else if (name === "strong") {
+    if (ground.graph?.strongComponents) {
+      const [from, to, counts] = [new Uint32Array(100000), new Uint32Array(100000), new Uint32Array(100000).fill(1)];
+      for (let v = 0; v < 100000; v++) [from[v], to[v]] = [v, (v + 1) % 100000];
+      const rows = new ground.graph.Rows(100000, from, to, counts);
+      before = memory();
+      held = ground.graph.strongComponents(rows);
+      held.rows = rows;
+      ground.graph.strongCheck(rows, held);
+      if (held.count() !== 1 || held.cycle().length !== 100000) throw new Error("memory: strong parted another graph");
+    } else {
+      line = false; // a release from before the strongly connected parts
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every
