@@ -79,6 +79,20 @@ In order of publication. The notebook cites each one in the section that uses it
   activity](https://doi.org/10.1007/BF02478259). Bulletin of Mathematical Biophysics, 5(4), 115–133. Threshold units
   for conjunction, disjunction and conjoined negation. `BUILD-MCCULLOCH-PITTS` is named after them; its stand-alone
   NOT, with a negative weight and a bias, is the later relative form of their absolute inhibition.
+- Mann, H. B., & Whitney, D. R. (1947). On a Test of Whether One of Two Random Variables is Stochastically Larger
+  than the Other. The Annals of Mathematical Statistics, 50–60. The statistic U: with the x's and the y's "arranged
+  in order", "Let U count the number of times a y precedes an x", the arrangement being "unique with probability 1"
+  because both variables are continuous, so that a tie is not treated (§3, p. 51); U = mn + m(m + 1)/2 − T, T
+  Wilcoxon's sum of the ranks of the y's (p. 51); the mean of U, nm/2, and its variance, nm(n + m + 1)/12, when the
+  two variables have one distribution (eqs. 2 and 5, pp. 51 and 55); and Table I, "Probability of Obtaining a U not
+  Larger than that Tabulated", for samples of up to eight each (pp. 52–54). Credited in `SCORE-PAIRS-IN-ORDER`,
+  extended: U is the count of pairs in order with the x's the high side, a tied pair counts one half, and the share
+  of pairs in order is U over mn where nothing is tied; every count is exact, and no distribution, table or test is
+  given. Their example of p. 60, U = 1 for "x1x2x3x4x5y1x6y2y3y4y5y6", the equations (2) and (5), and Table I where
+  the two samples are of one size, from 3 to 8, are among its tests. They say that the test "was first proposed by
+  Wilcoxon", whose paper in the Biometrics Bulletin of 1945 "gave only a few points of the distribution of his
+  statistic" (pp. 50–51), and that it "had already been proposed by K. K. Mathen" in Sankhyā, 1946 (p. 60); neither
+  has been read here.
 - Shannon, C. E. (1948). [A Mathematical Theory of
   Communication](https://doi.org/10.1002/j.1538-7305.1948.tb01338.x). Bell System Technical Journal, 27(3), 379–423.
   Entropy, H = −K Σ pᵢ log pᵢ, the one measure meeting his three requirements (§6, Theorem 2), in bits when the base

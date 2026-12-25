@@ -328,6 +328,7 @@ BUILT = {
     "fastwsp.measure.score.ClassMean.over_defined ->": "Fraction | None",
     "fastwsp.measure.score.ClassMean.over_all ->": FRACTION,
     "fastwsp.measure.score.Confusion.pooled ->": "Fraction | None",
+    "fastwsp.measure.score.PairsInOrder.share ->": "Fraction | None",
     # fastwsp.host
     "fastwsp.host.protocol.Record.judgements ->": "list[tuple[str, tuple[Any, ...]]]",  # a tally, members or a verdict
     "fastwsp.host.protocol.replay ->": "tuple[Literal[\"yes\"], int] | tuple[Literal[\"no\"], str]",

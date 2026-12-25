@@ -1,4 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities GRAPH-STRONG is added after GRAPH-COMPONENTS: the strongly connected parts of weighted rows read with direction, found by Tarjan's (1972) depth-first search with a stack of its own in place of recursion, numbered so that every edge between two parts goes from a lower number to a higher, each part with a tree out of its least node and a tree into it by shortest paths inside it, a cycle named where the rows have one, and a check that reads the rows and that witness alone (LLD §6.67)
-registry_records the registry holds 185 capabilities, with GRAPH-STRONG
+registry_capabilities SCORE-PAIRS-IN-ORDER is added after SCORE-CONFUSION: the share of (high, low) pairs a score puts in order, a tied pair one half, with the pairs in order, tied and out of order counted exactly, credited to Mann & Whitney 1947 and resting on NUM-RATIONAL (LLD §6.68)
+registry_records the registry holds 186 capabilities, with SCORE-PAIRS-IN-ORDER

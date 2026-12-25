@@ -136,9 +136,11 @@
 //! objects and 64 attributes in which object `g` has attribute `g` alone, then the check of that
 //! base; `align-runs`, two sequences of 1,000 tokens, token `i` of the first `t` followed by
 //! `i mod 97` and of the second by `i mod 89`: their shared runs of at least 1 token, then the
-//! overlap of their windows of 2; and `strong`, the strongly connected parts of a ring of 100,000
+//! overlap of their windows of 2; `strong`, the strongly connected parts of a ring of 100,000
 //! nodes found from its rows, each node with its part, its two trees and the cycle through every
-//! node, then the check of those parts.
+//! node, then the check of those parts; and `score-pairs`, a fold of pairs in order over the
+//! largest number of distinct scores, 65,536, item `i` of 200,000 scored `(7919 i mod 65,536)/7`
+//! and on the high side where `i` is even: the fold, then its pairs counted.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -195,7 +197,7 @@ use fastwsp::measure::rank::{
     pagerank, Collection,
 };
 use fastwsp::measure::sample::{proportion, quantile};
-use fastwsp::measure::score::{Confusion, MAX_CLASSES};
+use fastwsp::measure::score::{Confusion, PairsFold, MAX_CLASSES, MAX_SCORES};
 use fastwsp::measure::stat::{
     block_test, mcnemar, split_gain, verify_block_test, verify_many_coders, ChoiceFold,
     ManyCodersFold, Permutations, Tail, TwoWayFold,
@@ -1607,6 +1609,29 @@ fn main() {
     // A root for each part and a mark for each node, in words of 64: `4 count + 8 ceil(n / 64)`.
     assert!(check <= 4 + n.div_ceil(64) * 8, "{check}");
     print("strong", (peak.max(check), held));
+
+    // The design's bound for pairs in order: one entry a distinct score, at most 128 bytes each,
+    // and nothing that grows with the items; the pairs are counted in no more.
+    let (peak, held, (fold, pairs)) = measure(|| {
+        let mut fold = PairsFold::new();
+        for i in 0..200_000_usize {
+            let score = Rational::new((i * 7919 % MAX_SCORES) as i128, 7).expect("a score");
+            let added = if i % 2 == 0 {
+                fold.add_high(&score)
+            } else {
+                fold.add_low(&score)
+            };
+            added.expect("an item counted");
+        }
+        let pairs = fold.result().expect("the pairs");
+        (fold, pairs)
+    });
+    assert_eq!(
+        (fold.scores(), pairs.high(), pairs.low()),
+        (MAX_SCORES, 100_000, 100_000)
+    );
+    assert!(peak <= 128 * MAX_SCORES, "{peak}");
+    print("score-pairs", (peak, held));
 }
 
 /// The association case's counts for draw `i`: from `h = 2654435761 i mod 2^32`, the tokens

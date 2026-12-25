@@ -2196,6 +2196,40 @@ def score_confusion():
             (counts.both, counts.given_only, counts.true_only, counts.precision, counts.recall, counts.f1))
 
 
+@case("measure.score.PairsFold", "measure.score.PairsInOrder", "measure.score.pairs_in_order",
+      "measure.score.check_pairs")
+def score_pairs_in_order():
+    from fractions import Fraction
+    from fastwsp.measure.score import PairsFold, PairsInOrder, check_pairs, pairs_in_order
+
+    def refused(call):
+        try:
+            return call()
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}: {e}"
+
+    inputs = [([], []), ([3, 5, 5, 9], [1, 5, 7]), ([2, 3], [1, 1, 0]), ([4, 4], [4, 4, 4]),
+              ([Fraction(1, 2)], [Fraction(1, 3), Fraction(1, 2), Fraction(2, 3)]),
+              ([2**127 - 1, -2**127], [-2**127, 2**127 - 1, 0]),
+              ([i * 7 % 11 for i in range(40)], [Fraction(i * 5 % 13, 2) for i in range(30)])]
+    out = []
+    for high, low in inputs:
+        p = pairs_in_order(high, low)
+        out.append((p.greater, p.tied, p.less, p.high, p.low, p.twice, p.share, p.bytes(), p.digest(),
+                    PairsInOrder.read(p.bytes()) == p, check_pairs(high, low, p, 2**32 - 1),
+                    check_pairs(low, high, p, 2**32 - 1)))
+    fold, other = PairsFold(), PairsFold()
+    fold.add_high(1)
+    fold.add_low_count(Fraction(1, 2), 2**63)
+    other.add_high_count(Fraction(1, 2), 2**63 - 2)
+    other.add_low(-1)
+    fold.merge(other)
+    most = fold.result()
+    return (out, (fold.high, fold.low, fold.scores, most.greater, most.tied, most.less, most.share, most.digest()),
+            refused(lambda: PairsInOrder(1, 0, 0, 1, 2)), refused(lambda: pairs_in_order([0.5], [])),
+            refused(lambda: check_pairs([1, 2], [1, 2], pairs_in_order([1, 2], [1, 2]), 3)))
+
+
 @case("measure.sample.quantile", "measure.sample.Quantile", "measure.sample.check_quantile")
 def sample_quantile():
     from fractions import Fraction

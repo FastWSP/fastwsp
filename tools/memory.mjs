@@ -21,7 +21,8 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "pattern-growth", "pattern-shared",
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
-  "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong"];
+  "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong",
+  "score-pairs"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -804,6 +805,20 @@ if (isMainThread) {
       if (held.count() !== 1 || held.cycle().length !== 100000) throw new Error("memory: strong parted another graph");
     } else {
       line = false; // a release from before the strongly connected parts
+    }
+  } else if (name === "score-pairs") {
+    if (fastwsp.measure.score?.PairsFold) {
+      const scores = Array.from({ length: 200000 }, (_, i) => `${(i * 7919) % 65536}/7`);
+      before = memory();
+      held = new fastwsp.measure.score.PairsFold();
+      scores.forEach((s, i) => (i % 2 === 0 ? held.addHigh(s) : held.addLow(s)));
+      const pairs = held.result();
+      if (held.scores !== 65536 || pairs.high !== 100000 || pairs.low !== 100000) {
+        throw new Error("memory: score-pairs counted other items");
+      }
+      pairs.free();
+    } else {
+      line = false; // a release from before pairs in order
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

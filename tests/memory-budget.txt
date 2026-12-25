@@ -67,6 +67,7 @@ rust cheapest 222208
 rust concept 181248
 rust align-runs 18432
 rust strong 3080192
+rust score-pairs 5219328
 js load 1376256
 js forward 655360
 js stream 327680
@@ -130,3 +131,4 @@ js cheapest 1638400
 js concept 393216
 js align-runs 131072
 js strong 1441792
+js score-pairs 5373952

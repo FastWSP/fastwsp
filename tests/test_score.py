@@ -8,6 +8,11 @@ the reference does it; every table of two classes with cells 0 to 5 and of three
 of the shares, of the transposed table, of the relabelled table and of the two macro numbers; every small claim is
 judged as the reference judges it; forged tables are refused beside a true one that passes; and each changed byte
 of a table's bytes reads as the reference reads it.
+
+Pairs in order: the worked pairs with their bytes and digest, Mann & Whitney's example of page 60, their Table I for
+n = m from 3 to 8 and their equations (2) and (5), counted as pairs in order over every arrangement; the laws on every
+pair of lists of up to three scores over three values; a fold cut anywhere; the counts of a side at 2^64 - 1 and of
+the pairs at 2^126; every refusal by its name, a float score refused as inexact in every call that takes one.
 """
 import hashlib
 import importlib.util
@@ -17,7 +22,8 @@ from fractions import Fraction as F
 from pathlib import Path
 
 import fastwsp
-from fastwsp.measure.score import ClassCounts, ClassMean, Confusion, check_confusion, confusion
+from fastwsp.measure.score import (ClassCounts, ClassMean, Confusion, PairsFold, PairsInOrder, check_confusion,
+                                   check_pairs, confusion, pairs_in_order)
 from fastwsp.measure.stat import inter_coder
 
 TOP = 2**64 - 1
@@ -484,6 +490,277 @@ class Checker(unittest.TestCase):
         most = table(2, [(0, 0, TOP)])
         self.assertIs(check_confusion([0], [0], most), False)
         self.assertEqual(most.items, TOP)
+
+
+PAIRS, PAIRS_READ = "pairs in order", "pairs in order read from bytes"
+
+
+def pairs_field(name, value):
+    return field(name, str(value))
+
+
+def pairs_form(high, low, greater, tied, less):
+    """The bytes of pairs in order, written field by field as the design gives them."""
+    return (field("record", "score-pairs-in-order") + pairs_field("high", high) + pairs_field("low", low)
+            + pairs_field("greater", greater) + pairs_field("tied", tied) + pairs_field("less", less))
+
+
+def by_pairs(high, low):
+    """The three counts by comparing every pair."""
+    return (sum(1 for h in high for x in low if h > x), sum(1 for h in high for x in low if h == x),
+            sum(1 for h in high for x in low if h < x))
+
+
+def counted(p):
+    return p.greater, p.tied, p.less, p.high, p.low
+
+
+def arrangements(n, m):
+    """Mann and Whitney's U over every arrangement of n x's and m y's at the places 0 to n + m - 1, counted as pairs
+    in order with the x's the high side."""
+    out = []
+    for xs in itertools.combinations(range(n + m), n):
+        ys = [p for p in range(n + m) if p not in xs]
+        out.append(pairs_in_order(list(xs), ys).greater)
+    return out
+
+
+class PairsVectors(unittest.TestCase):
+    def test_the_worked_pairs(self):
+        cases = [([3, 5, 5, 9], [1, 5, 7], (6, 2, 4), F(7, 12)), ([2, 3], [1, 1, 0], (6, 0, 0), F(1)),
+                 ([0], [1, 2], (0, 0, 2), F(0)), ([4, 4], [4, 4, 4], (0, 6, 0), F(1, 2)),
+                 ([], [1, 2], (0, 0, 0), None), ([], [], (0, 0, 0), None),
+                 ([1, 2, 3, 4], [1, 2, 3, 4], (6, 4, 6), F(1, 2)),
+                 ([2**127 - 1, -2**127], [-2**127, 2**127 - 1, 0], (2, 2, 2), F(1, 2)),
+                 ([F(1, 2)], [F(1, 3), F(1, 2), F(2, 3)], (1, 1, 1), F(1, 2))]
+        for high, low, (g, t, less), share in cases:
+            with self.subTest(high=high, low=low):
+                p = pairs_in_order(high, low)
+                self.assertEqual(counted(p), (g, t, less, len(high), len(low)))
+                self.assertEqual((p.twice, p.share), (2 * g + t, share))
+                self.assertEqual(p.bytes(), pairs_form(len(high), len(low), g, t, less))
+                self.assertEqual(p.digest(), hashlib.sha256(p.bytes()).hexdigest())
+                self.assertEqual(PairsInOrder.read(p.bytes()), p)
+                self.assertIs(check_pairs(high, low, p, len(high) * len(low)), True)
+        p = PairsInOrder(6, 2, 4, 4, 3)
+        self.assertEqual(p.digest(), "28dabb998986d3577a03733f5544503b688add22a78e7eb8bfd243a23ed27b97")
+        self.assertEqual(repr(p), "PairsInOrder(greater=6, tied=2, less=4, high=4, low=3)")
+
+    def test_the_most_pairs_a_value_holds(self):
+        fold = PairsFold()
+        fold.add_high_count(1, 2**63 - 1)
+        fold.add_low_count(F(0), 2**63)
+        p = fold.result()
+        self.assertEqual(counted(p), (2**126 - 2**63, 0, 0, 2**63 - 1, 2**63))
+        self.assertEqual((p.twice, p.share), (2**127 - 2**64, F(1)))
+        self.assertEqual(PairsInOrder.read(p.bytes()), p)
+        fold.add_high(1)
+        with self.assertRaises(fastwsp.Overflow) as e:
+            fold.result()
+        self.assertEqual(e.exception.operation, PAIRS)
+        side = PairsFold()
+        side.add_low_count(-1, TOP)
+        self.assertEqual((side.low, side.high, side.scores), (TOP, 0, 1))
+        self.assertEqual(counted(side.result()), (0, 0, 0, 0, TOP))
+        self.assertIsNone(side.result().share)
+
+    def test_mann_and_whitney_1947(self):
+        # Page 60: x1x2x3x4x5y1x6y2y3y4y5y6 has one y before an x, U = 1, and P(U <= 1) = .002 for six of each.
+        p = pairs_in_order([1, 2, 3, 4, 5, 7], [6, 8, 9, 10, 11, 12])
+        self.assertEqual((p.greater, p.tied, p.share), (1, 0, F(1, 36)))
+        self.assertEqual(pairs_in_order([1, 2, 3, 4, 5, 6], [7, 8, 9, 10, 11, 12]).greater, 0)
+        # Page 51: U = mn + m(m + 1)/2 - T, with T the sum of the ranks of the y's.
+        self.assertEqual(36 + 21 - sum([6, 8, 9, 10, 11, 12]), 1)
+        for n in range(0, 6):
+            for m in range(0, 6):
+                for xs in itertools.combinations(range(1, n + m + 1), n):
+                    ys = [r for r in range(1, n + m + 1) if r not in xs]
+                    self.assertEqual(pairs_in_order(list(xs), ys).greater, m * n + m * (m + 1) // 2 - sum(ys))
+        # Table I, pages 52 to 54, for n = m: each printed figure is the exact share of U not larger than that
+        # tabulated, rounded to three places; at n = m = 8, U = 3, 7/12870 is printed .001.
+        printed = {3: [50, 100, 200, 350, 500, 650], 4: [14, 29, 57, 100, 171, 243, 343, 443, 557],
+                   5: [4, 8, 16, 28, 48, 75, 111, 155, 210, 274, 345, 421, 500, 579],
+                   6: [1, 2, 4, 8, 13, 21, 32, 47, 66, 90, 120, 155, 197, 242, 294, 350, 409, 469, 531],
+                   7: [0, 1, 1, 2, 3, 6, 9, 13, 19, 27, 36, 49, 64, 82, 104, 130, 159, 191, 228, 267, 310, 355, 402,
+                       451, 500, 549],
+                   8: [0, 0, 0, 1, 1, 1, 2, 3, 5, 7, 10, 14, 19, 25, 32, 41, 52, 65, 80, 97, 117, 139, 164, 191, 221,
+                       253, 287, 323, 360, 399, 439, 480, 520]}
+        for n, column in printed.items():
+            us = arrangements(n, n)
+            for u, figure in enumerate(column):
+                share = F(sum(1 for x in us if x <= u), len(us))
+                self.assertTrue(abs(share - F(figure, 1000)) <= F(1, 2000), (n, u))
+        # Equations (2) and (5): the mean of U is nm/2 and the mean of (U - nm/2)^2 is nm(n + m + 1)/12.
+        for n in range(1, 6):
+            for m in range(1, 6):
+                us = arrangements(n, m)
+                self.assertEqual(F(sum(us), len(us)), F(n * m, 2))
+                self.assertEqual(F(sum((u - F(n * m, 2)) ** 2 for u in us), len(us)), F(n * m * (n + m + 1), 12))
+
+
+class PairsLaws(unittest.TestCase):
+    def test_the_laws_on_every_small_input(self):
+        lists = [list(t) for n in range(4) for t in itertools.product(range(3), repeat=n)]
+        self.assertEqual(len(lists), 40)
+        for high in lists:
+            for low in lists:
+                p = pairs_in_order(high, low)
+                g, t, less = by_pairs(high, low)
+                h, w = len(high), len(low)
+                self.assertEqual(counted(p), (g, t, less, h, w))
+                self.assertEqual(g + t + less, h * w)
+                self.assertEqual(p.twice, 2 * g + t)
+                if h * w:
+                    self.assertEqual(p.share * 2 * h * w, p.twice)
+                    self.assertTrue(0 <= p.share <= 1)
+                else:
+                    self.assertIsNone(p.share)
+                back = pairs_in_order(low, high)
+                self.assertEqual(counted(back), (less, t, g, w, h))
+                if h * w:
+                    self.assertEqual(p.share + back.share, 1)
+                shift = [x + F(-7, 3) for x in high], [x + F(-7, 3) for x in low]
+                self.assertEqual(pairs_in_order(*shift), p)
+                self.assertEqual(pairs_in_order([2 * x for x in high], [2 * x for x in low]), p)
+                self.assertEqual(counted(pairs_in_order([-x for x in high], [-x for x in low])), (less, t, g, h, w))
+                self.assertEqual(PairsInOrder.read(p.bytes()), p)
+                self.assertEqual(PairsInOrder(g, t, less, h, w), p)
+                self.assertIs(check_pairs(high, low, p, h * w), True)
+                for forged in ((g + 1, t, less - 1), (g - 1, t + 1, less), (g, t + 1, less - 1), (less, t, g)):
+                    if min(forged) < 0:
+                        continue
+                    claim = PairsInOrder(*forged, h, w)
+                    self.assertIs(check_pairs(high, low, claim, h * w), claim == p)
+                self.assertIs(check_pairs(high, low, PairsInOrder(0, 0, (h + 1) * w, h + 1, w), 2**32 - 1), False)
+            if high:
+                self.assertEqual(pairs_in_order(high, [x + 3 for x in high]).share, 0)
+                self.assertEqual(pairs_in_order([x + 3 for x in high], high).share, 1)
+                self.assertEqual(pairs_in_order([1] * len(high), [1, 1]).share, F(1, 2))
+
+    def test_a_fold_cut_anywhere_merges_to_the_same_pairs(self):
+        stream = [(True, 3), (False, 1), (True, 5), (False, 5), (True, 5), (False, 7), (True, 9), (False, F(5))]
+
+        def fold_of(items):
+            f = PairsFold()
+            for high, score in items:
+                (f.add_high if high else f.add_low)(score)
+            return f
+
+        whole = fold_of(stream)
+        for cut in range(len(stream) + 1):
+            left, right = fold_of(stream[:cut]), fold_of(stream[cut:])
+            other = fold_of(stream[cut:])
+            left.merge(right)
+            other.merge(fold_of(stream[:cut]))
+            self.assertEqual(left, whole)
+            self.assertEqual(other, whole)
+        self.assertEqual(fold_of(stream[::-1]), whole)
+        self.assertEqual(counted(whole.result()), (7, 4, 5, 4, 4))
+        self.assertEqual(repr(whole), "PairsFold(high=4, low=4, scores=5)")
+        by_one, by_count = PairsFold(), PairsFold()
+        for _ in range(5):
+            by_one.add_high(F(2, 3))
+            by_one.add_low(F(1, 3))
+        by_count.add_high_count(F(2, 3), 5)
+        by_count.add_low_count(F(1, 3), 5)
+        by_count.add_high_count(9, 0)
+        by_count.add_low_count(-9, 0)
+        self.assertEqual(by_one, by_count)
+        self.assertEqual(by_count.scores, 2)
+
+
+class PairsRefusals(unittest.TestCase):
+    def test_the_most_distinct_scores_and_one_more(self):
+        full = PairsFold()
+        for i in range(65536):
+            full.add_high(i)
+        self.assertEqual(full.scores, 65536)
+        for call in (lambda: full.add_high(65536), lambda: full.add_low(65536),
+                     lambda: full.add_high_count(65536, TOP), lambda: full.add_low_count(F(1, 2), 1)):
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                call()
+            self.assertEqual(e.exception.operation, PAIRS)
+        other = PairsFold()
+        other.add_low(-1)
+        with self.assertRaises(fastwsp.OutsideDomain):
+            full.merge(other)
+        self.assertEqual((full.scores, full.high, full.low), (65536, 65536, 0))
+        full.add_low(0)
+        full.add_low_count(65536, 0)
+        self.assertEqual((full.scores, full.low), (65536, 1))
+        self.assertEqual(pairs_in_order(list(range(65536)), [0]).tied, 1)
+        with self.assertRaises(fastwsp.OutsideDomain) as e:
+            pairs_in_order(list(range(65536)), [65536])
+        self.assertEqual(str(e.exception), "pairs in order is not defined here: a fold holds at most 65536 distinct "
+                                           "scores, and 65536 would be one more")
+
+    def test_a_side_past_64_bits_and_pairs_at_2_to_the_126(self):
+        fold = PairsFold()
+        fold.add_high_count(1, TOP)
+        fold.add_low_count(1, TOP)
+        for call in (lambda: fold.add_high(1), lambda: fold.add_low(2), lambda: fold.add_high_count(3, 1),
+                     lambda: fold.merge(fold), lambda: fold.result()):
+            with self.assertRaises(fastwsp.Overflow) as e:
+                call()
+            self.assertEqual(e.exception.operation, PAIRS)
+        self.assertEqual((fold.high, fold.low, fold.scores), (TOP, TOP, 1))
+        with self.assertRaises(fastwsp.Overflow):
+            PairsInOrder(0, 0, 0, 2**63, 2**63)
+        self.assertEqual(PairsInOrder(2**126 - 2**63, 0, 0, 2**63 - 1, 2**63).greater, 2**126 - 2**63)
+        for counts in ((1, 0, 0, 1, 2), (0, 0, 3, 1, 2), (2**128 - 1, 2, 0, 1, 1)):
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                PairsInOrder(*counts)
+            self.assertEqual(e.exception.operation, PAIRS)
+
+    def test_the_checker_s_budget_is_refused_before_any_pair_is_compared(self):
+        claim = pairs_in_order([1, 2], [1, 2])
+        with self.assertRaises(fastwsp.BudgetSpent) as e:
+            check_pairs([1, 2], [1, 2], claim, 3)
+        self.assertEqual(e.exception.budget, 3)
+        self.assertIs(check_pairs([1, 2], [1, 2], claim, 4), True)
+        self.assertIs(check_pairs([], [], pairs_in_order([], []), 0), True)
+        self.assertIs(check_pairs([2, 1], [1, 2], claim, 2**32 - 1), True)
+        self.assertIs(check_pairs([1, 2], [1, 2], PairsInOrder(2, 1, 1, 2, 2), 4), False)
+
+    def test_bytes_that_do_not_read_back_are_refused(self):
+        good = pairs_form(1, 2, 1, 0, 1)
+        self.assertEqual(PairsInOrder.read(good), PairsInOrder(1, 0, 1, 1, 2))
+        bad = {"empty": b"", "not fields": b"not fields", "another record": field("record", "score-confusion"),
+               "a field missing": good[:-len(pairs_field("less", 1))],
+               "counts that do not sum": pairs_form(1, 2, 1, 0, 0),
+               "a leading zero": pairs_form("01", 2, 1, 0, 1), "a sign": pairs_form("+1", 2, 1, 0, 1),
+               "a side past 64 bits": pairs_form(2**64, 0, 0, 0, 0),
+               "pairs at 2^126": pairs_form(2**63, 2**63, 0, 0, 0), "a field more": good + field("more", "1"),
+               "a byte short": good[:-1]}
+        for name, data in bad.items():
+            with self.subTest(name), self.assertRaises(fastwsp.OutsideDomain) as e:
+                PairsInOrder.read(data)
+            self.assertEqual(e.exception.operation, PAIRS_READ)
+
+    def test_a_float_score_is_inexact_and_what_is_not_a_count_is_refused_as_a_count_is(self):
+        fold = PairsFold()
+        claim = pairs_in_order([], [])
+        for call in (lambda: fold.add_high(0.5), lambda: fold.add_low(0.5), lambda: fold.add_high_count(0.5, 1),
+                     lambda: fold.add_low_count(0.5, 1), lambda: pairs_in_order([0.5], []),
+                     lambda: pairs_in_order([], [1.0]), lambda: check_pairs([0.5], [], claim, 0),
+                     lambda: check_pairs([], [0.5], claim, 0)):
+            with self.assertRaises(fastwsp.InexactRefused):
+                call()
+        for value, error in NOT_COUNTS:
+            for call in (lambda: fold.add_high_count(1, value), lambda: fold.add_low_count(1, value),
+                         lambda: PairsInOrder(0, 0, 0, value, 0), lambda: PairsInOrder(0, 0, 0, 0, value)):
+                with self.assertRaises(error) as e:
+                    call()
+                self.assertEqual(e.exception.operation, "a count")
+        wide = [(v, err) for v, err in NOT_COUNTS if v != 2**64 and v != 2**127 - 1] + [(2**128, fastwsp.Overflow)]
+        for value, error in wide:
+            for call in (lambda: PairsInOrder(value, 0, 0, 0, 0), lambda: PairsInOrder(0, value, 0, 0, 0),
+                         lambda: PairsInOrder(0, 0, value, 0, 0), lambda: check_pairs([], [], claim, value)):
+                with self.assertRaises(error):
+                    call()
+        with self.assertRaises(fastwsp.Overflow):
+            check_pairs([], [], claim, 2**32)
+        self.assertEqual((fold.high, fold.low, fold.scores), (0, 0, 0))
 
 
 # --- held to a plain reference written apart (tests/reference/score.py) ---------------------------------------

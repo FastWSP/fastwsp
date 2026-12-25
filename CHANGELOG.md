@@ -7,6 +7,37 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `measure::score::pairs_in_order`, `PairsFold`, `PairsInOrder` and `MAX_SCORES` (SCORE-PAIRS-IN-ORDER): for the
+  scores of a high side and a low side, the pairs of one item of each that the score puts in order, those it ties
+  and those it puts the wrong way, counted exactly, and their share with a tied pair one half, which is Mann and
+  Whitney's U over the number of pairs where no score is tied; the share over no pair is no value, and `twice`, the
+  pairs in order counted twice and the tied once, is given whole. `PairsFold` holds each distinct score with its
+  count on each side, takes items one at a time or by count and merges with another fold, and its result walks the
+  distinct scores once in order; it is refused past 65,536 distinct scores, past 2⁶⁴ − 1 items on a side and at 2¹²⁶
+  pairs. `check_pairs` decides a claimed result by comparing every pair within a stated budget, and calls nothing of
+  the method. Canonical bytes, a SHA-256 digest and `read`
+  ([§6.68 of the design](FASTWSP-SPEC-LLD.md#668-the-share-of-pairs-a-score-puts-in-order-score-pairs-in-order)).
+- Python `fastwsp.measure.score`: `PairsFold`, `PairsInOrder`, `pairs_in_order` and `check_pairs`, a score an `int`
+  or a `Fraction`, a float score refused as inexact, and the share a `Fraction` or `None`; JavaScript
+  `measure.score`: `PairsFold`, `PairsInOrder`, `pairsInOrder` and `checkPairs`, a score a safe integer, a `BigInt` or
+  exact text, the three counts and `twice` decimal text, a side a number or a `BigInt` past 2⁵³ − 1, and the share
+  exact text or `undefined`.
+- The memory case `score-pairs`, in Rust, Python and JavaScript: 200,000 items over the most distinct scores a fold
+  holds, 65,536, folded and their pairs counted, at a peak of 4,744,320 bytes in Rust.
+- `tests/reference/score.py` gains a plain reference for the pairs in order, the slow and obvious method in
+  standard-library Python, written apart from the crate: every pair of a high score and a low one compared one by one,
+  the share as a `Fraction`, the fold a plain multiset of sides and scores merged by adding counts, the bytes, and the
+  check counting every pair within its budget. `tests/test_score_reference.py` holds the built package to it on every
+  pair of lists of up to four scores over three values and of up to three at the ends of `i128`, every order within a
+  side, the sides swapped, every stream of up to four items cut and merged in every order, Mann and Whitney's example
+  and Table I, every limit at its value and one past, every refusal in its order and its words, and claims forged one
+  way at a time, each refused while the true one passes; `tests/test_js_score_reference.mjs` holds the npm package to
+  the same counts and verdicts.
+
 ## 0.9.17
 
 ### Added

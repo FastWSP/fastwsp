@@ -503,8 +503,14 @@ export declare namespace measure {
     type ClassMean = m.ClassMean;
     const Confusion: typeof m.Confusion;
     type Confusion = m.Confusion;
+    const PairsFold: typeof m.PairsFold;
+    type PairsFold = m.PairsFold;
+    const PairsInOrder: typeof m.PairsInOrder;
+    type PairsInOrder = m.PairsInOrder;
     const checkConfusion: typeof m.score_check_confusion;
+    const checkPairs: typeof m.score_check_pairs;
     const confusion: typeof m.score_confusion;
+    const pairsInOrder: typeof m.score_pairs_in_order;
   }
   namespace sample {
     const Proportion: typeof m.sample_Proportion;

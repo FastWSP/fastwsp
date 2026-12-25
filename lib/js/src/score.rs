@@ -1,6 +1,8 @@
 //! The binding of `fastwsp::measure::score`.
 
-use super::{count, frozen, indices, refused, tally, Out, Rational};
+use super::{
+    count, exact, exacts, frozen, indices, refused, tally, wide, wide_count, Out, Rational,
+};
 use fastwsp::measure::score;
 use wasm_bindgen::prelude::*;
 
@@ -299,4 +301,217 @@ pub fn score_check_confusion(
         &claim.0,
     )
     .map_err(refused)
+}
+
+/// What a count of pairs is called where one does not read.
+const SCORE_PAIRS: &str = "a count of pairs";
+
+/// The pairs of one high item and one low item, counted by how the score puts them
+/// (SCORE-PAIRS-IN-ORDER): `greater` where the high item scores above the low one, `tied` where
+/// the two score the same, `less` where it scores below, each as decimal text, and the sides
+/// `high` and `low`, each a number, or a `BigInt` past 2⁵³ − 1. `twice` is `2 greater + tied` as
+/// decimal text, and `share` its share of twice the pairs as exact text, a tied pair one half,
+/// or undefined where there is no pair. Refused with `Overflow` where `high · low` reaches 2^126,
+/// and with `OutsideDomain` where the three counts do not sum to it.
+#[wasm_bindgen(js_name = PairsInOrder)]
+pub struct JsScorePairsInOrder(score::PairsInOrder);
+
+#[wasm_bindgen(js_class = PairsInOrder)]
+impl JsScorePairsInOrder {
+    /// The five counts: the three of pairs as decimal text, a number or a `BigInt`, and the two
+    /// sides as a number or a `BigInt`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        greater: JsValue,
+        tied: JsValue,
+        less: JsValue,
+        high: JsValue,
+        low: JsValue,
+    ) -> Out<JsScorePairsInOrder> {
+        score::PairsInOrder::new(
+            wide_count(&greater, SCORE_PAIRS)?,
+            wide_count(&tied, SCORE_PAIRS)?,
+            wide_count(&less, SCORE_PAIRS)?,
+            count(&high)?,
+            count(&low)?,
+        )
+        .map(JsScorePairsInOrder)
+        .map_err(refused)
+    }
+
+    /// The pairs whose high item scores above the low one, as decimal text.
+    #[wasm_bindgen(getter, unchecked_return_type = "string")]
+    pub fn greater(&self) -> JsValue {
+        wide(self.0.greater())
+    }
+
+    /// The pairs whose two items score the same, as decimal text.
+    #[wasm_bindgen(getter, unchecked_return_type = "string")]
+    pub fn tied(&self) -> JsValue {
+        wide(self.0.tied())
+    }
+
+    /// The pairs whose high item scores below the low one, as decimal text.
+    #[wasm_bindgen(getter, unchecked_return_type = "string")]
+    pub fn less(&self) -> JsValue {
+        wide(self.0.less())
+    }
+
+    /// The items of the high side.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn high(&self) -> JsValue {
+        tally(self.0.high())
+    }
+
+    /// The items of the low side.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn low(&self) -> JsValue {
+        tally(self.0.low())
+    }
+
+    /// `2 greater + tied`, as decimal text: the pairs in order counted in halves.
+    #[wasm_bindgen(getter, unchecked_return_type = "string")]
+    pub fn twice(&self) -> JsValue {
+        wide(self.0.twice())
+    }
+
+    /// The share of the pairs in order, a tied pair one half, as exact text, where there is a
+    /// pair.
+    #[wasm_bindgen(getter)]
+    pub fn share(&self) -> Option<String> {
+        score_share(self.0.share())
+    }
+
+    /// The counts as ledger fields: `record`, `high`, `low`, `greater`, `tied` and `less`.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of `bytes()`, in hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// Counts read back from `bytes()`. Refused with `OutsideDomain`, naming what does not read.
+    pub fn read(data: &[u8]) -> Out<JsScorePairsInOrder> {
+        score::PairsInOrder::read(data)
+            .map(JsScorePairsInOrder)
+            .map_err(refused)
+    }
+
+    pub fn equals(&self, other: &JsScorePairsInOrder) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The pairs of a high side and a low side folded by their scores (SCORE-PAIRS-IN-ORDER): for
+/// each distinct score, how many items of each side have it. `addHigh` and `addLow` take one
+/// item, `addHighCount` and `addLowCount` a number of them, `merge` another fold; any cut and any
+/// order of the items gives the same fold, and `result()` counts the pairs. A score is a safe
+/// integer, a `BigInt` or exact text; any other number is refused with `InexactRefused`. Its
+/// memory is in its distinct scores, at most 65,536, never in its items.
+#[wasm_bindgen(js_name = PairsFold)]
+pub struct JsScorePairsFold(score::PairsFold);
+
+#[wasm_bindgen(js_class = PairsFold)]
+impl JsScorePairsFold {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> JsScorePairsFold {
+        JsScorePairsFold(score::PairsFold::new())
+    }
+
+    /// Adds one item of the high side with this score; a refused item adds nothing.
+    #[wasm_bindgen(js_name = addHigh)]
+    pub fn add_high(&mut self, score: JsValue) -> Out<()> {
+        self.0.add_high(&exact(&score)?).map_err(refused)
+    }
+
+    /// Adds one item of the low side with this score; a refused item adds nothing.
+    #[wasm_bindgen(js_name = addLow)]
+    pub fn add_low(&mut self, score: JsValue) -> Out<()> {
+        self.0.add_low(&exact(&score)?).map_err(refused)
+    }
+
+    /// Adds `count` items of the high side with this score: what `addHigh` gives called that
+    /// many times. A count of 0 changes nothing and adds no score. `count` may be a `BigInt`.
+    #[wasm_bindgen(js_name = addHighCount)]
+    pub fn add_high_count(
+        &mut self,
+        score: JsValue,
+        #[wasm_bindgen(js_name = count)] items: JsValue,
+    ) -> Out<()> {
+        self.0
+            .add_high_count(&exact(&score)?, count(&items)?)
+            .map_err(refused)
+    }
+
+    /// Adds `count` items of the low side with this score, as `addHighCount`.
+    #[wasm_bindgen(js_name = addLowCount)]
+    pub fn add_low_count(
+        &mut self,
+        score: JsValue,
+        #[wasm_bindgen(js_name = count)] items: JsValue,
+    ) -> Out<()> {
+        self.0
+            .add_low_count(&exact(&score)?, count(&items)?)
+            .map_err(refused)
+    }
+
+    /// Adds every item of `other`; a refused call adds nothing.
+    pub fn merge(&mut self, other: &JsScorePairsFold) -> Out<()> {
+        self.0.merge(&other.0).map_err(refused)
+    }
+
+    /// The items of the high side.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn high(&self) -> JsValue {
+        tally(self.0.high())
+    }
+
+    /// The items of the low side.
+    #[wasm_bindgen(getter, unchecked_return_type = "number | bigint")]
+    pub fn low(&self) -> JsValue {
+        tally(self.0.low())
+    }
+
+    /// How many distinct scores the fold holds, the two sides together.
+    #[wasm_bindgen(getter)]
+    pub fn scores(&self) -> usize {
+        self.0.scores()
+    }
+
+    /// The pairs counted, as a `PairsInOrder`. Refused with `Overflow` where `high · low` reaches
+    /// 2^126.
+    pub fn result(&self) -> Out<JsScorePairsInOrder> {
+        self.0.result().map(JsScorePairsInOrder).map_err(refused)
+    }
+
+    pub fn equals(&self, other: &JsScorePairsFold) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// The pairs of two arrays of scores, one item of `high` with one of `low`, counted by how the
+/// scores put them (SCORE-PAIRS-IN-ORDER). A score is a safe integer, a `BigInt` or exact text;
+/// any other number is refused with `InexactRefused`. Refused with `OutsideDomain` where the two
+/// arrays hold more than 65,536 distinct scores together.
+#[wasm_bindgen]
+pub fn score_pairs_in_order(high: JsValue, low: JsValue) -> Out<JsScorePairsInOrder> {
+    score::pairs_in_order(&exacts(&high)?, &exacts(&low)?)
+        .map(JsScorePairsInOrder)
+        .map_err(refused)
+}
+
+/// Whether `claim` is the pairs of the two arrays, decided without a fold: every pair compared
+/// once. Refused with `BudgetSpent`, before any pair is compared, where the pairs are more than
+/// `budget`.
+#[wasm_bindgen]
+pub fn score_check_pairs(
+    high: JsValue,
+    low: JsValue,
+    claim: &JsScorePairsInOrder,
+    budget: JsValue,
+) -> Out<bool> {
+    score::check_pairs(&exacts(&high)?, &exacts(&low)?, &claim.0, count(&budget)?).map_err(refused)
 }

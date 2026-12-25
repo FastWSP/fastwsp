@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 185 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 186 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -195,6 +195,7 @@ What does a score say under a budget, and how is it recorded?
 | [`RANK-NDCG`](crate::measure::rank::normalized_cumulated_gain) | cumulated gains over the ideal's, from a recall base | certified | 87 |
 | [`LEDGER-HASH-CHAIN`](crate::measure::ledger::Ledger::append) | append-only chained record | exact | 100 |
 | [`SCORE-CONFUSION`](crate::measure::score::Confusion) | the table of true against given classes, and precision, recall and F1 from its counts | exact | 95 |
+| [`SCORE-PAIRS-IN-ORDER`](crate::measure::score::PairsFold) | the share of (high, low) pairs a score puts in order, a tied pair one half | exact | 90 |
 | [`LEDGER-REPLAY`](crate::measure::ledger::replay) | replay to identical bytes | exact | 95 |
 | [`LEDGER-CLAIM`](crate::measure::ledger::Claim) | a claim, its certificate and its checker's verdict as one chained record | exact | 95 |
 | [`LEDGER-SUPERSEDE`](crate::measure::ledger::Ruling) | the ruling in force for a key, or that its chain forks | exact | 95 |

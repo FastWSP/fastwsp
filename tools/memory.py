@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `vectors-int16`, `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association`, `meeting`, `seed-choice`, `pairing`, `cheapest`, `concept`, `align-runs` and `strong`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association`, `meeting`, `seed-choice`, `pairing`, `cheapest`, `concept`, `align-runs`, `strong` and `score-pairs`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -40,7 +40,8 @@ CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "ta
          "pattern-growth", "pattern-shared",
          "claim-record", "in-force", "exposure",
          "many-coders", "block-test",
-         "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong"]
+         "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong",
+         "score-pairs"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -749,6 +750,23 @@ def case(name):
         parts = strong_components(ring)
         if parts.count() != 1 or len(parts.cycle()) != 100000 or strong_check(ring, parts) is not None:
             raise SystemExit("memory: strong parted another graph")
+    elif name == "score-pairs":
+        try:
+            from fastwsp.measure.score import PairsFold
+        except ImportError:
+            return None  # a release from before pairs in order: no line
+        from fractions import Fraction
+        scores = [Fraction(i * 7919 % 65536, 7) for i in range(200000)]
+        before = peak_rss()
+        fold = PairsFold()
+        for i, score in enumerate(scores):
+            if i % 2 == 0:
+                fold.add_high(score)
+            else:
+                fold.add_low(score)
+        pairs = fold.result()
+        if (fold.scores, pairs.high, pairs.low) != (65536, 100000, 100000):
+            raise SystemExit("memory: score-pairs counted other items")
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)
