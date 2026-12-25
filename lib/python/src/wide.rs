@@ -211,6 +211,11 @@ impl PyWideInteger {
             .map_err(refused)
     }
 
+    /// The floor of the square root and the remainder, a `Root`.
+    fn sqrt_rem(&self) -> PyResult<PyRoot> {
+        self.0.sqrt_rem().map(PyRoot).map_err(refused)
+    }
+
     fn __int__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         int(py, &self.0)
     }
@@ -305,6 +310,42 @@ fn wide_check_division(
     claimed: &PyDivision,
 ) -> PyResult<bool> {
     wide::check_division(&dividend.0, &divisor.0, &claimed.0).map_err(refused)
+}
+
+/// The floor of a square root with its remainder: what `WideInteger.sqrt_rem` returns and
+/// `check_root` checks.
+#[pyclass(frozen, module = "fastwsp.ground.wide", name = "Root")]
+struct PyRoot(wide::Root);
+
+#[pymethods]
+impl PyRoot {
+    #[new]
+    fn new(root: &PyWideInteger, remainder: &PyWideInteger) -> Self {
+        Self(wide::Root::new(root.0.clone(), remainder.0.clone()))
+    }
+
+    /// The root: the largest whole number whose square is not above the number.
+    #[getter]
+    fn root(&self) -> PyWideInteger {
+        PyWideInteger(self.0.root.clone())
+    }
+
+    /// The remainder: never negative, and at most twice the root.
+    #[getter]
+    fn remainder(&self) -> PyWideInteger {
+        PyWideInteger(self.0.remainder.clone())
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Root({}, {})", self.0.root, self.0.remainder)
+    }
+}
+
+/// Whether `claimed` is the floor of the square root of `n` with its remainder, by one product and
+/// one sum.
+#[pyfunction]
+fn wide_check_root(n: &PyWideInteger, claimed: &PyRoot) -> PyResult<bool> {
+    wide::check_root(&n.0, &claimed.0).map_err(refused)
 }
 
 /// The quotient and remainder of two digit lists, with the count of the two rare steps.
@@ -441,6 +482,16 @@ impl PyWideRational {
         self.0.with_budget(budget.0).map(Self).map_err(refused)
     }
 
+    /// The nearest 64-bit float, a tie going to the even one; `Overflow` from `2**1024 - 2**970`.
+    fn nearest_f64(&self) -> PyResult<f64> {
+        self.0.nearest_f64().map_err(refused)
+    }
+
+    /// `float(x)`: the nearest 64-bit float, as `nearest_f64`.
+    fn __float__(&self) -> PyResult<f64> {
+        self.0.nearest_f64().map_err(refused)
+    }
+
     fn __neg__(&self) -> Self {
         Self(self.0.negated())
     }
@@ -522,14 +573,35 @@ fn wide_check_fraction(
     wide::check_fraction(&numerator.0, &denominator.0, &claimed.0).map_err(refused)
 }
 
+/// Whether `claimed`, a `float` taken by its bits, is the float nearest to `value`. What is not a
+/// `float` is refused, never read as one, and named by its type alone, so that no text is made of
+/// it, whatever its size.
+#[pyfunction]
+fn wide_check_nearest(value: &PyWideRational, claimed: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let Ok(claimed) = claimed.cast::<PyFloat>() else {
+        let kind = claimed
+            .get_type()
+            .name()
+            .map_or_else(|_| "?".into(), |name| name.to_string());
+        return Err(refused(fastwsp::Error::OutsideDomain {
+            operation: "a claimed float",
+            reason: format!("a value of the type {kind} is not a float"),
+        }));
+    };
+    wide::check_nearest(&value.0, claimed.value()).map_err(refused)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add("wide_WideInteger", py.get_type::<PyWideInteger>())?;
     m.add("wide_Division", py.get_type::<PyDivision>())?;
     m.add("wide_DigitDivision", py.get_type::<PyDigitDivision>())?;
     m.add("wide_WideRational", py.get_type::<PyWideRational>())?;
+    m.add("wide_Root", py.get_type::<PyRoot>())?;
     m.add_function(wrap_pyfunction!(wide_check_division, m)?)?;
     m.add_function(wrap_pyfunction!(wide_divide_digits, m)?)?;
     m.add_function(wrap_pyfunction!(wide_check_fraction, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_root, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_nearest, m)?)?;
     Ok(())
 }

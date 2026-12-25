@@ -2,8 +2,8 @@
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
-//! - WIDE-INTEGER whole numbers of any size, under a stated budget of 64-bit limbs: [`WideInteger`], [`Division`], [`check_division`], [`DigitDivision`], [`divide_digits`], [`DEFAULT_LIMBS`], [`MAX_LIMBS`], [`MAX_DIGITS`], implemented
-//! - WIDE-RATIONAL fractions of two wide whole numbers, in lowest terms, under the same budget: [`WideRational`], [`check_fraction`], implemented
+//! - WIDE-INTEGER whole numbers of any size, under a stated budget of 64-bit limbs: [`WideInteger`], [`Division`], [`check_division`], [`DigitDivision`], [`divide_digits`], [`Root`], [`check_root`], [`DEFAULT_LIMBS`], [`MAX_LIMBS`], [`MAX_DIGITS`], implemented
+//! - WIDE-RATIONAL fractions of two wide whole numbers, in lowest terms, under the same budget: [`WideRational`], [`check_fraction`], [`check_nearest`], implemented
 //!
 //! A [`Rational`] holds two `i128` and refuses what passes them. A [`WideInteger`] holds as many
 //! 64-bit limbs as its value needs, up to the budget it was made with, and refuses a result that
@@ -14,6 +14,11 @@
 //! the digit size as a parameter, so the code that runs on 64-bit limbs is the code tested on every
 //! dividend and divisor of a small base. A [`Division`] is checked by [`check_division`] and a
 //! fraction by [`check_fraction`], each by multiplication alone.
+//!
+//! [`WideInteger::sqrt_rem`] gives the floor of a square root with its remainder, checked by
+//! [`check_root`] with one product and one sum; [`WideRational::nearest_f64`] gives the nearest
+//! 64-bit float, a tie going to the even one, checked by [`check_nearest`] against the midpoints
+//! to the float's two neighbours.
 //!
 //! A [`WideRational`] is a fraction of two wide integers in lowest terms with a positive
 //! denominator, and it implements [`Scalar`], the one numeric trait.
@@ -1291,6 +1296,365 @@ pub fn check_fraction(
     Ok(left == right)
 }
 
+/// A magnitude times `2^by`.
+fn shifted_up(m: &[u64], by: u64) -> Vec<u64> {
+    if m.is_empty() {
+        return Vec::new();
+    }
+    let (words, bits) = ((by / 64) as usize, (by % 64) as u32);
+    let mut out = vec![0u64; words];
+    out.reserve(m.len() + 1);
+    let mut carry = 0u64;
+    for &limb in m {
+        out.push(if bits == 0 {
+            limb
+        } else {
+            (limb << bits) | carry
+        });
+        carry = if bits == 0 { 0 } else { limb >> (64 - bits) };
+    }
+    out.push(carry);
+    trim(out)
+}
+
+/// A magnitude halved, rounded down.
+fn halved(m: &[u64]) -> Vec<u64> {
+    let mut out = Vec::with_capacity(m.len());
+    for (i, &limb) in m.iter().enumerate() {
+        let above = m.get(i + 1).copied().unwrap_or(0);
+        out.push((limb >> 1) | (above << 63));
+    }
+    trim(out)
+}
+
+/// The floor of the square root of `n` by Newton's iteration on whole numbers, from `start`, which
+/// must not be below the root: `s ← u; u ← ⌊(s + ⌊n / s⌋) / 2⌋` until `u ≥ s`, and the root is
+/// `s`. Each `u` formed is shown to `seen`, the last one included.
+fn newton_root(n: &[u64], start: Vec<u64>, seen: &mut dyn FnMut(&[u64])) -> Vec<u64> {
+    let mut u = start;
+    loop {
+        let s = u;
+        let quotient = long_division(n, &s, 64).quotient;
+        u = halved(&mag_add(&s, &quotient));
+        seen(&u);
+        if mag_cmp(&u, &s) != Ordering::Less {
+            return s;
+        }
+    }
+}
+
+/// The floor of a square root with its remainder: what [`WideInteger::sqrt_rem`] returns and
+/// [`check_root`] checks.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_root, Root, WideInteger};
+///
+/// let n = WideInteger::new(123_456_789, 64)?;
+/// let claimed = Root::new(WideInteger::new(11_111, 64)?, WideInteger::new(2_468, 64)?);
+/// assert_eq!(n.sqrt_rem()?, claimed);
+/// assert!(check_root(&n, &claimed)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Root {
+    /// The root `s`: the largest whole number whose square is not above the number.
+    pub root: WideInteger,
+    /// The remainder `r = n − s²`: never negative, and at most `2s`.
+    pub remainder: WideInteger,
+}
+
+impl Root {
+    /// A claimed root and remainder, as given: [`check_root`] says whether it is right.
+    pub fn new(root: WideInteger, remainder: WideInteger) -> Self {
+        Self { root, remainder }
+    }
+}
+
+/// The refusal of a square root of a number below zero.
+fn negative_root() -> Error {
+    Error::OutsideDomain {
+        operation: "a wide square root",
+        reason: "a whole square root is taken of a number that is not below zero".into(),
+    }
+}
+
+impl WideInteger {
+    /// The floor of the square root and the remainder: the one pair `(s, r)` with `s ≥ 0`,
+    /// `s² + r = self` and `0 ≤ r ≤ 2s`, so that `s² ≤ self < (s + 1)²`, both at this number's
+    /// budget, which they always fit. The root of 0 is 0. A number below zero is `OutsideDomain`.
+    ///
+    /// The root is found by Newton's iteration on whole numbers, `u ← ⌊(s + ⌊n / s⌋) / 2⌋`, from
+    /// two to the power of half the bit length, rounded up, which is not below the root, until `u`
+    /// stops falling; each pass is one long division.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::wide::WideInteger;
+    ///
+    /// let root = WideInteger::new(u64::MAX.into(), 64)?.sqrt_rem()?;
+    /// assert_eq!((root.root.to_i128()?, root.remainder.to_i128()?), (4_294_967_295, 8_589_934_590));
+    /// assert!(WideInteger::new(-1, 64)?.sqrt_rem().is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn sqrt_rem(&self) -> Result<Root, Error> {
+        if self.negative {
+            return Err(negative_root());
+        }
+        let budget = self.budget;
+        if self.limbs.is_empty() {
+            return Ok(Root::new(Self::small(0, budget), Self::small(0, budget)));
+        }
+        // n < 2^bits ≤ (2^⌈bits / 2⌉)², so the start is not below the root.
+        let half = self.bits().div_ceil(2);
+        let mut start = vec![0u64; (half / 64) as usize];
+        start.push(1 << (half % 64));
+        let root = newton_root(&self.limbs, start, &mut |_| {});
+        let remainder = mag_sub(&self.limbs, &mag_mul(&root, &root));
+        Ok(Root::new(
+            Self::from_parts(false, root, budget)?,
+            Self::from_parts(false, remainder, budget)?,
+        ))
+    }
+}
+
+/// Whether `claimed` is the floor of the square root of `n` with its remainder: the root and the
+/// remainder are not negative, the root has at most half the bits of `n`, rounded up, the
+/// remainder is at most twice the root, and `root² + remainder` is `n`.
+///
+/// It multiplies and adds; it never divides. The signs and the sizes are tested before any
+/// product, on copies restated at [`MAX_LIMBS`], so every product it forms fits the ceiling and no
+/// number is refused but one below zero, which is `OutsideDomain`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_root, Root, WideInteger};
+///
+/// let w = |n: i128| WideInteger::new(n, 64);
+/// assert!(check_root(&w(17)?, &Root::new(w(4)?, w(1)?))?);
+/// // 3² + 8 is 17, but the claim is false: a remainder above twice the root is not the floor's.
+/// assert!(!check_root(&w(17)?, &Root::new(w(3)?, w(8)?))?);
+/// assert!(check_root(&w(-1)?, &Root::new(w(0)?, w(0)?)).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_root(n: &WideInteger, claimed: &Root) -> Result<bool, Error> {
+    if n.signum() < 0 {
+        return Err(Error::OutsideDomain {
+            operation: "a wide square root",
+            reason: "a whole square root is checked of a number that is not below zero".into(),
+        });
+    }
+    let (root, remainder) = (&claimed.root, &claimed.remainder);
+    if root.signum() < 0 || remainder.signum() < 0 || root.bits() > n.bits().div_ceil(2) {
+        return Ok(false);
+    }
+    let root = root.with_budget(MAX_LIMBS)?;
+    if *remainder > root.checked_add(&root)? {
+        return Ok(false);
+    }
+    let square = root.checked_mul(&root)?;
+    Ok(square.checked_add(&remainder.with_budget(MAX_LIMBS)?)? == *n)
+}
+
+impl WideRational {
+    /// The finite 64-bit float nearest to this fraction, and of two equally near the one whose
+    /// last bit is 0, the subnormal floats included; the sign is the fraction's, so a negative
+    /// fraction nearer zero than half the least subnormal gives `-0.0`, and 0 gives `+0.0`.
+    ///
+    /// A fraction whose nearest float, the exponent unbounded, would be `2^1024` or more is refused
+    /// with `Overflow`: exactly those of magnitude `2^1024 − 2^970` or more. The float is found by
+    /// one long division of whole numbers, scaled by a power of two so that the quotient holds 53
+    /// bits, or fewer below the normal range, and rounded by the doubled remainder against the
+    /// divisor; it is then written from its significand and exponent by its bits. No float
+    /// arithmetic is used on the way.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::wide::WideRational;
+    /// use fastwsp::Error;
+    ///
+    /// assert_eq!(WideRational::parse("1/10", 64)?.nearest_f64()?, 0.1);
+    /// // 2^53 + 1 lies halfway between two floats: the even one is taken.
+    /// let tie = WideRational::parse("9007199254740993", 64)?;
+    /// assert_eq!(tie.nearest_f64()?.to_bits(), 0x4340_0000_0000_0000);
+    /// let past = WideRational::parse(&"9".repeat(400), 64)?;
+    /// assert_eq!(past.nearest_f64(), Err(Error::Overflow { operation: "the nearest float" }));
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn nearest_f64(&self) -> Result<f64, Error> {
+        let overflow = Error::Overflow {
+            operation: "the nearest float",
+        };
+        let (a, q) = (&self.numerator.limbs, &self.denominator.limbs);
+        if a.is_empty() {
+            return Ok(f64::from_bits(0));
+        }
+        let sign = u64::from(self.numerator.negative) << 63;
+        // With k the difference of the bit lengths, a/q lies above 2^(k − 1) and below 2^(k + 1).
+        let k = self.numerator.bits() as i64 - self.denominator.bits() as i64;
+        if k > 1024 {
+            // a/q > 2^1024: past every float.
+            return Err(overflow);
+        }
+        if k < -1076 {
+            // a/q < 2^−1076, less than half the least subnormal: a zero of the fraction's sign.
+            return Ok(f64::from_bits(sign));
+        }
+        // The exponent e with 2^52 ≤ a / (q·2^e) < 2^53, raised to −1074 where it is lower.
+        let at_least = if k >= 0 {
+            mag_cmp(a, &shifted_up(q, k as u64)) != Ordering::Less
+        } else {
+            mag_cmp(&shifted_up(a, k.unsigned_abs()), q) != Ordering::Less
+        };
+        let mut e = (k - if at_least { 52 } else { 53 }).max(-1074);
+        if e > 971 {
+            return Err(overflow);
+        }
+        let (dividend, divisor) = if e >= 0 {
+            (Cow::Borrowed(a), Cow::Owned(shifted_up(q, e as u64)))
+        } else {
+            (
+                Cow::Owned(shifted_up(a, e.unsigned_abs())),
+                Cow::Borrowed(q),
+            )
+        };
+        let DigitDivision {
+            quotient,
+            remainder,
+            ..
+        } = long_division(&dividend, &divisor, 64);
+        let mut n = quotient.first().copied().unwrap_or(0);
+        // Round to nearest: up where the doubled remainder passes the divisor, and at a tie where
+        // the quantity is odd.
+        match mag_cmp(&mag_add(&remainder, &remainder), &divisor) {
+            Ordering::Greater => n += 1,
+            Ordering::Equal if n % 2 == 1 => n += 1,
+            _ => {}
+        }
+        if n == 1 << 53 {
+            (n, e) = (1 << 52, e + 1);
+        }
+        if e > 971 {
+            return Err(overflow);
+        }
+        // A normal float is (2^52 + m)·2^e with the biased exponent e + 1075; a subnormal one, or
+        // zero, is m·2^−1074 with the biased exponent 0.
+        let bits = if n >> 52 == 0 {
+            n
+        } else {
+            (((e + 1075) as u64) << 52) | (n - (1 << 52))
+        };
+        Ok(f64::from_bits(sign | bits))
+    }
+}
+
+/// Whether `claimed` is the float nearest to `value`, as [`WideRational::nearest_f64`] gives it.
+///
+/// `claimed` is read by its bits alone. It is false where `claimed` is not finite; for a value of
+/// 0, true exactly when `claimed` is `+0.0`; false where the sign bit is not the value's sign.
+/// Then, with `g` the magnitude of `claimed` and `g−`, `g+` the floats whose bits are one less and
+/// one more (`g+` of the largest float is `2^1024`, and 0 has no `g−`), it is true exactly when
+/// `|value|` lies between the midpoints `(g− + g) / 2` (0 for `g = 0`) and `(g + g+) / 2`, a value
+/// on a midpoint only where the last bit of `claimed` is 0. Before that, a value above `2^1025`
+/// is false, and one below `2^−1076` is true exactly when `g` is 0, each by the bit lengths of its
+/// numerator and denominator alone.
+///
+/// It never refuses: each midpoint is a whole number over `2^1075`, its parts at most 34 limbs,
+/// and it is compared with `|value|` by the order of fractions, which takes no budget.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_nearest, WideRational};
+///
+/// let third = WideRational::parse("1/3", 64)?;
+/// let x = third.nearest_f64()?;
+/// assert!(check_nearest(&third, x)?);
+/// assert!(!check_nearest(&third, f64::from_bits(x.to_bits() + 1))?);
+/// assert!(!check_nearest(&third, -x)? && !check_nearest(&third, f64::NAN)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_nearest(value: &WideRational, claimed: f64) -> Result<bool, Error> {
+    let bits = claimed.to_bits();
+    let (negative, g) = (bits >> 63 == 1, bits & !(1 << 63));
+    if g >> 52 == 0x7ff {
+        return Ok(false);
+    }
+    let sign = value.numerator().signum();
+    if sign == 0 {
+        return Ok(bits == 0);
+    }
+    if negative != (sign < 0) {
+        return Ok(false);
+    }
+    let span = value.numerator().bits() as i64 - value.denominator().bits() as i64;
+    if span >= 1026 {
+        return Ok(false);
+    }
+    if span <= -1077 {
+        return Ok(g == 0);
+    }
+    // 2^k by squaring, at the ceiling.
+    let two_to = |mut k: u64| -> Result<WideInteger, Error> {
+        let (mut out, mut base) = (
+            WideInteger::new(1, MAX_LIMBS)?,
+            WideInteger::new(2, MAX_LIMBS)?,
+        );
+        while k > 0 {
+            if k % 2 == 1 {
+                out = out.checked_mul(&base)?;
+            }
+            k /= 2;
+            if k > 0 {
+                base = base.checked_mul(&base)?;
+            }
+        }
+        Ok(out)
+    };
+    // The float of bits b is N·2^e with e ≥ −1074; times 2^1074 it is the whole N·2^(e + 1074).
+    let whole = |b: u64| -> Result<WideInteger, Error> {
+        let (biased, low) = (b >> 52, b & ((1 << 52) - 1));
+        let (n, scale) = if biased == 0 {
+            (low, 0)
+        } else {
+            (low | (1 << 52), biased - 1)
+        };
+        WideInteger::new(n.into(), MAX_LIMBS)?.checked_mul(&two_to(scale)?)
+    };
+    // A midpoint of two neighbours: the sum of their wholes over 2^1075.
+    let unit = two_to(1075)?;
+    let midpoint = |b: u64| -> Result<WideRational, Error> {
+        WideRational::new(&whole(b)?.checked_add(&whole(b + 1)?)?, &unit)
+    };
+    // |value| against a midpoint, with no copy of the value: for a negative value, |value| is above
+    // m exactly when −m is above the value.
+    let against = |m: WideRational| {
+        if sign < 0 {
+            m.negated().cmp(value)
+        } else {
+            value.cmp(&m)
+        }
+    };
+    let even = g % 2 == 0;
+    let above = g == 0
+        || match against(midpoint(g - 1)?) {
+            Ordering::Greater => true,
+            Ordering::Equal => even,
+            Ordering::Less => false,
+        };
+    let below = match against(midpoint(g)?) {
+        Ordering::Less => true,
+        Ordering::Equal => even,
+        Ordering::Greater => false,
+    };
+    Ok(above && below)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2483,5 +2847,480 @@ mod tests {
         let common = a.gcd(&b).unwrap();
         assert!(common == first.remainder.gcd(&second.remainder).unwrap());
         assert!(common == x.gcd(&y).unwrap());
+    }
+
+    fn m(n: i128) -> WideInteger {
+        WideInteger::new(n, MAX_LIMBS).unwrap()
+    }
+
+    /// Two to the `k`, its limbs written directly, at the ceiling's budget.
+    fn power(k: u64) -> WideInteger {
+        let mut limbs = vec![0u64; (k / 64) as usize];
+        limbs.push(1 << (k % 64));
+        WideInteger {
+            negative: false,
+            limbs,
+            budget: MAX_LIMBS,
+        }
+    }
+
+    /// The largest number of 4,096 limbs, 2^262,144 − 1.
+    fn top() -> WideInteger {
+        power(262_144).checked_sub(&m(1)).unwrap()
+    }
+
+    fn q(n: &WideInteger, d: &WideInteger) -> WideRational {
+        WideRational::new(n, d).unwrap()
+    }
+
+    /// The bits of the nearest float.
+    fn nearest(x: &WideRational) -> u64 {
+        x.nearest_f64().unwrap().to_bits()
+    }
+
+    /// The floor of the square root of a `u128`, by bisection: the largest r with r² ≤ n.
+    fn bisected(n: u128) -> u128 {
+        let (mut lo, mut hi) = (0u128, 1u128 << 64);
+        while hi - lo > 1 {
+            let mid = lo + (hi - lo) / 2;
+            if mid.checked_mul(mid).is_some_and(|m| m <= n) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
+    /// The passes of the iteration from the start `sqrt_rem` takes: one long division each.
+    fn passes(n: &WideInteger) -> usize {
+        let half = n.bits().div_ceil(2);
+        let mut start = vec![0u64; (half / 64) as usize];
+        start.push(1 << (half % 64));
+        let mut count = 0;
+        newton_root(&n.limbs, start, &mut |_| count += 1);
+        count
+    }
+
+    fn root_of(n: &WideInteger) -> (WideInteger, WideInteger) {
+        let root = n.sqrt_rem().unwrap();
+        (root.root, root.remainder)
+    }
+
+    #[test]
+    fn the_square_root_of_brent_and_zimmermann_comes_out() {
+        // Page 26: SqrtRem on m = 123 456 789 gives s = 11 111 and r = 2 468.
+        let book = m(123_456_789);
+        assert_eq!(root_of(&book), (m(11_111), m(2_468)));
+        assert_eq!(check_root(&book, &book.sqrt_rem().unwrap()), Ok(true));
+        let run = |start: u64| {
+            let mut seen = Vec::new();
+            let root = newton_root(&book.limbs, vec![start], &mut |u| seen.push(u[0]));
+            (root, seen)
+        };
+        // SqrtInt from u = m: "we successively get s = 61 728 395, 30 864 198, ..., 11 111, 11 111".
+        let printed = [
+            61_728_395, 30_864_198, 15_432_100, 7_716_053, 3_858_034, 1_929_032, 964_547, 482_337,
+            241_296, 120_903, 60_962, 31_493, 17_706, 12_339, 11_172, 11_111, 11_111,
+        ];
+        assert_eq!(run(123_456_789), (vec![11_111], printed.to_vec()));
+        // From 12 000 the page prints "s = 11 144, then s = 11 111"; the stopping test forms 11 111
+        // once more.
+        assert_eq!(run(12_000), (vec![11_111], vec![11_144, 11_111, 11_111]));
+        // From the start sqrt_rem takes, 2^14, as 123 456 789 has 27 bits.
+        assert_eq!(book.bits(), 27);
+        assert_eq!(
+            run(1 << 14),
+            (vec![11_111], vec![11_959, 11_141, 11_111, 11_111])
+        );
+    }
+
+    #[test]
+    fn the_square_root_is_the_floor_with_its_remainder() {
+        let cases: [(i128, i128, i128); 7] = [
+            (0, 0, 0),
+            (1, 1, 0),
+            (2, 1, 1),
+            (3, 1, 2),
+            (4, 2, 0),
+            (u64::MAX as i128, 4_294_967_295, 8_589_934_590),
+            (1 << 64, 4_294_967_296, 0),
+        ];
+        for (n, s, r) in cases {
+            assert_eq!(root_of(&m(n)), (m(s), m(r)), "{n}");
+        }
+        let max = root_of(&m(i128::MAX));
+        assert_eq!(
+            max,
+            (m(13_043_817_825_332_782_212), m(9_119_501_915_260_492_783))
+        );
+        assert_eq!(root_of(&power(254)), (power(127), m(0)));
+        // A perfect square, one less and one more, at every size the tests reach.
+        for k in [1u64, 31, 32, 63, 64, 65, 127, 128, 1000, 4095] {
+            let s = power(k).checked_add(&m(3)).unwrap();
+            let square = s.checked_mul(&s).unwrap();
+            let one = m(1);
+            assert_eq!(root_of(&square), (s.clone(), m(0)));
+            let below = square.checked_sub(&one).unwrap();
+            let twice = s.checked_add(&s).unwrap();
+            assert_eq!(
+                root_of(&below),
+                (
+                    s.checked_sub(&one).unwrap(),
+                    twice.checked_sub(&m(2)).unwrap()
+                )
+            );
+            assert_eq!(root_of(&square.checked_add(&one).unwrap()), (s, one));
+        }
+        // Both parts stand at the number's budget, which they always fit.
+        let one_limb = WideInteger::new(u64::MAX.into(), 1)
+            .unwrap()
+            .sqrt_rem()
+            .unwrap();
+        assert_eq!(
+            (one_limb.root.budget(), one_limb.remainder.budget()),
+            (1, 1)
+        );
+        // The refusal: a number below zero, in sqrt_rem and in check_root.
+        for n in [-1, i128::MIN] {
+            outside(m(n).sqrt_rem(), "a wide square root");
+            outside(
+                check_root(&m(n), &Root::new(m(0), m(0))),
+                "a wide square root",
+            );
+        }
+    }
+
+    #[test]
+    fn the_root_of_a_number_at_the_ceiling_is_found_and_checked() {
+        // 2^262,144 − 1: the root 2^131,072 − 1 of 2,048 limbs, the remainder 2^131,073 − 2.
+        let n = top();
+        let root = n.sqrt_rem().unwrap();
+        let s = power(131_072).checked_sub(&m(1)).unwrap();
+        assert_eq!(root.root.limbs(), 2048);
+        assert!(root.root == s);
+        assert!(root.remainder == power(131_073).checked_sub(&m(2)).unwrap());
+        assert_eq!(check_root(&n, &root), Ok(true));
+        assert_eq!(passes(&n), 2);
+        let next = Root::new(power(131_072), m(0));
+        assert_eq!(check_root(&n, &next), Ok(false));
+    }
+
+    #[test]
+    fn every_root_below_2_16_and_seeded_ones_keep_the_law() {
+        let mut most = 0;
+        for n in 1..1u32 << 16 {
+            most = most.max(passes(&m(n.into())));
+        }
+        assert_eq!(most, 5);
+        for n in 0..1u32 << 16 {
+            let (s, r) = root_of(&m(n.into()));
+            let (s, r) = (s.to_i128().unwrap(), r.to_i128().unwrap());
+            assert_eq!(s as u128, bisected(n.into()), "{n}");
+            assert!(s * s + r == i128::from(n) && 0 <= r && r <= 2 * s);
+        }
+        let mut words = Words(17);
+        for _ in 0..2_000 {
+            let n =
+                (u128::from(words.next()) << 64 | u128::from(words.next())) >> (words.next() % 128);
+            let x =
+                WideInteger::from_parts(false, trim(vec![n as u64, (n >> 64) as u64]), 2).unwrap();
+            let (s, r) = root_of(&x);
+            let s = s.to_i128().unwrap() as u128;
+            assert_eq!(s, bisected(n));
+            assert_eq!(r.to_i128().unwrap() as u128, n - s * s);
+        }
+        let rounds = if cfg!(debug_assertions) { 20 } else { 200 };
+        for limbs in [4usize, 64] {
+            for _ in 0..rounds {
+                let n = words.wide(limbs);
+                let n = if n.signum() < 0 { n.negated() } else { n };
+                let root = n.sqrt_rem().unwrap();
+                let (s, r) = (&root.root, &root.remainder);
+                let next = s.checked_add(&m(1)).unwrap();
+                assert!(s.checked_mul(s).unwrap() <= n && n < next.checked_mul(&next).unwrap());
+                assert!(s.checked_mul(s).unwrap().checked_add(r).unwrap() == n);
+                assert!(*r <= s.checked_add(s).unwrap() && r.signum() >= 0);
+                assert_eq!(check_root(&n, &root), Ok(true));
+            }
+        }
+    }
+
+    #[test]
+    fn a_root_that_is_not_the_floor_is_false() {
+        let w = |n: i128| WideInteger::new(n, 64).unwrap();
+        assert_eq!(check_root(&w(17), &Root::new(w(4), w(1))), Ok(true));
+        assert_eq!(check_root(&w(17), &Root::new(w(3), w(8))), Ok(false));
+        assert_eq!(check_root(&w(17), &Root::new(w(5), w(-8))), Ok(false));
+        assert_eq!(check_root(&w(16), &Root::new(w(4), w(0))), Ok(true));
+        assert_eq!(check_root(&w(0), &Root::new(w(0), w(0))), Ok(true));
+        assert_eq!(check_root(&w(0), &Root::new(w(1), w(-1))), Ok(false));
+        // Every claim of a root and a remainder from −3 to 40 against every number below 400:
+        // exactly one is true, the floor's.
+        for n in 0..400 {
+            let mut passed = Vec::new();
+            for s in -3..=40 {
+                for r in -3..=40 {
+                    if check_root(&w(n), &Root::new(w(s), w(r))).unwrap() {
+                        passed.push((s, r));
+                    }
+                }
+            }
+            let s = bisected(n as u128) as i128;
+            assert_eq!(passed, vec![(s, n - s * s)], "{n}");
+        }
+        // A root with more bits than half the number's is false before any product, however its
+        // remainder reads; and a forged root of the ceiling's size is answered, never refused.
+        let n = top();
+        assert_eq!(check_root(&m(3), &Root::new(m(2), m(-1))), Ok(false));
+        assert_eq!(check_root(&n, &Root::new(n.clone(), m(0))), Ok(false));
+        assert_eq!(check_root(&n, &Root::new(m(0), n.clone())), Ok(false));
+        assert_eq!(check_root(&n, &Root::new(m(-1), m(0))), Ok(false));
+    }
+
+    #[test]
+    fn the_nearest_floats_of_the_worked_examples_come_out_bit_for_bit() {
+        let (one, two, three) = (m(1), m(2), m(3));
+        let x = |n: i128, d: i128| q(&m(n), &m(d));
+        assert_eq!(nearest(&x(0, 1)), 0);
+        assert_eq!(nearest(&x(1, 3)), 0x3fd5_5555_5555_5555);
+        assert_eq!(
+            nearest(&x(1, 3)) & ((1 << 52) - 1) | 1 << 52,
+            6_004_799_503_160_661
+        );
+        assert_eq!(nearest(&x(1, 10)), 0x3fb9_9999_9999_999a);
+        assert_eq!(nearest(&x(-1, 10)), 0xbfb9_9999_9999_999a);
+        // Ties: 2^53 + 1 goes down to the even 2^53, 2^53 + 3 up to the even 2^53 + 4.
+        assert_eq!(nearest(&x((1 << 53) + 1, 1)), 0x4340_0000_0000_0000);
+        assert_eq!(nearest(&x((1 << 53) + 3, 1)), 0x4340_0000_0000_0002);
+        assert_eq!(nearest(&x(i128::MAX, 1)), 0x47e0_0000_0000_0000);
+        assert_eq!(nearest(&x(i128::MIN, 1)), 0xc7e0_0000_0000_0000);
+        assert_eq!(nearest(&x(u64::MAX.into(), 1)), 0x43f0_0000_0000_0000);
+        // The largest float, and the last fraction below the midpoint to 2^1024.
+        let largest = power(1024).checked_sub(&power(971)).unwrap();
+        let midpoint = power(1024).checked_sub(&power(970)).unwrap();
+        let below = midpoint.checked_sub(&one).unwrap();
+        assert_eq!(
+            nearest(&WideRational::integer(&largest)),
+            0x7fef_ffff_ffff_ffff
+        );
+        assert_eq!(
+            nearest(&WideRational::integer(&below)),
+            0x7fef_ffff_ffff_ffff
+        );
+        let overflow = Err(Error::Overflow {
+            operation: "the nearest float",
+        });
+        for past in [midpoint.clone(), top(), power(1024), power(4000)] {
+            assert_eq!(WideRational::integer(&past).nearest_f64(), overflow);
+            assert_eq!(
+                WideRational::integer(&past).negated().nearest_f64(),
+                overflow
+            );
+        }
+        // The subnormal floats: 2^−1074; 2^−1075, a tie, to the even 0; 3/2^1076; just above
+        // half the least one; ties at 3 and 5 halves of it, to the even 2 each.
+        let tiny = |n: &WideInteger, k: u64| q(n, &power(k));
+        assert_eq!(nearest(&tiny(&one, 1074)), 1);
+        assert_eq!(nearest(&tiny(&one, 1074).negated()), 0x8000_0000_0000_0001);
+        assert_eq!(nearest(&tiny(&one, 1075)), 0);
+        assert_eq!(nearest(&tiny(&three, 1076)), 1);
+        let just_above = tiny(&one, 1075).checked_add(&tiny(&one, 1200)).unwrap();
+        assert_eq!(nearest(&just_above), 1);
+        assert_eq!(nearest(&tiny(&three, 1075)), 2);
+        assert_eq!(nearest(&tiny(&m(5), 1075)), 2);
+        assert_eq!(nearest(&tiny(&one, 1050)), 0x0000_0000_0100_0000);
+        // Zeros keep the sign: −2^−1076 is −0.0, and 0 is +0.0.
+        assert_eq!(nearest(&tiny(&one, 1076).negated()), 0x8000_0000_0000_0000);
+        assert_eq!(nearest(&tiny(&one, 1075).negated()), 0x8000_0000_0000_0000);
+        // The least normal float and the midpoint below it, the tie going to the normal, even.
+        assert_eq!(nearest(&tiny(&one, 1022)), 0x0010_0000_0000_0000);
+        let between = tiny(&one, 1022).checked_sub(&tiny(&one, 1075)).unwrap();
+        assert_eq!(nearest(&between), 0x0010_0000_0000_0000);
+        let under = between.checked_sub(&tiny(&one, 1200)).unwrap();
+        assert_eq!(nearest(&under), 0x000f_ffff_ffff_ffff);
+        // Decimals: 314159/100000; 12345678901234567·10^6; 17976931348623158·10^292.
+        assert_eq!(nearest(&x(314_159, 100_000)), 0x4009_21f9_f01b_866e);
+        assert_eq!(
+            nearest(&r("12345678901234567000000")),
+            0x4484_ea15_b273_b38a
+        );
+        let edge = r(&format!("17976931348623158{}", "0".repeat(292)));
+        assert_eq!(nearest(&edge), 0x7fef_ffff_ffff_ffff);
+        // Parts that fill the ceiling: 1/(2^262,144 − 1) of either sign, and a ratio near 1.
+        let n = top();
+        assert_eq!(nearest(&q(&one, &n)), 0);
+        assert_eq!(nearest(&q(&one, &n).negated()), 0x8000_0000_0000_0000);
+        let near_one = q(&n, &n.checked_sub(&two).unwrap());
+        assert_eq!(nearest(&near_one), 0x3ff0_0000_0000_0000);
+        assert_eq!(check_nearest(&near_one, 1.0), Ok(true));
+        for b in [0x3fef_ffff_ffff_ffff_u64, 0x3ff0_0000_0000_0001] {
+            assert_eq!(check_nearest(&near_one, f64::from_bits(b)), Ok(false));
+        }
+    }
+
+    #[test]
+    fn a_claimed_float_is_checked_against_the_midpoints_to_its_neighbours() {
+        let third = q(&m(1), &m(3));
+        let x = third.nearest_f64().unwrap();
+        let near = |b: u64| f64::from_bits(b);
+        assert_eq!(check_nearest(&third, x), Ok(true));
+        assert_eq!(check_nearest(&third, near(x.to_bits() - 1)), Ok(false));
+        assert_eq!(check_nearest(&third, near(x.to_bits() + 1)), Ok(false));
+        assert_eq!(check_nearest(&third, -x), Ok(false));
+        let half = q(&m(1), &power(1075));
+        assert_eq!(check_nearest(&half, 0.0), Ok(true));
+        assert_eq!(check_nearest(&half, near(1)), Ok(false));
+        assert_eq!(check_nearest(&half, -0.0), Ok(false));
+        let largest = near(0x7fef_ffff_ffff_ffff);
+        let below = power(1024).checked_sub(&power(970)).unwrap();
+        let at = WideRational::integer(&below);
+        let below = WideRational::integer(&below.checked_sub(&m(1)).unwrap());
+        assert_eq!(check_nearest(&below, largest), Ok(true));
+        assert_eq!(check_nearest(&at, largest), Ok(false));
+        let zero = q(&m(0), &m(1));
+        assert_eq!(check_nearest(&zero, -0.0), Ok(false));
+        assert_eq!(check_nearest(&zero, 0.0), Ok(true));
+        for not_finite in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -f64::NAN] {
+            assert_eq!(check_nearest(&third, not_finite), Ok(false));
+            assert_eq!(check_nearest(&zero, not_finite), Ok(false));
+        }
+        // At the ends of the range: far above and far below, by the bit lengths alone.
+        let n = top();
+        let huge = WideRational::integer(&n);
+        assert_eq!(check_nearest(&huge, largest), Ok(false));
+        assert_eq!(check_nearest(&huge, f64::INFINITY), Ok(false));
+        let small = q(&m(1), &n);
+        assert_eq!(check_nearest(&small, 0.0), Ok(true));
+        assert_eq!(check_nearest(&small, near(1)), Ok(false));
+        assert_eq!(check_nearest(&small.negated(), -0.0), Ok(true));
+        assert_eq!(check_nearest(&small.negated(), 0.0), Ok(false));
+    }
+
+    #[test]
+    fn the_nearest_float_keeps_its_laws_on_small_and_seeded_fractions() {
+        // Every p/q with |p| < 2^8 and 1 ≤ q < 2^8: the double nearest, as Rational's division of
+        // two exact doubles gives it, its check true, its neighbours false, and its oddness.
+        let mut values = Vec::new();
+        for p in -255i128..256 {
+            for d in 1i128..256 {
+                let x = q(&m(p), &m(d));
+                let f = x.nearest_f64().unwrap();
+                assert_eq!(f.to_bits(), Rational::new(p, d).unwrap().to_f64().to_bits());
+                if p != 0 {
+                    assert_eq!(nearest(&x.negated()), f.to_bits() ^ 1 << 63, "{p}/{d}");
+                }
+                values.push((Rational::new(p, d).unwrap(), f));
+            }
+        }
+        values.sort_by_key(|a| a.0);
+        assert!(values.windows(2).all(|v| v[0].1 <= v[1].1));
+        // Seeded fractions of parts of up to 40 limbs, one part of each scaled by up to 2^2199: the
+        // check passes the float given and is false for its two neighbours and its sign turned, and
+        // the float lies in Rational's enclosure wherever the fraction is a Rational.
+        let mut words = Words(23);
+        let rounds = if cfg!(debug_assertions) { 300 } else { 3_000 };
+        let mut sorted = Vec::new();
+        for i in 0..rounds {
+            let size = [1usize, 2, 3, 17, 18, 40][i % 6];
+            let (a, b) = (words.wide(size), words.wide(size));
+            if b.signum() == 0 {
+                continue;
+            }
+            let shift = words.next() % 2200;
+            let a = if i % 2 == 0 {
+                a.checked_mul(&power(shift)).unwrap()
+            } else {
+                a
+            };
+            let b = if i % 2 == 1 {
+                b.checked_mul(&power(shift)).unwrap()
+            } else {
+                b
+            };
+            let x = q(&a, &b);
+            let Ok(f) = x.nearest_f64() else {
+                // Refused exactly at 2^1024 − 2^970 and above.
+                let limit = WideRational::integer(&power(1024).checked_sub(&power(970)).unwrap());
+                let magnitude = if x.numerator().signum() < 0 {
+                    x.negated()
+                } else {
+                    x.clone()
+                };
+                assert!(magnitude >= limit);
+                continue;
+            };
+            assert_eq!(check_nearest(&x, f), Ok(true));
+            let bits = f.to_bits();
+            if bits & !(1 << 63) != 0 {
+                assert_eq!(check_nearest(&x, f64::from_bits(bits - 1)), Ok(false));
+                assert_eq!(nearest(&x.negated()), bits ^ 1 << 63);
+            }
+            assert_eq!(check_nearest(&x, f64::from_bits(bits + 1)), Ok(false));
+            assert_eq!(check_nearest(&x, -f), Ok(false));
+            if let Ok(rational) = x.to_rational() {
+                let (lo, hi) = rational.enclose();
+                assert!(lo <= f && f <= hi);
+            }
+            sorted.push((x, f));
+        }
+        sorted.sort_by(|a, b| a.0.cmp(&b.0));
+        assert!(sorted.windows(2).all(|v| v[0].1 <= v[1].1));
+        // A value that is a double gives that double, wherever Rational reads the double.
+        for _ in 0..rounds {
+            let f = f64::from_bits(words.next() & 0x7fef_ffff_ffff_ffff);
+            let Ok(exact) = Rational::from_f64(f) else {
+                continue;
+            };
+            let x = WideRational::from_rational(&exact, MAX_LIMBS).unwrap();
+            assert_eq!(nearest(&x), f.to_bits());
+            assert_eq!(nearest(&x.negated()), (-f).to_bits());
+        }
+    }
+
+    #[test]
+    fn the_root_and_float_checkers_call_nothing_of_what_they_check() {
+        let source = include_str!("wide.rs");
+        for text in [
+            source.to_string(),
+            source.replace("\r\n", "\n").replace('\n', "\r\n"),
+        ] {
+            let close = if text.contains("\r\n") {
+                "\r\n}\r\n"
+            } else {
+                "\n}\n"
+            };
+            let body = |head: &str| {
+                let start = text.find(head).expect("the checker");
+                let end = start + text[start..].find(close).expect("its end");
+                text[start..end].to_string()
+            };
+            let (root, near) = (body("pub fn check_root("), body("pub fn check_nearest("));
+            assert!(root.len() > 300 && near.len() > 1_000, "{root}{near}");
+            // The method of each, the private functions it and the division rest on, and the
+            // refusals it writes: a checker writes its own.
+            for name in [
+                "sqrt_rem",
+                "newton_root",
+                "negative_root",
+                "halved",
+                "nearest_f64",
+                "shifted_up",
+                "long_division",
+                "mag_",
+                "from_parts",
+                "Root::new",
+                "Root {",
+                "Cow",
+                "overflow",
+            ] {
+                assert!(!root.contains(name), "check_root names {name}");
+                assert!(!near.contains(name), "check_nearest names {name}");
+            }
+            // Neither reads a float as anything but its bits, and neither does float arithmetic.
+            for name in [" as f64", "f64::from", "powi", "ldexp", "1.0", "0.5"] {
+                assert!(!near.contains(name), "check_nearest names {name}");
+            }
+        }
     }
 }

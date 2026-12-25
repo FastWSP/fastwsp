@@ -97,11 +97,11 @@ Each capability names the capabilities whose laws its own law cites, those whose
 
 ### In JavaScript
 
-The npm package carries every one of the Python package's 391 names, and its registry as `registry`: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.
+The npm package carries every one of the Python package's 394 names, and its registry as `registry`: the core compiles unchanged to WebAssembly, and a record a module gives comes as a TypeScript type, as Rust's struct is.
 
 | Stratum | Names in JavaScript | Modules |
 |---|--:|---|
-| **ground** | 168 of 168 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` `lp` `graph` `bits` `align` `span` `scan` `pick` `tally` `wide` `token` `logic` `fact` `pattern` `assign` |
+| **ground** | 171 of 171 | `num` `seed` `net` `text` `edit` `gate` `block` `lex` `vec` `lp` `graph` `bits` `align` `span` `scan` `pick` `tally` `wide` `token` `logic` `fact` `pattern` `assign` |
 | **law** | 18 of 18 | `count` `sym` `table` |
 | **make** | 48 of 48 | `build` `grow` `data` `fault` `concept` |
 | **know** | 22 of 22 | `bound` `read` `shrink` `infer` |

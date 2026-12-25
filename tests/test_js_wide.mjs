@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ground } from "@fastwsp/fastwsp";
 
-const { DigitDivision, Division, WideInteger, WideRational, checkDivision, checkFraction, divideDigits } = ground.wide;
+const { DigitDivision, Division, Root, WideInteger, WideRational, checkDivision, checkFraction, checkNearest, checkRoot,
+  divideDigits } = ground.wide;
 const MIN = -(2n ** 127n), MAX = 2n ** 127n - 1n, TOP = 2n ** 262144n - 1n;
 const EXTREMES = [MIN, MIN + 1n, -(2n ** 64n), -1n, 0n, 1n, 2n ** 64n, MAX - 1n, MAX];
 const abs = (n) => (n < 0n ? -n : n);
@@ -251,4 +252,251 @@ test("ground.wide.WideInteger: the worked numbers of Brent & Zimmermann (2010) c
   assert.deepEqual([s.toBigInt(), t.toBigInt()], [695550202n, 97115231n]);
   const common = a.gcd(b).toBigInt();
   assert.deepEqual([first.remainder.gcd(second.remainder).toBigInt(), s.gcd(t).toBigInt()], [common, common]);
+});
+
+const isqrt = (n) => { if (n < 2n) return n; let x = 1n << BigInt(Math.ceil(n.toString(2).length / 2)); for (;;) { const y = (x + n / x) >> 1n; if (y >= x) return x; x = y; } };
+const bitsOf = (x) => { const v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, x); return v.getBigUint64(0); };
+const fromBits = (b) => { const v = new DataView(new ArrayBuffer(8)); v.setBigUint64(0, BigInt.asUintN(64, b)); return v.getFloat64(0); };
+const LARGEST = (2n ** 53n - 1n) * 2n ** 971n, LIMIT = 2n ** 1024n - 2n ** 970n;
+
+test("ground.wide.WideInteger.sqrtRem: the floor of the square root with its remainder, and checkRoot", () => {
+  const cases = [[0n, 0n, 0n], [1n, 1n, 0n], [2n, 1n, 1n], [3n, 1n, 2n], [4n, 2n, 0n], [2n ** 64n - 1n, 4294967295n, 8589934590n],
+    [2n ** 64n, 4294967296n, 0n], [MAX, 13043817825332782212n, 9119501915260492783n], [2n ** 254n, 2n ** 127n, 0n],
+    [123456789n, 11111n, 2468n], [TOP, 2n ** 131072n - 1n, 2n ** 131073n - 2n]];
+  for (const [n, s, r] of cases) {
+    const x = new WideInteger(n, 4096);
+    const root = x.sqrtRem();
+    assert.ok(root instanceof Root);
+    assert.deepEqual([root.root.toBigInt(), root.remainder.toBigInt()], [s, r]);
+    assert.equal(checkRoot(x, root), true);
+  }
+  assert.equal(new WideInteger(TOP, 4096).sqrtRem().root.limbs, 2048);
+  for (let n = 0n; n < 3000n; n++) {
+    const root = new WideInteger(n).sqrtRem();
+    const s = isqrt(n);
+    assert.deepEqual([root.root.toBigInt(), root.remainder.toBigInt()], [s, n - s * s]);
+  }
+  // Past 2^53, where a number is a BigInt: a square, one less and one more.
+  for (const s of [2n ** 27n + 1n, 2n ** 53n + 1n, 2n ** 64n + 3n, 2n ** 1000n + 7n]) {
+    for (const [n, root, rest] of [[s * s, s, 0n], [s * s - 1n, s - 1n, 2n * s - 2n], [s * s + 1n, s, 1n]]) {
+      const got = new WideInteger(n, 4096).sqrtRem();
+      assert.deepEqual([got.root.toBigInt(), got.remainder.toBigInt()], [root, rest]);
+    }
+  }
+  const one = new WideInteger(2n ** 64n - 1n, 1).sqrtRem();
+  assert.deepEqual([one.root.budget, one.remainder.budget], [1, 1]);
+  const w = (n) => new WideInteger(n);
+  assert.deepEqual([checkRoot(w(17), new Root(w(4), w(1))), checkRoot(w(17), new Root(w(3), w(8))),
+    checkRoot(w(17), new Root(w(5), w(-8))), checkRoot(w(16), new Root(w(4), w(0)))], [true, false, false, true]);
+  for (let n = 0; n < 60; n++) {
+    const passed = [];
+    for (let s = -2; s < 10; s++) for (let r = -2; r < 18; r++) if (checkRoot(w(n), new Root(w(s), w(r)))) passed.push([s, r]);
+    const s = Number(isqrt(BigInt(n)));
+    assert.deepEqual(passed, [[s, n - s * s]]);
+  }
+  for (const n of [-1n, MIN, -TOP]) {
+    assert.throws(() => new WideInteger(n, 4096).sqrtRem(), refusal("OutsideDomain", { operation: "a wide square root" }));
+    assert.throws(() => checkRoot(new WideInteger(n, 4096), new Root(w(0), w(0))),
+      refusal("OutsideDomain", { operation: "a wide square root" }));
+  }
+});
+
+test("ground.wide.WideRational.nearestF64: the nearest float bit for bit, a tie to the even one, and checkNearest", () => {
+  const q = (n, d = 1n) => new WideRational(n, d, 4096);
+  const cases = [[q(0n), 0n], [q(1n, 3n), 0x3fd5555555555555n], [q(1n, 10n), 0x3fb999999999999an], [q(-1n, 10n), 0xbfb999999999999an],
+    [q(2n ** 53n + 1n), 0x4340000000000000n], [q(2n ** 53n + 3n), 0x4340000000000002n], [q(MAX), 0x47e0000000000000n],
+    [q(MIN), 0xc7e0000000000000n], [q(2n ** 64n - 1n), 0x43f0000000000000n], [q(LARGEST), 0x7fefffffffffffffn],
+    [q(LIMIT - 1n), 0x7fefffffffffffffn], [q(1n, 2n ** 1074n), 1n], [q(-1n, 2n ** 1074n), 0x8000000000000001n],
+    [q(1n, 2n ** 1075n), 0n], [q(3n, 2n ** 1076n), 1n], [q(2n ** 125n + 1n, 2n ** 1200n), 1n], [q(3n, 2n ** 1075n), 2n],
+    [q(5n, 2n ** 1075n), 2n], [q(-1n, 2n ** 1076n), 0x8000000000000000n], [q(1n, 2n ** 1022n), 0x0010000000000000n],
+    [q(2n ** 53n - 1n, 2n ** 1075n), 0x0010000000000000n], [q(2n ** 178n - 2n ** 125n - 1n, 2n ** 1200n), 0x000fffffffffffffn],
+    [q(314159n, 100000n), 0x400921f9f01b866en], [q(12345678901234567n * 10n ** 6n), 0x4484ea15b273b38an],
+    [q(17976931348623158n * 10n ** 292n), 0x7fefffffffffffffn], [q(1n, TOP), 0n], [q(-1n, TOP), 1n << 63n],
+    [q(TOP, TOP - 2n), 0x3ff0000000000000n]];
+  for (const [x, bits] of cases) {
+    const f = x.nearestF64();
+    assert.equal(typeof f, "number");
+    assert.equal(bitsOf(f), bits, x.toString().slice(0, 40));
+    assert.equal(checkNearest(x, f), true);
+  }
+  for (const past of [LIMIT, TOP, -LIMIT, -TOP, 2n ** 1024n]) {
+    assert.throws(() => q(past).nearestF64(), refusal("Overflow", { operation: "the nearest float" }));
+  }
+  // Whole numbers against Number of a BigInt, which rounds to nearest with ties to even; fractions of two safe
+  // integers against their quotient, which is then the nearest float.
+  let state = 0x9e3779b97f4a7c15n;
+  const next = () => { state = (state * 6364136223846793005n + 1442695040888963407n) & (2n ** 64n - 1n); return state; };
+  for (let i = 0; i < 2000; i++) {
+    const n = (next() << 64n | next()) >> (next() % 128n);
+    const shift = next() % 1000n;
+    for (const v of [n, n << shift, -(n << shift)]) {
+      const big = BigInt(v);
+      if ((big < 0n ? -big : big) >= LIMIT) continue;
+      assert.equal(bitsOf(q(big).nearestF64()), bitsOf(Number(big)), big.toString().slice(0, 40));
+    }
+    const [p, d] = [next() >> 11n, (next() >> 11n) | 1n];
+    const x = q(p, d);
+    const f = x.nearestF64();
+    assert.equal(bitsOf(f), bitsOf(Number(p) / Number(d)));
+    assert.equal(checkNearest(x, f), true);
+    assert.equal(checkNearest(x, fromBits(bitsOf(f) + 1n)), false);
+    if (p !== 0n) assert.equal(checkNearest(x, fromBits(bitsOf(f) - 1n)), false);
+    assert.equal(checkNearest(x, -f), false);
+    if (p !== 0n) assert.equal(bitsOf(x.neg().nearestF64()), bitsOf(f) ^ (1n << 63n));
+  }
+  const third = q(1n, 3n);
+  const x = third.nearestF64();
+  assert.deepEqual([checkNearest(third, x), checkNearest(third, fromBits(bitsOf(x) - 1n)),
+    checkNearest(third, fromBits(bitsOf(x) + 1n)), checkNearest(third, -x)], [true, false, false, false]);
+  const half = q(1n, 2n ** 1075n);
+  assert.deepEqual([checkNearest(half, 0), checkNearest(half, fromBits(1n)), checkNearest(half, -0)], [true, false, false]);
+  const largest = fromBits(0x7fefffffffffffffn);
+  assert.deepEqual([checkNearest(q(LIMIT - 1n), largest), checkNearest(q(LIMIT), largest)], [true, false]);
+  assert.deepEqual([checkNearest(q(0n), -0), checkNearest(q(0n), 0), checkNearest(third, NaN), checkNearest(third, Infinity),
+    checkNearest(q(0n), -Infinity)], [false, true, false, false, false]);
+  const nearOne = q(TOP, TOP - 2n);
+  assert.deepEqual([checkNearest(nearOne, 1), checkNearest(nearOne, fromBits(0x3fefffffffffffffn)),
+    checkNearest(nearOne, fromBits(0x3ff0000000000001n))], [true, false, false]);
+  // A claimed float that is not a number is refused, never read as one.
+  for (const wrong of [1n, "0.1", null, undefined, true]) {
+    assert.throws(() => checkNearest(third, wrong), refusal("OutsideDomain", { operation: "a claimed float" }));
+  }
+});
+
+test("ground.wide.WideInteger.sqrtRem: the root of Brent & Zimmermann's page 26", () => {
+  // SqrtRem on m = 123 456 789 gives s = 11 111 and r = 2 468.
+  const root = new WideInteger(123456789).sqrtRem();
+  assert.deepEqual([root.root.toBigInt(), root.remainder.toBigInt()], [11111n, 2468n]);
+  assert.equal(checkRoot(new WideInteger(123456789), root), true);
+});
+
+// ---- the square root and the nearest float, held to the rows the plain reference gives (tests/test_wide.py) ----
+
+const rBits = (x) => { const v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, x); return v.getBigUint64(0).toString(16).padStart(16, "0"); };
+const rDouble = (hex) => { const v = new DataView(new ArrayBuffer(8)); v.setBigUint64(0, BigInt(`0x${hex}`)); return v.getFloat64(0); };
+const rUp = (d) => rDouble((BigInt(`0x${rBits(d)}`) + (d >= 0 && !Object.is(d, -0) ? 1n : -1n)).toString(16).padStart(16, "0"));
+const rDown = (d) => (Object.is(d, 0) ? -5e-324 : Object.is(d, -0) ? -5e-324
+  : rDouble((BigInt(`0x${rBits(d)}`) + (d > 0 ? -1n : 1n)).toString(16).padStart(16, "0")));
+const rT = 2n ** 262144n - 1n, rL = 2n ** 1024n - 2n ** 970n, rK = 2n ** 262089n + 1n;
+const EDGES = [
+  ["0", 0n, 1n, "0000000000000000"], ["1/3", 1n, 3n, "3fd5555555555555"], ["1/10", 1n, 10n, "3fb999999999999a"],
+  ["-1/10", -1n, 10n, "bfb999999999999a"], ["2^53 + 1", 2n ** 53n + 1n, 1n, "4340000000000000"],
+  ["2^53 + 3", 2n ** 53n + 3n, 1n, "4340000000000002"], ["2^54 - 1", 2n ** 54n - 1n, 1n, "4350000000000000"],
+  ["i128::MAX", 2n ** 127n - 1n, 1n, "47e0000000000000"], ["i128::MIN", -(2n ** 127n), 1n, "c7e0000000000000"],
+  ["u64::MAX", 2n ** 64n - 1n, 1n, "43f0000000000000"], ["the largest double", (2n ** 53n - 1n) * 2n ** 971n, 1n, "7fefffffffffffff"],
+  ["the boundary less one", rL - 1n, 1n, "7fefffffffffffff"],
+  ["the boundary less 2^-1100", rL * 2n ** 1100n - 1n, 2n ** 1100n, "7fefffffffffffff"], ["the boundary", rL, 1n, "Overflow"],
+  ["the boundary and 2^-1100", rL * 2n ** 1100n + 1n, 2n ** 1100n, "Overflow"], ["-(the boundary)", -rL, 1n, "Overflow"],
+  ["-(the boundary less one)", -(rL - 1n), 1n, "ffefffffffffffff"], ["2^1024", 2n ** 1024n, 1n, "Overflow"],
+  ["2^262144 - 1", rT, 1n, "Overflow"], ["-(2^262144 - 1)", -rT, 1n, "Overflow"],
+  ["2^-1074", 1n, 2n ** 1074n, "0000000000000001"], ["-2^-1074", -1n, 2n ** 1074n, "8000000000000001"],
+  ["2^-1075", 1n, 2n ** 1075n, "0000000000000000"], ["-2^-1075", -1n, 2n ** 1075n, "8000000000000000"],
+  ["2^-1075 and 2^-1200", 2n ** 125n + 1n, 2n ** 1200n, "0000000000000001"], ["3/2^1076", 3n, 2n ** 1076n, "0000000000000001"],
+  ["-2^-1076", -1n, 2n ** 1076n, "8000000000000000"], ["1/(2^262144 - 1)", 1n, rT, "0000000000000000"],
+  ["-1/(2^262144 - 1)", -1n, rT, "8000000000000000"], ["2^-1050", 1n, 2n ** 1050n, "0000000001000000"],
+  ["the least normal less half a step", 2n ** 53n - 1n, 2n ** 1075n, "0010000000000000"],
+  ["that less 2^-1200", 2n ** 178n - 2n ** 125n - 1n, 2n ** 1200n, "000fffffffffffff"],
+  ["the largest subnormal", 2n ** 52n - 1n, 2n ** 1074n, "000fffffffffffff"], ["the least normal", 1n, 2n ** 1022n, "0010000000000000"],
+  ["314159/100000", 314159n, 100000n, "400921f9f01b866e"],
+  ["12345678901234567e6", 12345678901234567n * 10n ** 6n, 1n, "4484ea15b273b38a"],
+  ["17976931348623158e292", 17976931348623158n * 10n ** 292n, 1n, "7fefffffffffffff"],
+  ["a tie above 1 at 4,096 limbs", (2n ** 53n + 1n) * rK, 2n ** 53n * rK, "3ff0000000000000"],
+  ["a hair above it", (2n ** 53n + 1n) * rK + 1n, 2n ** 53n * rK, "3ff0000000000001"],
+  ["a hair below it", (2n ** 53n + 1n) * rK - 1n, 2n ** 53n * rK, "3ff0000000000000"],
+  ["(2^262144 - 1)/(2^262144 - 3)", rT, rT - 2n, "3ff0000000000000"],
+  ["-(2^262144 - 1)/(2^262144 - 3)", -rT, rT - 2n, "bff0000000000000"],
+  ["(2^262144 - 3)/(2^262144 - 1)", rT - 2n, rT, "3ff0000000000000"],
+  ["3/2 at 4,096 limbs", 3n * 2n ** 262142n + 1n, 2n ** 262143n + 1n, "3ff8000000000000"],
+  ["2^-1075 and a hair, at 4,096 limbs", 2n ** 261069n, rT, "0000000000000001"],
+  ["2^-1075 less a hair, at 4,096 limbs", 2n ** 261069n - 1n, rT, "0000000000000000"],
+  ["2^-1076 and a hair, at 4,096 limbs", 2n ** 261068n, rT, "0000000000000000"],
+  ["2^-1076 less a hair, at 4,096 limbs", 2n ** 261068n - 1n, rT, "0000000000000000"],
+  ["2^-1074 and a hair, at 4,096 limbs", 2n ** 261070n, rT, "0000000000000001"],
+  ["-(2^-1074 less a hair), at 4,096 limbs", -(2n ** 261070n - 1n), rT, "8000000000000001"],
+  ["2^1025 and a hair, at 4,096 limbs", rT, 2n ** 261119n - 1n, "Overflow"],
+  ["2^1100, at 4,096 limbs", rT, 2n ** 261044n, "Overflow"],
+];
+
+test("ground.wide.WideRational.nearestF64: the rows of the reference bit for bit, -0 included, and forged claims refused", () => {
+  const largest = rDouble("7fefffffffffffff");
+  for (const [name, p, q, want] of EDGES) {
+    const x = new WideRational(p, q, 4096);
+    if (want === "Overflow") {
+      assert.throws(() => x.nearestF64(), refusal("Overflow", { operation: "the nearest float" }), name);
+      for (const c of [largest, -largest, Infinity, -Infinity, NaN, 0, 1]) assert.equal(checkNearest(x, c), false, name);
+      continue;
+    }
+    const d = x.nearestF64();
+    assert.equal(typeof d, "number", name);
+    assert.equal(rBits(d), want, name);
+    assert.ok(Object.is(d, rDouble(want)), name);
+    assert.equal(checkNearest(x, d), true, name);
+    const forged = [rUp(d), rDown(d), -d, Object.is(d, 0) || Object.is(d, -0) ? (Object.is(d, 0) ? -0 : 0) : (d > 0 ? -0 : 0),
+      5e-324, -5e-324, rDouble("000fffffffffffff"), rDouble("0010000000000000"), largest, NaN, Infinity, -Infinity];
+    for (const c of forged) {
+      if (rBits(c) === want) continue;
+      assert.equal(checkNearest(x, c), false, `${name}: ${c}`);
+    }
+  }
+});
+
+test("ground.wide.checkNearest: numbers past 2^53 are the doubles they are, and the even neighbour takes a tie", () => {
+  for (let k = 1n; k < 40n; k++) {
+    const tie = new WideRational(2n * (2n ** 52n + k) + 1n, 2n ** (53n + k), 4096);  // halfway between two doubles
+    const below = (2 ** 52 + Number(k)) * 2 ** -(52 + Number(k)), above = rUp(below);
+    const even = (2n ** 52n + k) % 2n === 0n ? below : above, odd = even === below ? above : below;
+    assert.ok(Object.is(tie.nearestF64(), even));
+    assert.equal(checkNearest(tie, even), true);
+    assert.equal(checkNearest(tie, odd), false);
+    assert.equal(checkNearest(tie.neg(), -even), true);
+    assert.equal(checkNearest(tie.neg(), even), false);
+  }
+  for (const n of [2n ** 53n + 2n, 2n ** 60n + 2n ** 8n, 2n ** 64n - 2n ** 11n, 2n ** 127n]) {
+    const x = new WideRational(n, 1n, 4096);
+    assert.equal(BigInt(x.nearestF64()), n);
+    assert.equal(checkNearest(x, Number(n)), true);
+    assert.equal(checkNearest(x, rUp(Number(n))), false);
+  }
+});
+
+const rRoot = (n) => { let lo = 0n, hi = 1n << BigInt(Math.ceil(n.toString(2).length / 2) + 1); while (hi - lo > 1n) { const mid = (lo + hi) >> 1n; if (mid * mid <= n) lo = mid; else hi = mid; } return lo; };
+
+test("ground.wide.WideInteger.sqrtRem: every root to 2^12 by bisection, squares at powers of two to the cap, forged roots", () => {
+  for (let i = 0n; i <= 4096n; i++) {
+    const r = new WideInteger(i, 1).sqrtRem(), s = rRoot(i);
+    assert.deepEqual([r.root.toBigInt(), r.remainder.toBigInt(), r.root.budget, r.remainder.budget], [s, i - s * s, 1, 1]);
+    assert.equal(checkRoot(new WideInteger(i, 1), r), true);
+  }
+  for (const k of [0n, 1n, 31n, 32n, 33n, 52n, 53n, 63n, 64n, 65n, 127n, 128n, 1000n, 4095n, 4096n, 131072n]) {
+    for (const m of [2n ** k - 1n, 2n ** k, 2n ** k + 1n]) {
+      for (const [n, s] of [[m * m - 1n, m - 1n], [m * m, m], [m * m + 1n, m === 0n ? 1n : m]]) {
+        if (n < 0n || n > rT) continue;
+        const x = new WideInteger(n, 4096), r = x.sqrtRem();
+        assert.deepEqual([r.root.toBigInt(), r.remainder.toBigInt()], [s, n - s * s], `${k}`);
+        assert.equal(checkRoot(x, r), true);
+      }
+    }
+  }
+  const top = new WideInteger(rT, 4096).sqrtRem();
+  assert.deepEqual([top.root.toBigInt(), top.remainder.toBigInt(), top.root.limbs], [2n ** 131072n - 1n, 2n ** 131073n - 2n, 2048]);
+  assert.throws(() => new WideInteger(rT + 1n, 4096), refusal("BudgetSpent", { budget: 4096 }));
+  for (const n of [-1n, -(2n ** 127n), -rT]) {
+    assert.throws(() => new WideInteger(n, 4096).sqrtRem(), refusal("OutsideDomain", { operation: "a wide square root" }));
+    assert.throws(() => checkRoot(new WideInteger(n, 4096), new Root(new WideInteger(0n), new WideInteger(0n))),
+      refusal("OutsideDomain", { operation: "a wide square root" }));
+  }
+  const w = (v) => new WideInteger(v, 4096);
+  for (let n = 0n; n < 60n; n++) {
+    const s = rRoot(n), r = n - s * s;
+    const claims = [[s - 1n, r + 2n * s - 1n], [s + 1n, r - 2n * s - 1n], [-s, r], [s, -r], [0n, n], [2n * s, n - 4n * s * s]];
+    for (let a = s - 3n; a <= s + 3n; a++) for (let b = -3n; b <= 2n * s + 4n; b++) claims.push([a, b]);
+    for (const [a, b] of claims) {
+      assert.equal(checkRoot(w(n), new Root(w(a), w(b))), a === s && b === r, `${n}: ${a}, ${b}`);
+    }
+  }
+  const [zero, five, big, wide] = [w(0n), w(5n), w(rT), w(2n ** 130000n)];
+  for (const [n, a, b] of [[zero, big, zero], [five, big, zero], [five, wide, five], [five, zero, big], [five, big.neg(), big]]) {
+    assert.equal(checkRoot(n, new Root(a, b)), false);
+  }
+  assert.equal(checkRoot(new WideInteger((2n ** 64n - 1n) ** 2n + 5n, 2), new Root(new WideInteger(2n ** 64n - 1n, 1), new WideInteger(5n, 1))), true);
 });

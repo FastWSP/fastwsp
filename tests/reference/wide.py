@@ -2,12 +2,15 @@
 
 It is written from the published rules of the module and shares no code with it: the canonical bytes and their strict
 reading, the long division by digits with its two counts, Euclidean division, the greatest common divisor, the two
-checks by multiplication, the budget of a result, and the two text grammars. tests/test_wide.py compares the built
-package with it. A refusal is the exception Refused, carrying the kind of the library's refusal and the field that
+checks by multiplication, the budget of a result, the two text grammars, the floor of a square root by bisection with
+its check, and the nearest double to a fraction by its definition with its check. tests/test_wide.py compares the
+built package with it. A refusal is the exception Refused, carrying the kind of the library's refusal and the field that
 kind carries: the operation of OutsideDomain and Overflow, the budget of BudgetSpent.
 """
 import hashlib
+import math
 import re
+import struct
 from fractions import Fraction
 from math import gcd as _gcd
 
@@ -313,3 +316,132 @@ def parse_rational(text, budget):
     held(p, WORKING_LIMBS)
     held(q, WORKING_LIMBS)
     return fraction(-p if minus else p, q, budget)
+
+
+# ---- the floor of a square root ----
+
+ROOT = "a wide square root"
+
+
+def root_by_bisection(n):
+    """The largest s with s·s <= n, by a plain bisection: lo·lo <= n < hi·hi throughout."""
+    lo, hi = 0, 1 << ((n.bit_length() + 1) // 2 + 1)
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if mid * mid <= n:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def is_floor_root(n, s):
+    """Whether s is the floor of the square root of n, by the definition: s >= 0 and s·s <= n < (s + 1)·(s + 1)."""
+    return s >= 0 and s * s <= n < (s + 1) * (s + 1)
+
+
+def sqrt_rem(n, budget=MAX_LIMBS):
+    """The root s and the remainder n - s·s, each at n's budget; a negative n is refused. The root is found by the
+    bisection, so this is for numbers of a few thousand bits; a larger root is held to is_floor_root."""
+    if n < 0:
+        raise Refused("OutsideDomain", ROOT)
+    s = root_by_bisection(n)
+    return held(s, budget), held(n - s * s, budget)
+
+
+def check_root(n, root, remainder):
+    """The check of a claimed root and remainder, in its order: a negative n is refused; false for a negative root or
+    remainder, for a root of more bits than half those of n, rounded up, and for a remainder above twice the root;
+    then true exactly where root·root + remainder is n. It never refuses a number that is not negative."""
+    if n < 0:
+        raise Refused("OutsideDomain", ROOT)
+    if root < 0 or remainder < 0 or root.bit_length() > (n.bit_length() + 1) // 2 or remainder > 2 * root:
+        return False
+    return root * root + remainder == n
+
+
+# ---- the nearest 64-bit float ----
+
+NEAREST = "the nearest float"
+LARGEST = 0x7FEFFFFFFFFFFFFF  # the bits of the largest finite double
+TWO_1024 = Fraction(2**1024)  # the double after the largest, the exponent unbounded: significand 2^52, even
+OVERFLOW_AT = Fraction(2**1024 - 2**970)  # the midpoint of the largest double and 2^1024: the least magnitude refused
+
+
+def bits_of(d):
+    """The 64-bit encoding of a double."""
+    return struct.unpack("<Q", struct.pack("<d", d))[0]
+
+
+def double_of(b):
+    """The double of a 64-bit encoding."""
+    return struct.unpack("<d", struct.pack("<Q", b))[0]
+
+
+def _below(a):
+    """The largest double g with g <= a, for a Fraction 0 <= a < 2^1024. A candidate is formed on whole numbers by
+    truncation and then held to the definition: moved by math.nextafter until g <= a < the next double."""
+    if a < Fraction(1, 2**1074):
+        return 0.0
+    p, q = a.numerator, a.denominator
+    e = p.bit_length() - q.bit_length()
+    if Fraction(2) ** e > a:
+        e -= 1
+    shift = max(e, -1022) - 52
+    m = (p << -shift) // q if shift < 0 else p // (q << shift)
+    g = math.ldexp(float(m), shift)
+    while Fraction(g) > a:
+        g = math.nextafter(g, 0.0)
+    while True:
+        up = math.nextafter(g, math.inf)
+        if up == math.inf or Fraction(up) > a:
+            return g
+        g = up
+
+
+def nearest(p, q=1):
+    """The double nearest to p/q by the definition: the two doubles either side of |p/q| compared with it as
+    Fractions, the nearer taken and a tie to the one whose bits are even, the subnormals among them and 2^1024 past
+    the largest; p/q's sign kept, a zero result included; 0 gives +0.0. Refused with Overflow where the nearer, or
+    the even at a tie, is 2^1024."""
+    if q == 0:
+        raise Refused("OutsideDomain", "wide rational")
+    x = Fraction(p, q)
+    if x == 0:
+        return 0.0
+    a = abs(x)
+    if a >= TWO_1024:
+        raise Refused("Overflow", NEAREST)
+    g = _below(a)
+    up = math.nextafter(g, math.inf)
+    upper = TWO_1024 if up == math.inf else Fraction(up)
+    down, rise = a - Fraction(g), upper - a
+    if down < rise or (down == rise and bits_of(g) % 2 == 0):
+        d = g
+    else:
+        d = up
+    if d == math.inf:
+        raise Refused("Overflow", NEAREST)
+    return -d if x < 0 else d
+
+
+def check_nearest(p, q, claimed):
+    """The check of a claimed double, as its rule is stated: false for a NaN or an infinity; for 0, true exactly for
+    the bits 0; false where the sign bit is not p/q's sign; then, g being |claimed| and lo and hi the midpoints to its
+    neighbours (lo 0 for g = 0, and hi past the largest double halfway to 2^1024), true exactly where
+    lo <= |p/q| <= hi, an end allowed only where the claimed bits are even. It never refuses."""
+    if not math.isfinite(claimed):
+        return False
+    x, b = Fraction(p, q), bits_of(claimed)
+    if x == 0:
+        return b == 0
+    if b >> 63 != (x < 0):
+        return False
+    g_bits = b & (2**63 - 1)
+    g = Fraction(double_of(g_bits))
+    lo = Fraction(0) if g_bits == 0 else (Fraction(double_of(g_bits - 1)) + g) / 2
+    hi = (g + (TWO_1024 if g_bits == LARGEST else Fraction(double_of(g_bits + 1)))) / 2
+    a = abs(x)
+    if a < lo or a > hi:
+        return False
+    return b % 2 == 0 or lo < a < hi

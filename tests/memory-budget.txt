@@ -68,6 +68,8 @@ rust concept 181248
 rust align-runs 18432
 rust strong 3080192
 rust score-pairs 5219328
+rust wide-sqrt-4096 126976
+rust wide-nearest-4096 144384
 js load 1376256
 js forward 655360
 js stream 327680
@@ -132,3 +134,5 @@ js concept 393216
 js align-runs 131072
 js strong 1441792
 js score-pairs 5373952
+js wide-sqrt-4096 131072
+js wide-nearest-4096 65536

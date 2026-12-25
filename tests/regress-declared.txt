@@ -1,4 +1,3 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities SCORE-PAIRS-IN-ORDER is added after SCORE-CONFUSION: the share of (high, low) pairs a score puts in order, a tied pair one half, with the pairs in order, tied and out of order counted exactly, credited to Mann & Whitney 1947 and resting on NUM-RATIONAL (LLD §6.68)
-registry_records the registry holds 186 capabilities, with SCORE-PAIRS-IN-ORDER
+registry_capabilities WIDE-INTEGER and WIDE-RATIONAL are restated: WIDE-INTEGER names wide::Root and wide::check_root, the floor of a square root by Newton's iteration on whole numbers (Brent & Zimmermann's Algorithm 1.13) with its remainder, checked by one product and one sum; WIDE-RATIONAL names wide::check_nearest, the nearest 64-bit float with a tie to the even one, the subnormals included and a fraction past the largest float refused, checked against the midpoints to its neighbours (LLD §6.48)

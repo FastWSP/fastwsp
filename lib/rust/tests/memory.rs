@@ -140,7 +140,10 @@
 //! nodes found from its rows, each node with its part, its two trees and the cycle through every
 //! node, then the check of those parts; and `score-pairs`, a fold of pairs in order over the
 //! largest number of distinct scores, 65,536, item `i` of 200,000 scored `(7919 i mod 65,536)/7`
-//! and on the high side where `i` is even: the fold, then its pairs counted.
+//! and on the high side where `i` is even: the fold, then its pairs counted; `wide-sqrt-4096`, the
+//! floor of the square root of 2^262,144 − 1, the largest number of 4,096 limbs, with its
+//! remainder, then their check; and `wide-nearest-4096`, the nearest float to
+//! (2^262,144 − 1)/(2^262,144 − 3), a fraction of two parts of 4,096 limbs, then its check.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -182,7 +185,7 @@ use fastwsp::ground::token::{sentences, words};
 use fastwsp::ground::vec::{
     meet, verify_meeting, Coding, Family, Int16Vectors, Int8Vectors, Space,
 };
-use fastwsp::ground::wide::{WideInteger, WideRational};
+use fastwsp::ground::wide::{check_nearest, check_root, WideInteger, WideRational};
 use fastwsp::know::infer::{horn_closure, HornRules};
 use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::concept::{concepts, implications, verify_basis, verify_listing, Context};
@@ -1632,6 +1635,39 @@ fn main() {
     );
     assert!(peak <= 128 * MAX_SCORES, "{peak}");
     print("score-pairs", (peak, held));
+
+    // The design's bounds for a number of L limbs and for a fraction of parts of P and Q limbs:
+    // the root at most 8 (4 L + 8) bytes, the nearest float 8 (3 (P + Q) + 40), its check
+    // 8 (2 (P + Q) + 60).
+    let limbs = 4096_usize;
+    let one = WideInteger::new(1, 4096).expect("one");
+    let top = {
+        let mut bytes = format!("{:<23}\n", "wide integer + 4096").into_bytes();
+        bytes.extend(std::iter::repeat_n(0xff, 8 * limbs));
+        WideInteger::read(&bytes, 4096).expect("2^262,144 − 1")
+    };
+    let (peak, held, root) = measure(|| top.sqrt_rem().expect("the root"));
+    assert_eq!((root.root.limbs(), root.remainder.limbs()), (2048, 2049));
+    let (check, _, passed) = measure(|| check_root(&top, &root).expect("the check"));
+    assert!(passed);
+    let bound = 8 * (4 * limbs + 8);
+    assert!(peak <= bound && check <= bound, "{peak} {check} {bound}");
+    print("wide-sqrt-4096", (peak.max(check), held));
+    drop(root);
+
+    let below = top
+        .checked_sub(&one)
+        .and_then(|x| x.checked_sub(&one))
+        .expect("2^262,144 − 3");
+    let near = WideRational::new(&top, &below).expect("the fraction");
+    let (peak, held, float) = measure(|| near.nearest_f64().expect("the float"));
+    assert_eq!(float.to_bits(), 0x3ff0_0000_0000_0000);
+    let (check, _, passed) = measure(|| check_nearest(&near, float).expect("the check"));
+    assert!(passed);
+    let parts = 2 * limbs;
+    assert!(peak <= 8 * (3 * parts + 40), "{peak}");
+    assert!(check <= 8 * (2 * parts + 60), "{check}");
+    print("wide-nearest-4096", (peak.max(check), held));
 }
 
 /// The association case's counts for draw `i`: from `h = 2654435761 i mod 2^32`, the tokens

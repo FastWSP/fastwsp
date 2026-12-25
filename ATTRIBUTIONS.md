@@ -643,28 +643,44 @@ In order of publication. The notebook cites each one in the section that uses it
   Credited in `STAT-SELECTIVE`, and in `STAT-SELECTIVE-LEAN`, whose lean is the classifier f of the pair (f, g) that
   those definitions count.
 - Brent, R. P., & Zimmermann, P. (2010). Modern Computer Arithmetic. Version 0.5.9 of 7 October 2010, the electronic
-  version, cited by its printed pages. Chapter 1, whole numbers of several words in a fixed base, the sign held
-  apart: the sum with a carry from word to word and the difference with a borrow (Algorithm 1.1, IntegerAddition, pp.
-  2–3); the product one word of the multiplier at a time (Algorithm 1.2, BasecaseMultiply, p. 4), which they call
+  version, cited by its printed pages. Chapter 1, whole numbers of several words in a fixed base, the sign held apart:
+  the sum with a carry from word to word and the difference with a borrow (Algorithm 1.1, IntegerAddition, pp. 2–3);
+  the product one word of the multiplier at a time (Algorithm 1.2, BasecaseMultiply, p. 4), which they call
   "schoolbook multiplication" (p. 5); the division with remainder by a normalised divisor, each word of the quotient
   estimated from the dividend's top two words and the divisor's top one, the product subtracted and the divisor added
-  back while the result is negative (Algorithm 1.6, BasecaseDivRem, p. 15); Euclid's algorithm for the greatest
-  common divisor (Algorithm 1.16, EuclidGcd, p. 30); and text read and written in another base (Algorithms 1.23 and
-  1.24, IntegerInput and IntegerOutput, p. 38). Credited in `WIDE-INTEGER` and `WIDE-RATIONAL`, extended: the digit
-  size is a parameter of the one division kernel, so its rare steps are run on every dividend and divisor of a few
-  digits in a small base; the divisor is scaled by a multiplier where the book multiplies by a power of two; each
-  estimate is first lowered against the divisor's second digit, the closer estimate the book leaves as its Exercise
-  1.20 (p. 42), credited under Knuth (1998); that lowering and the add-back are each counted; every value carries a
-  budget of limbs and a result past it is refused; division is Euclidean; a fraction, which the chapter does not
-  treat, is divided once by the greatest common divisor of its two parts after every operation, so it is always in
-  lowest terms; and a quotient and a fraction are each checked by multiplication alone. Its worked numbers are among
-  the tests: the division of 766 970 544 842 443 844 by 862 664 913 (p. 16), two products (pp. 3 and 4) and the first
-  steps of Euclid's algorithm on 427 419 669 081 and 321 110 693 270 (p. 30). It is the record read, not the origin:
-  it sets the product, the division and Euclid's algorithm under the headings "Naive multiplication", "Naive
-  division" and "Naive GCD", and calls the division of its §1.4.1 "a classical division algorithm" (p. 23); for the
-  bound on the add-back it cites Theorem 4.3.1.B of Knuth, D. E. (1998), The Art of Computer Programming, third
-  edition, volume 2, Seminumerical Algorithms, Addison-Wesley, and it calls the same book "a good reference" for the
-  Euclidean algorithm (p. 45). Knuth's book has not yet been read here.
+  back while the result is negative (Algorithm 1.6, BasecaseDivRem, p. 15); Euclid's algorithm for the greatest common
+  divisor (Algorithm 1.16, EuclidGcd, p. 30); and text read and written in another base (Algorithms 1.23 and 1.24,
+  IntegerInput and IntegerOutput, p. 38); the floor of a square root by "an all-integer version of Newton's method"
+  (p. 26), which ends at the root from any start not below it, "any value u ≥ ⌊m^(1/2)⌋ works" (Algorithm 1.13,
+  SqrtInt, p. 27, its proof that of Theorem 1.7, pp. 27–28); and in chapter 3 the double format's integer significand
+  in [2^52, 2^53) with "emin = −1074, emax = 971" (p. 82), its subnormal numbers down to 2^−1074 (p. 83), the IEEE 754
+  mode of rounding "to nearest (with ties broken to even)" (p. 87), a result rounded first "as if the exponent range
+  was unbounded" and, outside the range, given as "±0 or ±∞ accordingly" (p. 88), and the round and sticky bits of
+  rounding to nearest (Table 3.1, p. 89). Credited in `WIDE-INTEGER` and `WIDE-RATIONAL`, extended: the digit size is
+  a parameter of the one division kernel, so its rare steps are run on every dividend and divisor of a few digits in a
+  small base; the divisor is scaled by a multiplier where the book multiplies by a power of two; each estimate is
+  first lowered against the divisor's second digit, the closer estimate the book leaves as its Exercise 1.20 (p. 42),
+  credited under Knuth (1998); that lowering and the add-back are each counted; every value carries a budget of limbs
+  and a result past it is refused; division is Euclidean; a fraction, which the chapter does not treat, is divided
+  once by the greatest common divisor of its two parts after every operation, so it is always in lowest terms; and a
+  quotient and a fraction are each checked by multiplication alone. The square root in `WIDE-INTEGER`, extended: it
+  starts from two to the power of half the bit length, rounded up, where the book starts from the number itself, gives
+  its remainder with it, takes the root of zero as zero, and is checked by one product and one sum. The nearest float
+  in `WIDE-RATIONAL`, extended: it is found by one division of whole numbers; below the normal range it rounds to the
+  subnormal numbers, where the book's three steps of p. 88 give ±0; a fraction whose nearest float would pass the
+  largest finite one is refused where the book says the standard gives an infinity; and a claimed float is checked
+  against the midpoints to its two neighbours. Its worked numbers are among the tests: the division of 766 970 544 842
+  443 844 by 862 664 913 (p. 16), two products (pp. 3 and 4), the first steps of Euclid's algorithm on 427 419 669 081
+  and 321 110 693 270 (p. 30), and the root of 123 456 789, 11 111 with the remainder 2 468, with the steps of SqrtInt
+  from it and from 12 000 (p. 26). It is the record read, not the origin: it sets the product, the division and
+  Euclid's algorithm under the headings "Naive multiplication", "Naive division" and "Naive GCD", and calls the
+  division of its §1.4.1 "a classical division algorithm" (p. 23); for the bound on the add-back it cites Theorem
+  4.3.1.B of Knuth, D. E. (1998), The Art of Computer Programming, third edition, volume 2, Seminumerical Algorithms,
+  Addison-Wesley, and it calls the same book "a good reference" for the Euclidean algorithm (p. 45). Knuth's book has
+  not yet been read here. SqrtInt, it says, "is described in" Cohen, H. (1993), A Course in Computational Algebraic
+  Number Theory (p. 45); for floating-point arithmetic it names the IEEE 754 standard "the main reference" (p. 121), so the
+  rounding rule is credited to the book as it states it, not to the standard; and for the conversion of floats it
+  names Steele and White, Gay and Clinger (p. 123). None of these has been read here.
 - McConnell, R. M., Mehlhorn, K., Näher, S., & Schweitzer, P. (2011). [Certifying
   algorithms](https://doi.org/10.1016/j.cosrev.2010.09.009). Computer Science Review, 5(2), 119–161; read in its
   preprint of August 30, 2010. A certifying algorithm "produces, with each output, a certificate or witness

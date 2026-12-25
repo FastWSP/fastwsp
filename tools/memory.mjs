@@ -22,7 +22,7 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
   "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong",
-  "score-pairs"];
+  "score-pairs", "wide-sqrt-4096", "wide-nearest-4096"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -819,6 +819,30 @@ if (isMainThread) {
       pairs.free();
     } else {
       line = false; // a release from before pairs in order
+    }
+  } else if (name === "wide-sqrt-4096" || name === "wide-nearest-4096") {
+    if (ground.wide?.checkNearest) {
+      const top = (1n << 262144n) - 1n;
+      if (name === "wide-sqrt-4096") {
+        const n = new ground.wide.WideInteger(top, 4096);
+        before = memory();
+        const root = n.sqrtRem();
+        const [s, r] = [root.root, root.remainder];
+        held = { sets: [n, root, s, r] };
+        if (s.limbs !== 2048 || r.limbs !== 2049 || !ground.wide.checkRoot(n, root)) {
+          throw new Error("memory: wide-sqrt-4096 found another root");
+        }
+      } else {
+        const near = new ground.wide.WideRational(top, top - 2n, 4096);
+        before = memory();
+        const float = near.nearestF64();
+        held = { sets: [near] };
+        if (float !== 1 || !ground.wide.checkNearest(near, float)) {
+          throw new Error("memory: wide-nearest-4096 found another float");
+        }
+      }
+    } else {
+      line = false; // a release from before the square root and the nearest float
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

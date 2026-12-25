@@ -7,6 +7,49 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::wide::WideInteger::sqrt_rem`, `Root` and `check_root` (WIDE-INTEGER): the floor of a square root with its
+  remainder, the one pair with s² + r = n and 0 ≤ r ≤ 2s, both at the number's budget, by Newton's iteration on whole
+  numbers (Brent & Zimmermann's SqrtInt) from two to the power of half the bit length, rounded up; a number below zero
+  is refused. `check_root` decides a claimed root and remainder by its signs and sizes, then one product and one sum,
+  and never divides.
+- `ground::wide::WideRational::nearest_f64` and `check_nearest` (WIDE-RATIONAL): the nearest 64-bit float to a wide
+  fraction, a tie going to the even one, the subnormal floats included and a zero keeping the fraction's sign, by one
+  long division of whole numbers rounded by its doubled remainder; a fraction of magnitude 2¹⁰²⁴ − 2⁹⁷⁰ or more, whose
+  nearest float would pass the largest finite one, is refused with `Overflow`. `check_nearest` reads a claimed float
+  by its bits and decides it against the midpoints to its two neighbours by the order of fractions, so it refuses
+  nothing, whatever the size of the fraction
+  ([§6.48 of the design](FASTWSP-SPEC-LLD.md#648-whole-numbers-and-fractions-of-any-size-under-a-budget-of-limbs-wide-integer-wide-rational)).
+- Python `fastwsp.ground.wide`: `WideInteger.sqrt_rem()`, `Root(root, remainder)`, `check_root`,
+  `WideRational.nearest_f64()`, `float(x)` and `check_nearest(value, claimed)`, which takes a `float` and refuses
+  anything else; JavaScript `ground.wide`: `sqrtRem()`, `Root`, `checkRoot`, `nearestF64()` and `checkNearest`, which
+  takes a `number` and refuses anything else.
+- The worked numbers of Brent & Zimmermann (2010) for the square root among the tests: the root of 123 456 789,
+  11 111 with the remainder 2 468, and the values SqrtInt passes through from that number and from 12 000 (p. 26).
+- The memory cases `wide-sqrt-4096` and `wide-nearest-4096`, in Rust, Python and JavaScript: the root of the largest
+  number of 4,096 limbs with its check, at a peak of 114,720 bytes in Rust, and the nearest float to a fraction of two
+  parts of 4,096 limbs with its check, at 131,120.
+- `tests/reference/wide.py` gains a plain reference for the square root and the nearest float, the slow and obvious
+  method in standard-library Python, written apart from the crate: the root as the largest whole number whose square
+  is not above the number, by bisection, with its remainder; the nearest float by its definition, the two floats
+  either side of the value found by `math.nextafter` and compared with it as `Fraction`s, the nearer taken and a tie
+  to the even one; and each check's verdict by its stated rule. `tests/test_wide.py` holds the built package to it on
+  every number to 2¹⁶, squares and their neighbours at every power of two below 2²⁶⁰ and at limb boundaries to the
+  ceiling, every fraction of parts below 2⁸, floats of three significands at every exponent with the midpoints to their
+  neighbours, the boundary of the refusal, fractions of two 4,096-limb parts, and claims forged one way at a time,
+  each refused while the true one passes; `tests/test_js_wide.mjs` holds the npm package to the same rows and
+  verdicts.
+
+### Changed
+
+- The registry entries of WIDE-INTEGER and WIDE-RATIONAL name the new items, the square root and the rounding as read
+  in Brent & Zimmermann, and what the library does differently: the start of the iteration, the remainder given with
+  the root, the subnormal floats where the book's three steps of its page 88 give zero, and a refusal where the book
+  says the standard gives an infinity.
+
 ## 0.9.18
 
 ### Added

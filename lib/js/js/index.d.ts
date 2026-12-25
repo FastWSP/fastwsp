@@ -283,12 +283,16 @@ export declare namespace ground {
     type DigitDivision = m.wide_DigitDivision;
     const Division: typeof m.wide_Division;
     type Division = m.wide_Division;
+    const Root: typeof m.wide_Root;
+    type Root = m.wide_Root;
     const WideInteger: typeof m.WideInteger;
     type WideInteger = m.WideInteger;
     const WideRational: typeof m.WideRational;
     type WideRational = m.WideRational;
     const checkDivision: typeof m.wide_check_division;
     const checkFraction: typeof m.wide_check_fraction;
+    const checkNearest: typeof m.wide_check_nearest;
+    const checkRoot: typeof m.wide_check_root;
     const divideDigits: typeof m.wide_divide_digits;
   }
 }

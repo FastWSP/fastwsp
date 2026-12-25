@@ -191,6 +191,7 @@ BUILT = {
     "fastwsp.ground.wide.WideRational.__truediv__(o)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction | str",
     "fastwsp.ground.wide.WideRational.__rtruediv__(o)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction | str",
     "fastwsp.ground.wide.WideRational.__richcmp__(o)": "{PyWideRational}",
+    "fastwsp.ground.wide.check_nearest(claimed)": "float",
     "fastwsp.measure.sample.Quantile.p ->": FRACTION,
     "fastwsp.measure.sample.Quantile.weight ->": FRACTION,
     "fastwsp.measure.sample.Quantile.lower ->": FRACTION,

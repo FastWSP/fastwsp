@@ -155,6 +155,12 @@ impl JsWideInteger {
         self.0.gcd(&o.0).map(JsWideInteger).map_err(refused)
     }
 
+    /// The floor of the square root and the remainder, a `Root`.
+    #[wasm_bindgen(js_name = sqrtRem)]
+    pub fn sqrt_rem(&self) -> Out<JsWideRoot> {
+        self.0.sqrt_rem().map(JsWideRoot).map_err(refused)
+    }
+
     /// -1, 0 or 1 as this number is below, equal to or above `o`.
     pub fn compare(&self, o: &JsWideInteger) -> i32 {
         self.0.cmp(&o.0) as i32
@@ -202,6 +208,38 @@ pub fn wide_check_division(
     claimed: &JsWideDivision,
 ) -> Out<bool> {
     wide::check_division(&dividend.0, &divisor.0, &claimed.0).map_err(refused)
+}
+
+/// The floor of a square root with its remainder: what `WideInteger.sqrtRem` returns and
+/// `checkRoot` checks.
+#[wasm_bindgen(js_name = wide_Root)]
+pub struct JsWideRoot(wide::Root);
+
+#[wasm_bindgen(js_class = wide_Root)]
+impl JsWideRoot {
+    #[wasm_bindgen(constructor)]
+    pub fn new(root: &JsWideInteger, remainder: &JsWideInteger) -> JsWideRoot {
+        JsWideRoot(wide::Root::new(root.0.clone(), remainder.0.clone()))
+    }
+
+    /// The root: the largest whole number whose square is not above the number.
+    #[wasm_bindgen(getter)]
+    pub fn root(&self) -> JsWideInteger {
+        JsWideInteger(self.0.root.clone())
+    }
+
+    /// The remainder: never negative, and at most twice the root.
+    #[wasm_bindgen(getter)]
+    pub fn remainder(&self) -> JsWideInteger {
+        JsWideInteger(self.0.remainder.clone())
+    }
+}
+
+/// Whether `claimed` is the floor of the square root of `n` with its remainder, by one product and
+/// one sum.
+#[wasm_bindgen]
+pub fn wide_check_root(n: &JsWideInteger, claimed: &JsWideRoot) -> Out<bool> {
+    wide::check_root(&n.0, &claimed.0).map_err(refused)
 }
 
 /// The quotient and remainder of two digit lists, with the count of the two rare steps.
@@ -335,6 +373,12 @@ impl JsWideRational {
             .map_err(refused)
     }
 
+    /// The nearest 64-bit float, a tie going to the even one; `Overflow` from `2^1024 − 2^970`.
+    #[wasm_bindgen(js_name = nearestF64)]
+    pub fn nearest_f64(&self) -> Out<f64> {
+        self.0.nearest_f64().map_err(refused)
+    }
+
     /// The fraction with its sign turned.
     pub fn neg(&self) -> JsWideRational {
         JsWideRational(self.0.negated())
@@ -391,4 +435,17 @@ pub fn wide_check_fraction(
     claimed: &JsWideRational,
 ) -> Out<bool> {
     wide::check_fraction(&numerator.0, &denominator.0, &claimed.0).map_err(refused)
+}
+
+/// Whether `claimed`, a `number` taken by its bits, is the float nearest to `value`. What is not a
+/// `number` is refused, never read as one.
+#[wasm_bindgen]
+pub fn wide_check_nearest(value: &JsWideRational, claimed: JsValue) -> Out<bool> {
+    let Some(claimed) = claimed.as_f64() else {
+        return Err(outside(
+            "a claimed float",
+            format!("{} is not a number", show(&claimed)),
+        ));
+    };
+    wide::check_nearest(&value.0, claimed).map_err(refused)
 }

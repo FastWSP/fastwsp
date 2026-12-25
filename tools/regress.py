@@ -1105,6 +1105,41 @@ def wide_rational():
             str(WideRational.parse("-12.5", 3)), str(WideRational.read(values[3].bytes(), 2)))
 
 
+@case("ground.wide.Root", "ground.wide.check_root", "ground.wide.check_nearest")
+def wide_root_and_float():
+    import struct
+    from fastwsp.ground.wide import Root, WideInteger, WideRational, check_nearest, check_root
+
+    def refused(call):
+        try:
+            return call()
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}: {e}"
+
+    def bits(x):
+        return struct.unpack("<Q", struct.pack("<d", x))[0]
+
+    roots = []
+    for n in (0, 1, 2, 3, 4, 17, 123456789, 2**64 - 1, 2**64, 2**127 - 1, 2**254, 2**4000 + 12345):
+        r = WideInteger(n, 64).sqrt_rem()
+        roots.append((str(r.root), str(r.remainder), r.root.budget, check_root(WideInteger(n), r),
+                      check_root(WideInteger(n), Root(r.root, r.remainder + 1))))
+    w = lambda n: WideInteger(n)
+    claims = [check_root(w(17), Root(w(a), w(b))) for a, b in ((4, 1), (3, 8), (5, -8), (-4, 1))]
+    floats = []
+    for n, d in ((0, 1), (1, 3), (-1, 10), (2**53 + 1, 1), (2**53 + 3, 1), (1, 2**1074), (1, 2**1075), (3, 2**1075),
+                 (-1, 2**1076), (2**53 - 1, 2**1075), ((2**53 - 1) * 2**971, 1), (2**1024 - 2**970 - 1, 1), (314159, 100000)):
+        x = WideRational(n, d, 64)
+        f = x.nearest_f64()
+        floats.append((bits(f), bits(float(x)), check_nearest(x, f), check_nearest(x, -f),
+                       check_nearest(x, float("nan"))))
+    refusals = [refused(lambda: w(-1).sqrt_rem()), refused(lambda: check_root(w(-1), Root(w(0), w(0)))),
+                refused(lambda: WideRational(2**1024 - 2**970).nearest_f64()),
+                refused(lambda: float(WideRational(-2**1024))),
+                refused(lambda: check_nearest(WideRational(1, 3), 1))]
+    return roots, claims, floats, refusals
+
+
 @case("ground.token.Tokens", "ground.token.words", "ground.token.sentences", "ground.token.check_words",
       "ground.token.check_sentences")
 def token_spans():
