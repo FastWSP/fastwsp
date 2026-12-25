@@ -1663,6 +1663,43 @@ def table_bytes():
              SplitGiven.read(given.bytes()).digest(), Observed.read(named).table.features])
 
 
+
+@case("make.concept.Context", "make.concept.Listing", "make.concept.next_intent", "make.concept.concepts",
+      "make.concept.verify_listing")
+def concept_closure():
+    from fastwsp.make.concept import Context, Listing, concepts, next_intent, verify_listing
+    tables = [(4, [[0, 1], [0, 2], [1, 2, 3], [0, 1, 2]]), (5, [[0, 1, 4], [0, 2], [1, 2, 3], [0, 1, 2, 4], [3]]),
+              (3, []), (0, [[], []]), (1, [[0]]), (1, [[]]), (130, [[0, 64, 129], [64, 65, 129]])]
+    out = []
+    for m, rows in tables:
+        c = Context(m, rows)
+        whole = concepts(c, None, 1 << 16)
+        part = concepts(c, whole.intents[0], 2)
+        out.append((c.text(), c.digest(), c.bytes(), c.objects, c.attributes, c.row(0), c.closure([]), c.extent([]),
+                    c.intent([]), whole.text(), whole.digest(), whole.bytes(), whole.intents, len(whole), whole.ended,
+                    whole.whole, whole.after, whole.last, part.digest(), part.after, next_intent(c, None),
+                    next_intent(c, whole.intents[-1]), verify_listing(c, whole), verify_listing(c, part)))
+    forged = Listing(5, None, [[], [2]])
+    return out, forged.digest(), verify_listing(Context(*tables[1]), forged)
+
+
+@case("make.concept.Basis", "make.concept.implications", "make.concept.verify_basis")
+def concept_implications():
+    from fastwsp.make.concept import Basis, Context, concepts, implications, verify_basis
+    tables = [(4, [[0, 1], [0, 2], [1, 2, 3], [0, 1, 2]]), (5, [[0, 1, 4], [0, 2], [1, 2, 3], [0, 1, 2, 4], [3]]),
+              (3, [[0], [1], [2]]), (3, []), (0, []), (2, [[]]), (130, [[0, 64, 129], [64, 65, 129]]),
+              (5, [[0, 1], [1, 2, 3], [3, 4], [2], [0, 2], [0, 1, 2, 3, 4]])]
+    out = []
+    for m, rows in tables:
+        c = Context(m, rows)
+        base = implications(c, 2**32 - 1)
+        whole = concepts(c, None, 1 << 16)
+        out.append((base.text(), base.digest(), base.bytes(), base.rules, len(base), base.attributes,
+                    base.closure([]), verify_basis(c, whole, base)))
+    forged = Basis(5, [((4,), (0, 1))])
+    c = Context(*tables[1])
+    return out, forged.digest(), verify_basis(c, concepts(c, None, 100), forged)
+
 @case("measure.oracle.Run", "measure.stat.Reply", "measure.oracle.Host",
       needs=("measure.oracle.Run.bytes", "measure.stat.Reply.bytes", "measure.oracle.Host.max_params"))
 def run_bytes():

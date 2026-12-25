@@ -260,22 +260,22 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 180);
+    assert_eq!(CAPABILITIES.len(), 182);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [129, 28, 8, 9, 6],
+        [131, 28, 8, 9, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 104);
+    assert_eq!(count(Capability::is_extension), 106);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 83, 87], "as published, extended, own");
+    assert_eq!(by_relation, [10, 85, 87], "as published, extended, own");
     assert_eq!(mean_cds(CAPABILITIES.iter()), "87.5");
     let by_band: Vec<usize> = Band::ALL
         .iter()
@@ -283,7 +283,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_band,
-        [92, 59, 14, 9, 6],
+        [92, 61, 14, 9, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -293,7 +293,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
     let want = [
         (62, "90.6"),
         (15, "92.2"),
-        (26, "91.4"),
+        (28, "91.0"),
         (16, "87.8"),
         (41, "89.9"),
         (12, "74.6"),
@@ -418,6 +418,8 @@ fn exactly_these_capabilities_are_implemented() {
             "DATA-BAYES-PREFIX",
             "FAULT-VARAM",
             "FAULT-INVISIBLE",
+            "CONCEPT-CLOSURE",
+            "CONCEPT-IMPLICATIONS",
             "BOUND-INTERVAL",
             "BOUND-LINEAR-RELAXATION",
             "BOUND-BRANCH-AND-BOUND",
@@ -887,7 +889,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [390, 119, 49]
+        [393, 119, 49]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));

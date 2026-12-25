@@ -21,7 +21,7 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "pattern-growth", "pattern-shared",
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
-  "tally-association", "meeting", "seed-choice", "pairing", "cheapest"];
+  "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -756,6 +756,27 @@ if (isMainThread) {
       held = answer[1];
     } else {
       line = false; // a release from before assignments
+    }
+  } else if (name === "concept") {
+    if (make.concept?.concepts) {
+      const { Context, concepts, implications, verifyBasis, verifyListing } = make.concept;
+      const lacking = new Context(12, Array.from({ length: 12 }, (_, g) => [...Array(12).keys()].filter((a) => a !== g)));
+      const alone = new Context(64, Array.from({ length: 64 }, (_, g) => [g]));
+      const whole = concepts(alone, undefined, 1 << 16);
+      before = memory();
+      const listing = concepts(lacking, undefined, 1 << 16);
+      const base = implications(alone, 2 ** 32 - 1);
+      if (listing.length !== 4096 || base.length !== 2016 || verifyListing(lacking, listing).length !== 0
+        || verifyBasis(alone, whole, base).length !== 0) {
+        throw new Error("memory: concept listed other sets");
+      }
+      listing.free();
+      base.free();
+      whole.free();
+      lacking.free();
+      alone.free();
+    } else {
+      line = false; // a release from before the closed sets of a table
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

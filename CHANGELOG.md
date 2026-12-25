@@ -7,6 +7,45 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `make::concept::Context`, `Listing`, `next_intent`, `concepts`, `verify_listing`, `MAX_OBJECTS`,
+  `MAX_ATTRIBUTES`, `MAX_CELLS` and `MAX_LISTED` (CONCEPT-CLOSURE), in the new module `make::concept`: a table of
+  objects and attributes, each object's row a `Bits` set of the attributes it has, taken and not copied, and its
+  closed sets, each set of attributes that is everything its group of objects shares, the group being every object
+  that has them all. `next_intent` gives the closed set that follows any set in one order, fixed by the smallest
+  attribute in which two sets differ, the set that holds it coming later; `concepts` lists the next closed sets from
+  any set, up to a stated count, as a `Listing` that goes on from its last set with nothing changed. Up to 1,024
+  attributes, 65,536 objects, 4,194,304 cells and 65,536 sets a listing. `verify_listing` reads the table and the
+  listing alone, closing each set by its own scan: a whole listing by meeting every listed set with every row, a part
+  by testing each set to be the next after the one before
+  ([§6.65 of the design](FASTWSP-SPEC-LLD.md#665-the-closed-sets-of-a-table-and-the-fewest-rules-that-hold-in-it-concept-closure-concept-implications)).
+- `make::concept::Basis`, `implications`, `verify_basis` and `MAX_RULES` (CONCEPT-IMPLICATIONS): the canonical base
+  of the rules that hold in a table, one rule for each pseudo-closed set, its premise that set and its conclusion
+  what the set's closure adds to it, the premises in the order: every rule of the table follows from it, and no list
+  of fewer rules does, the minimal family of Guigues & Duquenne (1986), with the pseudo-closed sets as Borchmann
+  (2012) defines them. The walk meets the closed and the pseudo-closed sets in the order, one unit of a stated budget
+  each, and is refused with `BudgetSpent` past the budget and with `OutsideDomain` past 65,536 rules: no part of a
+  base is given. `Basis::closure` is the least set that holds a set and keeps every rule. `verify_basis` proves from
+  the table and the whole listing of its closed sets that a list of rules is the canonical base, calling nothing of
+  what made it.
+- Python `fastwsp.make.concept.Context`, `Listing`, `Basis`, `next_intent`, `concepts`, `verify_listing`,
+  `implications` and `verify_basis`, a set given as any sequence of whole numbers and given back as a tuple of its
+  members, an absent set `None`; JavaScript `make.concept.Context`, `Listing`, `Basis`, `nextIntent`, `concepts`,
+  `verifyListing`, `implications` and `verifyBasis`, a set a frozen array of its members and an absent one
+  `undefined`. The bindings live in `lib/python/src/concept.rs` and `lib/js/src/concept.rs`, and the Node tests in
+  `tests/test_js_concept.mjs`.
+- The memory case `concept`, in Rust, Python and JavaScript: the 4,096 closed sets of a table of 12 objects and 12
+  attributes listed and checked, and the base of 2,016 rules of a table of 64 objects and 64 attributes made and
+  checked, held in Rust to the bounds the design states.
+- `tests/reference/concept.py`, a plain reference for the closed sets of a table and its canonical base, written
+  apart from the method in standard-library Python, which tries every set of attributes;
+  `tests/test_concept_reference.py` holds the built package to it on every table of up to four objects and four
+  attributes, on tables crossing a word, on every limit and one past it, on the minimal nodes of Guigues & Duquenne
+  (1986) by their own definitions, and on 141,103 forged listings and 75,200 forged bases.
+
 ## 0.9.14
 
 ### Added

@@ -331,6 +331,19 @@ export declare namespace make {
     const step: typeof m.build_step;
     const xor: typeof m.build_xor;
   }
+  namespace concept {
+    const Basis: typeof m.concept_Basis;
+    type Basis = m.concept_Basis;
+    const Context: typeof m.concept_Context;
+    type Context = m.concept_Context;
+    const Listing: typeof m.concept_Listing;
+    type Listing = m.concept_Listing;
+    const concepts: typeof m.concept_concepts;
+    const implications: typeof m.concept_implications;
+    const nextIntent: typeof m.concept_next_intent;
+    const verifyBasis: typeof m.concept_verify_basis;
+    const verifyListing: typeof m.concept_verify_listing;
+  }
   namespace data {
     const BayesPrefix: typeof m.BayesPrefix;
     type BayesPrefix = m.BayesPrefix;

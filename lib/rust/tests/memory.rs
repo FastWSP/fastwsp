@@ -127,9 +127,13 @@
 //! and of the second at slot `3 k` with 1, met, then the check of that meeting; `seed-choice`,
 //! one weighted draw from 2^20 weights of 1 on the stream `choice` of seed 7, then the check of
 //! that draw; `pairing`, a largest pairing of 65,536 pairs between sides of 4,096, left node `a`
-//! with the right nodes `(17 a + 257 t) mod 4,096` for `t` below 16, then its check; and
-//! `cheapest`, a cheapest assignment of a table of side 128, cell `(i, j)` of cost
-//! `(7 i j + i + 3 j) mod 101` and cell `(0, 0)` forbidden, then its check.
+//! with the right nodes `(17 a + 257 t) mod 4,096` for `t` below 16, then its check; `cheapest`,
+//! a cheapest assignment of a table of side 128, cell `(i, j)` of cost `(7 i j + i + 3 j) mod
+//! 101` and cell `(0, 0)` forbidden, then its check; and `concept`, the 4,096 closed sets of the
+//! table of 12 objects and 12 attributes in which object `g` has every attribute but `g`,
+//! listed, then the check of that listing, and the base of 2,016 rules of the table of 64
+//! objects and 64 attributes in which object `g` has attribute `g` alone, then the check of that
+//! base.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -174,6 +178,7 @@ use fastwsp::ground::vec::{
 use fastwsp::ground::wide::{WideInteger, WideRational};
 use fastwsp::know::infer::{horn_closure, HornRules};
 use fastwsp::law::table::{Keep, Point, Role};
+use fastwsp::make::concept::{concepts, implications, verify_basis, verify_listing, Context};
 use fastwsp::make::data::{
     bayes_prefix, from_points, from_rule, verify_bayes_prefix, NaiveBayesFold, ObservedFold, Points,
 };
@@ -1459,6 +1464,43 @@ fn main() {
     assert!(reasons.is_empty());
     assert!(peak <= 8 * n + n / 2 + 64, "{peak}");
     eprintln!("verify_cheapest of a second, side {n}: peak {peak}");
+    drop(ones);
+
+    // A listing holds its sets and a few more; a base its rules and a few sets more (LLD §6.65).
+    let set = |n: usize, m: &[usize]| Bits::from_members(n, m).expect("a set");
+    let lacking: Vec<Bits> = (0..12)
+        .map(|g| set(12, &(0..12).filter(|&a| a != g).collect::<Vec<_>>()))
+        .collect();
+    let table = Context::new(12, lacking).expect("a table");
+    let (peak, held, listing) = measure(|| concepts(&table, None, 1 << 16).expect("a listing"));
+    assert_eq!(listing.len(), 4_096);
+    // (k + 4)(8w + 32) + 64 at k = 4,096 and w = 1, and half the sets' places again while the
+    // list grows.
+    assert!(peak <= 4_100 * 40 + 64 + 2_048 * 32, "{peak}");
+    let (check, _, reasons) = measure(|| verify_listing(&table, &listing).expect("reasons"));
+    assert!(reasons.is_empty() && check <= 4 * 40 + 1_024, "{check}");
+    let alone: Vec<Bits> = (0..64).map(|g| set(64, &[g])).collect();
+    let diagonal = Context::new(64, alone).expect("a table");
+    let whole = concepts(&diagonal, None, 1 << 16).expect("a listing");
+    let (base_peak, base_held, base) =
+        measure(|| implications(&diagonal, u32::MAX).expect("a base"));
+    assert_eq!(base.len(), 2_016);
+    // (2r + 5)(8w + 32) + 64 at r = 2,016 and w = 1, and half the rules' places again while the
+    // list grows.
+    assert!(base_peak <= 4_037 * 40 + 64 + 1_024 * 48, "{base_peak}");
+    let (base_check, _, reasons) =
+        measure(|| verify_basis(&diagonal, &whole, &base).expect("reasons"));
+    assert!(
+        reasons.is_empty() && base_check <= 6 * 40 + 1_024,
+        "{base_check}"
+    );
+    print(
+        "concept",
+        (
+            peak.max(check).max(base_peak).max(base_check),
+            held.max(base_held),
+        ),
+    );
 }
 
 /// The association case's counts for draw `i`: from `h = 2654435761 i mod 2^32`, the tokens

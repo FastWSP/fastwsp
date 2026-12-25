@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 180 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 182 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -127,6 +127,8 @@ How is a network, a table or a broken network produced from a specification?
 | [`DATA-BAYES-PREFIX`](crate::make::data::BayesPrefix) | the fewest words that prove naive Bayes's leading class past given odds, or that none do | certified | 87 |
 | [`FAULT-VARAM`](crate::make::fault::plant) | the four planted faults | exact | 100 |
 | [`FAULT-INVISIBLE`](crate::make::fault::is_invisible) | invisibility check | exact | 100 |
+| [`CONCEPT-CLOSURE`](crate::make::concept::Context) | every group that is all the items sharing some attributes, each named by what it shares, in one order | exact | 90 |
+| [`CONCEPT-IMPLICATIONS`](crate::make::concept::Basis) | the fewest rules that hold in a table and entail every other | exact | 83 |
 
 ## [`know`]
 

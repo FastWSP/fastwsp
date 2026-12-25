@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `vectors-int16`, `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association`, `meeting`, `seed-choice`, `pairing` and `cheapest`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association`, `meeting`, `seed-choice`, `pairing`, `cheapest` and `concept`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -40,7 +40,7 @@ CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "ta
          "pattern-growth", "pattern-shared",
          "claim-record", "in-force", "exposure",
          "many-coders", "block-test",
-         "tally-association", "meeting", "seed-choice", "pairing", "cheapest"]
+         "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -712,6 +712,19 @@ def case(name):
         answer = cheapest(n, costs)
         if answer[0] != "found" or verify_cheapest(n, costs, answer):
             raise SystemExit("memory: the table has no cheapest assignment")
+    elif name == "concept":
+        try:
+            from fastwsp.make.concept import Context, concepts, implications, verify_basis, verify_listing
+        except ImportError:
+            return None  # a release from before the closed sets of a table: no line
+        lacking = Context(12, [[a for a in range(12) if a != g] for g in range(12)])
+        alone = Context(64, [[g] for g in range(64)])
+        whole = concepts(alone, None, 1 << 16)
+        before = peak_rss()
+        listing = concepts(lacking, None, 1 << 16)
+        base = implications(alone, 2**32 - 1)
+        if len(listing) != 4096 or len(base) != 2016 or verify_listing(lacking, listing) or verify_basis(alone, whole, base):
+            raise SystemExit("memory: concept listed other sets")
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

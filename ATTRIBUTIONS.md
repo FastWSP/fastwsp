@@ -330,6 +330,29 @@ In order of publication. The notebook cites each one in the section that uses it
   its worked example on Table 1 (gains 0.246, 0.029, 0.151 and 0.048 bits), and the split information IV(A) (§7).
   Credited in `STAT-INFORMATION-GAIN`, extended: any number of classes, the gain held exactly as a sum of k·log₂k
   terms, so two gains compare exactly and a tie is given whole.
+- Guigues, J. L., & Duquenne, V. (1986). [Familles minimales d'implications informatives résultant d'un tableau de
+  données binaires](http://www.numdam.org/item?id=MSH_1986__95__5_0). Mathématiques et sciences humaines, 95, 5–18;
+  read in the copy Numdam digitised. From a table of subjects and traits, which it calls a "contexte" "après
+  Wille(1982)" (p. 5), it seeks the minimal subfamilies of the implications of the table, those "résumant le contexte
+  sans perte d'information" (p. 6, summing up the table without loss of information), and finds that "toutes ces
+  sous-familles ont même cardinal et sont indexées par un sous-ensemble de noeuds que nous appelons les noeuds
+  minimaux" (p. 6: all these subfamilies have the same number of members and are indexed by a subset of nodes, which
+  it calls the minimal nodes). Its theorem (p. 16): every minimal subfamily that entails the whole family "est de la
+  forme" A → A'' for A in "un système de représentants des classes d'équivalences des noeuds minimaux", and "Le
+  cardinal" of such a family "est égal au cardinal de No", the set of minimal nodes. Its worked table of six subjects
+  and five traits, with its ten concepts (p. 8, Fig. 1), and its six minimal nodes, e, ad, bc, bd, cd and bcde, with
+  "6 implications informatives" (p. 16) are a test of `CONCEPT-IMPLICATIONS`, whose premises on that table are those
+  six nodes. Credited in `CONCEPT-IMPLICATIONS` for the minimal family and its size, extended: each premise is the
+  pseudo-closed set itself, as Borchmann (2012) defines it, and each rule gives only what its premise does not already
+  hold; the work is cut by a stated budget and a stated count of rules; and a checker proves from the table and the
+  whole listing of its closed sets that the list is the canonical base. Its pp. 12 to 14 define the minimal nodes, by a
+  pre-saturation (4), a saturation (10), a node of non-redundancy (12) and a minimal node (14); taken with every
+  implication of the table they are exactly the pseudo-closed sets on its own table and on every table of up to four
+  objects and four attributes, which the tests check, and each node lies in its own class (p. 14), so on those tables
+  the base is its minimal family with the nodes as the representatives. That its minimal nodes are the pseudo-closed
+  sets of every table is not claimed here: the pages read do not prove it. For programs that find such families it
+  names Duquenne (1984) and Ganter (1984, "Two basic algorithms in concept analysis", THD Preprint 831, Darmstadt);
+  neither has been read here.
 - Rivest, R. L. (1987). [Learning decision lists](https://doi.org/10.1007/BF00058680). Machine Learning, 2(3),
   229–246. The decision list, the form of a rule list and of a reading. Credited in `BUILD-DECISION-LIST` and
   `READ-DECISION-LIST`, named after the method.
@@ -618,6 +641,21 @@ In order of publication. The notebook cites each one in the section that uses it
   Lemma 1 (§2) bounds each count: never above the true one, and below it by at most (n − n̂) / (k + 1), n̂ the sum of
   the counters. Credited in `TABLE-KEEP`, whose k commonest merge this way, and in `TALLY-HEAVY`, which gives every
   count with that bound.
+- Borchmann, D. (2012). [A General Form of Attribute Exploration](https://arxiv.org/abs/1202.4824).
+  arXiv:1202.4824, TU Dresden, 22 February 2012. Its §2 sets out a table of objects and attributes ("a formal
+  context"), its two "derivation operators", and the "canonical base" of a table's implications, one rule for each
+  "pseudoclosed" set, which "has minimal cardinality among all bases"; its Definition 4 the "lectic" order of sets; its
+  Algorithm 5 the walk from one closed or pseudo-closed set to the next. Credited in `CONCEPT-CLOSURE` as the earliest
+  record of the closed sets of a table taken in the lectic order that has been read, extended: the step to the next
+  closed set is the crate's own derivation from the order's definition, a listing stops at a stated count and goes on
+  from any set, and a checker reads the table and the listing alone. For that step the record names "the
+  Next-Closure algorithm" of Ganter ("Two basic algorithms in concept analysis", as it cites it in the proceedings of
+  ICFCA 2010, pages 312 to 340), and for the field Ganter and Wille (*Formal Concept Analysis: Mathematical
+  Foundations*, Springer, 1999); neither has yet been read here. Credited in `CONCEPT-IMPLICATIONS`, beside Guigues
+  and Duquenne (1986), for the definition of a pseudo-closed set the crate keeps word for word and for the walk,
+  extended: each rule gives only what its premise does not already hold, the work is cut by a stated budget and a
+  stated count of rules, and a checker proves from the table and the whole listing of its closed sets that the list is
+  the canonical base. The record names no source for the canonical base, and does not name Guigues or Duquenne.
 - Fagerland, M. W., Lydersen, S., & Laake, P. (2013). [The McNemar test for binary matched-pairs data: mid-p and
   asymptotic are better than exact conditional](https://doi.org/10.1186/1471-2288-13-91). BMC Medical Research
   Methodology, 13, 91; open access, CC BY 2.0. Given the n discordant pairs, the count of one kind is binomial

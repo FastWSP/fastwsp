@@ -3,6 +3,7 @@
 //! It may use only `ground`, `law`.
 
 pub mod build;
+pub mod concept;
 pub mod data;
 pub mod fault;
 pub mod grow;

@@ -10,6 +10,7 @@ mod align;
 mod assign;
 mod bayes_prefix;
 mod bytes;
+mod concept;
 mod fact;
 mod graph_parts;
 mod infer;
@@ -9060,5 +9061,6 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     num_shown::register(m)?;
     seed_draw::register(m)?;
     assign::register(m)?;
+    concept::register(m)?;
     Ok(())
 }

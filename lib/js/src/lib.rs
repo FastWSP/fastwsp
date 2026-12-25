@@ -18,6 +18,7 @@ mod align;
 mod assign;
 mod bayes_prefix;
 mod bytes;
+mod concept;
 mod fact;
 mod graph_parts;
 mod infer;
