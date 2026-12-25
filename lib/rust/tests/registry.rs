@@ -260,30 +260,30 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 167);
+    assert_eq!(CAPABILITIES.len(), 172);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [121, 26, 8, 6, 6],
+        [125, 26, 8, 7, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 91);
+    assert_eq!(count(Capability::is_extension), 96);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 74, 83], "as published, extended, own");
-    assert_eq!(mean_cds(CAPABILITIES.iter()), "87.9");
+    assert_eq!(by_relation, [10, 77, 85], "as published, extended, own");
+    assert_eq!(mean_cds(CAPABILITIES.iter()), "87.8");
     let by_band: Vec<usize> = Band::ALL
         .iter()
         .map(|b| count(|c| c.band() == *b))
         .collect();
     assert_eq!(
         by_band,
-        [87, 54, 14, 6, 6],
+        [90, 55, 14, 7, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -295,7 +295,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         (15, "92.2"),
         (26, "91.4"),
         (16, "87.8"),
-        (36, "90.6"),
+        (41, "89.9"),
         (12, "74.6"),
         (8, "48.8"),
     ];
@@ -449,6 +449,8 @@ fn exactly_these_capabilities_are_implemented() {
             "STAT-INFORMATION-GAIN",
             "STAT-MCNEMAR",
             "STAT-MCNEMAR-MID-P",
+            "STAT-FLEISS",
+            "STAT-PERMUTATION-BLOCK",
             "RANK-BM25",
             "RANK-PAGERANK",
             "RANK-PRECISION-AT-K",
@@ -458,6 +460,9 @@ fn exactly_these_capabilities_are_implemented() {
             "LEDGER-HASH-CHAIN",
             "SCORE-CONFUSION",
             "LEDGER-REPLAY",
+            "LEDGER-CLAIM",
+            "LEDGER-SUPERSEDE",
+            "LEDGER-EXPOSURE",
             "RANK-COLLECTION-BYTES",
             "RANK-MATCH",
             "SAMPLE-QUANTILE",
@@ -854,7 +859,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [366, 119, 48]
+        [374, 119, 49]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));

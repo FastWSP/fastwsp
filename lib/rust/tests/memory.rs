@@ -109,7 +109,16 @@
 //! the check of that answer; `pattern-growth`, the automaton of `seq[star(class 97-98), a, class
 //! 97-98 (10 times)]`, 2,049 states of 4 letters; `pattern-shared`, the automaton of
 //! `seq[star(C), C (15 times)]`, `C` the class of the 512 symbols 0, 2, ..., 1,022, 17 states of
-//! 1,024 letters, whose states share `C`'s ranges.
+//! 1,024 letters, whose states share `C`'s ranges; `claim-record`, a check of a claim of 1 MiB
+//! with 16 reasons of 64 bytes recorded, and its record written; `in-force`, the ruling in force
+//! for a key among 8,192 rulings, a chain of 4,096 of that key and 4,096 of another, then the
+//! check of that answer;
+//! `exposure`, 65,536 calls counted against 4,096 differing arguments, then the plain recount. After
+//! it the run counts, with no line, 32,768 calls against 32,768 differing arguments, the most that
+//! may be read, and their recount. Then `many-coders`, the agreement of three coders over 65,536
+//! categories, 100,000 items added by their labels, item `i` labelled `i`, `7 i` and `13 i` modulo
+//! the categories, and its value; and `block-test`, the block test of 65,536 units in pairs, unit `i` of value `i mod 7` and weight
+//! 1 or −1 by turns, 100 arrangements drawn from seed 1 on the stream `memory`, under both tails.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -152,13 +161,19 @@ use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::data::{
     bayes_prefix, from_points, from_rule, verify_bayes_prefix, NaiveBayesFold, ObservedFold, Points,
 };
+use fastwsp::measure::ledger::{
+    exposure, in_force, verify_exposure, verify_in_force, Claim, Ruling, Verdict, ZERO,
+};
 use fastwsp::measure::rank::{
     average_precision, best_match, discounted_cumulated_gain, normalized_discounted_cumulated_gain,
     pagerank, Collection,
 };
 use fastwsp::measure::sample::{proportion, quantile};
 use fastwsp::measure::score::{Confusion, MAX_CLASSES};
-use fastwsp::measure::stat::{mcnemar, split_gain, ChoiceFold, Permutations, TwoWayFold};
+use fastwsp::measure::stat::{
+    block_test, mcnemar, split_gain, verify_block_test, verify_many_coders, ChoiceFold,
+    ManyCodersFold, Permutations, Tail, TwoWayFold,
+};
 use fastwsp::search::repair::{averaged_perceptron, perceptron, winnow, Winnow};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -1190,6 +1205,127 @@ fn main() {
     assert!(peak < 5_636_096);
     assert!(held <= kept(states, letters, &shared));
     print("pattern-shared", (peak, held));
+    drop((collection, documents));
+
+    let claim = vec![b'c'; 1 << 20];
+    let reasons: Vec<String> = (0..16).map(|i| format!("{i:064}")).collect();
+    let (peak, held, record) = measure(|| {
+        let c = Claim::new(&claim, b"", "a checker", Verdict::Refused, reasons).expect("a claim");
+        let bytes = c.bytes();
+        (c, bytes)
+    });
+    // The design's formulas: the value keeps the checker's name and the reasons it is given, 24
+    // bytes a reason and 512 more; its bytes at most 6 T + 96 f + 4,096 beside it, for T bytes of
+    // f fields. The claim's own bytes are hashed where they lie.
+    let (t, f) = (record.1.len(), 10 + 16);
+    assert!(peak <= 9 + 16 * 64 + 24 * 16 + 512 + 6 * t + 96 * f + 4096);
+    print("claim-record", (peak, held));
+    drop((record, claim));
+
+    let mut rulings = Vec::with_capacity(8192);
+    for key in ["rate", "other"] {
+        let mut before = ZERO.to_string();
+        for i in 0..4096 {
+            let r = Ruling::new(key, &before, &i.to_string()).expect("a ruling");
+            before = r.id();
+            rulings.push(r);
+        }
+    }
+    rulings.reverse();
+    let (peak, held, answer) = measure(|| in_force(&rulings, "rate").expect("an answer"));
+    assert_eq!(answer.ids().len(), 4096);
+    let longest = rulings.iter().map(|r| r.bytes().len()).max().unwrap_or(0);
+    // 160 bytes a ruling of the key, 6 times the longest ruling's bytes and 4,096 more.
+    assert!(peak <= 160 * 4096 + 6 * longest + 4096);
+    print("in-force", (peak, held));
+    let (peak, _, reasons) =
+        measure(|| verify_in_force(&rulings, "rate", &answer).expect("a check"));
+    assert!(reasons.is_empty());
+    assert!(peak <= 160 * 4096 + 6 * longest + 4096);
+    drop((answer, rulings));
+
+    let differ: Vec<Vec<u8>> = (0..4096_u32).map(|i| i.to_be_bytes().to_vec()).collect();
+    let calls: Vec<Vec<u8>> = (0..65_536_u32)
+        .map(|i| {
+            (i.wrapping_mul(2_654_435_761) % 8192)
+                .to_be_bytes()
+                .to_vec()
+        })
+        .collect();
+    let (peak, held, counted) = measure(|| exposure(&calls, &differ).expect("an exposure"));
+    // 16 bytes a differing argument and 512 more.
+    assert!(peak <= 16 * differ.len() + 512);
+    print("exposure", (peak, held));
+    let (peak, _, reasons) =
+        measure(|| verify_exposure(&calls, &differ, &counted).expect("a recount"));
+    assert!(reasons.is_empty());
+    assert!(peak <= 16 * differ.len() + 512);
+    // The most calls times differing arguments that may be read, 2^30, counted and recounted.
+    let differ: Vec<Vec<u8>> = (0..32_768_u32).map(|i| i.to_be_bytes().to_vec()).collect();
+    let calls: Vec<Vec<u8>> = differ.iter().rev().cloned().collect();
+    let most = exposure(&calls, &differ).expect("the most");
+    assert_eq!((most.exposed(), most.met()), (32_768, 32_768));
+    assert!(verify_exposure(&calls, &differ, &most)
+        .expect("a recount")
+        .is_empty());
+    drop((calls, differ, most));
+
+    // The design's formula: 16 bytes a category for the fold (its counts and one row of scratch),
+    // 8 a category for the value, whatever the number of items.
+    let k = 1 << 16;
+    let (peak, held, value) = measure(|| {
+        let mut fold = ManyCodersFold::new(k, 3).expect("a fold");
+        for i in 0..100_000 {
+            fold.add_labels(&[i % k, 7 * i % k, 13 * i % k])
+                .expect("an item");
+        }
+        fold.result().expect("the value")
+    });
+    assert_eq!((value.items(), value.counts().len()), (100_000, k));
+    assert!(peak <= 16 * k + 64 + 8 * k + 160 + 512);
+    print("many-coders", (peak, held));
+    // The checker holds its own counts of the categories, 16 bytes each, and reads the table once.
+    let table: Vec<Vec<u64>> = (0..1_000_u64)
+        .map(|i| {
+            (0..1_024_u64)
+                .map(|c| u64::from(c == i % 1_024) * 3)
+                .collect()
+        })
+        .collect();
+    let value = fastwsp::measure::stat::many_coders(&table, 3).expect("the value");
+    let (peak, _, reasons) = measure(|| verify_many_coders(&table, 3, &value).expect("reasons"));
+    assert!(reasons.is_empty());
+    assert!(peak <= 16 * 1_024 + 512);
+    drop((table, value));
+
+    // The design's formula: 8 bytes a unit for the one arrangement it judges, and 16 a block (the
+    // blocks of the arrangements and the value's own); the data are hashed as they are written.
+    let n = 1 << 16;
+    let values: Vec<Rational> = (0..n).map(|i| Rational::integer(i as i128 % 7)).collect();
+    let weights: Vec<Rational> = (0..n)
+        .map(|i| Rational::integer(if i % 2 == 0 { 1 } else { -1 }))
+        .collect();
+    let blocks = vec![2; n / 2];
+    let bound = 8 * n + 16 * blocks.len() + 512;
+    let (peak, held, test) = measure(|| {
+        block_test(
+            &values,
+            &weights,
+            &blocks,
+            Tail::Both,
+            100,
+            Seed(1),
+            "memory",
+        )
+        .expect("a test")
+    });
+    assert_eq!((test.arrangements(), test.exact()), (100, false));
+    assert!(peak <= bound && peak <= 184 * n + 608);
+    print("block-test", (peak, held));
+    let (peak, _, reasons) =
+        measure(|| verify_block_test(&values, &weights, &test).expect("reasons"));
+    assert!(reasons.is_empty());
+    assert!(peak <= bound && peak <= 184 * n + 608);
 }
 
 /// The tally cases' 100,000 tokens of so many names: token `i` is `w` followed by the top of

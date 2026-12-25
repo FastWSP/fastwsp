@@ -1,4 +1,4 @@
-//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test; two coders' agreement beyond chance; a segmentation against a reference; information gain, and the largest chosen exactly; the exact McNemar test and its mid-p.
+//! `stat`: standard error and paired SE; false gain from choosing; offer and choice; width against depth; four gains; success rules fixed before a run; coverage and risk of a classifier that may abstain; the lean of a classifier that may abstain, and answers that never came; the two-way analysis of variance; the permutation test; two coders' agreement beyond chance; a segmentation against a reference; information gain, and the largest chosen exactly; the exact McNemar test and its mid-p; many coders' agreement beyond chance; a weighted sum judged against its arrangements within blocks.
 //!
 //! Capabilities, indexed in [`crate::registry::CAPABILITIES`]:
 //!
@@ -19,6 +19,8 @@
 //! - STAT-INFORMATION-GAIN information gain, chosen exactly, a tie given whole: [`information_gain`], [`split_gain`], [`InformationGain`], [`choose`], [`Choice`], [`ChoiceFold`], [`GAIN_WHOLE_BITS`], implemented
 //! - STAT-MCNEMAR the exact McNemar test, exact where it fits and always enclosed: [`mcnemar`], [`McNemar`], [`MCNEMAR_STEPS`], implemented
 //! - STAT-MCNEMAR-MID-P the McNemar test's mid-p, exact where it fits and always enclosed: [`mcnemar`], [`McNemar`], [`MCNEMAR_STEPS`], implemented
+//! - STAT-FLEISS many coders' agreement beyond chance, one distribution for all: [`many_coders`], [`ManyCoders`], [`ManyCodersFold`], [`verify_many_coders`], [`MANY_CODERS_CATEGORIES`], implemented
+//! - STAT-PERMUTATION-BLOCK a weighted sum judged against its arrangements within blocks, as a value that replays: [`block_test`], [`BlockTest`], [`Tail`], [`verify_block_test`], [`BLOCK_TEST_UNITS`], [`BLOCK_TEST_STEPS`], implemented
 //!
 //! The laws of NB §8, in exact arithmetic wherever the law is rational. The probabilities of
 //! offer, choice, width and depth are exact, and so are the squares of the standard errors; a
@@ -32,9 +34,11 @@
 //! permutation test within blocks judges whether a statistic is larger than its arrangements
 //! give by chance, with Phipson and Smyth's (2010) p-value: the crate deals the arrangements and
 //! judges, and the caller, who computes the statistic, is never called.
+//! The block test is that test with the statistic declared as data, a weighted sum, so that its
+//! answer is a value with its key that a checker replays.
 //!
 //! Two more compare two readings of the same items. Cohen's kappa and Scott's pi say how far two coders agree
-//! beyond chance, and Pk and WindowDiff how far a segmentation of a text agrees with a reference one, by a probe
+//! beyond chance, multi-pi how far many coders do, and Pk and WindowDiff how far a segmentation of a text agrees with a reference one, by a probe
 //! of `k` units; every one is exact.
 //!
 //! One more chooses among attributes by what their values tell of a class: Quinlan's (1986) gain in Shannon's
@@ -51,7 +55,7 @@ use crate::error::amount;
 use crate::ground::net::{self, Mode, Network, Outputs};
 use crate::ground::num::{self, euclid, log2_fixed, Rational, LOG2_FRAC_BITS};
 use crate::ground::seed::Seed;
-use crate::ground::text::{field, hex, sha256, truth, Fields};
+use crate::ground::text::{field, hex, sha256, truth, Fields, Sha256};
 use crate::law::table::{one_more, read_keep, reason, sum, Carried, Form, Keep, Outcome, Takes};
 use crate::measure::oracle::Run;
 use crate::Error;
@@ -3951,6 +3955,1062 @@ fn mcnemar_walk(wins: u64, losses: u64) -> Result<(num::Interval, num::Interval)
     Ok((p, mid))
 }
 
+// ---------------------------------------------------------------------------------------------
+// Many coders' agreement beyond chance (STAT-FLEISS): multi-pi, as Artstein & Poesio (2008,
+// §2.5.1) set it out.
+
+const MANY_CODERS: &str = "the agreement of many coders";
+
+/// The most categories of one table of many coders' judgements.
+pub const MANY_CODERS_CATEGORIES: usize = 1 << 20;
+
+/// The most units of one block test.
+pub const BLOCK_TEST_UNITS: usize = 1 << 16;
+
+/// The most arrangements one block test judges, times its units.
+pub const BLOCK_TEST_STEPS: u64 = 1 << 26;
+
+/// How far many coders agree beyond chance, all having put the same items into one of `k`
+/// categories, every item judged by all `c` of them: multi-pi, with the counts it rests on.
+///
+/// With `n_ik` the coders who put item `i` in category `k`, `T = i·c` the judgements,
+/// `n_k = Σ_i n_ik`, `S = Σ_i Σ_k n_ik (n_ik − 1)` the ordered pairs of judgements of one item
+/// that agree, and `Q = Σ_k n_k²`: the agreement observed is `S / (T (c − 1))`, the share of
+/// agreeing pairs item by item; the agreement expected by chance is `Q / T²`, one distribution
+/// for all coders; and `pi = (S·T − (c − 1)·Q) / ((c − 1)·(T² − Q))`, which is
+/// `(observed − expected)/(1 − expected)`. Each is exact. With two coders it is Scott's pi.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ManyCoders {
+    coders: u64,
+    items: u64,
+    counts: Vec<u64>,
+    agreeing: u64,
+    observed: Rational,
+    expected: Rational,
+    pi: Rational,
+}
+
+impl ManyCoders {
+    /// A value of the agreement of many coders. Refused with `OutsideDomain` for fewer than two
+    /// coders, no items, and `counts` empty or longer than [`MANY_CODERS_CATEGORIES`]. Nothing
+    /// else is checked: whether a value is true of a table is [`verify_many_coders`]'s to say.
+    pub fn new(
+        coders: u64,
+        items: u64,
+        counts: Vec<u64>,
+        agreeing: u64,
+        observed: Rational,
+        expected: Rational,
+        pi: Rational,
+    ) -> Result<Self, Error> {
+        if coders < 2 {
+            return Err(refuse(MANY_CODERS, "fewer than two coders"));
+        }
+        if items == 0 {
+            return Err(refuse(MANY_CODERS, "no items"));
+        }
+        if counts.is_empty() || counts.len() > MANY_CODERS_CATEGORIES {
+            return Err(refuse(
+                MANY_CODERS,
+                format!(
+                    "{}; one to {MANY_CODERS_CATEGORIES}",
+                    categories(counts.len())
+                ),
+            ));
+        }
+        Ok(Self {
+            coders,
+            items,
+            counts,
+            agreeing,
+            observed,
+            expected,
+            pi,
+        })
+    }
+
+    /// The coders of every item, `c`.
+    pub const fn coders(&self) -> u64 {
+        self.coders
+    }
+
+    /// The items, `i`.
+    pub const fn items(&self) -> u64 {
+        self.items
+    }
+
+    /// The judgements in each category over all items, `n_k`.
+    pub fn counts(&self) -> &[u64] {
+        &self.counts
+    }
+
+    /// The ordered pairs of judgements of one item that agree, `S`.
+    pub const fn agreeing(&self) -> u64 {
+        self.agreeing
+    }
+
+    /// The agreement observed, `S / (T (c − 1))`.
+    pub const fn observed(&self) -> &Rational {
+        &self.observed
+    }
+
+    /// The agreement expected by chance, `Q / T²`.
+    pub const fn expected(&self) -> &Rational {
+        &self.expected
+    }
+
+    /// Multi-pi, `(observed − expected)/(1 − expected)`.
+    pub const fn pi(&self) -> &Rational {
+        &self.pi
+    }
+
+    /// The value as ledger fields: `record many-coders`, `coders`, `items`, `counts` (joined by
+    /// one space), `agreeing`, `observed`, `expected` and `pi`.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "many-coders");
+        count_field(&mut out, "coders", self.coders);
+        count_field(&mut out, "items", self.items);
+        out.extend(field("counts", &joined(&self.counts)));
+        count_field(&mut out, "agreeing", self.agreeing);
+        out.extend(field("observed", &self.observed.to_string()));
+        out.extend(field("expected", &self.expected.to_string()));
+        out.extend(field("pi", &self.pi.to_string()));
+        out
+    }
+
+    /// The SHA-256 of [`ManyCoders::bytes`], in hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// A count of categories in words: "1 category", "2 categories".
+fn categories(n: usize) -> String {
+    if n == 1 {
+        "1 category".to_string()
+    } else {
+        format!("{n} categories")
+    }
+}
+
+/// Members joined by one space.
+fn joined<T: std::fmt::Display>(items: &[T]) -> String {
+    let mut out = String::new();
+    for (i, x) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(&x.to_string());
+    }
+    out
+}
+
+/// Many coders' judgements, folded an item at a time: it keeps the count of each category and
+/// four numbers, never the items, so its memory is in its categories. Items added and merged in
+/// any order and grouping give the same fold, and a refused call leaves it as it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ManyCodersFold {
+    counts: Vec<u64>,
+    row: Vec<u64>,
+    coders: u64,
+    pairs: u64,
+    items: u64,
+    agreeing: u64,
+}
+
+impl ManyCodersFold {
+    /// The empty fold over `categories` categories, numbered from 0, every item judged by
+    /// `coders` coders. Refused with `OutsideDomain` for no categories, more than
+    /// [`MANY_CODERS_CATEGORIES`], and fewer than two coders; `Overflow` where `c·(c − 1)` leaves
+    /// `u64`, as it does past 2³² coders, or the counts are more than memory can hold.
+    pub fn new(categories: usize, coders: u64) -> Result<Self, Error> {
+        if categories == 0 {
+            return Err(refuse(MANY_CODERS, "no categories"));
+        }
+        if categories > MANY_CODERS_CATEGORIES {
+            return Err(refuse(
+                MANY_CODERS,
+                format!("{categories} categories; at most {MANY_CODERS_CATEGORIES}"),
+            ));
+        }
+        if coders < 2 {
+            return Err(refuse(
+                MANY_CODERS,
+                format!("{}; at least two", amount(coders, "coder")),
+            ));
+        }
+        let over = || Error::Overflow {
+            operation: MANY_CODERS,
+        };
+        let pairs = coders.checked_mul(coders - 1).ok_or_else(over)?;
+        let mut counts = Vec::new();
+        counts.try_reserve_exact(categories).map_err(|_| over())?;
+        counts.resize(categories, 0);
+        let mut row = Vec::new();
+        row.try_reserve_exact(categories).map_err(|_| over())?;
+        row.resize(categories, 0);
+        Ok(Self {
+            counts,
+            row,
+            coders,
+            pairs,
+            items: 0,
+            agreeing: 0,
+        })
+    }
+
+    /// The items after `more` are added, under the pair bound: `items·c·(c − 1)` must fit `u64`.
+    fn bound(&self, more: u64) -> Result<u64, Error> {
+        self.items
+            .checked_add(more)
+            .filter(|n| n.checked_mul(self.pairs).is_some())
+            .ok_or(Error::Overflow {
+                operation: MANY_CODERS,
+            })
+    }
+
+    /// Adds one item: `row[k]` its judgements in category `k`. Refused as
+    /// [`ManyCodersFold::add_count`] is.
+    pub fn add(&mut self, row: &[u64]) -> Result<(), Error> {
+        self.add_count(row, 1)
+    }
+
+    /// Adds `times` items, each with the judgements `row`. Refused with `OutsideDomain` for a row
+    /// that is not `categories` long, or whose sum is not `coders` (the item has a gap, or a
+    /// judgement too many); then `Overflow` where `items·c·(c − 1)` would leave `u64`. No items
+    /// is no refusal: it adds nothing.
+    pub fn add_count(&mut self, row: &[u64], times: u64) -> Result<(), Error> {
+        if row.len() != self.counts.len() {
+            return Err(refuse(
+                MANY_CODERS,
+                format!(
+                    "a row of {} for {}",
+                    row.len(),
+                    categories(self.counts.len())
+                ),
+            ));
+        }
+        let judged = row.iter().try_fold(0u64, |a, n| a.checked_add(*n));
+        if judged != Some(self.coders) {
+            return Err(refuse(
+                MANY_CODERS,
+                format!(
+                    "an item judged {} by {}: a gap, or a judgement too many",
+                    judged.map_or_else(|| "past 2^64 times".to_string(), |n| amount(n, "time")),
+                    amount(self.coders, "coder")
+                ),
+            ));
+        }
+        let items = self.bound(times)?;
+        // Each n_ik ≤ c, so the item's agreeing pairs are at most c·(c − 1), and under the pair
+        // bound every sum below is at most items·c·(c − 1).
+        let pairs: u64 = row.iter().map(|n| n * n.saturating_sub(1)).sum();
+        self.items = items;
+        self.agreeing += pairs * times;
+        for (c, n) in self.counts.iter_mut().zip(row) {
+            *c += n * times;
+        }
+        Ok(())
+    }
+
+    /// Adds one item given as one label a coder. Refused with `OutsideDomain` for labels that
+    /// are not `coders` long or a label past the categories; then as [`ManyCodersFold::add`].
+    pub fn add_labels(&mut self, labels: &[usize]) -> Result<(), Error> {
+        if u64::try_from(labels.len()).ok() != Some(self.coders) {
+            return Err(refuse(
+                MANY_CODERS,
+                format!(
+                    "{} for {}",
+                    amount(labels.len(), "label"),
+                    amount(self.coders, "coder")
+                ),
+            ));
+        }
+        if let Some(l) = labels.iter().find(|l| **l >= self.counts.len()) {
+            return Err(refuse(
+                MANY_CODERS,
+                format!(
+                    "the label {l} is past the {}",
+                    categories(self.counts.len())
+                ),
+            ));
+        }
+        let mut row = std::mem::take(&mut self.row);
+        for l in labels {
+            row[*l] += 1;
+        }
+        let added = self.add_count(&row, 1);
+        for l in labels {
+            row[*l] = 0;
+        }
+        self.row = row;
+        added
+    }
+
+    /// Adds every item of `other`. Refused with `OutsideDomain` for a fold of other categories or
+    /// coders; then `Overflow` where `items·c·(c − 1)` would leave `u64`.
+    pub fn merge(&mut self, other: &ManyCodersFold) -> Result<(), Error> {
+        if other.counts.len() != self.counts.len() || other.coders != self.coders {
+            return Err(refuse(
+                MANY_CODERS,
+                format!(
+                    "a fold of {} and {} merged into one of {} and {}",
+                    categories(other.counts.len()),
+                    amount(other.coders, "coder"),
+                    categories(self.counts.len()),
+                    amount(self.coders, "coder")
+                ),
+            ));
+        }
+        let items = self.bound(other.items)?;
+        self.items = items;
+        self.agreeing += other.agreeing;
+        for (a, b) in self.counts.iter_mut().zip(&other.counts) {
+            *a += b;
+        }
+        Ok(())
+    }
+
+    /// The categories.
+    pub fn categories(&self) -> usize {
+        self.counts.len()
+    }
+
+    /// The coders of every item, `c`.
+    pub const fn coders(&self) -> u64 {
+        self.coders
+    }
+
+    /// The items added, `i`.
+    pub const fn items(&self) -> u64 {
+        self.items
+    }
+
+    /// The judgements in each category over all items, `n_k`.
+    pub fn counts(&self) -> &[u64] {
+        &self.counts
+    }
+
+    /// The ordered pairs of judgements of one item that agree, `S`.
+    pub const fn agreeing(&self) -> u64 {
+        self.agreeing
+    }
+
+    /// The value, exact. Refused with `OutsideDomain` for no items, and where every judgement
+    /// is in one category, so that chance agrees on everything and pi is `0/0`. `Overflow` where
+    /// a value reduced to its lowest terms leaves `i128`, which the pair bound does not allow.
+    pub fn result(&self) -> Result<ManyCoders, Error> {
+        if self.items == 0 {
+            return Err(refuse(MANY_CODERS, "no items"));
+        }
+        let c = u128::from(self.coders);
+        let t = u128::from(self.items) * c;
+        let s = u128::from(self.agreeing);
+        // n_k ≤ T < 2⁶⁴, and Σ n_k² ≤ (Σ n_k)² = T², so Q fits; so do S·T and (c − 1)·Q, each
+        // at most (c − 1)·T² < 2⁶⁴·T under the pair bound.
+        let q: u128 = self.counts.iter().map(|n| u128::from(*n).pow(2)).sum();
+        let tt = t * t;
+        if q == tt {
+            let k = self.counts.iter().position(|n| *n > 0).unwrap_or(0);
+            return Err(refuse(
+                MANY_CODERS,
+                format!(
+                    "every judgement is in category {k}, so chance agrees on everything and pi \
+                     is 0/0"
+                ),
+            ));
+        }
+        let (st, cq) = (s * t, (c - 1) * q);
+        let lowest = |negative: bool, a: u128, b: u128| {
+            let g = euclid(a, b);
+            let over = || Error::Overflow {
+                operation: MANY_CODERS,
+            };
+            let n = i128::try_from(a / g).map_err(|_| over())?;
+            let d = i128::try_from(b / g).map_err(|_| over())?;
+            Rational::new(if negative { -n } else { n }, d)
+        };
+        let pi = if st >= cq {
+            lowest(false, st - cq, (c - 1) * (tt - q))?
+        } else {
+            lowest(true, cq - st, (c - 1) * (tt - q))?
+        };
+        Ok(ManyCoders {
+            coders: self.coders,
+            items: self.items,
+            counts: self.counts.clone(),
+            agreeing: self.agreeing,
+            observed: lowest(false, s, t * (c - 1))?,
+            expected: lowest(false, q, tt)?,
+            pi,
+        })
+    }
+}
+
+/// Multi-pi of a table, `table[i][k]` the coders who put item `i` in category `k`, every item
+/// judged by `coders`: a [`ManyCodersFold`] over its rows, with the first row's length as the
+/// categories. Refused for an empty table, then as the fold's `new`, `add` and `result` are.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::stat::{many_coders, verify_many_coders};
+///
+/// // Three coders, two items: unanimous on the first, two against one on the second.
+/// let table = [vec![3, 0], vec![2, 1]];
+/// let v = many_coders(&table, 3)?;
+/// assert_eq!((v.counts(), v.agreeing()), (&[5, 1][..], 8));
+/// assert_eq!(*v.observed(), Rational::new(2, 3)?);
+/// assert_eq!(*v.expected(), Rational::new(13, 18)?);
+/// assert_eq!(*v.pi(), Rational::new(-1, 5)?);
+/// assert!(verify_many_coders(&table, 3, &v)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn many_coders(table: &[Vec<u64>], coders: u64) -> Result<ManyCoders, Error> {
+    let Some(first) = table.first() else {
+        return Err(refuse(MANY_CODERS, "no items"));
+    };
+    let mut fold = ManyCodersFold::new(first.len(), coders)?;
+    for row in table {
+        fold.add(row)?;
+    }
+    fold.result()
+}
+
+/// The reasons `value` is not [`many_coders`]'s value of `table` judged by `coders`, empty when
+/// it is. It reads the table once with its own counts and does the arithmetic again in whole
+/// numbers, reducing with its own loop; it calls neither [`many_coders`] nor
+/// [`ManyCodersFold`]. Refused as [`many_coders`] refuses, by its own code.
+pub fn verify_many_coders(
+    table: &[Vec<u64>],
+    coders: u64,
+    value: &ManyCoders,
+) -> Result<Vec<String>, Error> {
+    let k = table.first().map_or(0, Vec::len);
+    let pairs = coders.checked_mul(coders.saturating_sub(1));
+    let by = amount(coders, "coder");
+    let kinds = format!("{k} categor{}", if k == 1 { "y" } else { "ies" });
+    let over = || Error::Overflow {
+        operation: MANY_CODERS,
+    };
+    let (mut n, mut s, mut items) = (vec![0u128; k.min(MANY_CODERS_CATEGORIES)], 0u128, 0u64);
+    for row in table {
+        let sum = row.iter().try_fold(0u64, |a, x| a.checked_add(*x));
+        let refused = if k == 0 {
+            "no categories".to_string()
+        } else if k > MANY_CODERS_CATEGORIES {
+            format!("{k} categories; at most {MANY_CODERS_CATEGORIES}")
+        } else if coders < 2 {
+            format!("{by}; at least two")
+        } else if pairs.is_none() {
+            return Err(over());
+        } else if row.len() != k {
+            format!("a row of {} for {kinds}", row.len())
+        } else if sum != Some(coders) {
+            let judged = sum.map_or("past 2^64 times".to_string(), |j| amount(j, "time"));
+            format!("an item judged {judged} by {by}: a gap, or a judgement too many")
+        } else if pairs.and_then(|p| (items + 1).checked_mul(p)).is_none() {
+            return Err(over());
+        } else {
+            String::new()
+        };
+        if !refused.is_empty() {
+            return Err(refuse(MANY_CODERS, refused));
+        }
+        items += 1;
+        for (total, x) in n.iter_mut().zip(row) {
+            *total += u128::from(*x);
+            s += u128::from(*x) * u128::from(x.saturating_sub(1));
+        }
+    }
+    if items == 0 {
+        return Err(refuse(MANY_CODERS, "no items"));
+    }
+    let (c, t) = (u128::from(coders), u128::from(items) * u128::from(coders));
+    let q: u128 = n.iter().map(|x| x * x).sum();
+    if q == t * t {
+        let at = n.iter().position(|x| *x > 0).unwrap_or(0);
+        let why = format!("every judgement is in category {at}, so chance agrees on everything");
+        return Err(refuse(MANY_CODERS, format!("{why} and pi is 0/0")));
+    }
+    let mut out = Vec::new();
+    let counts = value.counts().iter().map(|x| u128::from(*x));
+    if (value.coders(), value.items()) != (coders, items) || !counts.eq(n.iter().copied()) {
+        out.push("the coders, the items or the counts are not the table's".to_string());
+    }
+    if u128::from(value.agreeing()) != s {
+        out.push(format!("{s} agreeing pairs, not {}", value.agreeing()));
+    }
+    let equal = |r: &Rational, negative: bool, a: u128, b: u128| {
+        let g = std::iter::successors(Some((a, b)), |&(x, y)| x.checked_rem(y).map(|r| (y, r)));
+        let x = g.last().map_or(1, |p| p.0);
+        let n = r.numerator();
+        let sign = (n < 0) == (negative && a != 0);
+        sign && n.unsigned_abs() == a / x && r.denominator().unsigned_abs() == b / x
+    };
+    let (st, cq, below) = (s * t, (c - 1) * q, (c - 1) * (t * t - q));
+    for (name, r, negative, a, b) in [
+        ("observed", value.observed(), false, s, t * (c - 1)),
+        ("expected", value.expected(), false, q, t * t),
+        ("pi", value.pi(), st < cq, st.abs_diff(cq), below),
+    ] {
+        if !equal(r, negative, a, b) {
+            out.push(format!("{name} is not the table's"));
+        }
+    }
+    Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// A weighted sum judged against its arrangements within blocks (STAT-PERMUTATION-BLOCK), with
+// Phipson & Smyth's (2010) p-value, as a value that replays.
+
+const BLOCK_TEST: &str = "the block test";
+
+/// Which arrangements count as extreme in a block test: those whose statistic is at least the
+/// data's (`upper`), at most the data's (`lower`), or at least as far from zero (`both`). A tie
+/// is counted in the tail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Tail {
+    /// `upper`: `T ≥ t`.
+    Upper,
+    /// `lower`: `T ≤ t`.
+    Lower,
+    /// `both`: `|T| ≥ |t|`.
+    Both,
+}
+
+impl Tail {
+    /// The three tails, in the order of their words.
+    pub const ALL: [Self; 3] = [Self::Upper, Self::Lower, Self::Both];
+
+    /// `upper`, `lower` or `both`.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Upper => "upper",
+            Self::Lower => "lower",
+            Self::Both => "both",
+        }
+    }
+}
+
+impl std::str::FromStr for Tail {
+    type Err = Error;
+
+    /// The tail named `upper`, `lower` or `both`. Anything else is refused with `OutsideDomain`.
+    fn from_str(name: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|t| t.name() == name)
+            .ok_or_else(|| {
+                refuse(
+                    BLOCK_TEST,
+                    format!("{name:?} is no tail; the tails are upper, lower and both"),
+                )
+            })
+    }
+}
+
+/// A block test's answer, and its own certificate: the key it was made under (the blocks, the
+/// tail, the draws, the seed and the stream's name), the digest of the data it judged, the
+/// statistic of the data as they are, the arrangements judged and those in the tail, and the
+/// p-value `(extreme + 1)/(arrangements + 1)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BlockTest {
+    blocks: Vec<usize>,
+    tail: Tail,
+    draws: usize,
+    seed: Seed,
+    name: String,
+    data: String,
+    observed: Rational,
+    extreme: usize,
+    arrangements: usize,
+    exact: bool,
+    p: Rational,
+}
+
+impl BlockTest {
+    /// A block test's value. Refused with `OutsideDomain` for no blocks, a block of no units,
+    /// units past [`BLOCK_TEST_UNITS`] (or past `usize`), no draws, and `data` that is not 64
+    /// hex digits in lower case. Nothing else is checked: whether a value is true of its data is
+    /// [`verify_block_test`]'s to say.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        blocks: Vec<usize>,
+        tail: Tail,
+        draws: usize,
+        seed: Seed,
+        name: &str,
+        data: &str,
+        observed: Rational,
+        extreme: usize,
+        arrangements: usize,
+        exact: bool,
+        p: Rational,
+    ) -> Result<Self, Error> {
+        let units = blocks.iter().try_fold(0usize, |a, n| a.checked_add(*n));
+        let refused = if blocks.is_empty() {
+            "no blocks".to_string()
+        } else if let Some(b) = blocks.iter().position(|n| *n == 0) {
+            format!("block {b} holds no units")
+        } else if units.is_none_or(|u| u > BLOCK_TEST_UNITS) {
+            format!("more than {BLOCK_TEST_UNITS} units")
+        } else if draws == 0 {
+            "no draws".to_string()
+        } else if data.len() != 64 || !data.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            format!("the data's digest {data:?} is not 64 hex digits in lower case")
+        } else {
+            String::new()
+        };
+        if !refused.is_empty() {
+            return Err(refuse(BLOCK_TEST, refused));
+        }
+        Ok(Self {
+            blocks,
+            tail,
+            draws,
+            seed,
+            name: name.to_string(),
+            data: data.to_string(),
+            observed,
+            extreme,
+            arrangements,
+            exact,
+            p,
+        })
+    }
+
+    /// The units of each block.
+    pub fn blocks(&self) -> &[usize] {
+        &self.blocks
+    }
+
+    /// The units, the sum of the blocks.
+    pub fn units(&self) -> usize {
+        self.blocks.iter().sum()
+    }
+
+    /// The tail.
+    pub const fn tail(&self) -> Tail {
+        self.tail
+    }
+
+    /// The draws asked for.
+    pub const fn draws(&self) -> usize {
+        self.draws
+    }
+
+    /// The seed.
+    pub const fn seed(&self) -> Seed {
+        self.seed
+    }
+
+    /// The stream's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The SHA-256 of the data's bytes, 64 hex digits.
+    pub fn data(&self) -> &str {
+        &self.data
+    }
+
+    /// `t`: the statistic of the data as they are.
+    pub const fn observed(&self) -> &Rational {
+        &self.observed
+    }
+
+    /// `b`: the arrangements judged whose statistic is in the tail.
+    pub const fn extreme(&self) -> usize {
+        self.extreme
+    }
+
+    /// `m`: the arrangements judged.
+    pub const fn arrangements(&self) -> usize {
+        self.arrangements
+    }
+
+    /// True where every arrangement but the identity was judged.
+    pub const fn exact(&self) -> bool {
+        self.exact
+    }
+
+    /// `(b + 1)/(m + 1)`.
+    pub const fn p(&self) -> &Rational {
+        &self.p
+    }
+
+    /// The value as ledger fields: `record block-test`, `blocks` (joined by one space), `tail`,
+    /// `draws`, `seed`, `stream`, `data`, `observed`, `extreme`, `arrangements`, `exact` (`yes`
+    /// or `no`) and `p`.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "block-test");
+        out.extend(field("blocks", &joined(&self.blocks)));
+        out.extend(field("tail", self.tail.name()));
+        out.extend(field("draws", &self.draws.to_string()));
+        count_field(&mut out, "seed", self.seed.0);
+        out.extend(field("stream", &self.name));
+        out.extend(field("data", &self.data));
+        out.extend(field("observed", &self.observed.to_string()));
+        out.extend(field("extreme", &self.extreme.to_string()));
+        out.extend(field("arrangements", &self.arrangements.to_string()));
+        out.extend(field("exact", truth(self.exact)));
+        out.extend(field("p", &self.p.to_string()));
+        out
+    }
+
+    /// The SHA-256 of [`BlockTest::bytes`], in hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// The digest of the data of a block test: the SHA-256 of `record block-data`, `blocks`,
+/// `values` and `weights` as ledger fields, each list joined by one space.
+fn block_data(values: &[Rational], weights: &[Rational], blocks: &[usize]) -> String {
+    let mut h = Sha256::new();
+    h.update(&field("record", "block-data"));
+    hash_list(&mut h, "blocks", blocks);
+    hash_list(&mut h, "values", values);
+    hash_list(&mut h, "weights", weights);
+    hex(&h.finish())
+}
+
+/// One ledger field whose value is `items` joined by one space, hashed a member at a time: the
+/// length of the value is counted first, so the field is never held whole.
+fn hash_list<T: std::fmt::Display>(h: &mut Sha256, name: &str, items: &[T]) {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    let mut len = items.len().saturating_sub(1);
+    for x in items {
+        text.clear();
+        let _ = write!(text, "{x}");
+        len += text.len();
+    }
+    h.update(format!("{name} {len}\n").as_bytes());
+    for (i, x) in items.iter().enumerate() {
+        text.clear();
+        if i > 0 {
+            text.push(' ');
+        }
+        let _ = write!(text, "{x}");
+        h.update(text.as_bytes());
+    }
+    h.update(b"\n");
+}
+
+/// `Σ_i weights[i] · values[order[i]]`, in the order of the places.
+fn weighted(values: &[Rational], weights: &[Rational], order: &[usize]) -> Result<Rational, Error> {
+    weights
+        .iter()
+        .zip(order)
+        .try_fold(Rational::ZERO, |sum, (w, u)| {
+            sum.checked_add(&w.checked_mul(&values[*u])?)
+        })
+}
+
+/// Steps `order` to the next arrangement within its blocks, the last block fastest, each
+/// block's units in lexicographic order; false, with every block back in order, after the last.
+fn next_within(order: &mut [usize], blocks: &[usize]) -> bool {
+    let mut end = order.len();
+    for &n in blocks.iter().rev() {
+        let block = &mut order[end - n..end];
+        end -= n;
+        // The longest falling tail; then the place before it is raised to the next larger unit.
+        let Some(i) = (1..block.len()).rev().find(|&i| block[i - 1] < block[i]) else {
+            block.reverse();
+            continue;
+        };
+        let j = (i..block.len())
+            .rev()
+            .find(|&j| block[j] > block[i - 1])
+            .unwrap_or(i);
+        block.swap(i - 1, j);
+        block[i..].reverse();
+        return true;
+    }
+    false
+}
+
+/// A weighted sum `T(π) = Σ_i weights[i] · values[π[i]]` judged against its arrangements within
+/// `blocks`: the permutation test of [`Permutations`], with the statistic declared as data, so
+/// nothing is handed back and the answer is a [`BlockTest`] that a checker replays.
+///
+/// Where every arrangement but the identity numbers at most `draws`, each is judged, in any
+/// order; otherwise `draws` are drawn, arrangement `k` being [`Permutations::arrangement`]'s.
+/// An arrangement is in the tail as [`Tail`] says, a tie counted, and `p = (b + 1)/(m + 1)` for
+/// `b` in the tail of the `m` judged. Under `upper` the counts and `p` are those of
+/// [`Permutations::p_value`] on the same statistics. A drawn arrangement also reads the stream's
+/// name twice, to key its own stream, so a drawn test's time grows with the name's length too.
+///
+/// Refused, in this order: `OutsideDomain` for values and weights of different lengths, or
+/// more than [`BLOCK_TEST_UNITS`]; for no blocks, a block of no units, or no draws; `Overflow`
+/// for units past `usize`; `OutsideDomain` for blocks that do not sum to the number of values,
+/// then for arrangements times units past [`BLOCK_TEST_STEPS`]; and `Overflow` where a product,
+/// a sum or, under `both`, `|t|` leaves the exact fractions at any arrangement judged.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::seed::Seed;
+/// use fastwsp::measure::stat::{block_test, verify_block_test, Tail};
+///
+/// let r = Rational::integer;
+/// // Three pairs, each pair's two units exchangeable: 2·2·2 = 8 arrangements, all taken.
+/// let values = [r(5), r(3), r(4), r(1), r(6), r(2)];
+/// let weights = [r(1), r(-1), r(1), r(-1), r(1), r(-1)];
+/// let test = block_test(&values, &weights, &[2, 2, 2], Tail::Upper, 100, Seed(1), "example")?;
+/// assert!(test.exact());
+/// assert_eq!((*test.observed(), test.extreme(), test.arrangements()), (r(9), 0, 7));
+/// assert_eq!(*test.p(), Rational::new(1, 8)?);
+/// assert!(verify_block_test(&values, &weights, &test)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn block_test(
+    values: &[Rational],
+    weights: &[Rational],
+    blocks: &[usize],
+    tail: Tail,
+    draws: usize,
+    seed: Seed,
+    name: &str,
+) -> Result<BlockTest, Error> {
+    let n = values.len();
+    if weights.len() != n {
+        let w = amount(weights.len(), "weight");
+        return Err(refuse(
+            BLOCK_TEST,
+            format!("{} and {w}", amount(n, "value")),
+        ));
+    }
+    if n > BLOCK_TEST_UNITS {
+        return Err(refuse(
+            BLOCK_TEST,
+            format!("{n} units; at most {BLOCK_TEST_UNITS}"),
+        ));
+    }
+    if blocks.is_empty() {
+        return Err(refuse(BLOCK_TEST, "no blocks"));
+    }
+    if let Some(b) = blocks.iter().position(|u| *u == 0) {
+        return Err(refuse(BLOCK_TEST, format!("block {b} holds no units")));
+    }
+    if draws == 0 {
+        return Err(refuse(BLOCK_TEST, "no draws"));
+    }
+    let units = blocks
+        .iter()
+        .try_fold(0usize, |a, u| a.checked_add(*u))
+        .ok_or(Error::Overflow {
+            operation: BLOCK_TEST,
+        })?;
+    if units != n {
+        let given = amount(units, "unit");
+        return Err(refuse(
+            BLOCK_TEST,
+            format!("the blocks hold {given} for {}", amount(n, "value")),
+        ));
+    }
+    let perms = Permutations::new(blocks, draws, seed, name)?;
+    let m = perms.count();
+    if m as u128 * n as u128 > u128::from(BLOCK_TEST_STEPS) {
+        return Err(refuse(
+            BLOCK_TEST,
+            format!(
+                "{} times {}; at most {BLOCK_TEST_STEPS}",
+                amount(m, "arrangement"),
+                amount(n, "unit")
+            ),
+        ));
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    let t = weighted(values, weights, &order)?;
+    let far = match tail {
+        Tail::Both => Some(t.checked_abs()?),
+        _ => None,
+    };
+    let near = far.map(|f| f.checked_neg()).transpose()?;
+    let counts = |s: &Rational| match (tail, far, near) {
+        (Tail::Upper, ..) => *s >= t,
+        (Tail::Lower, ..) => *s <= t,
+        (Tail::Both, Some(f), Some(g)) => *s >= f || *s <= g,
+        _ => false,
+    };
+    let extreme = if perms.exhaustive() {
+        // Every arrangement, the identity first and always in the tail.
+        let mut inside = 0usize;
+        loop {
+            if counts(&weighted(values, weights, &order)?) {
+                inside += 1;
+            }
+            if !next_within(&mut order, blocks) {
+                break;
+            }
+        }
+        inside - 1
+    } else {
+        // One arrangement at a time: the identity is no longer needed.
+        drop(order);
+        let mut inside = 0usize;
+        for k in 0..m {
+            if counts(&weighted(values, weights, &perms.arrangement(k)?)?) {
+                inside += 1;
+            }
+        }
+        inside
+    };
+    Ok(BlockTest {
+        blocks: blocks.to_vec(),
+        tail,
+        draws,
+        seed,
+        name: name.to_string(),
+        data: block_data(values, weights, blocks),
+        observed: t,
+        extreme,
+        arrangements: m,
+        exact: perms.exhaustive(),
+        p: Rational::new(extreme as i128 + 1, m as i128 + 1)?,
+    })
+}
+
+/// The reasons `test` is not [`block_test`]'s answer for `values` and `weights` under the
+/// test's own key, empty when it is: a replay. It writes the data's bytes and takes their digest
+/// with its own lines, sums the statistic of every arrangement in its own enumeration (or deals
+/// each drawn one from the seed itself), and forms the counts and `p` again; it calls neither
+/// [`block_test`] nor [`Permutations`]. Refused as [`block_test`] refuses values, weights and
+/// the value's blocks and draws, and `Overflow` where the arithmetic does.
+///
+/// A replay proves that the value is what this key and these data give, byte for byte. Whether
+/// the units of a block may be exchanged is the caller's design, and nothing here judges it.
+pub fn verify_block_test(
+    values: &[Rational],
+    weights: &[Rational],
+    test: &BlockTest,
+) -> Result<Vec<String>, Error> {
+    let (n, blocks) = (values.len(), test.blocks());
+    let units: usize = blocks.iter().sum();
+    // N = Π blocks!, by a checked product, unknown past 128 bits.
+    let mut all = Some(1u128);
+    for f in blocks.iter().flat_map(|&b| 2..=b as u128) {
+        all = all.and_then(|a| a.checked_mul(f));
+    }
+    let d = test.draws();
+    let exact = all.is_some_and(|a| a - 1 <= d as u128);
+    let m = all.map_or(d, |a| (a - 1).min(d as u128) as usize);
+    let (vn, un) = (amount(n, "value"), amount(units, "unit"));
+    let refused = if weights.len() != n {
+        format!("{vn} and {}", amount(weights.len(), "weight"))
+    } else if n > BLOCK_TEST_UNITS {
+        format!("{n} units; at most {BLOCK_TEST_UNITS}")
+    } else if units != n {
+        format!("the blocks hold {un} for {vn}")
+    } else if m as u128 * n as u128 > u128::from(BLOCK_TEST_STEPS) {
+        let mn = amount(m, "arrangement");
+        format!("{mn} times {un}; at most {BLOCK_TEST_STEPS}")
+    } else {
+        String::new()
+    };
+    if !refused.is_empty() {
+        return Err(refuse(BLOCK_TEST, refused));
+    }
+    let mut h = Sha256::new();
+    h.update(&field("record", "block-data"));
+    let mut put = |name: &str, n: usize, at: &dyn Fn(usize) -> String| {
+        let len: usize = (0..n).map(|i| at(i).len() + usize::from(i > 0)).sum();
+        h.update(format!("{name} {len}\n").as_bytes());
+        for i in 0..n {
+            h.update(format!("{}{}", if i > 0 { " " } else { "" }, at(i)).as_bytes());
+        }
+        h.update(b"\n");
+    };
+    put("blocks", blocks.len(), &|i| blocks[i].to_string());
+    put("values", values.len(), &|i| values[i].to_string());
+    put("weights", weights.len(), &|i| weights[i].to_string());
+    if hex(&h.finish()) != test.data() {
+        return Ok(vec!["the data's digest is another's".into()]);
+    }
+    let at = |place: &[usize]| {
+        let mut sum = Rational::ZERO;
+        for (w, u) in weights.iter().zip(place) {
+            sum = sum.checked_add(&w.checked_mul(&values[*u])?)?;
+        }
+        Ok::<Rational, Error>(sum)
+    };
+    let mut place: Vec<usize> = (0..n).collect();
+    let t = at(&place)?;
+    let high = (test.tail() == Tail::Both)
+        .then(|| t.checked_abs())
+        .transpose()?;
+    let low = high.map(|h| h.checked_neg()).transpose()?;
+    let tail = |s: Rational| match test.tail() {
+        Tail::Upper => s >= t,
+        Tail::Lower => s <= t,
+        _ => high.is_some_and(|h| s >= h) || low.is_some_and(|l| s <= l),
+    };
+    let mut b = 0usize;
+    if exact {
+        // Every order of every block, the first block fastest: a block is stepped to its next
+        // order, and one that wraps round is put back in order and steps the one after it.
+        'every: loop {
+            b += usize::from(tail(at(&place)?));
+            let mut start = 0;
+            for &size in blocks {
+                let block = &mut place[start..start + size];
+                start += size;
+                if let Some(i) = (1..size).rev().find(|&i| block[i - 1] < block[i]) {
+                    let j = (i..size)
+                        .rev()
+                        .find(|&j| block[j] > block[i - 1])
+                        .unwrap_or(i);
+                    block.swap(i - 1, j);
+                    block[i..].reverse();
+                    continue 'every;
+                }
+                block.sort_unstable();
+            }
+            break;
+        }
+        b -= 1;
+    } else {
+        for k in 0..m {
+            let mut stream = Seed(test.seed().draw(test.name(), k as u64)).stream(test.name());
+            place.iter_mut().enumerate().for_each(|(i, u)| *u = i);
+            let mut start = 0;
+            for &size in blocks {
+                for top in (1..size).rev() {
+                    let j = stream.below(top as u64 + 1)? as usize;
+                    place.swap(start + top, start + j);
+                }
+                start += size;
+            }
+            b += usize::from(tail(at(&place)?));
+        }
+    }
+    let mut out = Vec::new();
+    if t != *test.observed() {
+        out.push(format!("t is {t}, not {}", test.observed()));
+    }
+    if (exact, m) != (test.exact(), test.arrangements()) {
+        out.push(format!("{}, exact {exact}", amount(m, "arrangement")));
+    }
+    if b != test.extreme() {
+        out.push(format!("{b} in the tail, not {}", test.extreme()));
+    }
+    if Rational::new(b as i128 + 1, m as i128 + 1)? != *test.p() {
+        out.push("p is not (b + 1)/(m + 1) of the arrangements judged".into());
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6920,5 +7980,1314 @@ mod mcnemar_tests {
         assert_eq!((w, l), (7, 1));
         assert_eq!(mcnemar(w, l).unwrap(), mcnemar(sw, sl).unwrap());
         assert_eq!(mcnemar(w, l).unwrap().exact(), Some(q(9, 128)));
+    }
+}
+
+#[cfg(test)]
+mod many_coders_tests {
+    use super::*;
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn rows(spec: &[(u64, &[u64])]) -> Vec<Vec<u64>> {
+        spec.iter()
+            .flat_map(|(n, row)| (0..*n).map(|_| row.to_vec()))
+            .collect()
+    }
+
+    fn values(v: &ManyCoders) -> (Vec<u64>, u64, Rational, Rational, Rational) {
+        (
+            v.counts().to_vec(),
+            v.agreeing(),
+            *v.observed(),
+            *v.expected(),
+            *v.pi(),
+        )
+    }
+
+    fn outside(r: Result<impl std::fmt::Debug, Error>) -> String {
+        match r {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, MANY_CODERS);
+                reason
+            }
+            other => panic!("not OutsideDomain: {other:?}"),
+        }
+    }
+
+    fn overflow(r: Result<impl std::fmt::Debug, Error>) {
+        match r {
+            Err(Error::Overflow { operation }) => assert_eq!(operation, MANY_CODERS),
+            other => panic!("not Overflow: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_surveys_utterance_and_its_bytes() {
+        // F1: Utterance 1 of Artstein & Poesio's Table 3, agreement one third (p. 563).
+        let v = many_coders(&[vec![2, 1]], 3).unwrap();
+        assert_eq!((v.coders(), v.items()), (3, 1));
+        assert_eq!(values(&v), (vec![2, 1], 2, q(1, 3), q(5, 9), q(-1, 2)));
+        let bytes = b"record 11\nmany-coders\ncoders 1\n3\nitems 1\n1\ncounts 3\n2 1\nagreeing 1\n2\nobserved 3\n1/3\nexpected 3\n5/9\npi 4\n-1/2\n";
+        assert_eq!(v.bytes(), bytes.to_vec());
+        assert_eq!(v.bytes().len(), 109);
+        assert_eq!(
+            v.digest(),
+            "aa222e17fb7a5c131ea4cc5d87c68cd2b74a9de8b4e7ed2a8c2fbf8b433c1593"
+        );
+        assert!(verify_many_coders(&[vec![2, 1]], 3, &v).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_worked_tables() {
+        // F2: the totals of the survey's Table 3, 90 and 210, on two fillings of our own.
+        let f2 = rows(&[(10, &[3, 0]), (20, &[2, 1]), (20, &[1, 2]), (50, &[0, 3])]);
+        let v = many_coders(&f2, 3).unwrap();
+        assert_eq!(
+            values(&v),
+            (vec![90, 210], 440, q(11, 15), q(29, 50), q(23, 63))
+        );
+        assert_eq!(
+            (v.bytes().len(), v.digest().as_str()),
+            (
+                121,
+                "c0c7d290a1ee40f80d7cff000d9124202af79719e81bcef8bdd045b7d9bc6821"
+            )
+        );
+        let other = rows(&[(20, &[3, 0]), (5, &[2, 1]), (20, &[1, 2]), (55, &[0, 3])]);
+        let w = many_coders(&other, 3).unwrap();
+        assert_eq!(
+            values(&w),
+            (vec![90, 210], 500, q(5, 6), q(29, 50), q(38, 63))
+        );
+        // F3: inter_coder's own example, as two coders.
+        let f3 = vec![vec![2, 0], vec![1, 1], vec![0, 2], vec![0, 2]];
+        let v = many_coders(&f3, 2).unwrap();
+        assert_eq!(values(&v), (vec![3, 5], 6, q(3, 4), q(17, 32), q(7, 15)));
+        assert_eq!(
+            (v.bytes().len(), v.digest().as_str()),
+            (
+                111,
+                "9b2068511cf191daab83883cfa751cc02b10e4692bae43fa79ad16409adf658b"
+            )
+        );
+        // F5 to F8.
+        let f5 = many_coders(&[vec![4, 0], vec![0, 4], vec![0, 4]], 4).unwrap();
+        assert_eq!(values(&f5), (vec![4, 8], 36, q(1, 1), q(5, 9), q(1, 1)));
+        let f6t = [
+            vec![4, 0, 0],
+            vec![2, 2, 0],
+            vec![1, 1, 2],
+            vec![0, 3, 1],
+            vec![0, 0, 4],
+        ];
+        let f6 = many_coders(&f6t, 4).unwrap();
+        assert_eq!(
+            values(&f6),
+            (vec![7, 6, 7], 36, q(3, 5), q(67, 200), q(53, 133))
+        );
+        assert_eq!(
+            f6.digest(),
+            "6ad83e6f6735dddfe3b910985241c0495e93e9527be19d3e3c283a5fa5c9efc4"
+        );
+        let f7 = many_coders(&[vec![1, 1], vec![1, 1], vec![1, 1]], 2).unwrap();
+        assert_eq!(values(&f7), (vec![3, 3], 0, q(0, 1), q(1, 2), q(-1, 1)));
+        let f8 = many_coders(&[vec![2, 1, 1], vec![2, 1, 1]], 4).unwrap();
+        assert_eq!(values(&f8), (vec![4, 2, 2], 4, q(1, 6), q(3, 8), q(-1, 3)));
+        // F13: Example 6 of the Stata manual's entry kappa (p. 9), "combined 0.4179".
+        let f13t = [
+            vec![1, 4, 0],
+            vec![2, 0, 3],
+            vec![0, 0, 5],
+            vec![4, 0, 1],
+            vec![3, 0, 2],
+            vec![1, 4, 0],
+            vec![5, 0, 0],
+            vec![0, 4, 1],
+            vec![1, 0, 4],
+            vec![3, 0, 2],
+        ];
+        let f13 = many_coders(&f13t, 5).unwrap();
+        assert_eq!(
+            values(&f13),
+            (vec![20, 12, 18], 124, q(31, 50), q(217, 625), q(341, 816))
+        );
+        assert_eq!(
+            (f13.bytes().len(), f13.digest().as_str()),
+            (
+                126,
+                "7b90e9156ecac2fda98ade289a892e4a48aea4b867a2ee7797b2b09633029d8b"
+            )
+        );
+        for (t, c) in [(&f2[..], 3), (&f3[..], 2), (&f6t[..], 4), (&f13t[..], 5)] {
+            assert!(verify_many_coders(t, c, &many_coders(t, c).unwrap())
+                .unwrap()
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn two_coders_give_scotts_pi() {
+        // M2, on the survey's Table 4 (§2.7), whose pi the released test pins at 2393/2993.
+        let table4: [[u64; 3]; 3] = [[46, 6, 0], [0, 32, 0], [0, 6, 10]];
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        for (b, row) in table4.iter().enumerate() {
+            for (a, n) in row.iter().enumerate() {
+                for _ in 0..*n {
+                    first.push(a);
+                    second.push(b);
+                }
+            }
+        }
+        let mut fold = ManyCodersFold::new(3, 2).unwrap();
+        for (a, b) in first.iter().zip(&second) {
+            fold.add_labels(&[*a, *b]).unwrap();
+        }
+        let v = fold.result().unwrap();
+        let s = inter_coder(&first, &second, 3).unwrap();
+        assert_eq!(
+            (*v.observed(), *v.expected(), *v.pi()),
+            (s.observed, s.scott_expected, s.scott_pi)
+        );
+        assert_eq!(*v.pi(), q(2393, 2993));
+        let small = inter_coder(&[0, 0, 1, 1], &[0, 1, 1, 1], 2).unwrap();
+        let w = many_coders(&[vec![2, 0], vec![1, 1], vec![0, 2], vec![0, 2]], 2).unwrap();
+        assert_eq!(
+            (*w.observed(), *w.expected(), *w.pi()),
+            (small.observed, small.scott_expected, small.scott_pi)
+        );
+    }
+
+    #[test]
+    fn the_mean_of_the_pairs_and_the_bounds() {
+        // M3: labels (0, 0, 0) and (0, 0, 1); the three pairs agree on 1, 1/2 and 1/2.
+        let mut fold = ManyCodersFold::new(2, 3).unwrap();
+        fold.add_labels(&[0, 0, 0]).unwrap();
+        fold.add_labels(&[0, 1, 0]).unwrap();
+        let v = fold.result().unwrap();
+        assert_eq!((*v.observed(), *v.pi()), (q(2, 3), q(-1, 5)));
+        assert_eq!(v, many_coders(&[vec![3, 0], vec![2, 1]], 3).unwrap());
+        // M4: every table of 1 to 3 items, 2 to 4 coders, 1 to 3 categories.
+        for c in 2..=4u64 {
+            for k in 1..=3usize {
+                let all = rows_of(c, k);
+                for i in 1..=3usize {
+                    let mut at = vec![0usize; i];
+                    loop {
+                        let table: Vec<Vec<u64>> = at.iter().map(|r| all[*r].clone()).collect();
+                        match many_coders(&table, c) {
+                            Ok(v) => {
+                                let low = q(-1, i128::from(c) - 1);
+                                assert!(*v.pi() >= low && *v.pi() <= Rational::ONE);
+                                let unanimous = table.iter().all(|r| r.contains(&c));
+                                assert_eq!(*v.pi() == Rational::ONE, unanimous);
+                                let same = table.iter().all(|r| *r == table[0]);
+                                assert_eq!(*v.pi() == low, same);
+                                assert!(verify_many_coders(&table, c, &v).unwrap().is_empty());
+                            }
+                            Err(e) => {
+                                let q2 = (0..k)
+                                    .map(|j| table.iter().map(|r| r[j]).sum::<u64>().pow(2))
+                                    .sum::<u64>();
+                                assert_eq!(q2, (i as u64 * c).pow(2), "{e:?}");
+                            }
+                        }
+                        if !step(&mut at, all.len()) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn rows_of(c: u64, k: usize) -> Vec<Vec<u64>> {
+        let mut out = Vec::new();
+        let mut row = vec![0u64; k];
+        fn fill(row: &mut Vec<u64>, at: usize, left: u64, out: &mut Vec<Vec<u64>>) {
+            if at + 1 == row.len() {
+                row[at] = left;
+                out.push(row.clone());
+                return;
+            }
+            for n in 0..=left {
+                row[at] = n;
+                fill(row, at + 1, left - n, out);
+            }
+        }
+        fill(&mut row, 0, c, &mut out);
+        out
+    }
+
+    fn step(at: &mut [usize], n: usize) -> bool {
+        for x in at.iter_mut().rev() {
+            *x += 1;
+            if *x < n {
+                return true;
+            }
+            *x = 0;
+        }
+        false
+    }
+
+    #[test]
+    fn order_repetition_and_an_unused_category() {
+        // M5 and M6.
+        let t = vec![
+            vec![4, 0, 0],
+            vec![2, 2, 0],
+            vec![1, 1, 2],
+            vec![0, 3, 1],
+            vec![0, 0, 4],
+        ];
+        let v = many_coders(&t, 4).unwrap();
+        let mut back = t.clone();
+        back.reverse();
+        let r = many_coders(&back, 4).unwrap();
+        assert_eq!(values(&v).2..=values(&v).4, values(&r).2..=values(&r).4);
+        let turned: Vec<Vec<u64>> = t.iter().map(|r| vec![r[2], r[0], r[1], 0]).collect();
+        let u = many_coders(&turned, 4).unwrap();
+        assert_eq!(
+            (*u.observed(), *u.expected(), *u.pi()),
+            (*v.observed(), *v.expected(), *v.pi())
+        );
+        let twice: Vec<Vec<u64>> = t.iter().chain(&t).cloned().collect();
+        let w = many_coders(&twice, 4).unwrap();
+        assert_eq!(
+            (*w.observed(), *w.expected(), *w.pi()),
+            (*v.observed(), *v.expected(), *v.pi())
+        );
+        // The fold: any order and grouping, add_count as repeated add, labels in any order.
+        let (mut a, mut b, mut c) = (
+            ManyCodersFold::new(3, 4).unwrap(),
+            ManyCodersFold::new(3, 4).unwrap(),
+            ManyCodersFold::new(3, 4).unwrap(),
+        );
+        for row in &t[..2] {
+            a.add(row).unwrap();
+        }
+        for row in &t[2..] {
+            b.add(row).unwrap();
+        }
+        b.merge(&a).unwrap();
+        c.add_count(&t[0], 0).unwrap();
+        for row in t.iter().rev() {
+            c.add_count(row, 1).unwrap();
+        }
+        assert_eq!(b, c);
+        assert_eq!(b.result().unwrap(), v);
+        assert_eq!(
+            (
+                b.categories(),
+                b.coders(),
+                b.items(),
+                b.counts(),
+                b.agreeing()
+            ),
+            (3, 4, 5, &[7, 6, 7][..], 36)
+        );
+        let mut d = ManyCodersFold::new(3, 4).unwrap();
+        d.add_count(&[2, 2, 0], 3).unwrap();
+        let mut e = ManyCodersFold::new(3, 4).unwrap();
+        for _ in 0..3 {
+            e.add_labels(&[1, 0, 1, 0]).unwrap();
+        }
+        assert_eq!(d, e);
+    }
+
+    #[test]
+    fn the_refusals_in_their_order() {
+        // 1 and 2: new.
+        outside(ManyCodersFold::new(0, 3));
+        outside(ManyCodersFold::new(MANY_CODERS_CATEGORIES + 1, 3));
+        assert!(ManyCodersFold::new(MANY_CODERS_CATEGORIES, 2).is_ok());
+        outside(ManyCodersFold::new(2, 1));
+        outside(ManyCodersFold::new(2, 0));
+        overflow(ManyCodersFold::new(2, (1 << 32) + 1));
+        overflow(ManyCodersFold::new(2, u64::MAX));
+        assert!(ManyCodersFold::new(2, 1 << 32).is_ok());
+        // 3 and 4, each leaving the fold as it was.
+        let mut f = ManyCodersFold::new(2, 3).unwrap();
+        f.add(&[1, 2]).unwrap();
+        let before = f.clone();
+        outside(f.add(&[2, 0]));
+        outside(f.add(&[u64::MAX, 1]));
+        outside(f.add(&[1, 1, 1]));
+        outside(f.add_count(&[2, 0], 5));
+        outside(f.add_labels(&[0, 1]));
+        outside(f.add_labels(&[0, 1, 2]));
+        assert_eq!(f, before);
+        // 5: the pair bound.
+        let mut two = ManyCodersFold::new(2, 2).unwrap();
+        two.add_count(&[2, 0], (1 << 63) - 2).unwrap();
+        let kept = two.clone();
+        overflow(two.add_count(&[2, 0], 2));
+        assert_eq!(two, kept);
+        two.add(&[0, 2]).unwrap(); // 2^63 − 1 items, the most for two coders
+        let kept = two.clone();
+        overflow(two.add_labels(&[0, 1]));
+        overflow(two.add(&[1, 1]));
+        assert_eq!(two, kept);
+        let mut wide = ManyCodersFold::new(2, 1 << 32).unwrap();
+        wide.add(&[(1 << 32) - 1, 1]).unwrap();
+        let kept = wide.clone();
+        overflow(wide.add(&[1 << 32, 0]));
+        assert_eq!(wide, kept);
+        let other = wide.clone();
+        overflow(wide.merge(&other));
+        // 6 before 5 in merge.
+        let mut small = ManyCodersFold::new(2, 3).unwrap();
+        small.add(&[3, 0]).unwrap();
+        outside(wide.clone().merge(&small));
+        outside(ManyCodersFold::new(2, 4).unwrap().merge(&small));
+        outside(ManyCodersFold::new(3, 3).unwrap().merge(&small));
+        // 7: result.
+        outside(ManyCodersFold::new(2, 3).unwrap().result());
+        outside(many_coders(&[vec![3, 0], vec![3, 0]], 3));
+        outside(many_coders(&[vec![5]], 5));
+        // 8: the table; rows of unequal length.
+        outside(many_coders(&[], 3));
+        outside(many_coders(&[vec![]], 3));
+        outside(many_coders(&[vec![3, 0], vec![1, 1, 1]], 3));
+        // 9: the value's constructor.
+        let (z, one) = (Rational::ZERO, Rational::ONE);
+        outside(ManyCoders::new(1, 1, vec![1], 0, z, z, z));
+        outside(ManyCoders::new(2, 0, vec![1], 0, z, z, z));
+        outside(ManyCoders::new(2, 1, vec![], 0, z, z, z));
+        outside(ManyCoders::new(
+            2,
+            1,
+            vec![0; MANY_CODERS_CATEGORIES + 1],
+            0,
+            z,
+            z,
+            z,
+        ));
+        assert!(ManyCoders::new(2, 1, vec![2], 99, one, z, one).is_ok());
+    }
+
+    #[test]
+    fn the_checker_refuses_as_the_method_refuses() {
+        let tables: [(Vec<Vec<u64>>, u64); 8] = [
+            (vec![], 3),
+            (vec![vec![]], 3),
+            (vec![vec![3, 0]], 1),
+            (vec![vec![3, 0], vec![1, 1, 1]], 3),
+            (vec![vec![3, 0], vec![2, 0]], 3),
+            (vec![vec![3, 0], vec![3, 0]], 3),
+            (vec![vec![2, 0]], u64::MAX),
+            (vec![vec![2, 0]; 2], 1 << 33),
+        ];
+        let any = many_coders(&[vec![2, 1]], 3).unwrap();
+        for (t, c) in &tables {
+            let (m, v) = (many_coders(t, *c), verify_many_coders(t, *c, &any));
+            assert_eq!(
+                format!("{:?}", m.unwrap_err()),
+                format!("{:?}", v.unwrap_err())
+            );
+        }
+        let wide = vec![vec![1, 0]; 2];
+        let m = many_coders(&wide, 1 << 32).unwrap_err();
+        let v = verify_many_coders(&wide, 1 << 32, &any).unwrap_err();
+        assert_eq!(format!("{m:?}"), format!("{v:?}"));
+    }
+
+    /// A refusal names its categories in plain words: "1 category", "2 categories".
+    #[test]
+    fn the_refusals_name_their_categories_in_plain_words() {
+        let words = |e: Error| match e {
+            Error::OutsideDomain { reason, .. } => reason,
+            e => panic!("{e:?}"),
+        };
+        let mut one = ManyCodersFold::new(1, 3).unwrap();
+        let mut two = ManyCodersFold::new(2, 3).unwrap();
+        assert_eq!(
+            words(one.add(&[2, 1]).unwrap_err()),
+            "a row of 2 for 1 category"
+        );
+        assert_eq!(
+            words(two.add(&[3]).unwrap_err()),
+            "a row of 1 for 2 categories"
+        );
+        let past = words(two.add_labels(&[0, 2, 1]).unwrap_err());
+        assert_eq!(past, "the label 2 is past the 2 categories");
+        let merged = words(two.merge(&one).unwrap_err());
+        let said = "a fold of 1 category and 3 coders merged into one of 2 categories and 3 coders";
+        assert_eq!(merged, said);
+        let table = [vec![3], vec![2, 1]];
+        let value = many_coders(&[vec![2, 1]], 3).unwrap();
+        let v = words(verify_many_coders(&table, 3, &value).unwrap_err());
+        assert_eq!(v, "a row of 2 for 1 category");
+        let none = ManyCodersFold::new(MANY_CODERS_CATEGORIES + 1, 3).unwrap_err();
+        assert_eq!(
+            words(none),
+            format!(
+                "{} categories; at most {}",
+                MANY_CODERS_CATEGORIES + 1,
+                MANY_CODERS_CATEGORIES
+            )
+        );
+    }
+
+    /// An item judged once is "judged 1 time", never "1 times", in the method and the checker.
+    #[test]
+    fn an_item_judged_once_is_said_in_plain_words() {
+        let words = |e: Error| match e {
+            Error::OutsideDomain { reason, .. } => reason,
+            e => panic!("{e:?}"),
+        };
+        let mut three = ManyCodersFold::new(2, 3).unwrap();
+        let said = "an item judged 1 time by 3 coders: a gap, or a judgement too many";
+        assert_eq!(words(three.add(&[1, 0]).unwrap_err()), said);
+        assert_eq!(words(many_coders(&[vec![0, 1]], 3).unwrap_err()), said);
+        let value = many_coders(&[vec![2, 1]], 3).unwrap();
+        let checked = verify_many_coders(&[vec![1, 0]], 3, &value).unwrap_err();
+        assert_eq!(words(checked), said);
+        let twice = "an item judged 2 times by 3 coders: a gap, or a judgement too many";
+        assert_eq!(words(three.add(&[1, 1]).unwrap_err()), twice);
+        let none = "an item judged 0 times by 3 coders: a gap, or a judgement too many";
+        assert_eq!(words(three.add(&[0, 0]).unwrap_err()), none);
+        let past = verify_many_coders(&[vec![u64::MAX, 1]], 3, &value).unwrap_err();
+        let said = "an item judged past 2^64 times by 3 coders: a gap, or a judgement too many";
+        assert_eq!(words(past), said);
+    }
+
+    #[test]
+    fn the_extremes_of_the_pair_bound() {
+        // F9: two coders, 2^63 − 1 items, the most.
+        let mut f = ManyCodersFold::new(2, 2).unwrap();
+        f.add_count(&[2, 0], 1 << 62).unwrap();
+        f.add_count(&[0, 2], (1 << 62) - 1).unwrap();
+        let v = f.result().unwrap();
+        assert_eq!(v.agreeing(), 18446744073709551614);
+        assert_eq!((*v.observed(), *v.pi()), (Rational::ONE, Rational::ONE));
+        let e = "42535295865117307923698453892116250625/85070591730234615847396907784232501249";
+        assert_eq!(v.expected().to_string(), e);
+        overflow(f.add(&[2, 0]));
+        // F10.
+        let mut g = ManyCodersFold::new(2, 2).unwrap();
+        g.add_count(&[2, 0], (1 << 63) - 2).unwrap();
+        g.add(&[1, 1]).unwrap();
+        let v = g.result().unwrap();
+        assert_eq!(
+            v.observed().to_string(),
+            "9223372036854775806/9223372036854775807"
+        );
+        let e = "170141183460469231676347071494755450885/170141183460469231694793815568465002498";
+        assert_eq!(v.expected().to_string(), e);
+        assert_eq!(v.pi().to_string(), "-1/18446744073709551613");
+        // F11: 2^32 coders.
+        let mut h = ManyCodersFold::new(2, 1 << 32).unwrap();
+        h.add(&[(1 << 32) - 1, 1]).unwrap();
+        let v = h.result().unwrap();
+        assert_eq!(v.agreeing(), 18446744060824649730);
+        assert_eq!(*v.observed(), q(2147483647, 2147483648));
+        assert_eq!(*v.expected(), q(9223372032559808513, 9223372036854775808));
+        assert_eq!(*v.pi(), q(-1, 4294967295));
+        overflow(h.add(&[1 << 32, 0]));
+        // F12: three coders, 3074457345618258602 items, the most for three.
+        let mut k = ManyCodersFold::new(2, 3).unwrap();
+        k.add_count(&[3, 0], 1537228672809129301).unwrap();
+        k.add_count(&[0, 3], 1537228672809129301).unwrap();
+        let v = k.result().unwrap();
+        assert_eq!(
+            (*v.observed(), *v.expected(), *v.pi()),
+            (Rational::ONE, q(1, 2), Rational::ONE)
+        );
+        overflow(k.add(&[3, 0]));
+    }
+
+    #[test]
+    fn every_forged_field_is_refused() {
+        let t = vec![
+            vec![4, 0, 0],
+            vec![2, 2, 0],
+            vec![1, 1, 2],
+            vec![0, 3, 1],
+            vec![0, 0, 4],
+        ];
+        let v = many_coders(&t, 4).unwrap();
+        let (o, e, p) = (*v.observed(), *v.expected(), *v.pi());
+        let n = v.counts().to_vec();
+        let forged = [
+            ManyCoders::new(5, 5, n.clone(), 36, o, e, p).unwrap(),
+            ManyCoders::new(4, 6, n.clone(), 36, o, e, p).unwrap(),
+            ManyCoders::new(4, 5, vec![6, 7, 7], 36, o, e, p).unwrap(),
+            ManyCoders::new(4, 5, vec![7, 6, 7, 0], 36, o, e, p).unwrap(),
+            ManyCoders::new(4, 5, n.clone(), 37, o, e, p).unwrap(),
+            ManyCoders::new(4, 5, n.clone(), 36, e, e, p).unwrap(),
+            ManyCoders::new(4, 5, n.clone(), 36, o, o, p).unwrap(),
+            ManyCoders::new(4, 5, n.clone(), 36, o, e, p.checked_neg().unwrap()).unwrap(),
+            many_coders(&[vec![2, 1]], 3).unwrap(),
+        ];
+        for f in &forged {
+            assert!(!verify_many_coders(&t, 4, f).unwrap().is_empty(), "{f:?}");
+        }
+        assert!(verify_many_coders(&t, 4, &v).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod block_test_tests {
+    use super::*;
+
+    fn r(n: i128) -> Rational {
+        Rational::integer(n)
+    }
+
+    fn q(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn ints(xs: &[i128]) -> Vec<Rational> {
+        xs.iter().map(|x| r(*x)).collect()
+    }
+
+    fn run(
+        v: &[Rational],
+        w: &[Rational],
+        b: &[usize],
+        tail: Tail,
+        draws: usize,
+        seed: u64,
+        name: &str,
+    ) -> BlockTest {
+        let t = block_test(v, w, b, tail, draws, Seed(seed), name).unwrap();
+        assert!(verify_block_test(v, w, &t).unwrap().is_empty(), "{t:?}");
+        t
+    }
+
+    fn found(t: &BlockTest) -> (Rational, usize, usize, Rational) {
+        (*t.observed(), t.extreme(), t.arrangements(), *t.p())
+    }
+
+    fn outside(r: Result<impl std::fmt::Debug, Error>) -> String {
+        match r {
+            Err(Error::OutsideDomain { operation, reason }) => {
+                assert_eq!(operation, BLOCK_TEST);
+                reason
+            }
+            other => panic!("not OutsideDomain: {other:?}"),
+        }
+    }
+
+    fn overflow(r: Result<impl std::fmt::Debug, Error>) {
+        assert!(matches!(r, Err(Error::Overflow { .. })), "{r:?}");
+    }
+
+    #[test]
+    fn three_pairs_every_tail_and_the_bytes() {
+        // B1.
+        let (v, w) = (ints(&[5, 3, 4, 1, 6, 2]), ints(&[1, -1, 1, -1, 1, -1]));
+        let up = run(&v, &w, &[2, 2, 2], Tail::Upper, 100, 1, "example");
+        assert!(up.exact());
+        assert_eq!(found(&up), (r(9), 0, 7, q(1, 8)));
+        assert_eq!(
+            up.data(),
+            "916889151bde91a85c6977a8a2a6570e7631d59b163a9619aedee27a1d96454b"
+        );
+        let bytes = "record 10\nblock-test\nblocks 5\n2 2 2\ntail 5\nupper\ndraws 3\n100\nseed 1\n1\nstream 7\nexample\ndata 64\n916889151bde91a85c6977a8a2a6570e7631d59b163a9619aedee27a1d96454b\nobserved 1\n9\nextreme 1\n0\narrangements 1\n7\nexact 3\nyes\np 3\n1/8\n";
+        assert_eq!(up.bytes(), bytes.as_bytes());
+        assert_eq!(up.bytes().len(), 222);
+        assert_eq!(
+            up.digest(),
+            "25eda16d29af240f277ebf6687ca5e332024f12b78b3fbc8f651e25dad1ae60c"
+        );
+        let data = "record 10\nblock-data\nblocks 5\n2 2 2\nvalues 11\n5 3 4 1 6 2\nweights 14\n1 -1 1 -1 1 -1\n";
+        assert_eq!(data.len(), 84);
+        assert_eq!(hex(&sha256(data.as_bytes())), up.data());
+        let low = run(&v, &w, &[2, 2, 2], Tail::Lower, 100, 1, "example");
+        assert_eq!(found(&low), (r(9), 7, 7, Rational::ONE));
+        assert_eq!(
+            low.digest(),
+            "778646f7c3481aa09057d6499a0921260783a06af37628765124857e103a6db2"
+        );
+        let both = run(&v, &w, &[2, 2, 2], Tail::Both, 100, 1, "example");
+        assert_eq!(found(&both), (r(9), 1, 7, q(1, 4)));
+        assert_eq!(
+            both.digest(),
+            "f6bcf99dd962d01b0db9f3cd6be47b88cc9e22e94c9b1ef0183737527e461b05"
+        );
+        assert_eq!(
+            (
+                up.blocks(),
+                up.units(),
+                up.tail(),
+                up.draws(),
+                up.seed(),
+                up.name()
+            ),
+            (&[2, 2, 2][..], 6, Tail::Upper, 100, Seed(1), "example")
+        );
+        // B6: exact, so the seed, the name and draws past N − 1 change nothing but the key.
+        let other = run(&v, &w, &[2, 2, 2], Tail::Upper, 7, 99, "another");
+        assert_eq!(found(&other), found(&up));
+    }
+
+    #[test]
+    fn the_worked_tests() {
+        // B2.
+        let (v, w) = (ints(&[1, 2, 3, 5]), ints(&[1, 1, -1, -1]));
+        assert_eq!(
+            found(&run(&v, &w, &[4], Tail::Upper, 23, 0, "t")),
+            (r(-5), 23, 23, Rational::ONE)
+        );
+        assert_eq!(
+            found(&run(&v, &w, &[4], Tail::Lower, 23, 0, "t")),
+            (r(-5), 3, 23, q(1, 6))
+        );
+        assert_eq!(
+            found(&run(&v, &w, &[4], Tail::Both, 23, 0, "t")),
+            (r(-5), 7, 23, q(1, 3))
+        );
+        // B3: blocks of one unit, nothing to judge.
+        let b3 = run(
+            &ints(&[7, -2, 9]),
+            &ints(&[1, 1, 1]),
+            &[1, 1, 1],
+            Tail::Upper,
+            1,
+            5,
+            "x",
+        );
+        assert!(b3.exact());
+        assert_eq!(found(&b3), (r(14), 0, 0, Rational::ONE));
+        // B4: fractions.
+        let (v, w) = (vec![q(1, 2), q(1, 3), q(1, 6)], ints(&[1, 0, -1]));
+        assert_eq!(
+            found(&run(&v, &w, &[3], Tail::Upper, 5, 9, "fractions")),
+            (q(1, 3), 0, 5, q(1, 6))
+        );
+        assert_eq!(
+            found(&run(&v, &w, &[3], Tail::Lower, 5, 9, "fractions")),
+            (q(1, 3), 5, 5, Rational::ONE)
+        );
+        assert_eq!(
+            found(&run(&v, &w, &[3], Tail::Both, 5, 9, "fractions")),
+            (q(1, 3), 1, 5, q(1, 3))
+        );
+    }
+
+    #[test]
+    fn two_groups_of_five_give_the_papers_252() {
+        // B5: Phipson & Smyth, p. 9. Twice 36,287,990 steps: left to the release build.
+        if cfg!(debug_assertions) {
+            return;
+        }
+        let w = ints(&[1, 1, 1, 1, 1, -1, -1, -1, -1, -1]);
+        let v = ints(&[6, 7, 8, 9, 10, 1, 2, 3, 4, 5]);
+        let t = run(&v, &w, &[10], Tail::Upper, 3_628_799, 0, "two.groups");
+        assert_eq!(found(&t), (r(25), 14_399, 3_628_799, q(1, 252)));
+        assert_eq!(t.bytes().len(), 240);
+        assert_eq!(
+            t.digest(),
+            "4a493b2682f8c06e196507883555848b1d2041482e137dae19b7d325a593ff47"
+        );
+        let v = ints(&[10, 9, 8, 7, 5, 6, 4, 3, 2, 1]);
+        let t = run(&v, &w, &[10], Tail::Upper, 3_628_799, 0, "two.groups");
+        assert_eq!(found(&t), (r(23), 28_799, 3_628_799, q(1, 126)));
+    }
+
+    #[test]
+    fn drawn_tests_deal_the_released_arrangements() {
+        // D1.
+        let (v, w) = (ints(&[3, 1, 2, 5, 4]), ints(&[1, 0, -1, 1, -1]));
+        let p = Permutations::new(&[3, 2], 5, Seed(7), "block.test").unwrap();
+        let dealt: Vec<Vec<usize>> = (0..5).map(|k| p.arrangement(k).unwrap()).collect();
+        assert_eq!(
+            dealt,
+            [
+                [1, 2, 0, 3, 4],
+                [1, 0, 2, 4, 3],
+                [2, 0, 1, 3, 4],
+                [1, 0, 2, 3, 4],
+                [1, 0, 2, 4, 3]
+            ]
+        );
+        let up = run(&v, &w, &[3, 2], Tail::Upper, 5, 7, "block.test");
+        assert!(!up.exact());
+        assert_eq!(found(&up), (r(2), 1, 5, q(1, 3)));
+        let stats: Vec<Rational> = dealt.iter().map(|a| weighted(&v, &w, a).unwrap()).collect();
+        assert_eq!(stats, ints(&[-1, -2, 2, 0, -2]));
+        let released = p.p_value(&r(2), &stats).unwrap();
+        assert_eq!(
+            (
+                released.extreme,
+                released.arrangements,
+                released.p,
+                released.exact
+            ),
+            (1, 5, q(1, 3), false)
+        );
+        let bytes = "record 10\nblock-test\nblocks 3\n3 2\ntail 5\nupper\ndraws 1\n5\nseed 1\n7\nstream 10\nblock.test\ndata 64\n3eb9e3c531cdd1275494546e5c071fd8768520f93e46ca3cdcf6499e1be26900\nobserved 1\n2\nextreme 1\n1\narrangements 1\n5\nexact 2\nno\np 3\n1/3\n";
+        assert_eq!(up.bytes(), bytes.as_bytes());
+        assert_eq!(
+            up.digest(),
+            "670edd4c6022e50371db8698ed6a2785b585b7f19f93560e2c3cd73c03b66438"
+        );
+        assert_eq!(
+            found(&run(&v, &w, &[3, 2], Tail::Lower, 5, 7, "block.test")),
+            (r(2), 5, 5, Rational::ONE)
+        );
+        assert_eq!(
+            found(&run(&v, &w, &[3, 2], Tail::Both, 5, 7, "block.test")),
+            (r(2), 3, 5, q(2, 3))
+        );
+        // D2: seed u64::MAX.
+        let (v, w) = (
+            ints(&[5, 3, 4, 1, 6, 2, 9, 8]),
+            ints(&[1, -1, 1, -1, 1, -1, 1, -1]),
+        );
+        let up = run(&v, &w, &[2, 2, 2, 2], Tail::Upper, 6, u64::MAX, "pairs");
+        assert_eq!(found(&up), (r(10), 0, 6, q(1, 7)));
+        assert_eq!(
+            up.digest(),
+            "535d2e477187bc5c94a13865aa740aaf5fb7e2ce5fe78b17ad2d9b4145228ab4"
+        );
+        assert_eq!(
+            found(&run(
+                &v,
+                &w,
+                &[2, 2, 2, 2],
+                Tail::Lower,
+                6,
+                u64::MAX,
+                "pairs"
+            )),
+            (r(10), 6, 6, Rational::ONE)
+        );
+        assert_eq!(
+            found(&run(
+                &v,
+                &w,
+                &[2, 2, 2, 2],
+                Tail::Both,
+                6,
+                u64::MAX,
+                "pairs"
+            )),
+            (r(10), 1, 6, q(2, 7))
+        );
+    }
+
+    #[test]
+    fn the_tails_mirror_and_scale() {
+        // B4 and B5 on every cut of 1 to 4 units and small values, with B1 by a direct count.
+        let (vs, ws) = ([-1i128, 0, 1, 2], [-1i128, 0, 1]);
+        for blocks in [
+            &[1][..],
+            &[2],
+            &[1, 1],
+            &[3],
+            &[2, 1],
+            &[1, 2],
+            &[4],
+            &[2, 2],
+            &[3, 1],
+            &[1, 3],
+            &[2, 1, 1],
+        ] {
+            let n: usize = blocks.iter().sum();
+            for code in 0..(4usize.pow(n as u32) * 3usize.pow(n as u32)).min(600) {
+                let (mut c, mut v, mut w) = (code, Vec::new(), Vec::new());
+                for _ in 0..n {
+                    v.push(r(vs[c % 4]));
+                    c /= 4;
+                    w.push(r(ws[c % 3]));
+                    c /= 3;
+                }
+                let neg: Vec<Rational> = w.iter().map(|x| x.checked_neg().unwrap()).collect();
+                let u = run(&v, &w, blocks, Tail::Upper, 100, 3, "b");
+                let l = run(&v, &w, blocks, Tail::Lower, 100, 3, "b");
+                let b = run(&v, &w, blocks, Tail::Both, 100, 3, "b");
+                assert_eq!(
+                    l.extreme(),
+                    run(&v, &neg, blocks, Tail::Upper, 100, 3, "b").extreme()
+                );
+                let t = *u.observed();
+                if t >= Rational::ZERO {
+                    assert!(b.extreme() >= u.extreme());
+                }
+                if t <= Rational::ZERO {
+                    assert!(b.extreme() >= l.extreme());
+                }
+                let mut ties = 0;
+                let mut order: Vec<usize> = (0..n).collect();
+                let mut inside = 0;
+                loop {
+                    let s = weighted(&v, &w, &order).unwrap();
+                    ties += usize::from(s == t);
+                    inside += usize::from(s >= t);
+                    if !next_within(&mut order, blocks) {
+                        break;
+                    }
+                }
+                assert_eq!(u.extreme() + l.extreme() - u.arrangements(), ties - 1);
+                assert_eq!(*u.p(), q(inside as i128, u.arrangements() as i128 + 1));
+                let doubled: Vec<Rational> =
+                    w.iter().map(|x| x.checked_mul(&q(3, 2)).unwrap()).collect();
+                let d = run(&v, &doubled, blocks, Tail::Upper, 100, 3, "b");
+                assert_eq!(
+                    (d.extreme(), *d.p(), *d.observed()),
+                    (u.extreme(), *u.p(), t.checked_mul(&q(3, 2)).unwrap())
+                );
+                let mut moved = v.clone();
+                for x in &mut moved[..blocks[0]] {
+                    *x = x.checked_add(&r(7)).unwrap();
+                }
+                let m = run(&moved, &w, blocks, Tail::Lower, 100, 3, "b");
+                assert_eq!((m.extreme(), *m.p()), (l.extreme(), *l.p()));
+            }
+        }
+    }
+
+    #[test]
+    fn the_refusals_in_their_order() {
+        assert_eq!(
+            outside("two-sided".parse::<Tail>().map(|t| t.name())),
+            r#""two-sided" is no tail; the tails are upper, lower and both"#
+        );
+        assert_eq!(
+            Tail::ALL.map(|t| t.name().parse::<Tail>().unwrap()),
+            Tail::ALL
+        );
+        let (one, z) = (ints(&[1]), Rational::ZERO);
+        outside(block_test(
+            &ints(&[1, 2, 3]),
+            &ints(&[1, 1]),
+            &[3],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+        ));
+        let many = vec![z; BLOCK_TEST_UNITS + 1];
+        outside(block_test(
+            &many,
+            &many,
+            &[BLOCK_TEST_UNITS + 1],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+        ));
+        outside(block_test(&[], &[], &[], Tail::Upper, 1, Seed(0), "x"));
+        outside(block_test(&one, &one, &[], Tail::Upper, 1, Seed(0), "x"));
+        outside(block_test(
+            &one,
+            &one,
+            &[1, 0],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+        ));
+        outside(block_test(&one, &one, &[1], Tail::Upper, 0, Seed(0), "x"));
+        overflow(block_test(
+            &one,
+            &one,
+            &[usize::MAX, 1],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+        ));
+        outside(block_test(
+            &ints(&[1, 2, 3, 4, 5]),
+            &ints(&[1, 2, 3, 4, 5]),
+            &[2, 2],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+        ));
+        let sixteen = vec![z; 16];
+        // Exactly 2^26 steps: left to the release build.
+        if !cfg!(debug_assertions) {
+            let most = block_test(
+                &sixteen,
+                &sixteen,
+                &[16],
+                Tail::Upper,
+                4_194_304,
+                Seed(0),
+                "x",
+            );
+            assert!(most.is_ok());
+        }
+        outside(block_test(
+            &sixteen,
+            &sixteen,
+            &[16],
+            Tail::Upper,
+            4_194_305,
+            Seed(0),
+            "x",
+        ));
+        let eleven = vec![z; 11];
+        outside(block_test(
+            &eleven,
+            &eleven,
+            &[11],
+            Tail::Upper,
+            39_916_799,
+            Seed(0),
+            "x",
+        ));
+        let twenty_one = vec![z; 21];
+        outside(block_test(
+            &twenty_one,
+            &twenty_one,
+            &[21],
+            Tail::Upper,
+            usize::MAX,
+            Seed(0),
+            "x",
+        ));
+        // 7: the arithmetic.
+        let (max, min) = (r(i128::MAX), r(i128::MIN));
+        overflow(block_test(
+            &[max, r(1)],
+            &ints(&[1, 1]),
+            &[2],
+            Tail::Upper,
+            9,
+            Seed(0),
+            "x",
+        ));
+        overflow(block_test(
+            &[max, max],
+            &ints(&[1, 1]),
+            &[2],
+            Tail::Upper,
+            9,
+            Seed(0),
+            "x",
+        ));
+        overflow(block_test(&[min], &one, &[1], Tail::Both, 9, Seed(0), "x"));
+        for tail in Tail::ALL {
+            overflow(block_test(
+                &[min],
+                &ints(&[-1]),
+                &[1],
+                tail,
+                9,
+                Seed(0),
+                "x",
+            ));
+            assert_eq!(
+                found(&run(&[max], &one, &[1], tail, 1, 0, "x")),
+                (max, 0, 0, Rational::ONE)
+            );
+            let t = run(&[max, r(-1)], &ints(&[1, 1]), &[2], tail, 9, 0, "x");
+            assert_eq!(found(&t), (r(i128::MAX - 1), 1, 1, Rational::ONE));
+        }
+        for tail in [Tail::Upper, Tail::Lower] {
+            assert_eq!(*run(&[min], &one, &[1], tail, 1, 0, "x").p(), Rational::ONE);
+        }
+        // 8: the value's constructor.
+        let d = "0".repeat(64);
+        outside(BlockTest::new(
+            vec![],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+            &d,
+            z,
+            0,
+            0,
+            true,
+            z,
+        ));
+        outside(BlockTest::new(
+            vec![1, 0],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+            &d,
+            z,
+            0,
+            0,
+            true,
+            z,
+        ));
+        outside(BlockTest::new(
+            vec![BLOCK_TEST_UNITS, 1],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+            &d,
+            z,
+            0,
+            0,
+            true,
+            z,
+        ));
+        outside(BlockTest::new(
+            vec![usize::MAX, 1],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+            &d,
+            z,
+            0,
+            0,
+            true,
+            z,
+        ));
+        outside(BlockTest::new(
+            vec![1],
+            Tail::Upper,
+            0,
+            Seed(0),
+            "x",
+            &d,
+            z,
+            0,
+            0,
+            true,
+            z,
+        ));
+        outside(BlockTest::new(
+            vec![1],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+            "xyz",
+            z,
+            0,
+            0,
+            true,
+            z,
+        ));
+        // Upper-case hex is 64 hex digits: what is refused is the case, and the reason says so.
+        let upper = outside(BlockTest::new(
+            vec![1],
+            Tail::Upper,
+            1,
+            Seed(0),
+            "x",
+            &"A".repeat(64),
+            z,
+            0,
+            0,
+            true,
+            z,
+        ));
+        assert!(
+            upper.ends_with("is not 64 hex digits in lower case"),
+            "{upper}"
+        );
+        assert!(
+            BlockTest::new(vec![1], Tail::Upper, 1, Seed(0), "x", &d, z, 5, 5, false, z).is_ok()
+        );
+        // Not refusals: blocks of one unit; draws far above N − 1.
+        let all_one = vec![z; BLOCK_TEST_UNITS];
+        let t = run(
+            &all_one,
+            &all_one,
+            &vec![1; BLOCK_TEST_UNITS],
+            Tail::Upper,
+            1,
+            0,
+            "x",
+        );
+        assert_eq!((t.arrangements(), *t.p()), (0, Rational::ONE));
+        let t = run(
+            &ints(&[1, 2, 3, 4]),
+            &ints(&[1, 0, 1, 0]),
+            &[2, 2],
+            Tail::Upper,
+            usize::MAX,
+            0,
+            "x",
+        );
+        assert!(t.exact() && t.arrangements() == 3);
+    }
+
+    #[test]
+    fn the_checker_refuses_as_the_method_refuses() {
+        let (v, w) = (ints(&[5, 3, 4, 1, 6, 2]), ints(&[1, -1, 1, -1, 1, -1]));
+        let t = block_test(&v, &w, &[2, 2, 2], Tail::Upper, 100, Seed(1), "example").unwrap();
+        let checked = |a: &[Rational], b: &[Rational], blocks: &[usize]| {
+            (
+                format!(
+                    "{:?}",
+                    block_test(a, b, blocks, Tail::Upper, 100, Seed(1), "example").unwrap_err()
+                ),
+                format!("{:?}", verify_block_test(a, b, &t).unwrap_err()),
+            )
+        };
+        let (m, c) = checked(&v, &w[..5], &[2, 2, 2]);
+        assert_eq!(m, c);
+        let (m, c) = checked(&v[..5], &w[..5], &[2, 2, 2]);
+        assert_eq!(m, c);
+        let many = vec![Rational::ZERO; BLOCK_TEST_UNITS + 1];
+        assert_eq!(
+            format!(
+                "{:?}",
+                block_test(&many, &many, &[2, 2, 2], Tail::Upper, 1, Seed(0), "x").unwrap_err()
+            ),
+            format!("{:?}", verify_block_test(&many, &many, &t).unwrap_err())
+        );
+        let twenty_one = vec![Rational::ZERO; 21];
+        let wide = BlockTest::new(
+            vec![21],
+            Tail::Upper,
+            usize::MAX,
+            Seed(0),
+            "x",
+            &"0".repeat(64),
+            Rational::ZERO,
+            0,
+            0,
+            false,
+            Rational::ONE,
+        )
+        .unwrap();
+        assert_eq!(
+            format!(
+                "{:?}",
+                block_test(
+                    &twenty_one,
+                    &twenty_one,
+                    &[21],
+                    Tail::Upper,
+                    usize::MAX,
+                    Seed(0),
+                    "x"
+                )
+                .unwrap_err()
+            ),
+            format!(
+                "{:?}",
+                verify_block_test(&twenty_one, &twenty_one, &wide).unwrap_err()
+            )
+        );
+    }
+
+    #[test]
+    fn every_forged_field_is_refused() {
+        let (v, w) = (ints(&[5, 3, 4, 1, 6, 2]), ints(&[1, -1, 1, -1, 1, -1]));
+        let up = block_test(&v, &w, &[2, 2, 2], Tail::Upper, 100, Seed(1), "example").unwrap();
+        let forge = |tail: Tail,
+                     seed: u64,
+                     name: &str,
+                     data: &str,
+                     o: Rational,
+                     e: usize,
+                     m: usize,
+                     x: bool,
+                     p: Rational| {
+            BlockTest::new(
+                vec![2, 2, 2],
+                tail,
+                100,
+                Seed(seed),
+                name,
+                data,
+                o,
+                e,
+                m,
+                x,
+                p,
+            )
+            .unwrap()
+        };
+        let d = up.data().to_string();
+        let other = "1".repeat(64);
+        let forged = [
+            forge(Tail::Upper, 1, "example", &other, r(9), 0, 7, true, q(1, 8)),
+            forge(Tail::Upper, 1, "example", &d, r(8), 0, 7, true, q(1, 8)),
+            forge(Tail::Upper, 1, "example", &d, r(9), 1, 7, true, q(1, 8)),
+            forge(Tail::Upper, 1, "example", &d, r(9), 0, 6, true, q(1, 8)),
+            forge(Tail::Upper, 1, "example", &d, r(9), 0, 7, false, q(1, 8)),
+            forge(Tail::Upper, 1, "example", &d, r(9), 0, 7, true, q(1, 7)),
+            forge(Tail::Lower, 1, "example", &d, r(9), 0, 7, true, q(1, 8)),
+            forge(Tail::Both, 1, "example", &d, r(9), 0, 7, true, q(1, 8)),
+            forge(
+                Tail::Upper,
+                1,
+                "example",
+                &d,
+                r(9),
+                usize::MAX,
+                7,
+                true,
+                q(1, 8),
+            ),
+            forge(
+                Tail::Upper,
+                1,
+                "example",
+                &d,
+                r(9),
+                0,
+                usize::MAX,
+                true,
+                q(1, 8),
+            ),
+        ];
+        for f in &forged {
+            assert!(!verify_block_test(&v, &w, f).unwrap().is_empty(), "{f:?}");
+        }
+        let mut turned = v.clone();
+        turned.swap(0, 2);
+        assert!(!verify_block_test(&turned, &w, &up).unwrap().is_empty());
+        // A drawn test: another seed or name whose true count differs is refused; seed 8 is the control.
+        let (v, w) = (ints(&[3, 1, 2, 5, 4]), ints(&[1, 0, -1, 1, -1]));
+        let d1 = block_test(&v, &w, &[3, 2], Tail::Upper, 5, Seed(7), "block.test").unwrap();
+        let again = |seed: u64, name: &str| {
+            BlockTest::new(
+                vec![3, 2],
+                Tail::Upper,
+                5,
+                Seed(seed),
+                name,
+                d1.data(),
+                r(2),
+                1,
+                5,
+                false,
+                q(1, 3),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            block_test(&v, &w, &[3, 2], Tail::Upper, 5, Seed(2), "block.test")
+                .unwrap()
+                .extreme(),
+            0
+        );
+        assert_eq!(
+            block_test(&v, &w, &[3, 2], Tail::Upper, 5, Seed(7), "block.tests")
+                .unwrap()
+                .extreme(),
+            3
+        );
+        assert!(!verify_block_test(&v, &w, &again(2, "block.test"))
+            .unwrap()
+            .is_empty());
+        assert!(!verify_block_test(&v, &w, &again(7, "block.tests"))
+            .unwrap()
+            .is_empty());
+        for seed in [4, 5, 6, 8, 10] {
+            assert!(
+                verify_block_test(&v, &w, &again(seed, "block.test"))
+                    .unwrap()
+                    .is_empty(),
+                "{seed}"
+            );
+        }
+        assert!(verify_block_test(&v, &w, &again(7, "x"))
+            .unwrap()
+            .is_empty());
     }
 }

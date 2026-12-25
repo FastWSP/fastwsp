@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 167 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 172 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -172,6 +172,8 @@ What does a score say under a budget, and how is it recorded?
 | [`STAT-INFORMATION-GAIN`](crate::measure::stat::information_gain) | information gain, chosen exactly, a tie given whole | certified | 82 |
 | [`STAT-MCNEMAR`](crate::measure::stat::mcnemar) | the exact McNemar test, exact where it fits and always enclosed | certified | 87 |
 | [`STAT-MCNEMAR-MID-P`](crate::measure::stat::mcnemar) | the McNemar test's mid-p, exact where it fits and always enclosed | certified | 87 |
+| [`STAT-FLEISS`](crate::measure::stat::many_coders) | many coders' agreement beyond chance, one distribution for all | exact | 95 |
+| [`STAT-PERMUTATION-BLOCK`](crate::measure::stat::block_test) | a weighted sum judged against its arrangements within blocks, as a value that replays | seeded | 47 |
 | [`RANK-BM25`](crate::measure::rank::Collection) | BM25 relevance in fixed point, from a collection folded by its counts | bounded | 79 |
 | [`RANK-PAGERANK`](crate::measure::rank::pagerank) | personalised PageRank's top k, its order proved or given as groups | certified | 82 |
 | [`RANK-PRECISION-AT-K`](crate::measure::rank::precision_at_k) | the share of a ranking's first k places that hold a relevant document | exact | 95 |
@@ -181,6 +183,9 @@ What does a score say under a budget, and how is it recorded?
 | [`LEDGER-HASH-CHAIN`](crate::measure::ledger::Ledger::append) | append-only chained record | exact | 100 |
 | [`SCORE-CONFUSION`](crate::measure::score::Confusion) | the table of true against given classes, and precision, recall and F1 from its counts | exact | 95 |
 | [`LEDGER-REPLAY`](crate::measure::ledger::replay) | replay to identical bytes | exact | 95 |
+| [`LEDGER-CLAIM`](crate::measure::ledger::Claim) | a claim, its certificate and its checker's verdict as one chained record | exact | 95 |
+| [`LEDGER-SUPERSEDE`](crate::measure::ledger::Ruling) | the ruling in force for a key, or that its chain forks | exact | 95 |
+| [`LEDGER-EXPOSURE`](crate::measure::ledger::Exposure) | the share of calls that fall where two routes can differ, or that the set is blind there | exact | 90 |
 | [`RANK-COLLECTION-BYTES`](crate::measure::rank::Collection::bytes) | a collection's counts as ledger fields | exact | 95 |
 | [`RANK-MATCH`](crate::measure::rank::Match) | the best match as one tie group or none, its lead proved | certified | 87 |
 | [`SAMPLE-QUANTILE`](crate::measure::sample::quantile) | a sample quantile by one of nine rules, the rule named by its number | exact | 95 |

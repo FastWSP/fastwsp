@@ -1449,6 +1449,55 @@ def ledger_chain_passing():
     return out, resumed.head, resumed.count, resumed.ended
 
 
+@case("measure.ledger.Claim", "measure.ledger.verify_claim")
+def ledger_claim():
+    from fastwsp.measure.ledger import Claim, verify_claim
+    made = [Claim(b"2 + 2 = 4", b"", "sum", "holds"), Claim(b"every row is met", b"x 1/2\n", "lp", "refused", ["a", "b\nc"]),
+            Claim(b"", b"", "c", "unevaluated", ["Overflow"]), Claim(b"a shape", b"no node", "shape", "nothing")]
+    record = made[1].bytes()
+    return ([(c.claim, c.claim_bytes, c.certificate, c.verdict, c.reasons, c.kind, c.fields(), c.bytes(), c.digest())
+             for c in made],
+            verify_claim(record, b"every row is met", b"x 1/2\n", "lp", "refused", ["a", "b\nc"]),
+            verify_claim(record, b"every row is met", b"x 1/2\n", "lp", "holds", ["a"]),
+            verify_claim(record[:-1], b"", b"", "lp", "holds", []),
+            run(lambda: Claim(b"", b"", "", "holds")), run(lambda: Claim(b"", b"", "c", "holds", ["x"])),
+            run(lambda: Claim(b"", b"", "c", "true")))
+
+
+@case("measure.ledger.Ruling", "measure.ledger.Succession", "measure.ledger.in_force", "measure.ledger.verify_in_force")
+def ledger_supersede():
+    from fastwsp.measure.ledger import Ruling, Succession, in_force, verify_in_force
+    zero = "0" * 64
+    r1 = Ruling("rate", zero, "1/4")
+    r2, r3 = Ruling("rate", r1.id, "1/5"), Ruling("rate", r1.id, "1/6")
+    r4, r5 = Ruling("rate", r2.id, "1/8"), Ruling("other", zero, "x")
+    r6, r7 = Ruling("rate", r5.id, "1/7"), Ruling("rate", zero, "1/3")
+    lists = [[], [r1], [r2, r1], [r4, r1, r2], [r1, r2, r3], [r2], [r1, r7], [r1, r6, r5]]
+    found = [in_force(lst, key) for lst in lists for key in ("rate", "other")]
+    return ([r.id for r in (r1, r2, r3, r4, r5, r6, r7)], Ruling.read(r2.bytes()) == r2,
+            [(s.standing, s.replaces, s.ids, s.in_force, s.fields(), s.digest()) for s in found],
+            verify_in_force([r1, r2, r4], "rate", Succession("rate", "chain", None, [r1.id, r2.id])),
+            run(lambda: Ruling.read(r1.bytes()[:-1])), run(lambda: Ruling("", zero, "x")),
+            run(lambda: in_force([r1], "")), run(lambda: Succession("k", "fork", r1.id, [r2.id])))
+
+
+@case("measure.ledger.Exposure", "measure.ledger.exposure", "measure.ledger.verify_exposure")
+def ledger_exposure():
+    from fastwsp.measure.ledger import Exposure, exposure, verify_exposure
+    pairs = [([b"a", b"b", b"a", b"c"], [b"a", b"z"]), ([b"b", b"c"], [b"a"]), ([], [b"a"]), ([b"a"], []), ([], []),
+             ([b""], [b""]), ([b"a", b"b", b"c", b"a", b"b", b"a"], [b"c", b"a", b"b"]),
+             ([b"\xff\x00", b"a\n"], [b"a\n", b"\xff\x00", b"a"])]
+    found = [exposure(c, d) for c, d in pairs]
+    e = found[0]
+    top = 2**64 - 1
+    return ([(x.calls, x.counts, x.exposed, x.met, x.sight, x.share, x.fields(), x.digest()) for x in found],
+            verify_exposure(*pairs[0], Exposure(4, e.calls_digest, e.differ_digest, [1, 0])),
+            Exposure(top, e.calls_digest, e.differ_digest, [top - 1]).share,
+            run(lambda: exposure([b"a"], [b"a", b"a"])), run(lambda: Exposure(0, "", "", [])),
+            run(lambda: Exposure(top, e.calls_digest, e.calls_digest, [top, 1])),
+            run(lambda: Exposure(1, e.calls_digest, e.calls_digest, [2])))
+
+
 @case("make.data.Table", "make.data.Split", "make.data.SplitGiven", "make.data.Observed",
       needs=("make.data.Table.bytes", "make.data.Split.bytes", "make.data.SplitGiven.bytes", "make.data.Observed.bytes"))
 def table_bytes():
@@ -2000,6 +2049,51 @@ def rank_match():
             run(lambda: best_match(c, [0], docs, k1, b, 49, Rule())),
             run(lambda: best_match(c, [0], docs, k1, b, 16, Rule(F(1, 2**120 + 1), above=0))),
             run(lambda: Match(3, one.decision, [])))
+
+@case("measure.stat.ManyCoders", "measure.stat.ManyCodersFold", "measure.stat.many_coders",
+      "measure.stat.verify_many_coders")
+def stat_many_coders():
+    from fastwsp.measure.stat import ManyCoders, ManyCodersFold, many_coders, verify_many_coders
+    tables = [([[2, 1]], 3), ([[2, 0], [1, 1], [0, 2], [0, 2]], 2), ([[1, 1]] * 3, 2), ([[2, 1, 1]] * 2, 4),
+              ([[4, 0, 0], [2, 2, 0], [1, 1, 2], [0, 3, 1], [0, 0, 4]], 4),
+              ([[1, 4, 0], [2, 0, 3], [0, 0, 5], [4, 0, 1], [3, 0, 2], [1, 4, 0], [5, 0, 0], [0, 4, 1], [1, 0, 4],
+                [3, 0, 2]], 5)]
+    values = [many_coders(t, c) for t, c in tables]
+    fold = ManyCodersFold(2, 2)
+    fold.add_count([2, 0], 1 << 62)
+    fold.add_count([0, 2], (1 << 62) - 1)
+    labelled = ManyCodersFold(3, 4)
+    labelled.add_labels([2, 0, 0, 1])
+    labelled.merge(labelled)
+    one = values[0]
+    return ([v.bytes() for v in values], [v.digest() for v in values], fold.result().digest(),
+            (labelled.items, labelled.counts, labelled.agreeing),
+            [verify_many_coders(t, c, v) for (t, c), v in zip(tables, values)],
+            verify_many_coders([[1, 2]], 3, one),
+            ManyCoders(one.coders, one.items, one.counts, one.agreeing, one.observed, one.expected, one.pi) == one,
+            run(lambda: many_coders([[3, 0], [3, 0]], 3)), run(lambda: many_coders([], 3)),
+            run(lambda: ManyCodersFold(2, (1 << 32) + 1)), run(lambda: ManyCodersFold(2, 3).add([2, 0])),
+            run(lambda: fold.add([2, 0])))
+
+@case("measure.stat.BlockTest", "measure.stat.block_test", "measure.stat.verify_block_test")
+def stat_block_test():
+    from fastwsp.measure.stat import BlockTest, block_test, verify_block_test
+    calls = [([5, 3, 4, 1, 6, 2], [1, -1, 1, -1, 1, -1], [2, 2, 2], 100, 1, "example"),
+             ([1, 2, 3, 5], [1, 1, -1, -1], [4], 23, 0, "t"), ([F(1, 2), F(1, 3), F(1, 6)], [1, 0, -1], [3], 5, 9, "f"),
+             ([3, 1, 2, 5, 4], [1, 0, -1, 1, -1], [3, 2], 5, 7, "block.test"),
+             ([5, 3, 4, 1, 6, 2, 9, 8], [1, -1] * 4, [2, 2, 2, 2], 6, 2**64 - 1, "pairs")]
+    tests = [block_test(v, w, b, tail, d, s, n) for v, w, b, d, s, n in calls for tail in ("upper", "lower", "both")]
+    one = tests[9]
+    forged = BlockTest(one.blocks, one.tail, one.draws, 2, one.name, one.data, one.observed, one.extreme,
+                       one.arrangements, one.exact, one.p)
+    return ([t.bytes() for t in tests], [t.digest() for t in tests],
+            [verify_block_test(c[0], c[1], t) for c, t in zip([c for c in calls for _ in range(3)], tests)],
+            verify_block_test(calls[3][0], calls[3][1], forged),
+            run(lambda: block_test([1, 2], [1, 1], [2], "two-sided", 5, 1, "x")),
+            run(lambda: block_test([1] * 5, [1] * 5, [2, 2], "upper", 5, 1, "x")),
+            run(lambda: block_test([1] * 16, [1] * 16, [16], "upper", 4194305, 1, "x")),
+            run(lambda: block_test([2**127 - 1, 1], [1, 1], [2], "upper", 5, 1, "x")),
+            run(lambda: BlockTest([2], "upper", 5, 1, "x", "xyz", 1, 0, 1, True, F(1, 2))))
 
 @case("search.arm.placebo", "search.arm.random_search", "search.arm.reference")
 def arm_runs():

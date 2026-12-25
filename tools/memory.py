@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth` and `pattern-shared`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders` and `block-test`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -37,7 +37,9 @@ BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
          "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
          "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match", "bayes-prefix",
-         "pattern-growth", "pattern-shared"]
+         "pattern-growth", "pattern-shared",
+         "claim-record", "in-force", "exposure",
+         "many-coders", "block-test"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -578,6 +580,64 @@ def case(name):
         machine = pattern.Automaton.compile(p, budget)
         if (machine.states, len(machine.cuts)) != want:
             raise SystemExit(f"memory: {name} built another automaton")
+    elif name == "claim-record":
+        try:
+            from fastwsp.measure.ledger import Claim
+        except ImportError:
+            return None  # a release from before claim records: no line
+        claim = b"c" * (1 << 20)
+        reasons = [f"{i:064}" for i in range(16)]
+        before = peak_rss()
+        record = Claim(claim, b"", "a checker", "refused", reasons).bytes()  # noqa: F841
+    elif name == "in-force":
+        try:
+            from fastwsp.measure.ledger import Ruling, in_force, verify_in_force
+        except ImportError:
+            return None  # a release from before rulings: no line
+        rulings = []
+        for key in ("rate", "other"):
+            prev = "0" * 64
+            for i in range(4096):
+                r = Ruling(key, prev, str(i))
+                prev = r.id
+                rulings.append(r)
+        rulings.reverse()
+        before = peak_rss()
+        answer = in_force(rulings, "rate")
+        if len(answer.ids) != 4096 or verify_in_force(rulings, "rate", answer):
+            raise SystemExit("memory: in-force gave another answer")
+    elif name == "exposure":
+        try:
+            from fastwsp.measure.ledger import exposure, verify_exposure
+        except ImportError:
+            return None  # a release from before exposures: no line
+        differ = [i.to_bytes(4, "big") for i in range(4096)]
+        calls = [((i * 2654435761) % 2**32 % 8192).to_bytes(4, "big") for i in range(65536)]
+        before = peak_rss()
+        counted = exposure(calls, differ)
+        if verify_exposure(calls, differ, counted):
+            raise SystemExit("memory: exposure counted another way")
+    elif name in ("many-coders", "block-test"):
+        try:
+            from fastwsp.measure.stat import ManyCodersFold, block_test
+        except ImportError:
+            return None  # a release from before the agreement of many coders and the block test: no line
+        if name == "many-coders":
+            k = 1 << 16
+            labels = [[i % k, 7 * i % k, 13 * i % k] for i in range(100000)]
+            before = peak_rss()
+            fold = ManyCodersFold(k, 3)
+            for item in labels:
+                fold.add_labels(item)
+            if fold.result().items != 100000:
+                raise SystemExit("memory: many-coders counted other items")
+        else:
+            n = 1 << 16
+            values, weights = [i % 7 for i in range(n)], [1 - 2 * (i % 2) for i in range(n)]
+            before = peak_rss()
+            test = block_test(values, weights, [2] * (n // 2), "both", 100, 1, "memory")
+            if (test.arrangements, test.exact) != (100, False):
+                raise SystemExit("memory: block-test judged other arrangements")
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

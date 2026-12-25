@@ -53,6 +53,11 @@ rust match 54272
 rust bayes-prefix 2307072
 rust pattern-growth 3635200
 rust pattern-shared 209920
+rust claim-record 10240
+rust in-force 577536
+rust exposure 54272
+rust many-coders 1730560
+rust block-test 865280
 js load 1376256
 js forward 655360
 js stream 327680
@@ -102,3 +107,8 @@ js match 524288
 js bayes-prefix 3866624
 js pattern-growth 2621440
 js pattern-shared 196608
+js claim-record 1245184
+js in-force 2359296
+js exposure 3080192
+js many-coders 1966080
+js block-test 8585216

@@ -376,13 +376,26 @@ export declare namespace measure {
   namespace ledger {
     const Chain: typeof m.Chain;
     type Chain = m.Chain;
+    const Claim: typeof m.Claim;
+    type Claim = m.Claim;
+    const Exposure: typeof m.Exposure;
+    type Exposure = m.Exposure;
     const Ledger: typeof m.Ledger;
     type Ledger = m.Ledger;
+    const Ruling: typeof m.Ruling;
+    type Ruling = m.Ruling;
     const Session: typeof m.Session;
     type Session = m.Session;
+    const Succession: typeof m.Succession;
+    type Succession = m.Succession;
+    const exposure: typeof m.ledger_exposure;
     const firstBreak: typeof m.ledger_first_break;
+    const inForce: typeof m.ledger_in_force;
     const replay: typeof m.ledger_replay;
     const sha256: typeof m.ledger_sha256;
+    const verifyClaim: typeof m.ledger_verify_claim;
+    const verifyExposure: typeof m.ledger_verify_exposure;
+    const verifyInForce: typeof m.ledger_verify_in_force;
   }
   namespace oracle {
     const Aim: typeof m.Aim;
@@ -445,6 +458,8 @@ export declare namespace measure {
     const quantile: typeof m.sample_quantile;
   }
   namespace stat {
+    const BlockTest: typeof m.BlockTest;
+    type BlockTest = m.BlockTest;
     const Choice: typeof m.Choice;
     type Choice = m.Choice;
     const ChoiceFold: typeof m.ChoiceFold;
@@ -459,6 +474,10 @@ export declare namespace measure {
     type InterCoder = m.InterCoder;
     const InterCoderFold: typeof m.InterCoderFold;
     type InterCoderFold = m.InterCoderFold;
+    const ManyCoders: typeof m.ManyCoders;
+    type ManyCoders = m.ManyCoders;
+    const ManyCodersFold: typeof m.ManyCodersFold;
+    type ManyCodersFold = m.ManyCodersFold;
     const McNemar: typeof m.McNemar;
     type McNemar = m.McNemar;
     const SegmentProbes: typeof m.SegmentProbes;
@@ -488,6 +507,7 @@ export declare namespace measure {
     const TwoWayFold: typeof m.TwoWayFold;
     type TwoWayFold = m.TwoWayFold;
     const above: typeof m.stat_above;
+    const blockTest: typeof m.stat_block_test;
     const choose: typeof m.stat_choose;
     const depth: typeof m.stat_depth;
     const gains: typeof m.stat_gains;
@@ -495,6 +515,7 @@ export declare namespace measure {
     const interCoder: typeof m.stat_inter_coder;
     const segmentProbes: typeof m.stat_segment_probes;
     const judge: typeof m.stat_judge;
+    const manyCoders: typeof m.stat_many_coders;
     const mcnemar: typeof m.stat_mcnemar;
     const offer: typeof m.stat_offer;
     const randomPick: typeof m.stat_random_pick;
@@ -511,6 +532,8 @@ export declare namespace measure {
     const selectivePaired: typeof m.stat_selective_paired;
     const splitGain: typeof m.stat_split_gain;
     const twoWay: typeof m.stat_two_way;
+    const verifyBlockTest: typeof m.stat_verify_block_test;
+    const verifyManyCoders: typeof m.stat_verify_many_coders;
     const width: typeof m.stat_width;
   }
 }

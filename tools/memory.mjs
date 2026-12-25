@@ -18,7 +18,9 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
   "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
   "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match", "bayes-prefix",
-  "pattern-growth", "pattern-shared"];
+  "pattern-growth", "pattern-shared",
+  "claim-record", "in-force", "exposure",
+  "many-coders", "block-test"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -601,6 +603,73 @@ if (isMainThread) {
       if ([held.states, held.cuts.length].join() !== want) throw new Error(`memory: ${name} built another automaton`);
     } else {
       line = false; // a release from before the patterns
+    }
+  } else if (name === "claim-record") {
+    if (fastwsp.measure.ledger?.Claim) {
+      const claim = new Uint8Array(1 << 20).fill(99);
+      const reasons = Array.from({ length: 16 }, (_, i) => String(i).padStart(64, "0"));
+      before = memory();
+      held = new fastwsp.measure.ledger.Claim(claim, new Uint8Array(), "a checker", "refused", reasons);
+      held.written = held.bytes();
+    } else {
+      line = false; // a release from before claim records
+    }
+  } else if (name === "in-force") {
+    if (fastwsp.measure.ledger?.inForce) {
+      const { Ruling, inForce, verifyInForce } = fastwsp.measure.ledger;
+      const rulings = [];
+      for (const key of ["rate", "other"]) {
+        let prev = "0".repeat(64);
+        for (let i = 0; i < 4096; i++) {
+          const r = new Ruling(key, prev, String(i));
+          prev = r.id;
+          rulings.push(r);
+        }
+      }
+      rulings.reverse();
+      before = memory();
+      held = inForce(rulings, "rate");
+      if (held.ids.length !== 4096 || verifyInForce(rulings, "rate", held).length !== 0) {
+        throw new Error("memory: in-force gave another answer");
+      }
+    } else {
+      line = false; // a release from before rulings
+    }
+  } else if (name === "exposure") {
+    if (fastwsp.measure.ledger?.exposure) {
+      const word = (n) => new Uint8Array([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
+      const differ = Array.from({ length: 4096 }, (_, i) => word(i));
+      const calls = Array.from({ length: 65536 }, (_, i) => word(Number((BigInt(i) * 2654435761n) % 4294967296n % 8192n)));
+      before = memory();
+      held = fastwsp.measure.ledger.exposure(calls, differ);
+      if (fastwsp.measure.ledger.verifyExposure(calls, differ, held).length !== 0) {
+        throw new Error("memory: exposure counted another way");
+      }
+    } else {
+      line = false; // a release from before exposures
+    }
+  } else if (name === "many-coders" || name === "block-test") {
+    if (fastwsp.measure.stat?.ManyCodersFold) {
+      const { ManyCodersFold, blockTest } = fastwsp.measure.stat;
+      if (name === "many-coders") {
+        const k = 1 << 16;
+        const labels = Array.from({ length: 100000 }, (_, i) => [i % k, (7 * i) % k, (13 * i) % k]);
+        before = memory();
+        const fold = new ManyCodersFold(k, 3);
+        for (const item of labels) fold.addLabels(item);
+        held = fold.result();
+        fold.free();
+        if (held.items !== 100000) throw new Error("memory: many-coders counted other items");
+      } else {
+        const n = 1 << 16;
+        const values = Array.from({ length: n }, (_, i) => i % 7);
+        const weights = Array.from({ length: n }, (_, i) => 1 - 2 * (i % 2));
+        before = memory();
+        held = blockTest(values, weights, Array(n / 2).fill(2), "both", 100, 1, "memory");
+        if (held.arrangements !== 100 || held.exact) throw new Error("memory: block-test judged other arrangements");
+      }
+    } else {
+      line = false; // a release from before the agreement of many coders and the block test
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

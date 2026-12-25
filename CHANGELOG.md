@@ -7,6 +7,67 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `measure::ledger::Claim`, `Verdict`, `verify_claim`, `MAX_REASONS` and `MAX_REASON_BYTES` (LEDGER-CLAIM): the
+  record of one check, as a record in the ledger's one form. It holds the SHA-256 and the length of a claim's bytes
+  and of its certificate's, the checker's name, the verdict and the checker's reasons. A verdict is one of four
+  words, none folded into another: `holds` and `nothing` carry no reason, `refused` and `unevaluated` one or more.
+  The library runs no checker; the verdict is handed in. `verify_claim` gives the reasons a record is not that of
+  the check handed in, whatever `prev` it is chained after, and builds no `Claim`
+  ([§6.59 of the design](FASTWSP-SPEC-LLD.md#659-a-check-on-record-the-ruling-in-force-and-what-a-comparison-met-ledger-claim-ledger-supersede-ledger-exposure)).
+- `measure::ledger::Ruling`, `Succession`, `Standing`, `in_force`, `verify_in_force` and `MAX_RULINGS`
+  (LEDGER-SUPERSEDE): rulings for a key, each chained after the one it replaces, its id the SHA-256 of its bytes,
+  and read back from those bytes by `Ruling::read`. `in_force` gives how a key stands in a list: absent, one chain
+  with its last ruling in force, a fork with the rulings that replace one id, or a ruling whose predecessor is not
+  there. The answer is the same for any order of the list and any ruling given again, and a fork is never resolved.
+  `verify_in_force` checks an answer from the list alone and accepts every true witness of a fork or a missing link.
+- `measure::ledger::Exposure`, `Sight`, `exposure`, `verify_exposure`, `MAX_DIFFER` and `MAX_RECOUNT`
+  (LEDGER-EXPOSURE): the calls a comparison met, counted against each argument where two routes can differ, with
+  their sum, the differing arguments met, the share exposed over calls as an exact `Rational`, and one of the words
+  `exposed`, `blind` and `nothing`, recorded with the digests of both lists. `verify_exposure` counts again by the
+  plain method. At most 2¹⁵ differing arguments and 2³⁰ calls times differing arguments are read.
+- Python `fastwsp.measure.ledger.Claim`, `Ruling`, `Succession`, `Exposure`, `verify_claim`, `in_force`,
+  `verify_in_force`, `exposure` and `verify_exposure`, the verdicts, standings and sights as their words, the
+  reasons, ids and counts tuples, and the share a `Fraction` or `None`; JavaScript `measure.ledger.Claim`,
+  `Ruling`, `Succession`, `Exposure`, `verifyClaim`, `inForce`, `verifyInForce`, `exposure` and `verifyExposure`, a
+  count a number or a `BigInt` past 2⁵³ − 1 and the share exact text or `undefined`. On both, a claim, a succession
+  and an exposure have `kind` and `fields()`, so `ledger.append(value.kind, value.fields())` chains one.
+- The memory run's cases `claim-record`, `in-force` and `exposure`, in Rust, Python and JavaScript, each held in
+  Rust to its figure of §6.59 (8,816, 524,288 and 49,152 bytes measured).
+- `measure::stat::many_coders`, `verify_many_coders`, `ManyCoders` and `ManyCodersFold` (STAT-FLEISS): how far any
+  number of coders agree beyond chance, with one distribution of the categories for all, multi-pi as Artstein &
+  Poesio (2008) give it. Every item is judged by the same number of coders; the value holds the count of each
+  category, the agreeing pairs of judgements, and the observed agreement, the expected and pi as exact fractions,
+  with canonical bytes and a SHA-256 digest. The fold holds the count of each category, never the items, and takes
+  an item's counts, the same row for many items, or one label a coder; folds of the same categories and coders
+  merge. With two coders the value is `inter_coder`'s Scott's pi. An item with a gap or a judgement too many is
+  refused, never filled, and so is a table whose judgements all fall in one category, where pi is 0/0.
+  `verify_many_coders` reads the table again with its own counts and gives the reasons a value does not hold
+  ([§6.60 of the design](FASTWSP-SPEC-LLD.md#660-many-coders-and-a-test-within-blocks-that-replays-stat-fleiss-stat-permutation-block)).
+- `measure::stat::block_test`, `verify_block_test`, `BlockTest` and `Tail` (STAT-PERMUTATION-BLOCK): the permutation
+  test within blocks with its statistic declared as data, a weighted sum, each place's weight times the value of the
+  unit put there, judged at every arrangement where they number at most the draws and at the arrangements dealt from
+  the seed otherwise, under the upper tail, the lower, or both by magnitude about zero; `p` is Phipson & Smyth's
+  `(b + 1)/(m + 1)`. The answer is a value with its key (the blocks, the tail, the draws, the seed, the stream's name
+  and the digest of the data), with canonical bytes and a SHA-256 digest, and `verify_block_test` replays it from
+  the key and the data alone. At most 2¹⁶ units and 2²⁶ steps; past these a call is refused. `Permutations` and
+  `PValue` are unchanged.
+- Python `fastwsp.measure.stat.ManyCoders`, `ManyCodersFold`, `many_coders`, `verify_many_coders`, `BlockTest`,
+  `block_test` and `verify_block_test`, the tail as its word; JavaScript `measure.stat.ManyCoders`,
+  `ManyCodersFold`, `manyCoders`, `verifyManyCoders`, `BlockTest`, `blockTest` and `verifyBlockTest`, a fraction as
+  its text and a count a number while it is safe, a `BigInt` past it, and the seed a `BigInt`.
+- `tests/reference/stat.py` is a plain reference for the agreement of many coders and the block test, the slow and
+  obvious method in standard-library Python, written apart from the crate; `tests/test_stat_reference.py` holds the
+  built package to it on every small table and every small test, with the bytes of each answer, deals the drawn
+  tests by its own port of the seeded stream, and gives each checker forged values, each found while the true one
+  passes.
+- The memory run's cases `many-coders` and `block-test`, in Rust, Python and JavaScript: a fold of three coders over
+  65,536 categories and 100,000 items, and a test of 65,536 units in pairs with 100 arrangements drawn, held in Rust
+  to the figures of §6.60.
+
 ## 0.9.9
 
 ### Fixed

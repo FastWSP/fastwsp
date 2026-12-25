@@ -12,6 +12,9 @@ mod bytes;
 mod fact;
 mod graph_parts;
 mod infer;
+mod ledger_claim;
+mod ledger_exposure;
+mod ledger_supersede;
 mod logic;
 mod lp_strict;
 mod pattern;
@@ -20,6 +23,8 @@ mod sample;
 mod scan;
 mod score;
 mod span;
+mod stat_block;
+mod stat_coders;
 mod tally;
 mod token;
 mod wide;
@@ -9040,5 +9045,10 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     rank_match::register(m)?;
     bayes_prefix::register(m)?;
     pattern::register(m)?;
+    ledger_claim::register(m)?;
+    ledger_supersede::register(m)?;
+    ledger_exposure::register(m)?;
+    stat_coders::register(m)?;
+    stat_block::register(m)?;
     Ok(())
 }

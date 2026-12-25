@@ -252,6 +252,14 @@ In order of publication. The notebook cites each one in the section that uses it
   Mathematics of Operations Research, 2(2), 103–107. Rule I: the entering variable is the first whose reduced cost is
   negative, and among the rows tied for leaving, the one whose basic variable has the least index; under it the
   simplex method cannot cycle. Credited in `LP-SIMPLEX`.
+- DeMillo, R. A., Lipton, R. J., & Sayward, F. G. (1978). [Hints on test data selection: Help for the practicing
+  programmer](https://doi.org/10.1109/c-m.1978.218136). Computer, 11(4), 34–41. Program mutation: test data is
+  judged by whether it tells a program apart from mutants that "differ from P only in the occurrence of simple
+  errors"; a mutant it does not tell apart is live, because the data is not sensitive enough to its error or because
+  the mutant is equivalent to the program (p. 36). The paper presents the system as its authors' groups' and
+  points for it to Budd, DeMillo, Lipton & Sayward (1978), which has not yet been read here. Credited in
+  `LEDGER-EXPOSURE`, extended: the two routes and the arguments where they differ are given, not made by mutation,
+  and nothing is run; the calls are counted against each such argument, and a set that meets none is blind there.
 - van Rijsbergen, C. J. (1979). [Information Retrieval](http://www.dcs.gla.ac.uk/Keith/Chapter.7/Ch.7.html) (2nd
   ed.). London: Butterworths. Chapter 7, Evaluation. Recall is "the proportion of relevant material actually
   retrieved in answer to a search request" and precision "the proportion of retrieved material that is actually
@@ -417,8 +425,13 @@ In order of publication. The notebook cites each one in the section that uses it
 - Artstein, R., & Poesio, M. (2008). [Inter-coder agreement for computational
   linguistics](https://doi.org/10.1162/coli.07-034-R2). Computational Linguistics, 34(4), 555–596. The account of
   Cohen's kappa and Scott's pi that their two credits rest on (§2.4), and its worked example (§2.7, Tables 4 and 5),
-  which the crate, Python and JavaScript give exactly: kappa 121/151 and pi 2393/2993. Credited in
-  `STAT-COHEN-KAPPA` and `STAT-SCOTT-PI`.
+  which the crate, Python and JavaScript give exactly: kappa 121/151 and pi 2393/2993. Credited in `STAT-COHEN-KAPPA`
+  and `STAT-SCOTT-PI`. Its §2.5.1 (pp. 562–564) gives the agreement of more than two coders it calls multi-π: the
+  share of agreeing pairs of judgements, item by item, against the chance of one distribution for all coders.
+  Credited in `STAT-FLEISS` as the earliest record of it that has been read, extended: the coefficient alone, exact,
+  a fold over the count of each category, with a checker; every item judged by the same number of coders. The account
+  names Fleiss (1971) as the source ("A generalization of Scott's π is proposed in Fleiss (1971)"); that paper has
+  not yet been read here.
 - Robertson, S., & Zaragoza, H. (2009). [The Probabilistic Relevance Framework: BM25 and
   Beyond](https://doi.org/10.1561/1500000019). Foundations and Trends in Information Retrieval, 3(4), 333–389. BM25:
   the weight with no relevance information (eq. 3.3) and the saturated, length-normalised term frequency (eq. 3.12–3.15),
@@ -452,7 +465,10 @@ In order of publication. The notebook cites each one in the section that uses it
   Permutations Are Randomly Drawn](https://doi.org/10.2202/1544-6115.1585). Statistical Applications in Genetics and
   Molecular Biology, 9(1), Article 39 ([arXiv:1603.05766](https://arxiv.org/abs/1603.05766)). The p-value
   (b + 1)/(m + 1), exact over every permutation and valid when they are drawn with replacement. Credited in
-  `STAT-PERMUTATION-TEST`, extended: arrangements within blocks, each drawn one dealt from a seed on its own.
+  `STAT-PERMUTATION-TEST`, extended: arrangements within blocks, each drawn one dealt from a seed on its own. Also
+  credited in `STAT-PERMUTATION-BLOCK`, extended: the statistic a weighted sum declared as data and computed at every
+  arrangement, the answer a value with its key that a checker rebuilds; two groups of five give the paper's 252 (its
+  p. 9). The paper says the idea "was first described by Fisher (1935)"; that book has not yet been read here.
 - Rüger, S. M., & Ossen, A. (1997). [The metric structure of weight space](https://doi.org/10.1023/A:1009657318698).
   Neural Processing Letters, 5(2). Representatives in a fundamental domain. Credited in `SYM-CANONICAL`.
 - Wang, S., & Sun, X. (2005). [Generalization of hinging hyperplanes](https://doi.org/10.1109/TIT.2005.859246). IEEE

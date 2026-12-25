@@ -4,6 +4,9 @@
 //!
 //! - LEDGER-HASH-CHAIN append-only chained record: [`Ledger::append`], [`Chain`], [`Record`], [`sha256`], [`first_break`], [`Ledger`], [`field`], [`fields`], [`hex`], [`ZERO`], implemented
 //! - LEDGER-REPLAY replay to identical bytes: [`replay`], [`Session`], [`Session::offer`], [`Session::commit`], [`Evaluated`], [`Declared`], [`Divergence`], implemented
+//! - LEDGER-CLAIM a claim, its certificate and its checker's verdict as one chained record: [`Claim`], [`Verdict`], [`verify_claim`], [`MAX_REASONS`], [`MAX_REASON_BYTES`], implemented
+//! - LEDGER-SUPERSEDE the ruling in force for a key, or that its chain forks: [`Ruling`], [`Succession`], [`Standing`], [`in_force`], [`verify_in_force`], [`MAX_RULINGS`], implemented
+//! - LEDGER-EXPOSURE the share of calls that fall where two routes can differ, or that the set is blind there: [`Exposure`], [`Sight`], [`exposure`], [`verify_exposure`], [`MAX_DIFFER`], [`MAX_RECOUNT`], implemented
 //!
 //! **Bytes.** A record is its fields in a fixed order, each written `<name> SP <byte length> LF
 //! <value> LF`, so a value may hold any bytes, newlines included. The order is `kind`, `prev`,
@@ -23,6 +26,7 @@
 //! answers are committed in any order: its records are chained in offer order, so its ledger is
 //! the one the same answers give one by one.
 
+use crate::error::amount;
 use crate::ground::gate::{Candidate, Gate};
 use crate::ground::net::Mode;
 use crate::ground::num::Rational;
@@ -783,6 +787,1155 @@ pub fn replay(records: &[Vec<u8>]) -> Option<Divergence> {
     Some(Divergence::NoEnd)
 }
 
+// LEDGER-CLAIM
+
+/// The most reasons one claim record carries.
+pub const MAX_REASONS: usize = 1 << 12;
+
+/// The most bytes of a checker's name and all its reasons together.
+pub const MAX_REASON_BYTES: usize = 1 << 20;
+
+const CLAIM: &str = "a claim record";
+const RULING: &str = "a ruling";
+const RULINGS: &str = "rulings";
+const EXPOSURE: &str = "an exposure";
+
+fn refuse_in(operation: &'static str, reason: impl Into<String>) -> Error {
+    Error::OutsideDomain {
+        operation,
+        reason: reason.into(),
+    }
+}
+
+/// True for 64 lowercase hex digits, the form of a digest.
+fn is_digest(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// What a named checker said of a claim (LEDGER-CLAIM): its four answers, none folded into another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Verdict {
+    /// The checker returned no reason.
+    Holds,
+    /// The checker returned these reasons.
+    Refused,
+    /// The checker found nothing to judge.
+    Nothing,
+    /// The checker could not judge: it refused, and the reasons hold that refusal.
+    Unevaluated,
+}
+
+impl Verdict {
+    /// The four verdicts, in the order of their words.
+    pub const ALL: [Self; 4] = [Self::Holds, Self::Refused, Self::Nothing, Self::Unevaluated];
+
+    /// The verdict's word: `holds`, `refused`, `nothing` or `unevaluated`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Holds => "holds",
+            Self::Refused => "refused",
+            Self::Nothing => "nothing",
+            Self::Unevaluated => "unevaluated",
+        }
+    }
+
+    /// The verdict of a word. Refused with `OutsideDomain` for any other word.
+    pub fn read(word: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|v| v.as_str() == word)
+            .ok_or_else(|| {
+                refuse_in(
+                    CLAIM,
+                    format!("{word:?} is no verdict; the verdicts are holds, refused, nothing and unevaluated"),
+                )
+            })
+    }
+
+    const fn carries_reasons(self) -> bool {
+        matches!(self, Self::Refused | Self::Unevaluated)
+    }
+}
+
+/// Refusal 2 of [`Claim::new`] and [`verify_claim`]: the checker's name and the reasons.
+fn claim_admit(checker: &str, reasons: &[String]) -> Result<(), Error> {
+    if checker.is_empty() {
+        return Err(refuse_in(CLAIM, "a checker's name is empty"));
+    }
+    if reasons.len() > MAX_REASONS {
+        return Err(refuse_in(
+            CLAIM,
+            format!("{} reasons; at most {MAX_REASONS}", reasons.len()),
+        ));
+    }
+    let total = reasons
+        .iter()
+        .fold(checker.len() as u128, |n, r| n + r.len() as u128);
+    if total > MAX_REASON_BYTES as u128 {
+        return Err(refuse_in(
+            CLAIM,
+            format!("{total} bytes of the checker's name and reasons; at most {MAX_REASON_BYTES}"),
+        ));
+    }
+    Ok(())
+}
+
+/// One check recorded (LEDGER-CLAIM): which claim and which certificate, by their SHA-256 digests
+/// and lengths, which checker, and what it said. The library runs no checker: whoever ran it
+/// hands the verdict in.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::measure::ledger::{verify_claim, Claim, Verdict, ZERO};
+///
+/// let c = Claim::new(b"2 + 2 = 4", b"", "sum", Verdict::Holds, vec![])?;
+/// assert_eq!(c.claim_bytes(), 9);
+/// assert_eq!(c.bytes().len(), 355);
+/// assert_eq!(c.digest(), "712b834b28c3c1f3eadfc220fef14df9c74a878524874b5d98723793364beec9");
+/// let record = c.record().bytes(ZERO);
+/// assert!(verify_claim(&record, b"2 + 2 = 4", b"", "sum", Verdict::Holds, &[])?.is_empty());
+/// assert!(!verify_claim(&record, b"2 + 2 = 5", b"", "sum", Verdict::Holds, &[])?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Claim {
+    claim: String,
+    claim_bytes: u64,
+    certificate: String,
+    certificate_bytes: u64,
+    checker: String,
+    verdict: Verdict,
+    reasons: Vec<String>,
+}
+
+impl Claim {
+    /// The record of a check. Refused with `OutsideDomain`, in this order: an empty checker's
+    /// name; more than [`MAX_REASONS`] reasons; the name and the reasons together past
+    /// [`MAX_REASON_BYTES`] bytes; `Holds` or `Nothing` with a reason, or `Refused` or
+    /// `Unevaluated` with none. A claim or a certificate of no bytes is not refused.
+    pub fn new(
+        claim: &[u8],
+        certificate: &[u8],
+        checker: &str,
+        verdict: Verdict,
+        reasons: Vec<String>,
+    ) -> Result<Self, Error> {
+        claim_admit(checker, &reasons)?;
+        if verdict.carries_reasons() == reasons.is_empty() {
+            return Err(refuse_in(
+                CLAIM,
+                format!(
+                    "{} with {}; holds and nothing carry none, refused and unevaluated one or more",
+                    verdict.as_str(),
+                    amount(reasons.len(), "reason")
+                ),
+            ));
+        }
+        Ok(Self {
+            claim: hex(&sha256(claim)),
+            claim_bytes: claim.len() as u64,
+            certificate: hex(&sha256(certificate)),
+            certificate_bytes: certificate.len() as u64,
+            checker: checker.into(),
+            verdict,
+            reasons,
+        })
+    }
+
+    /// The SHA-256 of the claim's bytes, 64 lowercase hex digits.
+    pub fn claim(&self) -> &str {
+        &self.claim
+    }
+
+    /// The number of the claim's bytes.
+    pub const fn claim_bytes(&self) -> u64 {
+        self.claim_bytes
+    }
+
+    /// The SHA-256 of the certificate's bytes.
+    pub fn certificate(&self) -> &str {
+        &self.certificate
+    }
+
+    /// The number of the certificate's bytes.
+    pub const fn certificate_bytes(&self) -> u64 {
+        self.certificate_bytes
+    }
+
+    /// The checker's name.
+    pub fn checker(&self) -> &str {
+        &self.checker
+    }
+
+    /// What the checker said.
+    pub const fn verdict(&self) -> Verdict {
+        self.verdict
+    }
+
+    /// The checker's reasons, in its order.
+    pub fn reasons(&self) -> &[String] {
+        &self.reasons
+    }
+
+    /// The record of kind `claim`, its streams `-`: `in.claim`, `in.claim.bytes`,
+    /// `in.certificate`, `in.certificate.bytes`, `in.checker`, `out.verdict`, `out.reasons`, then
+    /// `out.reason.0` to the last reason.
+    pub fn record(&self) -> Record {
+        let mut fields = vec![
+            ("in.claim".to_string(), self.claim.clone()),
+            ("in.claim.bytes".into(), self.claim_bytes.to_string()),
+            ("in.certificate".into(), self.certificate.clone()),
+            (
+                "in.certificate.bytes".into(),
+                self.certificate_bytes.to_string(),
+            ),
+            ("in.checker".into(), self.checker.clone()),
+            ("out.verdict".into(), self.verdict.as_str().into()),
+            ("out.reasons".into(), self.reasons.len().to_string()),
+        ];
+        for (i, r) in self.reasons.iter().enumerate() {
+            fields.push((format!("out.reason.{i}"), r.clone()));
+        }
+        Record {
+            kind: "claim".into(),
+            streams: "-".into(),
+            fields,
+        }
+    }
+
+    /// The record's bytes after [`ZERO`].
+    pub fn bytes(&self) -> Vec<u8> {
+        self.record().bytes(ZERO)
+    }
+
+    /// The SHA-256 of [`Claim::bytes`] in lowercase hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// The names of a claim record's first ten fields, in order; its reasons follow them.
+const CLAIM_NAMES: [&str; 10] = [
+    "kind",
+    "prev",
+    "streams",
+    "in.claim",
+    "in.claim.bytes",
+    "in.certificate",
+    "in.certificate.bytes",
+    "in.checker",
+    "out.verdict",
+    "out.reasons",
+];
+
+/// The reasons `record` is not the record of this check, empty when it is: the record of
+/// `Claim::new(claim, certificate, checker, verdict, reasons)` after whatever `prev` it holds,
+/// which is not judged (the chain is [`first_break`]'s). It builds no [`Claim`]. Refused as
+/// [`Claim::new`] refuses the checker's name and the reasons; the shape of the verdict and a
+/// record that does not read are reasons.
+pub fn verify_claim(
+    record: &[u8],
+    claim: &[u8],
+    certificate: &[u8],
+    checker: &str,
+    verdict: Verdict,
+    reasons: &[String],
+) -> Result<Vec<String>, Error> {
+    // Every reason is held apart in memory, so the sum of their lengths cannot pass `usize`.
+    let held = checker.len() + reasons.iter().map(String::len).sum::<usize>();
+    let refused = if checker.is_empty() {
+        "a checker's name is empty".to_string()
+    } else if reasons.len() > MAX_REASONS {
+        format!("{} reasons; at most {MAX_REASONS}", reasons.len())
+    } else if held > MAX_REASON_BYTES {
+        format!("{held} bytes of the checker's name and reasons; at most {MAX_REASON_BYTES}")
+    } else {
+        String::new()
+    };
+    if !refused.is_empty() {
+        return Err(refuse_in(CLAIM, refused));
+    }
+    let written = |f: &Vec<(String, String)>| {
+        f.iter()
+            .flat_map(|(n, v)| field(n, v))
+            .eq(record.iter().copied())
+    };
+    let Some(read) = fields(record).filter(written) else {
+        return Ok(vec!["the record does not read in its one form".into()]);
+    };
+    let n = CLAIM_NAMES.len();
+    let named = |(i, (name, _)): (usize, &(String, String))| match CLAIM_NAMES.get(i) {
+        Some(want) => name == want,
+        None => *name == format!("out.reason.{}", i - n),
+    };
+    if read.len() < n
+        || !read.iter().enumerate().all(named)
+        || read[0].1 != "claim"
+        || read[2].1 != "-"
+    {
+        return Ok(vec!["the names, kind or streams are not a claim's".into()]);
+    }
+    let value = |i: usize| read[i].1.as_str();
+    let mut out = Vec::new();
+    for (at, name, bytes) in [(3, "claim", claim), (5, "certificate", certificate)] {
+        if value(at) != hex(&sha256(bytes)) || value(at + 1) != bytes.len().to_string() {
+            out.push(format!("in.{name} is not the {name}'s digest and length"));
+        }
+    }
+    if value(7) != checker {
+        out.push("in.checker is not the checker named".into());
+    }
+    let word = verdict.as_str();
+    if value(8) != word {
+        out.push(format!("out.verdict is {:?}, not {word}", value(8)));
+    }
+    let (r, given) = (reasons.len(), amount(reasons.len(), "reason"));
+    if value(9) != r.to_string() || read.len() - n != r {
+        out.push(format!("the record does not carry the {given} handed in"));
+    } else {
+        let changed = (0..r).filter(|&i| value(n + i) != reasons[i]);
+        out.extend(changed.map(|i| format!("out.reason.{i} is not the reason handed in")));
+    }
+    if verdict.carries_reasons() == reasons.is_empty() {
+        out.push(format!("{word} with {given} is no verdict's shape"));
+    }
+    Ok(out)
+}
+
+// LEDGER-SUPERSEDE
+
+/// The most rulings of one list that carry one key.
+pub const MAX_RULINGS: usize = 1 << 16;
+
+/// A ruling (LEDGER-SUPERSEDE): for a key, a body, replacing the ruling it names by its id, or
+/// none ([`ZERO`]). Its bytes hold the id of the one it replaces as `prev`, so a key's rulings are
+/// linked as a ledger's records are; its id is the SHA-256 of its bytes.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::measure::ledger::{in_force, Ruling, Standing, ZERO};
+///
+/// let first = Ruling::new("rate", ZERO, "1/4")?;
+/// let next = Ruling::new("rate", &first.id(), "1/5")?;
+/// let s = in_force(&[next.clone(), first.clone()], "rate")?;
+/// assert_eq!(s.standing(), Standing::Chain);
+/// assert_eq!(s.in_force(), Some(next.id().as_str()));
+/// assert_eq!(Ruling::read(&next.bytes())?, next);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Ruling {
+    key: String,
+    replaces: String,
+    body: String,
+}
+
+impl Ruling {
+    /// A ruling of `key` with `body` that replaces the ruling whose id is `replaces`, or
+    /// [`ZERO`] for a first ruling. Refused with `OutsideDomain`: an empty key, then a `replaces`
+    /// that is not 64 lowercase hex digits. A body of no bytes is not refused.
+    pub fn new(key: &str, replaces: &str, body: &str) -> Result<Self, Error> {
+        if key.is_empty() {
+            return Err(refuse_in(RULING, "a ruling's key is empty"));
+        }
+        if !is_digest(replaces) {
+            return Err(refuse_in(
+                RULING,
+                format!("replaces {replaces:?}: an id is 64 lowercase hex digits"),
+            ));
+        }
+        Ok(Self {
+            key: key.into(),
+            replaces: replaces.into(),
+            body: body.into(),
+        })
+    }
+
+    /// The key.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The id of the ruling it replaces, or [`ZERO`].
+    pub fn replaces(&self) -> &str {
+        &self.replaces
+    }
+
+    /// The body.
+    pub fn body(&self) -> &str {
+        &self.body
+    }
+
+    /// The record of kind `ruling` with `in.key` and `in.body`, chained after the ruling it
+    /// replaces: its `prev` is [`Ruling::replaces`].
+    pub fn bytes(&self) -> Vec<u8> {
+        Record::new(
+            "ruling",
+            "-",
+            &[("in.key", self.key.clone()), ("in.body", self.body.clone())],
+        )
+        .bytes(&self.replaces)
+    }
+
+    /// The SHA-256 of [`Ruling::bytes`] in lowercase hex.
+    pub fn id(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// The ruling whose [`Ruling::bytes`] these are. Refused with `OutsideDomain`: bytes that do
+    /// not read as fields, or that read but are not those fields written in their one form; names
+    /// that are not exactly `kind`, `prev`, `streams`, `in.key` and `in.body`, with the kind
+    /// `ruling` and the streams `-`; then what [`Ruling::new`] refuses of the key and of `prev`.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let read = fields(bytes)
+            .filter(|f| {
+                f.iter()
+                    .flat_map(|(n, v)| field(n, v))
+                    .eq(bytes.iter().copied())
+            })
+            .ok_or_else(|| {
+                refuse_in(
+                    RULING,
+                    "the bytes do not read as fields written in their one form",
+                )
+            })?;
+        let names = ["kind", "prev", "streams", "in.key", "in.body"];
+        if read.len() != names.len()
+            || read.iter().zip(names).any(|((n, _), want)| n != want)
+            || read[0].1 != "ruling"
+            || read[2].1 != "-"
+        {
+            return Err(refuse_in(
+                RULING,
+                "the bytes are not a ruling's: kind ruling, prev, streams -, in.key and in.body",
+            ));
+        }
+        Self::new(&read[3].1, &read[1].1, &read[4].1)
+    }
+}
+
+/// How a key stands in a list of rulings (LEDGER-SUPERSEDE).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Standing {
+    /// No ruling carries the key.
+    Absent,
+    /// The key's rulings form one chain; its last is in force.
+    Chain,
+    /// Two or more rulings replace the same one.
+    Fork,
+    /// A ruling replaces one that is not in the list under the key.
+    Missing,
+}
+
+impl Standing {
+    /// The four standings, in the order of their words.
+    pub const ALL: [Self; 4] = [Self::Absent, Self::Chain, Self::Fork, Self::Missing];
+
+    /// The standing's word: `absent`, `chain`, `fork` or `missing`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Absent => "absent",
+            Self::Chain => "chain",
+            Self::Fork => "fork",
+            Self::Missing => "missing",
+        }
+    }
+
+    /// The standing of a word. Refused with `OutsideDomain` for any other word.
+    pub fn read(word: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|v| v.as_str() == word)
+            .ok_or_else(|| {
+                refuse_in(
+                    RULINGS,
+                    format!("{word:?} is no standing; the standings are absent, chain, fork and missing"),
+                )
+            })
+    }
+}
+
+/// The answer of [`in_force`] for a key (LEDGER-SUPERSEDE): its standing, and its witness. A
+/// chain lists every ruling of the key first to last, the last in force; a fork names the id two
+/// or more rulings replace and those rulings, ascending; a missing link names the one ruling and
+/// the id it replaces, which is not there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Succession {
+    key: String,
+    standing: Standing,
+    replaces: Option<String>,
+    ids: Vec<String>,
+}
+
+impl Succession {
+    /// A succession. Refused with `OutsideDomain`: an empty key; an id or a `replaces` that is not
+    /// 64 lowercase hex digits; more than [`MAX_RULINGS`] ids; `Absent` with ids or a
+    /// `replaces`; `Chain` with no id, a repeated id or a `replaces`; `Fork` with no `replaces`,
+    /// fewer than two ids or ids not strictly ascending; `Missing` without exactly one id, with no
+    /// `replaces` or with `replaces` [`ZERO`].
+    pub fn new(
+        key: &str,
+        standing: Standing,
+        replaces: Option<&str>,
+        ids: Vec<String>,
+    ) -> Result<Self, Error> {
+        let refuse = |reason: &str| refuse_in(RULINGS, reason.to_string());
+        if key.is_empty() {
+            return Err(refuse("a succession's key is empty"));
+        }
+        if replaces.is_some_and(|r| !is_digest(r)) || ids.iter().any(|i| !is_digest(i)) {
+            return Err(refuse("an id is 64 lowercase hex digits"));
+        }
+        if ids.len() > MAX_RULINGS {
+            return Err(refuse_in(
+                RULINGS,
+                format!("{} ids; at most {MAX_RULINGS}", ids.len()),
+            ));
+        }
+        let ascending = ids.windows(2).all(|w| w[0] < w[1]);
+        let distinct = || {
+            let mut sorted: Vec<&String> = ids.iter().collect();
+            sorted.sort_unstable();
+            sorted.windows(2).all(|w| w[0] != w[1])
+        };
+        let shaped = match standing {
+            Standing::Absent => ids.is_empty() && replaces.is_none(),
+            Standing::Chain => !ids.is_empty() && replaces.is_none() && distinct(),
+            Standing::Fork => replaces.is_some() && ids.len() >= 2 && ascending,
+            Standing::Missing => ids.len() == 1 && replaces.is_some_and(|r| r != ZERO),
+        };
+        if !shaped {
+            return Err(refuse_in(
+                RULINGS,
+                format!(
+                    "{} with {} and {} replaces is no succession's shape",
+                    standing.as_str(),
+                    amount(ids.len(), "id"),
+                    if replaces.is_some() { "a" } else { "no" }
+                ),
+            ));
+        }
+        Ok(Self {
+            key: key.into(),
+            standing,
+            replaces: replaces.map(str::to_string),
+            ids,
+        })
+    }
+
+    /// The key.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The standing.
+    pub const fn standing(&self) -> Standing {
+        self.standing
+    }
+
+    /// For a fork, the id both replace; for a missing link, the id that is not there.
+    pub fn replaces(&self) -> Option<&str> {
+        self.replaces.as_deref()
+    }
+
+    /// A chain's ids first to last; a fork's rulings, ascending; a missing link's one ruling.
+    pub fn ids(&self) -> &[String] {
+        &self.ids
+    }
+
+    /// The ruling in force: the last of a chain, and none for the other standings.
+    pub fn in_force(&self) -> Option<&str> {
+        match self.standing {
+            Standing::Chain => self.ids.last().map(String::as_str),
+            _ => None,
+        }
+    }
+
+    /// The record of kind `succession`, its streams `-`: `in.key`, `out.standing`,
+    /// `out.replaces` (an id or `-`) and `out.ids` (ids joined by commas, or `-`).
+    pub fn record(&self) -> Record {
+        let ids = if self.ids.is_empty() {
+            "-".to_string()
+        } else {
+            self.ids.join(",")
+        };
+        Record::new(
+            "succession",
+            "-",
+            &[
+                ("in.key", self.key.clone()),
+                ("out.standing", self.standing.as_str().into()),
+                (
+                    "out.replaces",
+                    self.replaces.clone().unwrap_or_else(|| "-".into()),
+                ),
+                ("out.ids", ids),
+            ],
+        )
+    }
+
+    /// The record's bytes after [`ZERO`].
+    pub fn bytes(&self) -> Vec<u8> {
+        self.record().bytes(ZERO)
+    }
+
+    /// The SHA-256 of [`Succession::bytes`] in lowercase hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// Refusal 6 of [`in_force`] and [`verify_in_force`]: the key, and the rulings that carry it.
+fn rulings_admit(rulings: &[Ruling], key: &str) -> Result<usize, Error> {
+    if key.is_empty() {
+        return Err(refuse_in(RULINGS, "the key is empty"));
+    }
+    let m = rulings.iter().filter(|r| r.key == key).count();
+    if m > MAX_RULINGS {
+        return Err(refuse_in(
+            RULINGS,
+            format!("{m} rulings carry the key; at most {MAX_RULINGS}"),
+        ));
+    }
+    Ok(m)
+}
+
+fn digest_bytes(id: &str) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (o, pair) in out.iter_mut().zip(id.as_bytes().as_chunks::<2>().0) {
+        let half = |b: u8| match b {
+            b'0'..=b'9' => b - b'0',
+            _ => b - b'a' + 10,
+        };
+        *o = (half(pair[0]) << 4) | half(pair[1]);
+    }
+    out
+}
+
+/// A standing, what it reports as replaced, and its ids, as digests.
+type Standing32 = (Standing, Option<[u8; 32]>, Vec<[u8; 32]>);
+
+/// The standing of a set of (id, replaces) pairs, sorted by id with no repeat: the standing, what
+/// it reports as replaced, and its ids. Refused where the pairs replace each other in a loop.
+fn standing_of(pairs: &[([u8; 32], [u8; 32])]) -> Result<Standing32, Error> {
+    if pairs.is_empty() {
+        return Ok((Standing::Absent, None, Vec::new()));
+    }
+    // A second order, by (replaces, id), as indices.
+    let mut by_replaces: Vec<u32> = (0..pairs.len() as u32).collect();
+    by_replaces.sort_unstable_by_key(|&i| (pairs[i as usize].1, pairs[i as usize].0));
+    let of = |i: u32| pairs[i as usize];
+    if let Some(w) = by_replaces.windows(2).find(|w| of(w[0]).1 == of(w[1]).1) {
+        let replaced = of(w[0]).1;
+        let ids = by_replaces
+            .iter()
+            .map(|&i| of(i))
+            .filter(|p| p.1 == replaced)
+            .map(|p| p.0)
+            .collect();
+        return Ok((Standing::Fork, Some(replaced), ids));
+    }
+    let known = |id: &[u8; 32]| pairs.binary_search_by(|p| p.0.cmp(id)).is_ok();
+    if let Some(p) = pairs.iter().find(|p| p.1 != [0; 32] && !known(&p.1)) {
+        return Ok((Standing::Missing, Some(p.1), vec![p.0]));
+    }
+    // No fork and no missing link: walk from the ruling that replaces none.
+    let next = |id: &[u8; 32]| {
+        by_replaces
+            .binary_search_by(|&i| of(i).1.cmp(id))
+            .ok()
+            .map(|at| of(by_replaces[at]).0)
+    };
+    let mut ids = Vec::with_capacity(pairs.len());
+    let mut at = next(&[0; 32]);
+    while let Some(id) = at {
+        if ids.len() == pairs.len() {
+            break;
+        }
+        ids.push(id);
+        at = next(&id);
+    }
+    if ids.len() != pairs.len() {
+        return Err(refuse_in(
+            RULINGS,
+            "the rulings replace each other in a loop",
+        ));
+    }
+    Ok((Standing::Chain, None, ids))
+}
+
+/// How `key` stands in `rulings` (LEDGER-SUPERSEDE), a ruling given twice counted once: the
+/// first of absent (no ruling carries it), a fork (two replace one id: the smallest such id,
+/// [`ZERO`] first, and every ruling that replaces it, ascending), a missing link (a ruling
+/// replaces an id that is not [`ZERO`] and not a ruling of the key: the smallest such ruling and
+/// what it replaces) and a chain (every ruling of the key, first to last). Any order of the list,
+/// and any ruling given again, gives the same answer. Refused with `OutsideDomain`: an empty key,
+/// then more than [`MAX_RULINGS`] rulings carrying it, counted with repeats.
+pub fn in_force(rulings: &[Ruling], key: &str) -> Result<Succession, Error> {
+    let m = rulings_admit(rulings, key)?;
+    let mut pairs = Vec::with_capacity(m);
+    for r in rulings.iter().filter(|r| r.key == key) {
+        pairs.push((sha256(&r.bytes()), digest_bytes(&r.replaces)));
+    }
+    pairs.sort_unstable();
+    pairs.dedup_by(|a, b| a.0 == b.0);
+    let (standing, replaces, ids) = standing_of(&pairs)?;
+    drop(pairs);
+    Succession::new(
+        key,
+        standing,
+        replaces.map(|r| hex(&r)).as_deref(),
+        ids.iter().map(hex).collect(),
+    )
+}
+
+/// The reasons `succession` is not a true statement of how `key` stands in `rulings`, empty when
+/// it is: for absent and a chain, every answer but [`in_force`]'s; for a fork, any two or more of
+/// the rulings that replace one id; for a missing link, any ruling whose predecessor is not
+/// there. It reads a ruling through [`Ruling::id`] and [`Ruling::replaces`] alone. Refused as
+/// [`in_force`] refuses.
+pub fn verify_in_force(
+    rulings: &[Ruling],
+    key: &str,
+    succession: &Succession,
+) -> Result<Vec<String>, Error> {
+    if key.is_empty() {
+        return Err(refuse_in(RULINGS, "the key is empty"));
+    }
+    let carried = rulings.iter().filter(|r| r.key() == key).count();
+    if carried > MAX_RULINGS {
+        return Err(refuse_in(
+            RULINGS,
+            format!("{carried} rulings carry the key; at most {MAX_RULINGS}"),
+        ));
+    }
+    let mut seen: Vec<(String, &str)> = rulings
+        .iter()
+        .filter(|r| r.key() == key)
+        .map(|r| (r.id(), r.replaces()))
+        .collect();
+    seen.sort_unstable();
+    seen.dedup();
+    let find = |id: &str| {
+        seen.binary_search_by(|p| p.0.as_str().cmp(id))
+            .ok()
+            .map(|at| seen[at].1)
+    };
+    let mut out = Vec::new();
+    if succession.key() != key {
+        out.push(format!(
+            "the succession is of the key {:?}",
+            succession.key()
+        ));
+    }
+    let ids = succession.ids();
+    let unseen = ids.iter().filter(|i| find(i).is_none()).count();
+    if unseen > 0 {
+        let verb = if unseen == 1 { "is" } else { "are" };
+        out.push(format!(
+            "{} of the answer {verb} no ruling of the key",
+            amount(unseen, "id")
+        ));
+    }
+    match succession.standing() {
+        Standing::Absent => {
+            if !seen.is_empty() {
+                out.push(format!(
+                    "the key is carried by {}",
+                    amount(seen.len(), "ruling")
+                ));
+            }
+        }
+        Standing::Chain => {
+            let mut before = ZERO;
+            for (i, id) in ids.iter().enumerate() {
+                if find(id).is_some_and(|r| r != before) {
+                    out.push(format!(
+                        "the ruling at {i} does not replace the one before it"
+                    ));
+                }
+                before = id;
+            }
+            if seen.len() != ids.len() {
+                out.push(format!(
+                    "the chain lists {} for {} of the key",
+                    amount(ids.len(), "id"),
+                    amount(seen.len(), "ruling")
+                ));
+            }
+        }
+        Standing::Fork | Standing::Missing => {
+            let replaced = succession.replaces().unwrap_or(ZERO);
+            if ids.iter().any(|id| find(id).is_some_and(|r| r != replaced)) {
+                out.push("a ruling named does not replace the id given".into());
+            }
+            if succession.standing() == Standing::Missing && find(replaced).is_some() {
+                out.push("the id given as missing is a ruling of the key".into());
+            }
+        }
+    }
+    Ok(out)
+}
+
+// LEDGER-EXPOSURE
+
+/// The most differing arguments [`exposure`] reads.
+pub const MAX_DIFFER: usize = 1 << 15;
+
+/// The most calls times differing arguments [`exposure`] and [`verify_exposure`] read.
+pub const MAX_RECOUNT: u64 = 1 << 30;
+
+/// Whether a set of calls met the arguments where two routes differ (LEDGER-EXPOSURE).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Sight {
+    /// At least one call fell where the routes differ.
+    Exposed,
+    /// The routes can differ, and no call fell where they do.
+    Blind,
+    /// The routes cannot differ: no differing argument was given.
+    Nothing,
+}
+
+impl Sight {
+    /// The three sights, in the order of their words.
+    pub const ALL: [Self; 3] = [Self::Exposed, Self::Blind, Self::Nothing];
+
+    /// The sight's word: `exposed`, `blind` or `nothing`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Exposed => "exposed",
+            Self::Blind => "blind",
+            Self::Nothing => "nothing",
+        }
+    }
+
+    /// The sight of a word. Refused with `OutsideDomain` for any other word.
+    pub fn read(word: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|v| v.as_str() == word)
+            .ok_or_else(|| {
+                refuse_in(
+                    EXPOSURE,
+                    format!("{word:?} is no sight; the sights are exposed, blind and nothing"),
+                )
+            })
+    }
+}
+
+/// How often a set of calls fell where two routes can differ (LEDGER-EXPOSURE): the number of
+/// calls, the digests of the two lists, and one count for each differing argument, in the order
+/// given. The sum, the arguments met, the sight and the share are formed from these.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::measure::ledger::{exposure, verify_exposure, Sight};
+///
+/// let calls = [b"a".to_vec(), b"b".to_vec(), b"a".to_vec(), b"c".to_vec()];
+/// let differ = [b"a".to_vec(), b"z".to_vec()];
+/// let e = exposure(&calls, &differ)?;
+/// assert_eq!((e.counts(), e.exposed(), e.met()), (&[2, 0][..], 2, 1));
+/// assert_eq!((e.sight(), e.share()), (Sight::Exposed, Some(Rational::new(1, 2)?)));
+/// assert!(verify_exposure(&calls, &differ, &e)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Exposure {
+    calls: u64,
+    calls_digest: String,
+    differ_digest: String,
+    counts: Vec<u64>,
+    exposed: u64,
+}
+
+impl Exposure {
+    /// An exposure. Refused with `OutsideDomain` for a digest that is not 64 lowercase hex digits,
+    /// then more than [`MAX_DIFFER`] counts; with `Overflow` where the counts' sum passes `u64`;
+    /// with `OutsideDomain` where it is above `calls`.
+    pub fn new(
+        calls: u64,
+        calls_digest: &str,
+        differ_digest: &str,
+        counts: Vec<u64>,
+    ) -> Result<Self, Error> {
+        if !is_digest(calls_digest) || !is_digest(differ_digest) {
+            return Err(refuse_in(EXPOSURE, "a digest is 64 lowercase hex digits"));
+        }
+        if counts.len() > MAX_DIFFER {
+            return Err(refuse_in(
+                EXPOSURE,
+                format!("{} counts; at most {MAX_DIFFER}", counts.len()),
+            ));
+        }
+        let exposed = counts
+            .iter()
+            .try_fold(0u64, |s, &c| s.checked_add(c))
+            .ok_or(Error::Overflow {
+                operation: EXPOSURE,
+            })?;
+        if exposed > calls {
+            return Err(refuse_in(
+                EXPOSURE,
+                format!(
+                    "the counts sum to {exposed}, above {}",
+                    amount(calls, "call")
+                ),
+            ));
+        }
+        Ok(Self {
+            calls,
+            calls_digest: calls_digest.into(),
+            differ_digest: differ_digest.into(),
+            counts,
+            exposed,
+        })
+    }
+
+    /// The number of calls.
+    pub const fn calls(&self) -> u64 {
+        self.calls
+    }
+
+    /// The digest of the calls as given.
+    pub fn calls_digest(&self) -> &str {
+        &self.calls_digest
+    }
+
+    /// The digest of the differing arguments as given.
+    pub fn differ_digest(&self) -> &str {
+        &self.differ_digest
+    }
+
+    /// One count a differing argument, in the order given.
+    pub fn counts(&self) -> &[u64] {
+        &self.counts
+    }
+
+    /// The sum of the counts: the calls that fell where the routes differ.
+    pub const fn exposed(&self) -> u64 {
+        self.exposed
+    }
+
+    /// The differing arguments met at least once.
+    pub fn met(&self) -> usize {
+        self.counts.iter().filter(|&&c| c > 0).count()
+    }
+
+    /// `Nothing` with no differing argument, else `Blind` when no call met one, else `Exposed`.
+    pub fn sight(&self) -> Sight {
+        if self.counts.is_empty() {
+            Sight::Nothing
+        } else if self.exposed == 0 {
+            Sight::Blind
+        } else {
+            Sight::Exposed
+        }
+    }
+
+    /// The share of calls that fell where the routes differ, exactly; none with no calls.
+    pub fn share(&self) -> Option<Rational> {
+        (self.calls > 0).then(|| {
+            Rational::new(i128::from(self.exposed), i128::from(self.calls))
+                .expect("two counts of u64 and a positive denominator always form a fraction")
+        })
+    }
+
+    /// The record of kind `exposure`, its streams `-`: `in.calls`, `in.calls.digest`,
+    /// `in.differ`, `in.differ.digest`, `out.sight`, `out.exposed`, `out.share` (`p/q`, or `-`
+    /// with no calls), `out.met` and `out.counts` (joined by commas, or `-`).
+    pub fn record(&self) -> Record {
+        let counts = if self.counts.is_empty() {
+            "-".to_string()
+        } else {
+            self.counts
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        Record::new(
+            "exposure",
+            "-",
+            &[
+                ("in.calls", self.calls.to_string()),
+                ("in.calls.digest", self.calls_digest.clone()),
+                ("in.differ", self.counts.len().to_string()),
+                ("in.differ.digest", self.differ_digest.clone()),
+                ("out.sight", self.sight().as_str().into()),
+                ("out.exposed", self.exposed.to_string()),
+                (
+                    "out.share",
+                    self.share().map_or_else(|| "-".into(), |s| s.to_string()),
+                ),
+                ("out.met", self.met().to_string()),
+                ("out.counts", counts),
+            ],
+        )
+    }
+
+    /// The record's bytes after [`ZERO`].
+    pub fn bytes(&self) -> Vec<u8> {
+        self.record().bytes(ZERO)
+    }
+
+    /// The SHA-256 of [`Exposure::bytes`] in lowercase hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// Refusal 8 of [`exposure`] and [`verify_exposure`], but the repeat: the sizes.
+fn exposure_admit(calls: &[Vec<u8>], differ: &[Vec<u8>]) -> Result<(), Error> {
+    if differ.len() > MAX_DIFFER {
+        return Err(refuse_in(
+            EXPOSURE,
+            format!("{} differing arguments; at most {MAX_DIFFER}", differ.len()),
+        ));
+    }
+    let work = calls.len() as u128 * differ.len() as u128;
+    if work > u128::from(MAX_RECOUNT) {
+        return Err(refuse_in(
+            EXPOSURE,
+            format!(
+                "{} times {}; at most {MAX_RECOUNT}",
+                amount(calls.len(), "call"),
+                amount(differ.len(), "differing argument")
+            ),
+        ));
+    }
+    Ok(())
+}
+
+const REPEAT: &str = "a differing argument is given twice";
+
+/// The digest of a list of byte strings: SHA-256 of each item's `<length> LF <bytes> LF`.
+fn list_digest(items: &[Vec<u8>]) -> String {
+    let mut h = text::Sha256::new();
+    for item in items {
+        h.update(format!("{}\n", item.len()).as_bytes());
+        h.update(item);
+        h.update(b"\n");
+    }
+    hex(&h.finish())
+}
+
+/// How often `calls` fell on each of `differ`, the arguments where two routes to one result can
+/// differ (LEDGER-EXPOSURE). An argument is its canonical bytes; `calls` holds one a call,
+/// repeats included. Refused with `OutsideDomain`, in this order: more than [`MAX_DIFFER`]
+/// differing arguments; calls times differing arguments past [`MAX_RECOUNT`]; a differing
+/// argument given twice.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::measure::ledger::{exposure, verify_exposure, Sight};
+///
+/// let calls = [b"a".to_vec(), b"b".to_vec(), b"a".to_vec(), b"c".to_vec()];
+/// let differ = [b"a".to_vec(), b"z".to_vec()];
+/// let e = exposure(&calls, &differ)?;
+/// assert_eq!((e.counts(), e.exposed(), e.met(), e.sight()), (&[2, 0][..], 2, 1, Sight::Exposed));
+/// assert_eq!(e.share().map(|s| s.to_string()).as_deref(), Some("1/2"));
+/// assert!(verify_exposure(&calls, &differ, &e)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn exposure(calls: &[Vec<u8>], differ: &[Vec<u8>]) -> Result<Exposure, Error> {
+    exposure_admit(calls, differ)?;
+    let mut order: Vec<u32> = (0..differ.len() as u32).collect();
+    order.sort_unstable_by(|&a, &b| differ[a as usize].cmp(&differ[b as usize]));
+    if order
+        .windows(2)
+        .any(|w| differ[w[0] as usize] == differ[w[1] as usize])
+    {
+        return Err(refuse_in(EXPOSURE, REPEAT));
+    }
+    let mut counts = vec![0u64; differ.len()];
+    for call in calls {
+        if let Ok(at) = order.binary_search_by(|&i| differ[i as usize].as_slice().cmp(call)) {
+            counts[order[at] as usize] += 1;
+        }
+    }
+    drop(order);
+    Exposure::new(
+        calls.len() as u64,
+        &list_digest(calls),
+        &list_digest(differ),
+        counts,
+    )
+}
+
+/// The reasons `exposure` is not what [`exposure`] gives for `calls` and `differ`, empty when it
+/// is, counted by the plain method: for each differing argument, a pass over the calls. Refused as
+/// [`exposure`] refuses.
+pub fn verify_exposure(
+    calls: &[Vec<u8>],
+    differ: &[Vec<u8>],
+    exposure: &Exposure,
+) -> Result<Vec<String>, Error> {
+    let (n, d) = (calls.len(), differ.len());
+    let refused = if d > MAX_DIFFER {
+        format!("{d} differing arguments; at most {MAX_DIFFER}")
+    } else if n as u128 * d as u128 > u128::from(MAX_RECOUNT) {
+        format!(
+            "{} times {}; at most {MAX_RECOUNT}",
+            amount(n, "call"),
+            amount(d, "differing argument")
+        )
+    } else if (1..d).any(|i| differ[..i].contains(&differ[i])) {
+        "a differing argument is given twice".to_string()
+    } else {
+        String::new()
+    };
+    if !refused.is_empty() {
+        return Err(refuse_in(EXPOSURE, refused));
+    }
+    let digest = |items: &[Vec<u8>]| {
+        let mut h = text::Sha256::new();
+        for item in items {
+            h.update(item.len().to_string().as_bytes());
+            h.update(b"\n");
+            h.update(item);
+            h.update(b"\n");
+        }
+        hex(&h.finish())
+    };
+    let mut out = Vec::new();
+    if exposure.calls() != n as u64 || exposure.calls_digest() != digest(calls) {
+        out.push("the calls' number or digest is not theirs".into());
+    }
+    let k = exposure.counts().len();
+    if k != d {
+        out.push(format!(
+            "{} for {}",
+            amount(k, "count"),
+            amount(d, "differing argument")
+        ));
+    }
+    if exposure.differ_digest() != digest(differ) {
+        out.push("the differing arguments' digest is not theirs".into());
+    }
+    for (i, (arg, &c)) in differ.iter().zip(exposure.counts()).enumerate() {
+        let met = calls.iter().filter(|call| *call == arg).count() as u64;
+        if met != c {
+            out.push(format!(
+                "argument {i} is met {}, not {c}",
+                amount(met, "time")
+            ));
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1354,5 +2507,1046 @@ mod tests {
         }
         assert_eq!(ended.bytes(), plain.finish().bytes());
         let _ = d5;
+    }
+}
+
+#[cfg(test)]
+mod claim_supersede_exposure_tests {
+    use super::*;
+
+    const A: &str = "270787297be224f1d06403db1c5bd33c79995fdb7ed414ba58f3660b3acd82f1";
+    const B: &str = "51d32302b8c93e30ce48bfa3e3ca734bd47c2fe081153bc26debf9692cdc4630";
+    const C: &str = "4e0d6785d4a49d16204dd5409c9ffe72605e554bc5c560a1733503d7abd326c4";
+    const D: &str = "0292bb7115ad7bb7a56443556794d307393706784c2683235535cb98547d0c0f";
+    const E: &str = "8b2a519d2ccc33c81644401f0d62cd7616b674987da29d8e966c0ac41f7c26d1";
+    const F: &str = "61a167dc6b939351dce0f0597528675c5a2dca8a29e86c302621caa70c9ed110";
+    const G: &str = "5704dc3735d02808e6ccd259632320ded3c5b85428800d194af59a25ac7e2a9b";
+    const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+    fn strings(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    fn name(e: Error) -> &'static str {
+        e.name()
+    }
+
+    fn rulings() -> [Ruling; 7] {
+        let r = |k: &str, p: &str, b: &str| Ruling::new(k, p, b).expect("a ruling");
+        [
+            r("rate", ZERO, "1/4"),
+            r("rate", A, "1/5"),
+            r("rate", A, "1/6"),
+            r("rate", B, "1/8"),
+            r("other", ZERO, "x"),
+            r("rate", E, "1/7"),
+            r("rate", ZERO, "1/3"),
+        ]
+    }
+
+    fn c2() -> Claim {
+        Claim::new(
+            b"every row is met",
+            b"x 1/2\ngap 1/3\n",
+            "lp::verify_feasible",
+            Verdict::Refused,
+            strings(&["row 2 is not met", "the gap is not\nabove zero"]),
+        )
+        .expect("a claim")
+    }
+
+    #[test]
+    fn the_claim_examples_c1_to_c5_to_the_byte_and_the_digest() -> Result<(), Error> {
+        let c1 = Claim::new(b"2 + 2 = 4", b"", "sum", Verdict::Holds, vec![])?;
+        assert_eq!(
+            c1.claim(),
+            "e93dff0d1076b537cd1bd659d14bb77d5fd47db13204a227cb3cd66e81dd454c"
+        );
+        assert_eq!(
+            (c1.claim_bytes(), c1.certificate(), c1.certificate_bytes()),
+            (9, EMPTY, 0)
+        );
+        assert_eq!((c1.checker(), c1.verdict()), ("sum", Verdict::Holds));
+        let want = format!(
+            "kind 5\nclaim\nprev 64\n{ZERO}\nstreams 1\n-\nin.claim 64\n{}\nin.claim.bytes 1\n9\n\
+             in.certificate 64\n{EMPTY}\nin.certificate.bytes 1\n0\nin.checker 3\nsum\n\
+             out.verdict 5\nholds\nout.reasons 1\n0\n",
+            c1.claim()
+        );
+        assert_eq!(c1.bytes(), want.as_bytes());
+        assert_eq!(c1.bytes().len(), 355);
+        assert_eq!(
+            c1.digest(),
+            "712b834b28c3c1f3eadfc220fef14df9c74a878524874b5d98723793364beec9"
+        );
+        let c2 = c2();
+        assert_eq!(
+            (c2.claim(), c2.claim_bytes()),
+            (
+                "bc1c0ccbcfb13a016556f41f853ee58975e1e7a5a536d592b3cba484e3d9f7de",
+                16
+            )
+        );
+        assert_eq!(
+            (c2.certificate(), c2.certificate_bytes()),
+            (
+                "05966f46254664acb132e90b32e244c507181002bcda39a1eb06b0d332305f0e",
+                14
+            )
+        );
+        assert!(c2.bytes().ends_with(
+            b"out.verdict 7\nrefused\nout.reasons 1\n2\nout.reason.0 16\nrow 2 is not met\n\
+              out.reason.1 25\nthe gap is not\nabove zero\n"
+        ));
+        assert_eq!(c2.bytes().len(), 451);
+        assert_eq!(
+            c2.digest(),
+            "b42f9b529e1ab1d82973943fef82c29c27aba708e37f477185c1c6df7add48ac"
+        );
+        let c3 = Claim::new(b"", b"", "c", Verdict::Unevaluated, strings(&["Overflow"]))?;
+        assert_eq!(
+            (c3.claim(), c3.certificate(), c3.claim_bytes()),
+            (EMPTY, EMPTY, 0)
+        );
+        assert_eq!(c3.bytes().len(), 384);
+        assert_eq!(
+            c3.digest(),
+            "ddd9203641058faa14c86558bd22bc3058a5df3669f32b5b81f3a32172a61da7"
+        );
+        let c4 = Claim::new(b"a shape", b"no node", "shape", Verdict::Nothing, vec![])?;
+        assert_eq!(c4.bytes().len(), 359);
+        assert_eq!(
+            c4.digest(),
+            "986019719ad9ea6800aa567ece0174565d7abd60a72b14a2d67e27486ccdf86b"
+        );
+        // C5: chained in a ledger, the heads; nothing new is chained (K2).
+        let mut chain = Chain::new();
+        let first = chain.append(&c1.record())?;
+        assert_eq!(first, c1.bytes());
+        assert_eq!(chain.head(), c1.digest());
+        let second = chain.append(&c2.record())?;
+        assert_eq!(second.len(), 451);
+        assert_eq!(
+            chain.head(),
+            "7f075f1d4a69732a30a76c9f647d8e5d11f1cf2bbcb3281df305d047faa7fa73"
+        );
+        let end = chain.end()?;
+        assert_eq!(
+            chain.head(),
+            "028ac708354e3a368a3df109e00db20d0420ffb0c3b5cf39bf0d25fd5a9ed491"
+        );
+        assert_eq!(first_break(&[first.clone(), second.clone(), end]), None);
+        assert!(verify_claim(&first, b"2 + 2 = 4", b"", "sum", Verdict::Holds, &[])?.is_empty());
+        assert!(verify_claim(
+            &second,
+            b"every row is met",
+            b"x 1/2\ngap 1/3\n",
+            "lp::verify_feasible",
+            Verdict::Refused,
+            c2.reasons()
+        )?
+        .is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn the_rulings_and_their_ids_and_reading_back() -> Result<(), Error> {
+        let r = rulings();
+        assert_eq!(
+            r[0].bytes(),
+            format!(
+                "kind 6\nruling\nprev 64\n{ZERO}\nstreams 1\n-\nin.key 4\nrate\nin.body 3\n1/4\n"
+            )
+            .as_bytes()
+        );
+        assert_eq!(r[0].bytes().len(), 127);
+        let ids: Vec<String> = r.iter().map(Ruling::id).collect();
+        assert_eq!(ids, strings(&[A, B, C, D, E, F, G]));
+        let back = Ruling::read(&r[1].bytes())?;
+        assert_eq!(
+            (back.key(), back.replaces(), back.body(), back.id()),
+            ("rate", A, "1/5", B.into())
+        );
+        for x in &r {
+            assert_eq!(&Ruling::read(&x.bytes())?, x);
+        }
+        let padded = String::from_utf8(r[0].bytes())
+            .expect("text")
+            .replace("in.body 3", "in.body 03");
+        assert_eq!(
+            Ruling::read(padded.as_bytes()).map_err(name),
+            Err("OutsideDomain")
+        );
+        let c1 = Claim::new(b"2 + 2 = 4", b"", "sum", Verdict::Holds, vec![])?;
+        assert_eq!(
+            Ruling::read(&c1.bytes()).map_err(name),
+            Err("OutsideDomain")
+        );
+        let cut = &r[0].bytes()[..126];
+        assert_eq!(Ruling::read(cut).map_err(name), Err("OutsideDomain"));
+        assert_eq!(Ruling::read(b"").map_err(name), Err("OutsideDomain"));
+        Ok(())
+    }
+
+    fn standing(list: &[&Ruling], key: &str) -> Succession {
+        let owned: Vec<Ruling> = list.iter().map(|r| (*r).clone()).collect();
+        let s = in_force(&owned, key).expect("an answer");
+        assert!(verify_in_force(&owned, key, &s)
+            .expect("a check")
+            .is_empty());
+        s
+    }
+
+    #[test]
+    fn the_succession_examples_s1_to_s8() -> Result<(), Error> {
+        let r = rulings();
+        let [r1, r2, r3, r4, r5, r6, r7] = &r;
+        let s1 = in_force(&[], "rate")?;
+        assert_eq!(
+            (s1.standing(), s1.replaces(), s1.ids()),
+            (Standing::Absent, None, &[][..])
+        );
+        assert_eq!(s1.bytes().len(), 169);
+        assert_eq!(
+            s1.digest(),
+            "324afda2b59eeeee99b1e3264a3597da98a4796fa287cb4becfeeb3375a8bae2"
+        );
+        let s2 = standing(&[r1], "rate");
+        assert_eq!((s2.standing(), s2.in_force()), (Standing::Chain, Some(A)));
+        assert_eq!(s2.bytes().len(), 232);
+        assert_eq!(
+            s2.digest(),
+            "b65bda66c4738fcabf9666b76b58cd0abaa4274a909962415281b27dfd0a4cbd"
+        );
+        for list in [&[r1, r2][..], &[r2, r1], &[r1, r2, r1]] {
+            let s3 = standing(list, "rate");
+            assert_eq!((s3.ids(), s3.in_force()), (&strings(&[A, B])[..], Some(B)));
+            assert_eq!(
+                s3.bytes(),
+                format!(
+                    "kind 10\nsuccession\nprev 64\n{ZERO}\nstreams 1\n-\nin.key 4\nrate\n\
+                     out.standing 5\nchain\nout.replaces 1\n-\nout.ids 129\n{A},{B}\n"
+                )
+                .as_bytes()
+            );
+            assert_eq!(s3.bytes().len(), 298);
+            assert_eq!(
+                s3.digest(),
+                "1467da4582620a8bed5c562c6a898e3a80f8d29e38e824b8452001c144427149"
+            );
+        }
+        let s4 = standing(&[r4, r1, r2], "rate");
+        assert_eq!(
+            (s4.ids(), s4.in_force()),
+            (&strings(&[A, B, D])[..], Some(D))
+        );
+        assert_eq!(s4.bytes().len(), 363);
+        assert_eq!(
+            s4.digest(),
+            "1db28569a90556dd2f2effc0ce135f6c8f1ef142516725bdad876d9c8b80a8f3"
+        );
+        assert_eq!(first_break(&[r1.bytes(), r2.bytes(), r4.bytes()]), None);
+        assert_eq!(first_break(&[r1.bytes(), r3.bytes(), r4.bytes()]), Some(2));
+        for list in [&[r1, r2, r3][..], &[r2, r3]] {
+            let s5 = standing(list, "rate");
+            assert_eq!(
+                (s5.standing(), s5.replaces(), s5.ids()),
+                (Standing::Fork, Some(A), &strings(&[C, B])[..])
+            );
+            assert_eq!(s5.bytes().len(), 361);
+            assert_eq!(
+                s5.digest(),
+                "893ff7714930bd2f2b9d6d1fa16158fcab994ce3b7cba8869446a37d7ebb6bc0"
+            );
+        }
+        let s6 = standing(&[r2], "rate");
+        assert_eq!(
+            (s6.standing(), s6.replaces(), s6.ids()),
+            (Standing::Missing, Some(A), &strings(&[B])[..])
+        );
+        assert_eq!(s6.bytes().len(), 298);
+        assert_eq!(
+            s6.digest(),
+            "6ab5d96b7d6d2d641054a34702a819d6416c9f8fe57f2c6d400c4eb19d1979f8"
+        );
+        for list in [&[r1, r7][..], &[r1, r2, r3, r4, r7]] {
+            let s7 = standing(list, "rate");
+            assert_eq!(
+                (s7.standing(), s7.replaces(), s7.ids()),
+                (Standing::Fork, Some(ZERO), &strings(&[A, G])[..])
+            );
+            assert_eq!(s7.bytes().len(), 361);
+            assert_eq!(
+                s7.digest(),
+                "9f74bf16e2e9660d678f992345acece2a0be71bee287f571d42fd01aceef598e"
+            );
+        }
+        for list in [&[r1, r6, r5][..], &[r1, r2, r4, r6, r5]] {
+            let s8 = standing(list, "rate");
+            assert_eq!(
+                (s8.standing(), s8.replaces(), s8.ids()),
+                (Standing::Missing, Some(E), &strings(&[F])[..])
+            );
+            assert_eq!(
+                s8.digest(),
+                "55b59441dd55439bb7198957a5150fec6ba1b53591df4d0d116c4fe6c7e0d4f6"
+            );
+        }
+        let other = standing(&[r1, r6, r5], "other");
+        assert_eq!(
+            (other.standing(), other.ids()),
+            (Standing::Chain, &strings(&[E])[..])
+        );
+        assert_eq!(other.bytes().len(), 233);
+        assert_eq!(
+            other.digest(),
+            "2e3b4186fffceb297e99dd2b449a4efc8d3cb0c2ec3de402d6dc83be9516be65"
+        );
+        Ok(())
+    }
+
+    fn bytes_of(v: &[&[u8]]) -> Vec<Vec<u8>> {
+        v.iter().map(|b| b.to_vec()).collect()
+    }
+
+    #[test]
+    fn the_exposure_examples_e1_to_e9() -> Result<(), Error> {
+        let check = |calls: &[&[u8]], differ: &[&[u8]]| {
+            let (calls, differ) = (bytes_of(calls), bytes_of(differ));
+            let e = exposure(&calls, &differ).expect("an exposure");
+            assert!(verify_exposure(&calls, &differ, &e)
+                .expect("a check")
+                .is_empty());
+            e
+        };
+        let share = |e: &Exposure| e.share().map(|s| s.to_string());
+        let e1 = check(&[b"a", b"b", b"a", b"c"], &[b"a", b"z"]);
+        assert_eq!(
+            (e1.counts(), e1.exposed(), e1.met(), e1.sight()),
+            (&[2, 0][..], 2, 1, Sight::Exposed)
+        );
+        assert_eq!(share(&e1).as_deref(), Some("1/2"));
+        assert_eq!(
+            e1.calls_digest(),
+            "62d1fccf10c694fbbd3b72efb137ab309bf1c7e9c55937a0320c590acc3a2034"
+        );
+        assert_eq!(
+            e1.differ_digest(),
+            "92fcd18aa3f6d8ae6b87b3b99ea4ca7e2ae3e8e2cdd2a2d511861a88120ad6f8"
+        );
+        let want = format!(
+            "kind 8\nexposure\nprev 64\n{ZERO}\nstreams 1\n-\nin.calls 1\n4\nin.calls.digest 64\n{}\n\
+             in.differ 1\n2\nin.differ.digest 64\n{}\nout.sight 7\nexposed\nout.exposed 1\n2\n\
+             out.share 3\n1/2\nout.met 1\n1\nout.counts 3\n2,0\n",
+            e1.calls_digest(),
+            e1.differ_digest()
+        );
+        assert_eq!(e1.bytes(), want.as_bytes());
+        assert_eq!(e1.bytes().len(), 378);
+        assert_eq!(
+            e1.digest(),
+            "69b13d2705eb7ee42ebe10affa95738d14f22edc12225f07cbcdd2876f6afd30"
+        );
+        let e2 = check(&[b"b", b"c"], &[b"a"]);
+        assert_eq!(
+            (e2.counts(), share(&e2).as_deref(), e2.sight()),
+            (&[0][..], Some("0"), Sight::Blind)
+        );
+        assert_eq!(e2.bytes().len(), 372);
+        assert_eq!(
+            e2.digest(),
+            "085257dd59b6c2ff03a4d6e4c6c9ad128490f75626cdebc2f6b60ad9b13b58ef"
+        );
+        let e3 = check(&[], &[b"a"]);
+        assert_eq!(
+            (e3.counts(), share(&e3), e3.sight()),
+            (&[0][..], None, Sight::Blind)
+        );
+        assert_eq!(
+            e3.digest(),
+            "f113157da3d7e5b510c7f4261d3566eb189f5d441b1a8684742b7ea7318bf02e"
+        );
+        let e4 = check(&[b"a"], &[]);
+        assert_eq!(
+            (e4.counts(), share(&e4).as_deref(), e4.sight()),
+            (&[][..], Some("0"), Sight::Nothing)
+        );
+        assert_eq!(
+            e4.digest(),
+            "bd6e1e544f4874167b21431f4934dee8d3f8a595e76bdfb408821b21f9bdc1cd"
+        );
+        let e5 = check(&[], &[]);
+        assert_eq!(
+            (
+                share(&e5),
+                e5.sight(),
+                e5.calls_digest(),
+                e5.differ_digest()
+            ),
+            (None, Sight::Nothing, EMPTY, EMPTY)
+        );
+        assert_eq!(e5.bytes().len(), 374);
+        assert_eq!(
+            e5.digest(),
+            "28c72421da885bbb8612b518e96499a842a211030c4f78cde7e882bf096975c8"
+        );
+        let e6 = check(&[b""], &[b""]);
+        assert_eq!(
+            (e6.counts(), share(&e6).as_deref(), e6.sight()),
+            (&[1][..], Some("1"), Sight::Exposed)
+        );
+        assert_eq!(
+            e6.digest(),
+            "26ad0792851d1f8d41511498949bcce77b1eaaa1dfac613d63c02d36f1973c6a"
+        );
+        let e7 = exposure(&bytes_of(&[b"a"]), &bytes_of(&[b"a", b"a"]));
+        assert_eq!(e7.map_err(name), Err("OutsideDomain"));
+        let e8 = check(&[b"a", b"b", b"c", b"a", b"b", b"a"], &[b"c", b"a", b"b"]);
+        assert_eq!(
+            (e8.counts(), e8.exposed(), share(&e8).as_deref(), e8.met()),
+            (&[1, 3, 2][..], 6, Some("1"), 3)
+        );
+        assert_eq!(
+            e8.digest(),
+            "3462c8673cdc226afa176d926baeecc784d9de1e17dcd2c60de7c13e5f632390"
+        );
+        let e9 = check(&[b"\xff\x00", b"a\n"], &[b"a\n", b"\xff\x00", b"a"]);
+        assert_eq!(
+            (e9.counts(), share(&e9).as_deref(), e9.met()),
+            (&[1, 1, 0][..], Some("1"), 2)
+        );
+        assert_eq!(
+            e9.digest(),
+            "fbf38914ba23ff60568a4d495574495d48e62ddaa1f3b110894ab50830eed278"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn every_refusal_by_its_variant_in_its_order() -> Result<(), Error> {
+        // 1: words.
+        for w in ["true", "Holds", ""] {
+            assert_eq!(Verdict::read(w).map_err(name), Err("OutsideDomain"));
+            assert_eq!(Standing::read(w).map_err(name), Err("OutsideDomain"));
+            assert_eq!(Sight::read(w).map_err(name), Err("OutsideDomain"));
+        }
+        for v in Verdict::ALL {
+            assert_eq!(Verdict::read(v.as_str())?, v);
+        }
+        for v in Standing::ALL {
+            assert_eq!(Standing::read(v.as_str())?, v);
+        }
+        for v in Sight::ALL {
+            assert_eq!(Sight::read(v.as_str())?, v);
+        }
+        // 2, then 3: the checker's name, the reasons, their bytes, then the verdict's shape.
+        let claim = |checker: &str, verdict, reasons: Vec<String>| {
+            Claim::new(b"x", b"", checker, verdict, reasons).map_err(|e| e.to_string())
+        };
+        let r = |n: usize, len: usize| vec!["r".repeat(len); n];
+        assert!(claim("", Verdict::Holds, vec!["x".into()])
+            .unwrap_err()
+            .contains("empty"));
+        assert!(claim("c", Verdict::Refused, r(MAX_REASONS + 1, 1))
+            .unwrap_err()
+            .contains("4097 reasons"));
+        assert!(claim("c", Verdict::Refused, r(1, MAX_REASON_BYTES))
+            .unwrap_err()
+            .contains("1048577 bytes"));
+        for (v, n) in [
+            (Verdict::Holds, 1),
+            (Verdict::Nothing, 2),
+            (Verdict::Refused, 0),
+            (Verdict::Unevaluated, 0),
+        ] {
+            assert!(claim("c", v, r(n, 1))
+                .unwrap_err()
+                .contains("holds and nothing carry none"));
+        }
+        assert!(verify_claim(b"", b"", b"", "", Verdict::Holds, &[]).is_err());
+        assert!(
+            verify_claim(b"", b"", b"", "c", Verdict::Refused, &r(MAX_REASONS + 1, 1)).is_err()
+        );
+        // The shape is a reason for the checker, not a refusal.
+        assert!(!verify_claim(b"", b"", b"", "c", Verdict::Holds, &r(1, 1))?.is_empty());
+        // 4: the key, then replaces.
+        assert!(Ruling::new("", "-", "b")
+            .unwrap_err()
+            .to_string()
+            .contains("key"));
+        for bad in ["", "-", &ZERO[1..], &ZERO.replace('0', "A")] {
+            assert_eq!(
+                Ruling::new("k", bad, "b").map_err(name),
+                Err("OutsideDomain")
+            );
+        }
+        // 4a: a ruling's bytes and nothing else.
+        let first = Ruling::new("rate", ZERO, "1/4")?;
+        let text = String::from_utf8(first.bytes()).expect("text");
+        for forged in [
+            text.replace("kind 6\nruling", "kind 6\nrulinx"),
+            text.replace("prev 64", "prex 64"),
+            text.replace("streams 1\n-", "streams 1\n+"),
+            text.replace("in.key", "in.kex"),
+            text.replace("in.body", "in.bodx"),
+            text.clone() + "in.more 0\n\n",
+            text.replace("in.key 4\nrate\n", ""),
+            text.replace("in.key 4\nrate", "in.key 0\n"),
+            text.replace(
+                "in.key 4\nrate\nin.body",
+                "in.body 0\n\nin.key 4\nrate\nin.body",
+            ),
+        ] {
+            assert_eq!(
+                Ruling::read(forged.as_bytes()).map_err(name),
+                Err("OutsideDomain"),
+                "{forged:?}"
+            );
+        }
+        let bad_prev = text.replace(ZERO, &"0".repeat(63).replace('0', "g")[..63]);
+        assert_eq!(
+            Ruling::read(bad_prev.as_bytes()).map_err(name),
+            Err("OutsideDomain")
+        );
+        // 5: a succession's shape.
+        let ids = |v: &[&str]| strings(v);
+        let bad = [
+            Succession::new("", Standing::Absent, None, vec![]),
+            Succession::new("k", Standing::Chain, None, ids(&["x"])),
+            Succession::new("k", Standing::Fork, Some("x"), ids(&[A, B])),
+            Succession::new("k", Standing::Absent, None, ids(&[A])),
+            Succession::new("k", Standing::Absent, Some(A), vec![]),
+            Succession::new("k", Standing::Chain, None, vec![]),
+            Succession::new("k", Standing::Chain, None, ids(&[A, A])),
+            Succession::new("k", Standing::Chain, Some(ZERO), ids(&[A])),
+            Succession::new("k", Standing::Fork, None, ids(&[D, A])),
+            Succession::new("k", Standing::Fork, Some(A), ids(&[B])),
+            Succession::new("k", Standing::Fork, Some(A), ids(&[B, A])),
+            Succession::new("k", Standing::Fork, Some(A), ids(&[B, B])),
+            Succession::new("k", Standing::Missing, Some(A), ids(&[B, C])),
+            Succession::new("k", Standing::Missing, None, ids(&[B])),
+            Succession::new("k", Standing::Missing, Some(ZERO), ids(&[B])),
+            Succession::new(
+                "k",
+                Standing::Chain,
+                None,
+                vec![A.to_string(); MAX_RULINGS + 1],
+            ),
+        ];
+        for (i, b) in bad.into_iter().enumerate() {
+            assert_eq!(b.map_err(name), Err("OutsideDomain"), "case {i}");
+        }
+        // 6: the key, then the rulings of the key, counted with repeats.
+        assert!(in_force(&[], "")
+            .unwrap_err()
+            .to_string()
+            .contains("key is empty"));
+        let many = vec![first.clone(); MAX_RULINGS + 1];
+        assert!(in_force(&many, "rate")
+            .unwrap_err()
+            .to_string()
+            .contains("65537 rulings"));
+        let s = in_force(&many[..MAX_RULINGS], "rate")?;
+        assert_eq!(s.ids(), &[A.to_string()][..]);
+        assert!(verify_in_force(&many, "rate", &s).is_err());
+        assert!(verify_in_force(&many, "", &s).is_err());
+        // Rulings of another key are not counted.
+        assert_eq!(in_force(&many, "other")?.standing(), Standing::Absent);
+        // 7: a loop of rulings, reachable only through hand-made pairs.
+        let mut pairs = vec![([1u8; 32], [2u8; 32]), ([2u8; 32], [1u8; 32])];
+        pairs.sort_unstable();
+        assert!(standing_of(&pairs)
+            .unwrap_err()
+            .to_string()
+            .contains("loop"));
+        let mut pairs = vec![
+            ([5u8; 32], [0u8; 32]),
+            ([1u8; 32], [2u8; 32]),
+            ([2u8; 32], [1u8; 32]),
+        ];
+        pairs.sort_unstable();
+        assert!(standing_of(&pairs)
+            .unwrap_err()
+            .to_string()
+            .contains("loop"));
+        // 8: the differing arguments, the product, then a repeat.
+        let one = |n: usize| vec![b"a".to_vec(); n];
+        let distinct = |n: usize| {
+            (0..n)
+                .map(|i| i.to_string().into_bytes())
+                .collect::<Vec<_>>()
+        };
+        assert!(exposure(&[], &distinct(MAX_DIFFER + 1))
+            .unwrap_err()
+            .to_string()
+            .contains("32769 differing"));
+        assert!(exposure(&one(32_769), &distinct(MAX_DIFFER))
+            .unwrap_err()
+            .to_string()
+            .contains("32769 calls"));
+        assert!(exposure(&one(1), &one(2))
+            .unwrap_err()
+            .to_string()
+            .contains("twice"));
+        assert!(
+            verify_exposure(&one(1), &one(2), &exposure(&one(1), &one(1))?)
+                .unwrap_err()
+                .to_string()
+                .contains("twice")
+        );
+        let blind = exposure(&[], &distinct(MAX_DIFFER))?;
+        assert_eq!(
+            (blind.sight(), blind.counts().len()),
+            (Sight::Blind, MAX_DIFFER)
+        );
+        // 9 to 11: a value's digests, its counts, their sum.
+        assert!(Exposure::new(0, "", EMPTY, vec![])
+            .unwrap_err()
+            .to_string()
+            .contains("digest"));
+        assert!(Exposure::new(0, EMPTY, &EMPTY.to_uppercase(), vec![]).is_err());
+        assert!(Exposure::new(0, EMPTY, EMPTY, vec![0; MAX_DIFFER + 1])
+            .unwrap_err()
+            .to_string()
+            .contains("32769 counts"));
+        assert_eq!(
+            Exposure::new(u64::MAX, EMPTY, EMPTY, vec![u64::MAX, 1]).map_err(name),
+            Err("Overflow")
+        );
+        assert!(Exposure::new(1, EMPTY, EMPTY, vec![2])
+            .unwrap_err()
+            .to_string()
+            .contains("above"));
+        Ok(())
+    }
+
+    #[test]
+    fn the_extremes_at_each_cap_and_at_u64_max() -> Result<(), Error> {
+        let one = vec!["r".to_string(); MAX_REASONS];
+        let c = Claim::new(b"x", b"", "c", Verdict::Refused, one.clone())?;
+        assert_eq!(c.reasons().len(), MAX_REASONS);
+        assert!(verify_claim(&c.bytes(), b"x", b"", "c", Verdict::Refused, &one)?.is_empty());
+        let long = vec!["r".repeat(MAX_REASON_BYTES - 1)];
+        let c = Claim::new(b"x", b"", "c", Verdict::Unevaluated, long.clone())?;
+        assert!(verify_claim(&c.bytes(), b"x", b"", "c", Verdict::Unevaluated, &long)?.is_empty());
+        // A chain of 65,536 rulings of one key, and 40,000 of it joined with itself.
+        let mut chain = Vec::with_capacity(MAX_RULINGS);
+        let mut before = ZERO.to_string();
+        for i in 0..MAX_RULINGS {
+            let r = Ruling::new("rate", &before, &i.to_string())?;
+            before = r.id();
+            chain.push(r);
+        }
+        chain.reverse();
+        let s = in_force(&chain, "rate")?;
+        assert_eq!(
+            (s.standing(), s.ids().len(), s.in_force()),
+            (Standing::Chain, MAX_RULINGS, Some(before.as_str()))
+        );
+        assert!(verify_in_force(&chain, "rate", &s)?.is_empty());
+        let mut joined = chain[..40_000].to_vec();
+        joined.extend_from_slice(&chain[..40_000]);
+        assert_eq!(
+            in_force(&joined, "rate").map_err(name),
+            Err("OutsideDomain")
+        );
+        // u64::MAX calls.
+        let share = |calls, counts| {
+            Exposure::new(calls, EMPTY, EMPTY, counts).map(|e| e.share().map(|s| s.to_string()))
+        };
+        assert_eq!(share(u64::MAX, vec![u64::MAX])?.as_deref(), Some("1"));
+        assert_eq!(
+            share(u64::MAX, vec![1])?.as_deref(),
+            Some("1/18446744073709551615")
+        );
+        assert_eq!(
+            share(u64::MAX, vec![u64::MAX - 1])?.as_deref(),
+            Some("18446744073709551614/18446744073709551615")
+        );
+        // 1,024 calls on 1,024 differing arguments, each met once.
+        let differ: Vec<Vec<u8>> = (0..1024_u32).map(|i| i.to_be_bytes().to_vec()).collect();
+        let calls: Vec<Vec<u8>> = differ.iter().rev().cloned().collect();
+        let e = exposure(&calls, &differ)?;
+        assert_eq!(
+            (
+                e.exposed(),
+                e.met(),
+                e.share().map(|s| s.to_string()).as_deref()
+            ),
+            (1024, 1024, Some("1"))
+        );
+        assert!(verify_exposure(&calls, &differ, &e)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn any_order_and_any_repeat_answer_alike_and_a_fork_stays_in_every_join() -> Result<(), Error> {
+        let r = rulings();
+        // Every set of up to three of the seven, in every order, and given twice.
+        let mut sets = vec![vec![]];
+        for i in 0..7 {
+            sets.push(vec![i]);
+            for j in 0..7 {
+                if j != i {
+                    sets.push(vec![i, j]);
+                    for k in 0..7 {
+                        if k != i && k != j {
+                            sets.push(vec![i, j, k]);
+                        }
+                    }
+                }
+            }
+        }
+        for key in ["rate", "other"] {
+            for set in &sets {
+                let list: Vec<Ruling> = set.iter().map(|&i| r[i].clone()).collect();
+                let mut sorted = set.clone();
+                sorted.sort_unstable();
+                let base: Vec<Ruling> = sorted.iter().map(|&i| r[i].clone()).collect();
+                let twice: Vec<Ruling> = list.iter().chain(&list).cloned().collect();
+                let answer = in_force(&base, key)?;
+                assert_eq!(in_force(&list, key)?.bytes(), answer.bytes());
+                assert_eq!(in_force(&twice, key)?.bytes(), answer.bytes());
+                assert!(verify_in_force(&list, key, &answer)?.is_empty());
+                // S3: a fork, or a key present, stays so in every join.
+                for extra in &r {
+                    let mut join = list.clone();
+                    join.push(extra.clone());
+                    let after = in_force(&join, key)?;
+                    if answer.standing() == Standing::Fork {
+                        assert_eq!(after.standing(), Standing::Fork);
+                    }
+                    if answer.standing() != Standing::Absent {
+                        assert_ne!(after.standing(), Standing::Absent);
+                    }
+                }
+            }
+        }
+        // X5 and X6: the calls in any order and cut anywhere.
+        let calls = bytes_of(&[b"a", b"b", b"c", b"a", b"b", b"a", b"", b"q"]);
+        let differ = bytes_of(&[b"c", b"a", b"", b"z"]);
+        let whole = exposure(&calls, &differ)?;
+        let mut turned = calls.clone();
+        turned.reverse();
+        let back = exposure(&turned, &differ)?;
+        assert_eq!(
+            (back.counts(), back.exposed()),
+            (whole.counts(), whole.exposed())
+        );
+        assert_ne!(back.calls_digest(), whole.calls_digest());
+        let mut swapped = differ.clone();
+        swapped.swap(0, 3);
+        let mut counts = whole.counts().to_vec();
+        counts.swap(0, 3);
+        assert_eq!(exposure(&calls, &swapped)?.counts(), &counts[..]);
+        for cut in 0..=calls.len() {
+            let (a, b) = (
+                exposure(&calls[..cut], &differ)?,
+                exposure(&calls[cut..], &differ)?,
+            );
+            let sum: Vec<u64> = a
+                .counts()
+                .iter()
+                .zip(b.counts())
+                .map(|(x, y)| x + y)
+                .collect();
+            assert_eq!(sum, whole.counts());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_forged_value_is_found_by_its_checker() -> Result<(), Error> {
+        let claims = [
+            (
+                b"2 + 2 = 4".to_vec(),
+                b"".to_vec(),
+                "sum",
+                Verdict::Holds,
+                vec![],
+            ),
+            (
+                b"every row is met".to_vec(),
+                b"x 1/2\ngap 1/3\n".to_vec(),
+                "lp::verify_feasible",
+                Verdict::Refused,
+                strings(&["row 2 is not met", "the gap is not\nabove zero"]),
+            ),
+            (
+                b"".to_vec(),
+                b"".to_vec(),
+                "c",
+                Verdict::Unevaluated,
+                strings(&["Overflow"]),
+            ),
+            (
+                b"a shape".to_vec(),
+                b"no node".to_vec(),
+                "shape",
+                Verdict::Nothing,
+                vec![],
+            ),
+        ];
+        let (mut refused, mut accepted) = (0, 0);
+        for (claim, cert, checker, verdict, reasons) in &claims {
+            let c = Claim::new(claim, cert, checker, *verdict, reasons.clone())?;
+            let holds = |record: &[u8]| {
+                verify_claim(record, claim, cert, checker, *verdict, reasons)
+                    .expect("a check")
+                    .is_empty()
+            };
+            let fields_of = c.record().all(ZERO);
+            let write = |f: &[(String, String)]| {
+                f.iter().flat_map(|(n, v)| field(n, v)).collect::<Vec<u8>>()
+            };
+            let mut forged: Vec<Vec<u8>> = Vec::new();
+            let mut change = |i: usize, value: String| {
+                let mut f = fields_of.clone();
+                f[i].1 = value;
+                forged.push(write(&f));
+            };
+            let flip = |s: &str| {
+                let mut b = s.as_bytes().to_vec();
+                b[0] = if b[0] == b'0' { b'1' } else { b'0' };
+                String::from_utf8(b).expect("hex")
+            };
+            change(3, flip(&fields_of[3].1));
+            change(5, flip(&fields_of[5].1));
+            for at in [4, 6, 9] {
+                let n: u64 = fields_of[at].1.parse().expect("a count");
+                change(at, (n + 1).to_string());
+                if n > 0 {
+                    change(at, (n - 1).to_string());
+                }
+            }
+            change(7, format!("{checker}x"));
+            for other in Verdict::ALL.into_iter().filter(|v| v != verdict) {
+                change(8, other.as_str().into());
+            }
+            change(0, "claims".into());
+            change(2, "x@0..1".into());
+            let mut f = fields_of.clone();
+            f.push(("out.reason.9".into(), "more".into()));
+            forged.push(write(&f));
+            let mut f = fields_of.clone();
+            f.swap(3, 5);
+            forged.push(write(&f));
+            if !reasons.is_empty() {
+                let mut f = fields_of.clone();
+                f.last_mut().expect("a reason").1.push('!');
+                forged.push(write(&f));
+                let mut f = fields_of.clone();
+                f.pop();
+                forged.push(write(&f));
+            }
+            let text = c.bytes();
+            let mut padded = b"kind 05\nclaim\n".to_vec();
+            padded.extend_from_slice(&text[13..]);
+            forged.push(padded);
+            forged.push(text[..text.len() - 1].to_vec());
+            for f in &forged {
+                assert!(!holds(f), "{}", String::from_utf8_lossy(f));
+                refused += 1;
+            }
+            // Control: the same record chained elsewhere holds.
+            assert!(holds(&c.record().bytes(A)));
+            assert!(holds(&text));
+            accepted += 2;
+            // K4: a byte of the claim or the certificate changed, or one more.
+            let mut more = claim.clone();
+            more.push(b'.');
+            assert!(!verify_claim(&text, &more, cert, checker, *verdict, reasons)?.is_empty());
+            let mut more = cert.clone();
+            more.push(b'.');
+            assert!(!verify_claim(&text, claim, &more, checker, *verdict, reasons)?.is_empty());
+        }
+        assert!(refused >= 60 && accepted == 8);
+        // Supersede, on a chain of three.
+        let r = rulings();
+        let list = vec![r[0].clone(), r[1].clone(), r[3].clone()];
+        let true_answer = in_force(&list, "rate")?;
+        let chain = |ids: &[&str]| {
+            Succession::new("rate", Standing::Chain, None, strings(ids)).expect("a chain")
+        };
+        let forgeries = [
+            chain(&[A, B]),
+            chain(&[B, D]),
+            chain(&[A, D, B]),
+            chain(&[A, B, C, D]),
+            chain(&[A, C, D]),
+            Succession::new("rate", Standing::Absent, None, vec![])?,
+            Succession::new("rate", Standing::Fork, Some(A), strings(&[C, B]))?,
+            Succession::new("rate", Standing::Missing, Some(A), strings(&[B]))?,
+            Succession::new("rate", Standing::Missing, Some(C), strings(&[D]))?,
+            Succession::new("other", Standing::Chain, None, strings(&[A, B, D]))?,
+        ];
+        for f in &forgeries {
+            assert!(!verify_in_force(&list, "rate", f)?.is_empty(), "{f:?}");
+        }
+        let mut reversed = list.clone();
+        reversed.reverse();
+        assert!(verify_in_force(&reversed, "rate", &true_answer)?.is_empty());
+        let twice: Vec<Ruling> = list.iter().chain(&list).cloned().collect();
+        assert!(verify_in_force(&twice, "rate", &true_answer)?.is_empty());
+        // A fork: any two or more that replace one id are a true witness.
+        let forked = vec![r[0].clone(), r[1].clone(), r[2].clone(), r[6].clone()];
+        let fork = Succession::new("rate", Standing::Fork, Some(A), strings(&[C, B]))?;
+        assert!(verify_in_force(&forked, "rate", &fork)?.is_empty());
+        assert_ne!(in_force(&forked, "rate")?, fork);
+        // Exposure.
+        let calls = bytes_of(&[b"a", b"b", b"c", b"a", b"b", b"a"]);
+        let differ = bytes_of(&[b"c", b"a", b"b"]);
+        let e = exposure(&calls, &differ)?;
+        let made = |n: u64, cd: &str, dd: &str, counts: Vec<u64>| Exposure::new(n, cd, dd, counts);
+        let forged = [
+            made(7, e.calls_digest(), e.differ_digest(), vec![1, 3, 2])?,
+            made(5, e.calls_digest(), e.differ_digest(), vec![1, 2, 2])?,
+            made(
+                6,
+                &flip_digest(e.calls_digest()),
+                e.differ_digest(),
+                vec![1, 3, 2],
+            )?,
+            made(
+                6,
+                e.calls_digest(),
+                &flip_digest(e.differ_digest()),
+                vec![1, 3, 2],
+            )?,
+            made(6, e.calls_digest(), e.differ_digest(), vec![1, 3, 1])?,
+            made(6, e.calls_digest(), e.differ_digest(), vec![1, 2, 3])?,
+            made(6, e.calls_digest(), e.differ_digest(), vec![1, 3])?,
+        ];
+        for f in &forged {
+            assert!(!verify_exposure(&calls, &differ, f)?.is_empty(), "{f:?}");
+        }
+        let mut turned = calls.clone();
+        turned.reverse();
+        assert!(verify_exposure(&turned, &differ, &exposure(&turned, &differ)?)?.is_empty());
+        Ok(())
+    }
+
+    fn flip_digest(d: &str) -> String {
+        let mut b = d.as_bytes().to_vec();
+        b[63] = if b[63] == b'0' { b'1' } else { b'0' };
+        String::from_utf8(b).expect("hex")
+    }
+
+    /// The refusal of a call, as its text, or none.
+    fn refusal<T>(r: Result<T, Error>) -> Option<String> {
+        r.err().map(|e| e.to_string())
+    }
+
+    #[test]
+    fn each_checker_refuses_as_its_method_refuses() -> Result<(), Error> {
+        // Each checker writes its refusals for itself; they are the method's, word for word.
+        let many = vec!["r".to_string(); MAX_REASONS + 1];
+        let wide = vec!["r".repeat(MAX_REASON_BYTES)];
+        for (checker, reasons) in [("", vec![]), ("c", many), ("c", wide)] {
+            let made = refusal(Claim::new(
+                b"x",
+                b"",
+                checker,
+                Verdict::Refused,
+                reasons.clone(),
+            ));
+            assert!(made.is_some());
+            let checked = verify_claim(b"", b"x", b"", checker, Verdict::Refused, &reasons);
+            assert_eq!(made, refusal(checked));
+        }
+        let first = Ruling::new("rate", ZERO, "1/4")?;
+        let answer = in_force(std::slice::from_ref(&first), "rate")?;
+        let crowd = vec![first.clone(); MAX_RULINGS + 1];
+        for (list, key) in [(std::slice::from_ref(&first), ""), (&crowd[..], "rate")] {
+            let answered = refusal(in_force(list, key));
+            assert!(answered.is_some());
+            assert_eq!(answered, refusal(verify_in_force(list, key, &answer)));
+        }
+        let arg = |i: u32| i.to_be_bytes().to_vec();
+        let past: Vec<Vec<u8>> = (0..=MAX_DIFFER as u32).map(arg).collect();
+        let most: Vec<Vec<u8>> = (0..MAX_DIFFER as u32).map(arg).collect();
+        let (calls, twice) = (vec![arg(0); MAX_DIFFER + 1], [arg(1), arg(1)]);
+        let none = exposure(&[], &[])?;
+        for (calls, differ) in [
+            (&[][..], &past[..]),
+            (&calls[..], &most[..]),
+            (&[][..], &twice[..]),
+        ] {
+            let answered = refusal(exposure(calls, differ));
+            assert!(answered.is_some());
+            assert_eq!(answered, refusal(verify_exposure(calls, differ, &none)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_reason_and_refusal_counts_in_the_singular_and_the_plural() -> Result<(), Error> {
+        let [r1, r2, _, r4, ..] = rulings();
+        let said = |r: Result<Vec<String>, Error>| r.map(|v| v.join("; "));
+        // A ruling of the key, and an answer that names one id of no ruling of the key.
+        let absent = Succession::new("rate", Standing::Absent, None, vec![])?;
+        assert_eq!(
+            said(verify_in_force(std::slice::from_ref(&r1), "rate", &absent))?,
+            "the key is carried by 1 ruling"
+        );
+        let chain = Succession::new("rate", Standing::Chain, None, strings(&[A, B]))?;
+        assert_eq!(
+            said(verify_in_force(std::slice::from_ref(&r1), "rate", &chain))?,
+            "1 id of the answer is no ruling of the key; the chain lists 2 ids for 1 ruling of the key"
+        );
+        let short = Succession::new("rate", Standing::Chain, None, strings(&[A]))?;
+        assert_eq!(
+            said(verify_in_force(&[r1, r2, r4], "rate", &short))?,
+            "the chain lists 1 id for 3 rulings of the key"
+        );
+        let lost = Succession::new("rate", Standing::Chain, None, strings(&[C, D]))?;
+        assert!(said(verify_in_force(&[], "rate", &lost))?
+            .starts_with("2 ids of the answer are no ruling of the key"));
+        // An argument met once, one count for two arguments, and one call below the counts.
+        let (a, b) = (b"a".to_vec(), b"b".to_vec());
+        let once = exposure(std::slice::from_ref(&a), std::slice::from_ref(&a))?;
+        let twice = exposure(&[a.clone(), a.clone()], std::slice::from_ref(&a))?;
+        assert_eq!(
+            said(verify_exposure(
+                &[a.clone(), a.clone()],
+                std::slice::from_ref(&a),
+                &once
+            ))?,
+            "the calls' number or digest is not theirs; argument 0 is met 2 times, not 1"
+        );
+        assert_eq!(
+            said(verify_exposure(
+                std::slice::from_ref(&a),
+                std::slice::from_ref(&a),
+                &twice
+            ))?,
+            "the calls' number or digest is not theirs; argument 0 is met 1 time, not 2"
+        );
+        assert!(said(verify_exposure(
+            std::slice::from_ref(&a),
+            &[a.clone(), b.clone()],
+            &once
+        ))?
+        .contains("1 count for 2 differing arguments"));
+        let two = exposure(std::slice::from_ref(&a), &[a.clone(), b])?;
+        assert!(said(verify_exposure(
+            std::slice::from_ref(&a),
+            std::slice::from_ref(&a),
+            &two
+        ))?
+        .contains("2 counts for 1 differing argument;"));
+        assert_eq!(
+            Exposure::new(1, EMPTY, EMPTY, vec![2])
+                .unwrap_err()
+                .to_string()
+                .split(": ")
+                .last(),
+            Some("the counts sum to 2, above 1 call")
+        );
+        assert!(Exposure::new(3, EMPTY, EMPTY, vec![4])
+            .unwrap_err()
+            .to_string()
+            .ends_with("above 3 calls"));
+        Ok(())
     }
 }

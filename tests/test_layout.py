@@ -138,6 +138,12 @@ SPELLED = {
     "ground.span.Nesting.kind": "which variant it is, `Laminar` or `Crossing`",
     "ground.token.Tokens.length": "`Tokens::len`",
     "measure.score.Confusion.class_": "`Confusion::class`, a word Python keeps for itself",
+    "measure.ledger.Claim.kind": "the `kind` of its `record()`",
+    "measure.ledger.Claim.fields": "the `fields` of its `record()`, the pairs after `kind`, `prev` and `streams`",
+    "measure.ledger.Exposure.kind": "the `kind` of its `record()`",
+    "measure.ledger.Exposure.fields": "the `fields` of its `record()`, the pairs after `kind`, `prev` and `streams`",
+    "measure.ledger.Succession.kind": "the `kind` of its `record()`",
+    "measure.ledger.Succession.fields": "the `fields` of its `record()`, the pairs after `kind`, `prev` and `streams`",
 }
 
 
