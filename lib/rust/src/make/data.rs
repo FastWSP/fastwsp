@@ -5505,20 +5505,24 @@ mod bayes_prefix_tests {
     fn the_checker_calls_nothing_of_the_method() {
         // T7: the checker writes its own refusals and calls nothing of the method, of the fold's
         // scores or of the fold's private parts, beyond the number types.
+        // The source is read as it is checked out, and again with a carriage return before every
+        // line feed, as a checkout on Windows writes it.
         let source = include_str!("data.rs");
-        let start = source
-            .find("pub fn verify_bayes_prefix(")
-            .expect("the checker");
-        let body = &source[start..start + source[start..].find("\n}\n").expect("its end")];
-        for name in [
-            "prefix_overflow",
-            "prefix_admit",
-            " bayes_prefix(",
-            ".scores(",
-            ".priors(",
-            ".weight(",
-        ] {
-            assert!(!body.contains(name), "the checker reaches {name}");
+        for text in [source.to_string(), source.replace('\n', "\r\n")] {
+            let start = text
+                .find("pub fn verify_bayes_prefix(")
+                .expect("the checker");
+            let body = &text[start..start + text[start..].find("\n}").expect("its end")];
+            for name in [
+                "prefix_overflow",
+                "prefix_admit",
+                " bayes_prefix(",
+                ".scores(",
+                ".priors(",
+                ".weight(",
+            ] {
+                assert!(!body.contains(name), "the checker reaches {name}");
+            }
         }
     }
 }

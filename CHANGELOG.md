@@ -7,6 +7,17 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Fixed
+
+- The test that holds `make::data::verify_bayes_prefix` apart from the method it checks reads the crate's own source,
+  and looked for the checker's end as a line feed, a closing brace and a line feed. A checkout on Windows writes a
+  carriage return before each line feed, so there the end was not found and the test failed, and 0.9.8, which
+  carried it, was not published. The test now looks for a line feed and a closing brace, and reads the source both
+  as it is checked out and with a carriage return before every line feed. The library is unchanged: this release is
+  the first to publish the additions, changes and fixes listed under 0.9.8.
+
 ## 0.9.8
 
 ### Added
