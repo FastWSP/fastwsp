@@ -19,13 +19,19 @@ export declare namespace registry {
 
 export declare namespace ground {
   namespace align {
+    const Overlap: typeof m.Overlap;
+    type Overlap = m.Overlap;
     const Script: typeof m.Script;
     type Script = m.Script;
+    const SharedRuns: typeof m.SharedRuns;
+    type SharedRuns = m.SharedRuns;
     const commonLength: typeof m.align_common_length;
+    const commonRuns: typeof m.align_common_runs;
     const diffScript: typeof m.align_diff_script;
     const editDistance: typeof m.align_edit_distance;
     const editScript: typeof m.align_edit_script;
     const errorRate: typeof m.align_error_rate;
+    const overlap: typeof m.align_overlap;
   }
   namespace assign {
     const Assignment: typeof m.assign_Assignment;

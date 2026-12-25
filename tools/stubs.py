@@ -67,6 +67,9 @@ BUILT = {
     "FactOut": "tuple[int, int, str, int, bool, int, Fraction]",
     # fastwsp.ground
     "fastwsp.ground.align.error_rate ->": FRACTION,
+    "fastwsp.ground.align.Overlap.resemblance ->": FRACTION,
+    "fastwsp.ground.align.Overlap.first_contained ->": FRACTION,
+    "fastwsp.ground.align.Overlap.second_contained ->": FRACTION,
     "fastwsp.ground.num.Shown.value ->": FRACTION,
     "fastwsp.ground.num.Shown.lo ->": FRACTION,
     "fastwsp.ground.num.Shown.hi ->": FRACTION,

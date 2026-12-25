@@ -814,6 +814,61 @@ def align_diff():
     return values, lengths, refused
 
 
+@case("ground.align.SharedRuns", "ground.align.common_runs")
+def align_common_run():
+    from fastwsp.ground.align import SharedRuns, common_runs
+    pairs = [("ABCABBA", "CBABAC"), ("kitten", "sitting"), ("aaa", "aa"), ("abab", "baba"), ("abcabc", "abc"),
+             ("abc", "abc"), ("a", "a"), ("", "abc"), ("", "")]
+    words = "a rose is a rose is a rose".split()
+    found = [common_runs(list(a), list(b), least, 2 ** 64 - 1) for a, b in pairs for least in (1, 2, 3)]
+    found += [common_runs(words, words, 4, 81), common_runs(["ab", "c"], ["a", "bc"], 1, 9)]
+    values = [(r.least, r.first_len, r.second_len, r.runs, r.count, r.longest, run(lambda r=r: r.window_pairs(3)),
+               r.text(), r.bytes(), r.digest(), SharedRuns.read(r.text()) == r,
+               SharedRuns(r.least, r.first_len, r.second_len, r.runs) == r) for r in found]
+    checks = [run(lambda: SharedRuns(1, 1, 1, [(0, 0, 1)]).check(["a"], ["b"])),
+              run(lambda: SharedRuns(1, 2, 2, [(1, 1, 1)]).check(["a", "b"], ["a", "b"])),
+              run(lambda: SharedRuns(1, 2, 2, [(0, 0, 1)]).check(["a", "b"], ["a", "b"])),
+              SharedRuns(1, 2, 2, []).check(["a", "b"], ["a", "b"])]
+    top = 2 ** 64 - 1
+    refused = [run(lambda: common_runs(["a"], ["a"], 0, 9)), run(lambda: common_runs(["a"], ["a"], 1, 3)),
+               run(lambda: common_runs([], [], 1, 0)), run(lambda: SharedRuns(0, 1, 1, [])),
+               run(lambda: SharedRuns(2, 3, 3, [(0, 0, 1)])), run(lambda: SharedRuns(1, 3, 3, [(2, 0, 2)])),
+               run(lambda: SharedRuns(1, 3, 3, [(1, 0, 1), (0, 1, 1)])), run(lambda: SharedRuns(1, top, top, [(top, 0, 1)])),
+               run(lambda: SharedRuns(2, 5, 5, []).window_pairs(1)),
+               run(lambda: SharedRuns(1, top, top, [(0, 0, top), (0, 1, top - 1)]).window_pairs(1)),
+               run(lambda: SharedRuns.read("shared-runs\nleast 0\nfirst 1\nsecond 1\n"))]
+    return values, checks, refused
+
+
+@case("ground.align.Overlap", "ground.align.overlap")
+def align_resemblance():
+    from fastwsp.ground.align import Overlap, common_runs, overlap
+    pairs = [("ABCABBA", "CBABAC"), ("kitten", "sitting"), ("aaa", "aa"), ("abab", "baba"), ("abcabc", "abc"),
+             ("abc", "abc"), ("a", "a"), ("", "abc"), ("", "")]
+    words = "a rose is a rose is a rose".split()
+    found = [overlap(list(a), list(b), width, 2 ** 64 - 1) for a, b in pairs for width in (1, 2, 3)]
+    found += [overlap(words, words, 4, 64), overlap(words, words[:5], 4, 28)]
+    values = [(o.width, o.first_len, o.second_len, o.first_windows, o.second_windows, o.first_distinct,
+               o.second_distinct, o.shared, o.either, o.pairs, run(o.resemblance), run(o.first_contained),
+               run(o.second_contained), o.text(), o.bytes(), o.digest(), Overlap.read(o.text()) == o,
+               Overlap(o.width, o.first_len, o.second_len, o.first_distinct, o.second_distinct, o.shared,
+                       o.pairs) == o) for o in found]
+    first, second = list("ABCABBA"), list("CBABAC")
+    value = overlap(first, second, 2, 2 ** 64 - 1)
+    checks = [value.check(first, second, 242), run(lambda: value.check(first, second, 241)),
+              run(lambda: Overlap(2, 7, 6, 5, 4, 1, 4).check(first, second, 242)),
+              value.check_runs(common_runs(first, second, 1, 56)),
+              run(lambda: value.check_runs(common_runs(first, second, 3, 56))),
+              run(lambda: Overlap(2, 7, 6, 5, 4, 2, 3).check_runs(common_runs(first, second, 2, 56)))]
+    top = 2 ** 64 - 1
+    refused = [run(lambda: overlap(["a"], ["a"], 0, 9)), run(lambda: overlap(["a"], ["a"], 1, 1)),
+               run(lambda: Overlap(0, 1, 1, 0, 0, 0, 0)), run(lambda: Overlap(1, 2, 2, 3, 1, 1, 1)),
+               run(lambda: Overlap(1, 2, 2, 1, 1, 1, 0)), run(lambda: Overlap(1, 2, 2, 0, 1, 0, 0)),
+               run(lambda: Overlap(1, top, top, top, top, 0, 0)), run(lambda: overlap([], [], 1, 0).resemblance()),
+               run(lambda: Overlap.read("overlap\nwidth 01\n"))]
+    return values, checks, refused
+
+
 @case("ground.span.UnitIndex", "ground.span.check_index")
 def span_units():
     from fastwsp.ground.span import UnitIndex, check_index

@@ -21,7 +21,7 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "pattern-growth", "pattern-shared",
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
-  "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept"];
+  "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -777,6 +777,20 @@ if (isMainThread) {
       alone.free();
     } else {
       line = false; // a release from before the closed sets of a table
+    }
+  } else if (name === "align-runs") {
+    if (ground.align?.commonRuns) {
+      const first = Array.from({ length: 1000 }, (_, i) => `t${i % 97}`);
+      const second = Array.from({ length: 1000 }, (_, i) => `t${i % 89}`);
+      before = memory();
+      const runs = ground.align.commonRuns(first, second, 1n, 2n ** 64n - 1n);
+      const found = [runs.count, runs.longest, runs.windowPairs(2n)].join(" ");
+      runs.free();
+      held = ground.align.overlap(first, second, 2n, 2n ** 64n - 1n);
+      const counts = [held.firstDistinct, held.secondDistinct, held.shared, held.pairs].join(" ");
+      if (found !== "132 89 10219" || counts !== "97 89 88 10219") throw new Error("memory: align-runs found other runs");
+    } else {
+      line = false; // a release from before shared runs
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

@@ -65,6 +65,7 @@ rust seed-choice 1024
 rust pairing 468992
 rust cheapest 222208
 rust concept 181248
+rust align-runs 18432
 js load 1376256
 js forward 655360
 js stream 327680
@@ -126,3 +127,4 @@ js seed-choice 37027840
 js pairing 2293760
 js cheapest 1638400
 js concept 393216
+js align-runs 131072

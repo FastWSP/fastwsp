@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 182 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 184 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -49,6 +49,8 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`BITS-SET`](crate::ground::bits::Bits) | sets as bitsets, counted exactly | exact | 95 |
 | [`ALIGN-EDIT`](crate::ground::align::edit_distance) | the fewest substitutions, deletions and insertions between two token sequences, with the script | exact | 83 |
 | [`ALIGN-DIFF`](crate::ground::align::common_length) | the longest common subsequence's length and a shortest script of deletions and insertions only | exact | 83 |
+| [`ALIGN-COMMON-RUN`](crate::ground::align::common_runs) | every maximal shared run of at least a stated number of tokens between two sequences, with positions | exact | 83 |
+| [`ALIGN-RESEMBLANCE`](crate::ground::align::overlap) | the exact overlap of two sequences' sets of windows of a stated width, as counts and fractions | exact | 83 |
 | [`SPAN-UNITS`](crate::ground::span::Unit) | an offset converted among bytes, scalar values and UTF-16 units, exactly | exact | 95 |
 | [`SPAN-COVER`](crate::ground::span::Span) | labelled intervals as the ordered partition into maximal runs, gaps included | exact | 90 |
 | [`SPAN-NEST`](crate::ground::span::Nesting) | whether intervals nest, with the forest or a crossing pair | exact | 95 |

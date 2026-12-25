@@ -1,5 +1,6 @@
 // ground.align from Node, against the packed npm package: the fewest edits between two token sequences and the script
-// that reaches them, the longest common subsequence and its script of deletions and insertions, and every refusal.
+// that reaches them, the longest common subsequence and its script of deletions and insertions, the maximal runs two
+// sequences share and the exact overlap of their windows, and every refusal.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { dirname } from "node:path";
@@ -7,7 +8,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ground } from "@fastwsp/fastwsp";
 
-const { Script, commonLength, diffScript, editDistance, editScript, errorRate } = ground.align;
+const { Overlap, Script, SharedRuns, commonLength, commonRuns, diffScript, editDistance, editScript, errorRate, overlap } =
+  ground.align;
 const TOP = 2n ** 64n - 1n;
 const CEILING = 67108864;
 const chars = (text) => [...text];
@@ -398,4 +400,319 @@ test("ground.align: Algorithm Y (p. 172) reaches the least cost by another least
   // A deletion is tried first by Algorithm Y, a kept token first here.
   assert.deepEqual(algorithmY(["a"], ["a", "a"], algorithmX(["a"], ["a", "a"], unit)), { runs: [["keep", 1], ["insert", 1]], pairs: [[1, 1]] });
   assert.equal(written(editScript(["a"], ["a", "a"], TOP)), "insert 1, keep 1");
+});
+
+// The examples of shared runs and of overlaps, as tests/test_align.py states them, computed apart from the library: the
+// two sequences (characters, or words where they hold a space), the runs at each least length, and at each width the
+// counts firstDistinct, secondDistinct, shared and pairs with the three ratios (null where refused).
+const ROSE = "a rose is a rose is a rose";
+const RUN_EXAMPLES = [
+  ["ABCABBA", "CBABAC",
+    { 1: [[0, 2, 2], [0, 4, 1], [1, 1, 1], [2, 0, 1], [2, 5, 1], [3, 2, 2], [3, 4, 1], [4, 1, 1], [5, 1, 2], [5, 3, 2]],
+      2: [[0, 2, 2], [3, 2, 2], [5, 1, 2], [5, 3, 2]], 3: [] },
+    { 1: [[3, 3, 3, 14], ["1", "1", "1"]], 2: [[5, 4, 2, 4], ["2/7", "2/5", "1/2"]], 3: [[5, 4, 0, 0], ["0", "0", "0"]] }],
+  ["kitten", "sitting", { 1: [[1, 1, 3], [1, 4, 1], [2, 3, 1], [3, 2, 1], [5, 5, 1]], 2: [[1, 1, 3]], 4: [] },
+    { 2: [[5, 6, 2, 2], ["2/9", "2/5", "1/3"]], 3: [[4, 5, 1, 1], ["1/8", "1/4", "1/5"]] }],
+  ["the cat sat on the mat", "the cat sat down on a mat", { 1: [[0, 0, 3], [3, 4, 1], [4, 0, 1], [5, 6, 1]], 2: [[0, 0, 3]] },
+    { 1: [[5, 7, 5, 6], ["5/7", "1", "5/7"]], 2: [[5, 6, 2, 2], ["2/9", "2/5", "1/3"]] }],
+  ["", "", { 1: [] }, { 1: [[0, 0, 0, 0], [null, null, null]] }],
+  ["", "abc", { 1: [] }, { 1: [[0, 3, 0, 0], ["0", null, "0"]] }],
+  ["aaa", "aa", { 1: [[0, 0, 2], [0, 1, 1], [1, 0, 2], [2, 0, 1]], 2: [[0, 0, 2], [1, 0, 2]] },
+    { 1: [[1, 1, 1, 6], ["1", "1", "1"]], 3: [[1, 0, 0, 0], ["0", "0", null]] }],
+  [["ab", "c"], ["a", "bc"], { 1: [] }, { 1: [[2, 2, 0, 0], ["0", "0", "0"]] }],
+  ["abcabc", "abc", { 1: [[0, 0, 3], [3, 0, 3]] }, { 2: [[3, 2, 2, 4], ["2/3", "2/3", "1"]] }],
+  [ROSE, ROSE, { 4: [[0, 0, 8], [0, 3, 5], [3, 0, 5]] }, { 4: [[3, 3, 3, 9], ["1", "1", "1"]] }],
+  [ROSE, "a rose is a rose", { 4: [[0, 0, 5], [3, 0, 5]] }, { 4: [[3, 2, 2, 4], ["2/3", "2/3", "1"]] }],
+];
+// The SHA-256 of the canonical texts, as Rust and Python give them: [first, second, least or width, digest].
+const RUN_DIGESTS = [
+  ["ABCABBA", "CBABAC", 2, "cc281142f11cf8af3c8db484ba9af4246061d5a09e7674c1bf9d64e72ae4a547"],
+  ["ABCABBA", "CBABAC", 1, "871f9a7605edd8af66bdfe936788ab8df36c8a50c0f6a415920134db48d08844"],
+  ["", "", 1, "9dcfdb75964d9f2f85a9f5388b130d809b5fe6f466c0cef0d04aab21438e3feb"],
+  ["a b c d e f g", "x c d e f y", 4, "55b25ccf4ac43e6e351db4cf18033ff669c50735164a5844704c9c20c338f4af"],
+];
+const OVERLAP_DIGESTS = [
+  ["ABCABBA", "CBABAC", 2, "bd6bae26ebd12e1c435d275d3531f89d3b752e0f29576920e02185113974b812"],
+  ["kitten", "sitting", 2, "6abf5613e2f624c52f6ad540c36006f8653240abf4d903abfe26fe3a76007ffd"],
+  ["", "", 1, "02e379cd40c368045b82473d70a2f83a5c232f2481324210e7c4ddbb6e2b8334"],
+  [ROSE, ROSE, 4, "3953b014faecdb773313992cc88b533bf994cd6f81daa68f04caf008156ccf25"],
+];
+const tokens = (text) => (Array.isArray(text) ? text : text.includes(" ") ? text.split(" ") : chars(text));
+const plainRuns = (a, b, least) => {
+  const found = [];
+  for (let i = 0; i < a.length; i++) {
+    for (let j = 0; j < b.length; j++) {
+      if (a[i] !== b[j] || (i > 0 && j > 0 && a[i - 1] === b[j - 1])) continue;
+      let n = 0;
+      while (i + n < a.length && j + n < b.length && a[i + n] === b[j + n]) n++;
+      if (n >= least) found.push([i, j, n]);
+    }
+  }
+  return found;
+};
+const plainCounts = (a, b, w) => {
+  const windows = (s) => Array.from({ length: Math.max(s.length - w + 1, 0) }, (_, i) => JSON.stringify(s.slice(i, i + w)));
+  const [x, y] = [windows(a), windows(b)];
+  const [xs, ys] = [new Set(x), new Set(y)];
+  return [xs.size, ys.size, [...xs].filter((v) => ys.has(v)).length, x.reduce((k, v) => k + y.filter((u) => u === v).length, 0)];
+};
+
+test("ground.align.commonRuns and overlap: the examples give their runs, counts and exact ratios", () => {
+  for (const [first, second, runs, widths] of RUN_EXAMPLES) {
+    const [a, b] = [tokens(first), tokens(second)];
+    for (const [least, want] of Object.entries(runs)) {
+      const found = commonRuns(a, b, Number(least), TOP);
+      assert.deepEqual(found.runs, want, `${first} ${second} ${least}`);
+      assert.ok(Object.isFrozen(found.runs) && found.runs.every(Object.isFrozen));
+      assert.deepEqual([found.least, found.firstLen, found.secondLen, found.count], [Number(least), a.length, b.length, want.length]);
+      assert.equal(found.longest, Math.max(0, ...want.map(([, , n]) => n)));
+      assert.equal(found.check(a, b), undefined);
+    }
+    for (const [width, [counts, ratios]] of Object.entries(widths)) {
+      const value = overlap(a, b, BigInt(width), TOP);
+      assert.deepEqual([value.firstDistinct, value.secondDistinct, value.shared, value.pairs], counts);
+      assert.equal(new Overlap(Number(width), a.length, b.length, ...counts).text(), value.text());
+      for (const [call, want] of [["resemblance", ratios[0]], ["firstContained", ratios[1]], ["secondContained", ratios[2]]]) {
+        if (want === null) assert.throws(() => value[call](), refused("OutsideDomain", "an overlap"));
+        else assert.equal(value[call](), want);
+      }
+      assert.equal(value.check(a, b, TOP), undefined);
+      for (let least = 1; least <= Number(width); least++) assert.equal(value.checkRuns(commonRuns(a, b, least, TOP)), undefined);
+    }
+  }
+});
+
+test("ground.align.SharedRuns and Overlap: the texts and digests are Rust's and Python's, and read back", () => {
+  for (const [first, second, least, digest] of RUN_DIGESTS) {
+    const found = commonRuns(tokens(first), tokens(second), least, TOP);
+    assert.equal(found.digest(), digest);
+    assert.deepEqual(found.bytes(), new TextEncoder().encode(found.text()));
+    assert.equal(SharedRuns.read(found.text()).text(), found.text());
+  }
+  for (const [first, second, width, digest] of OVERLAP_DIGESTS) {
+    const value = overlap(tokens(first), tokens(second), width, TOP);
+    assert.equal(value.digest(), digest);
+    assert.equal(Overlap.read(value.text()).digest(), digest);
+  }
+  assert.equal(commonRuns(chars("ABCABBA"), chars("CBABAC"), 2, TOP).text(),
+    "shared-runs\nleast 2\nfirst 7\nsecond 6\nrun 0 2 2\nrun 3 2 2\nrun 5 1 2\nrun 5 3 2\n");
+  assert.equal(overlap(ROSE.split(" "), ROSE.split(" "), 4, TOP).text(),
+    "overlap\nwidth 4\nfirst 8\nsecond 8\nfirst-distinct 3\nsecond-distinct 3\nshared 3\npairs 9\n");
+  assert.equal(overlap(ROSE.split(" "), ROSE.split(" "), 4, TOP).firstWindows, 5);
+  assert.throws(() => SharedRuns.read("shared-runs\nleast 1\nfirst 3\nsecond 3\nrun 1 0 1\nrun 0 1 1\n"),
+    (e) => e.name === "GrammarError" && JSON.stringify(e.errors.map(([line]) => line)) === "[6]");
+  assert.throws(() => Overlap.read("overlap\nwidth 01\nfirst 1\nsecond 1\nfirst-distinct 1\nsecond-distinct 1\nshared 1\npairs 1\n"),
+    (e) => e.name === "GrammarError" && JSON.stringify(e.errors.map(([line]) => line)) === "[2]");
+});
+
+test("ground.align.commonRuns and overlap: every pair of short sequences against the definitions and each other", () => {
+  const all = every("ab", 4);
+  for (const a of all) {
+    for (const b of all) {
+      const runs = [1, 2, 3].map((k) => commonRuns(a, b, k, TOP));
+      runs.forEach((found, k) => assert.deepEqual(found.runs, plainRuns(a, b, k + 1), `${a} ${b} ${k + 1}`));
+      for (const w of [1, 2, 3]) {
+        const value = overlap(a, b, w, TOP);
+        assert.deepEqual([value.firstDistinct, value.secondDistinct, value.shared, value.pairs], plainCounts(a, b, w));
+        assert.equal(value.pairs, runs[0].windowPairs(w));
+        assert.equal(value.checkRuns(runs[w - 1]), undefined);
+        assert.equal(value.shared === 0, runs[w - 1].count === 0);
+      }
+    }
+  }
+});
+
+test("ground.align.commonRuns and overlap: refused in order, by name and in their words", () => {
+  const says = (name, operation, reason) => (e) => refused(name, operation)(e) && e.reason === reason;
+  assert.throws(() => commonRuns(["a"], ["a"], 0, 0),
+    says("OutsideDomain", "shared runs", "the least length is 0, and a shared run has at least 1 token"));
+  assert.deepEqual(commonRuns(["a"], ["a"], 1, 4).runs, [[0, 0, 1]]);
+  assert.throws(() => commonRuns(["a"], ["a"], 1, 3),
+    says("OutsideDomain", "shared runs", "sequences of 1 and 1 tokens make a table of 4 cells, and the limit is 3"));
+  assert.throws(() => commonRuns([], [], 1, 0),
+    says("OutsideDomain", "shared runs", "sequences of 0 and 0 tokens make a table of 1 cell, and the limit is 0"));
+  // The table is refused before a token is read, and the least length before the table.
+  assert.throws(() => commonRuns([1], [1], 1, 3), refused("OutsideDomain", "shared runs"));
+  assert.throws(() => commonRuns([1], [1], 0, 3), says("OutsideDomain", "shared runs", "the least length is 0, and a shared run has at least 1 token"));
+  assert.equal(commonRuns(["a"], ["a"], TOP, TOP).count, 0);
+  // Exactly the most runs, and one more: (ab)^1024 against (ac)^1024, then each with d at its end.
+  const [first, second] = [Array.from({ length: 2048 }, (_, i) => (i % 2 ? "b" : "a")), Array.from({ length: 2048 }, (_, i) => (i % 2 ? "c" : "a"))];
+  assert.equal(commonRuns(first, second, 1, TOP).count, 1048576);
+  assert.throws(() => commonRuns([...first, "d"], [...second, "d"], 1, TOP), (e) => refused("OutsideDomain", "shared runs")(e)
+    && e.reason === "the sequences share more than 1048576 runs of a length of at least 1, the most a value holds; a greater least length gives fewer");
+  assert.throws(() => overlap(["a"], ["a"], 0, 9), says("OutsideDomain", "an overlap", "a window has at least 1 token, and the width is 0"));
+  assert.equal(overlap(["a"], ["a"], 1, 2).shared, 1);
+  assert.throws(() => overlap(["a"], ["a"], 1, 1),
+    says("OutsideDomain", "an overlap", "the count of windows, 2, times the width, 1, is 2, and the limit is 1"));
+  assert.throws(() => overlap([1], ["a"], 1, 1), says("OutsideDomain", "an overlap", "the count of windows, 2, times the width, 1, is 2, and the limit is 1"));
+  assert.equal(overlap([], [], 1, 0).either, 0);
+  assert.equal(overlap(["a", "b"], ["a"], TOP, 0).firstWindows, 0);
+  // The most windows that are read, and one more, refused before a token is copied.
+  const half = Array(2097152).fill("a");
+  assert.throws(() => overlap(half, [...half, "a"], 1, TOP), says("OutsideDomain", "an overlap",
+    "the count of windows of width 1 in the two sequences, 4194305, passes 4194304, the most that is read"));
+  assert.throws(() => overlap(half, [...half, 1], 1, TOP), says("OutsideDomain", "an overlap",
+    "the count of windows of width 1 in the two sequences, 4194305, passes 4194304, the most that is read"));
+  const most = overlap(half, half, 1, TOP);
+  assert.deepEqual([most.firstDistinct, most.shared, most.pairs, most.resemblance()], [1, 1, 2 ** 42, "1"]);
+  for (const call of [(x) => commonRuns(["a"], ["a"], x, 9), (x) => commonRuns(["a"], ["a"], 1, x), (x) => overlap(["a"], ["a"], x, 9),
+    (x) => overlap(["a"], ["a"], 1, x), (x) => new SharedRuns(x, 1, 1, []), (x) => new SharedRuns(1, 1, 1, [[0, 0, x]]),
+    (x) => new Overlap(1, 1, 1, 1, 1, 1, x), (x) => new SharedRuns(1, 1, 1, []).windowPairs(x)]) {
+    for (const bad of [-1, -1n, -(2n ** 127n), 1.5, "1", null, undefined, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.throws(() => call(bad), refused("OutsideDomain"), String(bad));
+    }
+    for (const bad of [2n ** 64n, 2n ** 127n - 1n]) assert.throws(() => call(bad), refused("Overflow"), String(bad));
+  }
+});
+
+test("ground.align.SharedRuns and Overlap: held to their forms, counts past 2^32 and 2^53, and forgeries refused", () => {
+  for (const [args, reason] of [
+    [[2, 3, 3, [[0, 0, 1]]], "run 1 has a length of 1, less than the least length, 2"],
+    [[1, 3, 3, [[2, 0, 2]]], "run 1 ends at 4 of the first sequence and 2 of the second, past the lengths of the sequences, 3 and 3"],
+    [[1, 3, 3, [[1, 0, 1], [0, 1, 1]]], "run 2 does not come after run 1 in the order of the two positions"],
+    [[1, 3, 3, [[0, 0, 1], [0, 0, 1]]], "run 2 does not come after run 1 in the order of the two positions"],
+  ]) {
+    assert.throws(() => new SharedRuns(...args), (e) => refused("OutsideDomain", "shared runs")(e) && e.reason === reason, reason);
+  }
+  for (const runs of [[[0, 0]], [[0, 0, 1, 1]], "run 0 0 1", [["0", 0, 1]]]) {
+    assert.throws(() => new SharedRuns(1, 3, 3, runs), refused("OutsideDomain"), JSON.stringify(runs));
+  }
+  assert.throws(() => new SharedRuns(1, TOP, TOP, [[TOP, 0, 1]]), refused("Overflow", "a shared run's end"));
+  // A 32-bit WebAssembly memory holds counts of 64 bits: past 2^32 and past 2^53, as numbers and then BigInts.
+  const wide = new SharedRuns(1, 2 ** 40, 2 ** 40, [[2 ** 33, 0, 5], [2 ** 33, 7, 2 ** 32 + 1]]);
+  assert.deepEqual([wide.count, wide.longest, wide.windowPairs(2)], [2, 2 ** 32 + 1, 2 ** 32 + 4]);
+  const longest = new SharedRuns(1, TOP, TOP, [[0, 0, TOP]]);
+  assert.deepEqual([longest.longest, longest.windowPairs(1), longest.windowPairs(TOP), longest.runs], [TOP, TOP, 1, [[0, 0, TOP]]]);
+  assert.equal(SharedRuns.read(longest.text()).digest(), longest.digest());
+  assert.throws(() => new SharedRuns(1, TOP, TOP, [[0, 0, TOP], [0, 1, TOP - 1n]]).windowPairs(1), refused("Overflow"));
+  assert.throws(() => new SharedRuns(2, 5, 5, []).windowPairs(1), refused("OutsideDomain"));
+  const top = new Overlap(1, TOP, TOP, TOP, TOP, TOP, TOP);
+  assert.deepEqual([top.either, top.firstWindows, top.resemblance()], [TOP, TOP, "1"]);
+  const past = new Overlap(1, 2 ** 33, 2 ** 33, 2 ** 32 + 1, 2 ** 32 + 1, 2 ** 32 + 1, 2 ** 34);
+  assert.deepEqual([past.either, past.pairs, past.firstContained()], [2 ** 32 + 1, 2 ** 34, "1"]);
+  assert.throws(() => new Overlap(1, TOP, TOP, TOP, TOP, 0, 0), refused("Overflow", "an overlap's counts"));
+  assert.throws(() => new Overlap(1, 2, 2, 3, 1, 1, 1), (e) => refused("OutsideDomain")(e)
+    && e.reason === "the first sequence's count of different windows, 3, passes its count of windows, 2");
+  // A forged run of the paper's sequences is refused, and a true one taken out passes.
+  const [a, b] = [chars("ABCABBA"), chars("CBABAC")];
+  const truth = commonRuns(a, b, 1, TOP);
+  truth.runs.forEach(([i, j, n], at) => {
+    const rest = truth.runs.filter((_, k) => k !== at);
+    for (const forged of [[i, j, n + 1], [i + 1, j, n], [i, j + 1, n]]) {
+      const runs = [...rest, forged].sort(([p, q], [r, t]) => p - r || q - t);
+      assert.throws(() => new SharedRuns(1, 7, 6, runs).check(a, b), refused("OutsideDomain"), JSON.stringify(forged));
+    }
+    assert.equal(new SharedRuns(1, 7, 6, rest).check(a, b), undefined);
+  });
+  assert.throws(() => new SharedRuns(1, 2, 2, [[1, 1, 1]]).check(["a", "b"], ["a", "b"]), (e) => refused("OutsideDomain")(e)
+    && e.reason === "run 1, at 1 of the first sequence and 1 of the second, can be extended on the left");
+  const value = overlap(a, b, 2, TOP);
+  assert.throws(() => value.check(a, b, 241), (e) => refused("OutsideDomain")(e)
+    && e.reason === "the count of windows, 11, squared and times the width, 2, is 242, and the limit is 241");
+  assert.equal(value.check(a, b, 242), undefined);
+  assert.throws(() => new Overlap(2, 7, 6, 5, 4, 1, 4).check(a, b, TOP), (e) => refused("OutsideDomain")(e)
+    && e.reason === "the overlap's shared is 1, and a direct count gives 2");
+  assert.throws(() => new Overlap(2, 7, 6, 5, 4, 2, 3).checkRuns(commonRuns(a, b, 2, TOP)), (e) => refused("OutsideDomain")(e)
+    && e.reason === "the overlap's count of window pairs is 3, and the runs give 4");
+  assert.throws(() => value.checkRuns(commonRuns(a, b, 3, TOP)), refused("OutsideDomain"));
+  assert.throws(() => value.check([1], ["a"], TOP), refused("OutsideDomain"));
+});
+
+// Forged runs and forged counts over every pair of sequences of up to three tokens over three letters, each held to a
+// rule written here from the definitions alone: a value the constructor takes is refused by its checker exactly where
+// the rule finds it false, and true values pass.
+const letters3 = (longest) => {
+  const out = [[]];
+  for (let at = 0; out[at].length < longest; at++) for (const c of "abc") out.push([...out[at], c]);
+  return out;
+};
+const isMaximal = (a, b, [i, j, n]) => n >= 1 && i + n <= a.length && j + n <= b.length
+  && Array.from({ length: n }, (_, k) => a[i + k] === b[j + k]).every(Boolean)
+  && !(i > 0 && j > 0 && a[i - 1] === b[j - 1]) && !(i + n < a.length && j + n < b.length && a[i + n] === b[j + n]);
+const inForm = (least, m, n, runs) => least >= 1 && runs.every(([i, j, l], k) => l >= least && i + l <= m && j + l <= n
+  && (k === 0 || runs[k - 1][0] < i || (runs[k - 1][0] === i && runs[k - 1][1] < j)));
+const ownCounts = (a, b, w) => {
+  const win = (s) => (s.length < w ? [] : Array.from({ length: s.length - w + 1 }, (_, i) => s.slice(i, i + w).join("\u0000")));
+  const [x, y] = [win(a), win(b)];
+  const [xs, ys] = [new Set(x), new Set(y)];
+  let pairs = 0;
+  for (const u of x) for (const v of y) if (u === v) pairs++;
+  return [xs.size, ys.size, [...xs].filter((u) => ys.has(u)).length, pairs];
+};
+const verdict = (call) => {
+  try {
+    call();
+    return true;
+  } catch (e) {
+    assert.ok(e.name === "OutsideDomain" || e.name === "Overflow", e.name);
+    return false;
+  }
+};
+
+test("ground.align: forged runs and counts of every short pair refused where the definitions refuse them", () => {
+  const tally = { forged: 0, control: 0, accepted: 0 };
+  const all = letters3(3);
+  for (const a of all) {
+    for (const b of all) {
+      const [m, n] = [a.length, b.length];
+      const truth = commonRuns(a, b, 1, TOP).runs.map((run) => [...run]);
+      truth.forEach(([i, j, l], k) => {
+        const moved = [[i, j, l + 1], [i, j, l - 1], [i + 1, j + 1, l - 1], [i + 1, j, l], [i - 1, j, l], [i, j + 1, l],
+          [i, j - 1, l]].filter((run) => run.every((x) => x >= 0));
+        for (const run of moved) {
+          const forged = [...truth.slice(0, k), run, ...truth.slice(k + 1)];
+          const made = verdict(() => new SharedRuns(1, m, n, forged));
+          assert.equal(made, inForm(1, m, n, forged), JSON.stringify([a, b, forged]));
+          if (!made) continue;
+          const holds = forged.every((r) => isMaximal(a, b, r));
+          assert.equal(verdict(() => new SharedRuns(1, m, n, forged).check(a, b)), holds, JSON.stringify([a, b, forged]));
+          assert.equal(holds, false);
+          tally.forged++;
+        }
+        const rest = truth.filter((_, at) => at !== k);
+        assert.equal(new SharedRuns(1, m, n, rest).check(a, b), undefined);
+        tally.control++;
+      });
+      for (const [dm, dn] of [[1, 0], [0, 1]]) {
+        assert.equal(verdict(() => new SharedRuns(1, m + dm, n + dn, truth).check(a, b)), false);
+      }
+      for (const w of [1, 2, 3]) {
+        const counts = ownCounts(a, b, w);
+        const value = overlap(a, b, w, TOP);
+        assert.deepEqual([value.firstDistinct, value.secondDistinct, value.shared, value.pairs], counts);
+        const seven = [w, m, n, ...counts];
+        const changes = [];
+        for (let at = 1; at < 7; at++) for (const step of [1, -1]) if (seven[at] + step >= 0) {
+          changes.push(seven.map((x, k) => (k === at ? x + step : x)));
+        }
+        changes.push([w + 1, ...seven.slice(1)]);
+        if (w > 1) changes.push([w - 1, ...seven.slice(1)]);
+        for (const forged of changes) {
+          let made;
+          try {
+            made = new Overlap(...forged);
+          } catch (e) {
+            assert.equal(e.name, "OutsideDomain", JSON.stringify(forged));
+            continue;
+          }
+          const [fw, fm, fn] = forged;
+          const right = fm === m && fn === n && JSON.stringify(ownCounts(a, b, fw)) === JSON.stringify(forged.slice(3));
+          assert.equal(verdict(() => made.check(a, b, TOP)), right, JSON.stringify([a, b, forged]));
+          const tie = fm === m && fn === n && ownCounts(a, b, fw)[3] === forged[6];
+          assert.equal(verdict(() => made.checkRuns(commonRuns(a, b, 1, TOP))), tie, JSON.stringify([a, b, forged]));
+          tally[right ? "accepted" : "forged"]++;
+        }
+        assert.equal(value.check(a, b, TOP), undefined);
+        assert.equal(value.checkRuns(commonRuns(a, b, 1, TOP)), undefined);
+      }
+    }
+  }
+  assert.ok(tally.forged > 10000 && tally.control > 1000 && tally.accepted < tally.forged / 10, JSON.stringify(tally));
+});
+
+test("ground.align: a recount whose work passes the limit is refused before a token is compared", () => {
+  const long = Array.from({ length: 2000 }, (_, i) => `t${i % 7}`);
+  const value = overlap(long, long, 1, TOP);
+  assert.throws(() => value.check(long, long, 15_999_999), (e) => refused("OutsideDomain", "an overlap")(e)
+    && e.reason === "the count of windows, 4000, squared and times the width, 1, is 16000000, and the limit is 15999999");
 });

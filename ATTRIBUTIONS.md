@@ -417,6 +417,25 @@ In order of publication. The notebook cites each one in the section that uses it
   value and one above n as the last, an end rule that is the library's own, since the paper states the form only
   where (j − m)/n ≤ p < (j − m + 1)/n; no default rule; and the two order statistics, their places and the weight
   returned with the value and checked by counting.
+- Broder, A. Z., Glassman, S. C., Manasse, M. S., & Zweig, G. (1997). [Syntactic Clustering of the
+  Web](https://doi.org/10.1016/S0169-7552(97)00031-7). Computer Networks and ISDN Systems, 29(8–13), 1157–1166. A
+  document as its w-shingling, "the set of all unique shingles of size w contained in D", a shingle being "a
+  contiguous subsequence contained in D"; the resemblance of two documents, the size of the intersection of their
+  shinglings over the size of their union, and the containment of one in the other, the size of the intersection over
+  the size of the first's shingling (section "Defining similarity of documents"). Read as the paper's page in the
+  proceedings of the conference it was given at. Credited in `ALIGN-RESEMBLANCE` as the earliest record of the two
+  measures that has been read, extended: the windows are counted exactly from the whole of both sequences by comparing
+  whole tokens, with no sketch, no fingerprint and no sample; the tokens are the caller's; a ratio over no window is
+  refused. It names no source for the two measures: it relates its approach to Heintze's sampling, "though there are
+  many differences in detail and in the precise definition of the measures used", and puts the analysis in "a separate
+  paper, in preparation". Broder's "On the resemblance and containment of documents", of the same year, is known here
+  only by its index records and their abstract, which names the two measures and states no formula, so which of the
+  two came first is not said. Its example, the 4-shingling of (a, rose, is, a, rose, is, a, rose), is a test. A later
+  account, Schleimer, Wilkerson and Aiken's "Winnowing: local algorithms for document fingerprinting" (2003), read in
+  full, says that "Broder [5] classifies these two different approaches to fingerprinting as being able to detect only
+  resemblance between documents or also being able to detect containment between documents" (its third page), its [5]
+  being Broder's paper of that title, and states no formula for either; nothing of its own method is built, and it is
+  not credited.
 - Hearst, M. A. (1997). [TextTiling: Segmenting Text into Multi-paragraph Subtopic
   Passages](https://aclanthology.org/J97-1003/). Computational Linguistics, 23(1), 33–64. Block comparison of
   token-sequences by the cosine of term counts, depth scores of the valleys by climbing to the peaks on each side,

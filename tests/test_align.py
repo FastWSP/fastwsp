@@ -8,7 +8,8 @@ from pathlib import Path
 
 import fastwsp
 from fastwsp import registry
-from fastwsp.ground.align import Script, common_length, diff_script, edit_distance, edit_script, error_rate
+from fastwsp.ground.align import (Overlap, Script, SharedRuns, common_length, common_runs, diff_script, edit_distance,
+                                  edit_script, error_rate, overlap)
 
 
 def apart():
@@ -605,7 +606,7 @@ class ThePaper(unittest.TestCase):
                 self.assertNotIn("substitute", [step for step, _ in runs])
 
     def test_both_capabilities_are_credited_to_the_paper_read_by_page(self):
-        found = {c.code: c for c in registry.capabilities() if c.code.startswith("ALIGN-")}
+        found = {c.code: c for c in registry.capabilities() if c.code in ("ALIGN-EDIT", "ALIGN-DIFF")}
         self.assertEqual({code: (c.credit, c.relation) for code, c in found.items()},
                          {"ALIGN-EDIT": ("Wagner & Fischer 1974", "extended"),
                           "ALIGN-DIFF": ("Wagner & Fischer 1974", "extended")})
@@ -615,6 +616,323 @@ class ThePaper(unittest.TestCase):
             self.assertNotIn("abstract", read, code)
         self.assertIn("Algorithm Y", found["ALIGN-EDIT"].departure)
         self.assertIn("§5 (p. 173)", found["ALIGN-DIFF"].departure)
+
+
+# The examples of shared runs and of overlaps, computed apart from the library: the two sequences (characters, or words
+# where they hold a space), the runs at each least length, and at each width the counts first_distinct,
+# second_distinct, shared and pairs with the three ratios (None where refused). Example 13 is the account's own.
+F = Fraction
+ROSE = "a rose is a rose is a rose"
+RUN_EXAMPLES = [
+    ("ABCABBA", "CBABAC",
+     {1: [(0, 2, 2), (0, 4, 1), (1, 1, 1), (2, 0, 1), (2, 5, 1), (3, 2, 2), (3, 4, 1), (4, 1, 1), (5, 1, 2), (5, 3, 2)],
+      2: [(0, 2, 2), (3, 2, 2), (5, 1, 2), (5, 3, 2)], 3: []},
+     {1: ((3, 3, 3, 14), (1, 1, 1)), 2: ((5, 4, 2, 4), (F(2, 7), F(2, 5), F(1, 2))), 3: ((5, 4, 0, 0), (0, 0, 0))}),
+    ("kitten", "sitting", {1: [(1, 1, 3), (1, 4, 1), (2, 3, 1), (3, 2, 1), (5, 5, 1)], 2: [(1, 1, 3)], 3: [(1, 1, 3)], 4: []},
+     {1: ((5, 5, 3, 7), (F(3, 7), F(3, 5), F(3, 5))), 2: ((5, 6, 2, 2), (F(2, 9), F(2, 5), F(1, 3))),
+      3: ((4, 5, 1, 1), (F(1, 8), F(1, 4), F(1, 5))), 4: ((3, 4, 0, 0), (0, 0, 0))}),
+    ("the cat sat on the mat", "the cat sat down on a mat",
+     {1: [(0, 0, 3), (3, 4, 1), (4, 0, 1), (5, 6, 1)], 2: [(0, 0, 3)], 3: [(0, 0, 3)], 4: []},
+     {1: ((5, 7, 5, 6), (F(5, 7), 1, F(5, 7))), 2: ((5, 6, 2, 2), (F(2, 9), F(2, 5), F(1, 3))),
+      3: ((4, 5, 1, 1), (F(1, 8), F(1, 4), F(1, 5))), 4: ((3, 4, 0, 0), (0, 0, 0))}),
+    ("", "", {1: []}, {1: ((0, 0, 0, 0), (None, None, None))}),
+    ("", "abc", {1: []}, {1: ((0, 3, 0, 0), (0, None, 0))}),
+    ("abc", "abc", {1: [(0, 0, 3)], 3: [(0, 0, 3)], 4: []},
+     {1: ((3, 3, 3, 3), (1, 1, 1)), 3: ((1, 1, 1, 1), (1, 1, 1)), 4: ((0, 0, 0, 0), (None, None, None))}),
+    ("aaa", "aa", {1: [(0, 0, 2), (0, 1, 1), (1, 0, 2), (2, 0, 1)], 2: [(0, 0, 2), (1, 0, 2)]},
+     {1: ((1, 1, 1, 6), (1, 1, 1)), 2: ((1, 1, 1, 2), (1, 1, 1)), 3: ((1, 0, 0, 0), (0, 0, None))}),
+    (["ab", "c"], ["a", "bc"], {1: []}, {1: ((2, 2, 0, 0), (0, 0, 0))}),
+    ("a b c d e f g", "x c d e f y", {1: [(2, 1, 4)], 4: [(2, 1, 4)], 5: []},
+     {4: ((4, 3, 1, 1), (F(1, 6), F(1, 4), F(1, 3))), 5: ((3, 2, 0, 0), (0, 0, 0))}),
+    ("a", "a", {1: [(0, 0, 1)], 2: []}, {1: ((1, 1, 1, 1), (1, 1, 1)), 2: ((0, 0, 0, 0), (None, None, None))}),
+    ("abab", "baba", {1: [(0, 1, 3), (0, 3, 1), (1, 0, 3), (3, 0, 1)], 2: [(0, 1, 3), (1, 0, 3)]},
+     {1: ((2, 2, 2, 8), (1, 1, 1)), 2: ((2, 2, 2, 4), (1, 1, 1))}),
+    ("abcabc", "abc", {1: [(0, 0, 3), (3, 0, 3)], 3: [(0, 0, 3), (3, 0, 3)]},
+     {1: ((3, 3, 3, 6), (1, 1, 1)), 2: ((3, 2, 2, 4), (F(2, 3), F(2, 3), 1)), 3: ((3, 1, 1, 2), (F(1, 3), F(1, 3), 1))}),
+    (ROSE, ROSE, {4: [(0, 0, 8), (0, 3, 5), (3, 0, 5)]}, {4: ((3, 3, 3, 9), (1, 1, 1))}),
+    (ROSE, "a rose is a rose", {4: [(0, 0, 5), (3, 0, 5)]}, {4: ((3, 2, 2, 4), (F(2, 3), F(2, 3), 1))}),
+]
+# The SHA-256 of the canonical texts: (first, second, least) of runs and (first, second, width) of an overlap.
+RUN_DIGESTS = {
+    ("ABCABBA", "CBABAC", 2): "cc281142f11cf8af3c8db484ba9af4246061d5a09e7674c1bf9d64e72ae4a547",
+    ("ABCABBA", "CBABAC", 1): "871f9a7605edd8af66bdfe936788ab8df36c8a50c0f6a415920134db48d08844",
+    ("ABCABBA", "CBABAC", 3): "5604f1033531fa9dbaee3d61776e794bbf62bf21d2e0e0259d4fb0e195f6de1f",
+    ("", "", 1): "9dcfdb75964d9f2f85a9f5388b130d809b5fe6f466c0cef0d04aab21438e3feb",
+    ("the cat sat on the mat", "the cat sat down on a mat", 2):
+        "3d44a56c7fc7d8feec325383eb282f895b66b9229f84de75e1a6045ed59bad6c",
+    ("aaa", "aa", 1): "95d1d7ebfb1ed8e82dcdf47210531783199cbc54ec5d1e3e7b7a91cf029ed0e6",
+    ("a b c d e f g", "x c d e f y", 4): "55b25ccf4ac43e6e351db4cf18033ff669c50735164a5844704c9c20c338f4af",
+}
+OVERLAP_DIGESTS = {
+    ("ABCABBA", "CBABAC", 2): "bd6bae26ebd12e1c435d275d3531f89d3b752e0f29576920e02185113974b812",
+    ("ABCABBA", "CBABAC", 1): "d4a3b56719e4aa14f5cb64e6490462656016e09a6d442403dd5abe2709be859b",
+    ("kitten", "sitting", 2): "6abf5613e2f624c52f6ad540c36006f8653240abf4d903abfe26fe3a76007ffd",
+    ("the cat sat on the mat", "the cat sat down on a mat", 2):
+        "6abf5613e2f624c52f6ad540c36006f8653240abf4d903abfe26fe3a76007ffd",
+    ("", "", 1): "02e379cd40c368045b82473d70a2f83a5c232f2481324210e7c4ddbb6e2b8334",
+    ("a b c d e f g", "x c d e f y", 4): "1a31d11ee4a990d7574621ddfbe98738588146c7ae4fa71093f3a32d0a7b41cc",
+    ("abcabc", "abc", 3): "7f99c5d1e0c7a1535431d23bd8b4c82140289c6adafc369bfde13abd95a72702",
+    (ROSE, ROSE, 4): "3953b014faecdb773313992cc88b533bf994cd6f81daa68f04caf008156ccf25",
+    (ROSE, "a rose is a rose", 4): "1993266626eaf2169c81a13b924d840cafec744bdd1c5a4b2a7969e936137722",
+}
+
+
+def tokens(text):
+    """Characters, or words where the text holds a space; a list is taken as it is."""
+    return list(text) if isinstance(text, list) else text.split() if " " in text else list(text)
+
+
+def plain_runs(a, b, least):
+    """The maximal shared runs of at least `least` tokens, by the definition, every triple tried."""
+    found = []
+    for i in range(len(a)):
+        for j in range(len(b)):
+            for length in range(1, min(len(a) - i, len(b) - j) + 1):
+                if all(a[i + k] == b[j + k] for k in range(length)) and length >= least \
+                        and (i == 0 or j == 0 or a[i - 1] != b[j - 1]) \
+                        and (i + length == len(a) or j + length == len(b) or a[i + length] != b[j + length]):
+                    found.append((i, j, length))
+    return found
+
+
+def plain_counts(a, b, width):
+    """The four counts of an overlap, by the two sets of windows."""
+    x = {tuple(a[i:i + width]) for i in range(len(a) - width + 1)}
+    y = {tuple(b[j:j + width]) for j in range(len(b) - width + 1)}
+    pairs = sum(a[i:i + width] == b[j:j + width] for i in range(len(a) - width + 1) for j in range(len(b) - width + 1))
+    return len(x), len(y), len(x & y), pairs
+
+
+class SharedRunsAndOverlaps(unittest.TestCase):
+    def test_the_examples_give_their_runs_counts_and_ratios(self):
+        for first, second, runs, widths in RUN_EXAMPLES:
+            a, b = tokens(first), tokens(second)
+            for least, want in runs.items():
+                found = common_runs(a, b, least, TOP)
+                self.assertEqual(found.runs, want, (first, second, least))
+                self.assertEqual((found.least, found.first_len, found.second_len), (least, len(a), len(b)))
+                self.assertEqual((found.count, found.longest), (len(want), max((r[2] for r in want), default=0)))
+                self.assertIsNone(found.check(a, b))
+            for width, (counts, ratios) in widths.items():
+                value = overlap(a, b, width, TOP)
+                self.assertEqual((value.first_distinct, value.second_distinct, value.shared, value.pairs), counts)
+                self.assertEqual(value, Overlap(width, len(a), len(b), *counts))
+                for call, want in zip((value.resemblance, value.first_contained, value.second_contained), ratios):
+                    if want is None:
+                        with self.assertRaises(fastwsp.OutsideDomain):
+                            call()
+                    else:
+                        self.assertEqual(call(), want)
+                        self.assertIsInstance(call(), Fraction)
+                self.assertIsNone(value.check(a, b, TOP))
+                for least in range(1, width + 1):
+                    self.assertIsNone(value.check_runs(common_runs(a, b, least, TOP)))
+
+    def test_the_texts_and_digests_are_the_computed_ones(self):
+        for (first, second, least), digest in RUN_DIGESTS.items():
+            found = common_runs(tokens(first), tokens(second), least, TOP)
+            self.assertEqual((found.digest(), found.bytes()), (digest, found.text().encode()))
+            self.assertEqual(SharedRuns.read(found.text()), found)
+        for (first, second, width), digest in OVERLAP_DIGESTS.items():
+            value = overlap(tokens(first), tokens(second), width, TOP)
+            self.assertEqual((value.digest(), value.bytes()), (digest, value.text().encode()))
+            self.assertEqual(Overlap.read(value.text()), value)
+        self.assertEqual(common_runs(list("ABCABBA"), list("CBABAC"), 2, TOP).text(),
+                         "shared-runs\nleast 2\nfirst 7\nsecond 6\nrun 0 2 2\nrun 3 2 2\nrun 5 1 2\nrun 5 3 2\n")
+        self.assertEqual(overlap(ROSE.split(), ROSE.split(), 4, TOP).text(),
+                         "overlap\nwidth 4\nfirst 8\nsecond 8\nfirst-distinct 3\nsecond-distinct 3\nshared 3\npairs 9\n")
+        # The account's 4-shingling of the rose: three shingles of five windows.
+        self.assertEqual((overlap(ROSE.split(), ROSE.split(), 4, TOP).first_windows,
+                          len({tuple(ROSE.split()[i:i + 4]) for i in range(5)})), (5, 3))
+
+    def test_every_pair_of_short_sequences_keeps_the_laws(self):
+        # Alphabet of 3, lengths 0 to 4: 121 sequences, 14,641 ordered pairs, against the definition and the sets.
+        all_ = sequences("abc", 4)
+        self.assertEqual(len(all_), 121)
+        for a in all_:
+            for b in all_:
+                runs = [common_runs(a, b, k, TOP) for k in (1, 2, 3)]
+                for k, found in zip((1, 2, 3), runs):
+                    self.assertEqual(found.runs, plain_runs(a, b, k), (a, b, k))
+                    self.assertIsNone(found.check(a, b))
+                    self.assertEqual(common_runs(b, a, k, TOP).runs, sorted((j, i, n) for i, j, n in found.runs))
+                self.assertEqual(sum(n for _, _, n in runs[0].runs), sum(x == y for x in a for y in b))
+                for w in (1, 2, 3):
+                    value = overlap(a, b, w, TOP)
+                    self.assertEqual((value.first_distinct, value.second_distinct, value.shared, value.pairs),
+                                     plain_counts(a, b, w), (a, b, w))
+                    self.assertEqual(value.pairs, runs[0].window_pairs(w))
+                    self.assertIsNone(value.check_runs(runs[w - 1]))
+                    self.assertEqual(value.shared == 0, runs[w - 1].count == 0)
+                    back = overlap(b, a, w, TOP)
+                    self.assertEqual((back.shared, back.pairs, back.either), (value.shared, value.pairs, value.either))
+
+    def test_the_answer_depends_on_the_equality_of_tokens_only(self):
+        rename = {"a": "z", "b": "y", "c": "x"}  # reverses the order of the three
+        for a in sequences("abc", 3):
+            for b in sequences("abc", 3):
+                c, d = [rename[t] for t in a], [rename[t] for t in b]
+                for w in (1, 2):
+                    self.assertEqual(overlap(a, b, w, TOP), overlap(c, d, w, TOP))
+                self.assertEqual(common_runs(a, b, 1, TOP), common_runs(c, d, 1, TOP))
+        self.assertEqual(common_runs(["ab", "c"], ["a", "bc"], 1, TOP).count, 0)
+
+    def test_the_shared_runs_are_refused_in_order_and_in_their_words(self):
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            common_runs(["a"], ["a"], 0, 0)
+        self.assertEqual((refused.exception.operation, refused.exception.reason),
+                         ("shared runs", "the least length is 0, and a shared run has at least 1 token"))
+        self.assertEqual(common_runs(["a"], ["a"], 1, 4).runs, [(0, 0, 1)])
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            common_runs(["a"], ["a"], 1, 3)
+        self.assertEqual(refused.exception.reason, "sequences of 1 and 1 tokens make a table of 4 cells, and the limit is 3")
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            common_runs([], [], 1, 0)
+        self.assertEqual(refused.exception.reason, "sequences of 0 and 0 tokens make a table of 1 cell, and the limit is 0")
+        self.assertEqual(common_runs([], [], 1, 1).text(), "shared-runs\nleast 1\nfirst 0\nsecond 0\n")
+        self.assertEqual(common_runs(["a"], ["a"], TOP, TOP).count, 0)
+        same = ["x"] * 6
+        self.assertEqual((common_runs(same, same, 1, TOP).count, common_runs(same, same, 1, TOP).window_pairs(1)), (11, 36))
+        # More than the most runs, and exactly the most: (ab)^1024 d against (ac)^1024 d, then without the d.
+        first, second = ["a", "b"] * 1024 + ["d"], ["a", "c"] * 1024 + ["d"]
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            common_runs(first, second, 1, TOP)
+        self.assertIn("more than 1048576 runs of a length of at least 1", refused.exception.reason)
+        self.assertEqual(common_runs(first[:-1], second[:-1], 1, TOP).count, 1_048_576)
+        # The constructor.
+        for args, reason in [
+            ((0, 1, 1, []), "the least length is 0, and a shared run has at least 1 token"),
+            ((2, 3, 3, [(0, 0, 1)]), "run 1 has a length of 1, less than the least length, 2"),
+            ((1, 3, 3, [(2, 0, 2)]), "run 1 ends at 4 of the first sequence and 2 of the second, past the lengths of "
+                                     "the sequences, 3 and 3"),
+            ((1, 3, 3, [(1, 0, 1), (0, 1, 1)]), "run 2 does not come after run 1 in the order of the two positions"),
+            ((1, 3, 3, [(0, 0, 1), (0, 0, 1)]), "run 2 does not come after run 1 in the order of the two positions"),
+        ]:
+            with self.assertRaises(fastwsp.OutsideDomain) as refused:
+                SharedRuns(*args)
+            self.assertEqual(refused.exception.reason, reason)
+        with self.assertRaises(fastwsp.Overflow) as refused:
+            SharedRuns(1, TOP, TOP, [(TOP, 0, 1)])
+        self.assertEqual(refused.exception.operation, "a shared run's end")
+        longest = SharedRuns(1, TOP, TOP, [(0, 0, TOP)])
+        self.assertEqual((longest.longest, longest.window_pairs(1), longest.window_pairs(TOP)), (TOP, TOP, 1))
+        with self.assertRaises(fastwsp.Overflow):
+            SharedRuns(1, TOP, TOP, [(0, 0, TOP), (0, 1, TOP - 1)]).window_pairs(1)
+        with self.assertRaises(fastwsp.OutsideDomain):
+            SharedRuns(2, 5, 5, []).window_pairs(1)
+        with self.assertRaises(fastwsp.GrammarError) as refused:
+            SharedRuns.read("shared-runs\nleast 1\nfirst 3\nsecond 3\nrun 1 0 1\nrun 0 1 1\n")
+        self.assertEqual([line for line, _ in refused.exception.errors], [6])
+
+    def test_a_forged_run_is_refused_and_a_true_one_taken_out_passes(self):
+        a, b = list("ABCABBA"), list("CBABAC")
+        truth = common_runs(a, b, 1, TOP)
+        for at, (i, j, n) in enumerate(truth.runs):
+            for forged in [(i, j, n + 1), (i + 1, j, n), (i, j + 1, n)] + ([(i, j, n - 1), (i + 1, j + 1, n - 1)] if n > 1 else []):
+                runs = sorted(truth.runs[:at] + [forged] + truth.runs[at + 1:])
+                with self.assertRaises(fastwsp.OutsideDomain, msg=forged):
+                    SharedRuns(1, 7, 6, runs).check(a, b)
+            self.assertIsNone(SharedRuns(1, 7, 6, truth.runs[:at] + truth.runs[at + 1:]).check(a, b))
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            SharedRuns(1, 2, 2, [(1, 1, 1)]).check(["a", "b"], ["a", "b"])
+        self.assertEqual(refused.exception.reason,
+                         "run 1, at 1 of the first sequence and 1 of the second, can be extended on the left")
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            truth.check(a, b + ["x"])
+        self.assertEqual(refused.exception.reason, "the runs are of sequences of 7 and 6 tokens, and the sequences have 7 and 7")
+
+    def test_the_overlap_is_refused_in_order_and_in_its_words(self):
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            overlap(["a"], ["a"], 0, 9)
+        self.assertEqual((refused.exception.operation, refused.exception.reason),
+                         ("an overlap", "a window has at least 1 token, and the width is 0"))
+        self.assertEqual(overlap(["a"], ["a"], 1, 2).shared, 1)
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            overlap(["a"], ["a"], 1, 1)
+        self.assertEqual(refused.exception.reason, "the count of windows, 2, times the width, 1, is 2, and the limit is 1")
+        self.assertEqual(overlap([], [], 1, 0).either, 0)
+        self.assertEqual(overlap(["a", "b"], ["a"], TOP, 0).first_windows, 0)
+        for args, reason in [
+            ((0, 1, 1, 0, 0, 0, 0), "a window has at least 1 token, and the width is 0"),
+            ((1, 2, 2, 3, 1, 1, 1), "the first sequence's count of different windows, 3, passes its count of windows, 2"),
+            ((1, 2, 2, 1, 1, 1, 0), "the count of shared windows, 1, passes the count of window pairs, 0"),
+            ((1, 2, 2, 0, 1, 0, 0), "the first sequence's count of different windows is 0 and its count of windows 2: "
+                                    "one is 0 exactly when the other is"),
+        ]:
+            with self.assertRaises(fastwsp.OutsideDomain) as refused:
+                Overlap(*args)
+            self.assertEqual(refused.exception.reason, reason)
+        with self.assertRaises(fastwsp.Overflow) as refused:
+            Overlap(1, TOP, TOP, TOP, TOP, 0, 0)
+        self.assertEqual(refused.exception.operation, "an overlap's counts")
+        top = Overlap(1, TOP, TOP, TOP, TOP, TOP, TOP)
+        self.assertEqual((top.either, top.first_windows, top.resemblance()), (TOP, TOP, 1))
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            overlap([], [], 1, 0).resemblance()
+        self.assertEqual(refused.exception.reason, "neither sequence has a window, so the resemblance has no denominator")
+        with self.assertRaises(fastwsp.OutsideDomain):
+            overlap(["a"], ["a"], 2, 0).first_contained()
+        with self.assertRaises(fastwsp.GrammarError) as refused:
+            Overlap.read("overlap\nwidth 01\nfirst 1\nsecond 1\nfirst-distinct 1\nsecond-distinct 1\nshared 1\npairs 1\n")
+        self.assertEqual([line for line, _ in refused.exception.errors], [2])
+
+    def test_the_two_checkers_of_an_overlap_refuse_a_forged_count(self):
+        a, b = list("ABCABBA"), list("CBABAC")
+        value = overlap(a, b, 2, TOP)
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            value.check(list("kitten"), list("sitting"), 0)
+        self.assertEqual(refused.exception.reason,
+                         "the overlap is of sequences of 7 and 6 tokens, and the sequences have 6 and 7")
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            value.check(a, b, 241)
+        self.assertEqual(refused.exception.reason,
+                         "the count of windows, 11, squared and times the width, 2, is 242, and the limit is 241")
+        self.assertIsNone(value.check(a, b, 242))
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            Overlap(2, 7, 6, 5, 4, 1, 4).check(a, b, TOP)
+        self.assertEqual(refused.exception.reason, "the overlap's shared is 1, and a direct count gives 2")
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            value.check_runs(common_runs(list("kitten"), list("sitting"), 1, TOP))
+        self.assertEqual(refused.exception.reason, "the runs are of sequences of 6 and 7 tokens, and the overlap of 7 and 6")
+        with self.assertRaises(fastwsp.OutsideDomain):
+            value.check_runs(common_runs(a, b, 3, TOP))
+        with self.assertRaises(fastwsp.OutsideDomain) as refused:
+            Overlap(2, 7, 6, 5, 4, 2, 3).check_runs(common_runs(a, b, 2, TOP))
+        self.assertEqual(refused.exception.reason, "the overlap's count of window pairs is 3, and the runs give 4")
+
+    def test_the_counts_are_whole_numbers_inside_64_bits_and_the_tokens_texts(self):
+        for call in (lambda x: common_runs(["a"], ["a"], x, 9), lambda x: common_runs(["a"], ["a"], 1, x),
+                     lambda x: overlap(["a"], ["a"], x, 9), lambda x: overlap(["a"], ["a"], 1, x),
+                     lambda x: SharedRuns(x, 1, 1, []), lambda x: SharedRuns(1, 1, 1, [(0, 0, x)]),
+                     lambda x: Overlap(1, 1, 1, 1, 1, 1, x), lambda x: overlap(["a"], ["a"], 1, 9).check(["a"], ["a"], x),
+                     lambda x: SharedRuns(1, 1, 1, []).window_pairs(x)):
+            for bad in (-1, -(2**127), 1.0, True):
+                with self.assertRaises(fastwsp.OutsideDomain, msg=bad):
+                    call(bad)
+            for bad in (2**64, 2**127 - 1):
+                with self.assertRaises(fastwsp.Overflow, msg=bad):
+                    call(bad)
+        for call in (common_runs, overlap):
+            with self.assertRaises(TypeError):
+                call([1], ["a"], 1, 9)
+        with self.assertRaises(TypeError):
+            overlap(["a"], ["a"], 1, 9).check_runs("runs")
+        # The values are frozen and hashable.
+        found = common_runs(list("abc"), list("abc"), 1, TOP)
+        self.assertEqual(hash(found), hash(SharedRuns.read(found.text())))
+        self.assertEqual(len({overlap(list("ab"), list("ab"), 1, TOP), Overlap(1, 2, 2, 2, 2, 2, 2)}), 1)
+        with self.assertRaises(AttributeError):
+            found.least = 2
+        self.assertIn("SharedRuns(least=1", repr(found))
+        self.assertIn("Overlap(width=1", repr(overlap(list("ab"), list("ab"), 1, TOP)))
+
+    def test_the_two_new_capabilities_are_credited_as_the_registry_states(self):
+        found = {c.code: c for c in registry.capabilities() if c.code in ("ALIGN-COMMON-RUN", "ALIGN-RESEMBLANCE")}
+        self.assertEqual({code: (c.credit, c.relation) for code, c in found.items()},
+                         {"ALIGN-COMMON-RUN": ("", "own"),
+                          "ALIGN-RESEMBLANCE": ("Broder, Glassman, Manasse & Zweig 1997", "extended")})
+        self.assertIn("never from a sketch", found["ALIGN-RESEMBLANCE"].departure)
+        self.assertEqual(found["ALIGN-RESEMBLANCE"].rests_on, ("NUM-RATIONAL", "ALIGN-COMMON-RUN"))
 
 
 if __name__ == "__main__":

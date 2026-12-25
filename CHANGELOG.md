@@ -7,6 +7,44 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::align::common_runs`, `SharedRuns` and `MAX_RUNS` (ALIGN-COMMON-RUN): every maximal run of at least a
+  stated number of tokens that two token sequences share, each with its position in both and its length, strictly in
+  order of the two positions, found by one walk along each diagonal of the two sequences' pairs, with no table and no
+  index, and refused past 1,048,576 runs before anything is reserved. `SharedRuns::check` proves each run listed
+  against the two sequences, every pair inside it equal and neither end extendable, with no allocation, and calls
+  nothing of `common_runs`; it does not prove that none is missing. `window_pairs(width)` counts the position pairs
+  at which the two sequences hold the same window of that width. Canonical text, a SHA-256 digest and `read`
+  ([§6.66 of the design](FASTWSP-SPEC-LLD.md#666-shared-runs-and-the-overlap-of-windows-align-common-run-align-resemblance)).
+- `ground::align::overlap`, `Overlap` and `MAX_WINDOWS` (ALIGN-RESEMBLANCE): the exact overlap of two sequences'
+  sets of windows of a stated width, the different windows of each, those in both and the position pairs that hold
+  equal windows, counted from the whole of both sequences by comparing whole tokens, with no sketch, no fingerprint
+  and no sample; and the resemblance and the two containments of Broder, Glassman, Manasse and Zweig's account, as
+  exact fractions, a ratio over no window refused. `Overlap::check` recounts by equality alone, with no order and
+  no allocation, within a stated limit of comparisons, and `check_runs` ties the count of pairs to the shared runs
+  of the same sequences without reading a token.
+- Python `fastwsp.ground.align`: `SharedRuns`, `common_runs`, `Overlap` and `overlap`, the runs a list of
+  `(i, j, l)` and the ratios a `Fraction`; JavaScript `ground.align`: `SharedRuns`, `commonRuns`, `Overlap` and
+  `overlap`, the runs a frozen array, a count a number or a `BigInt` past 2⁵³ − 1, and a ratio exact text.
+- The memory case `align-runs`, in Rust, Python and JavaScript: the shared runs of two sequences of 1,000 tokens, 132
+  runs held in 3,168 bytes in Rust, then the overlap of their windows of 2, at a peak of 15,984 bytes in Rust.
+- `tests/reference/align.py` gains a plain reference for the shared runs and the overlap of windows, the slow and
+  obvious method in standard-library Python, written apart from the crate: every maximal run found by trying every
+  pair of positions and extending both ways, the windows of each sequence held as sets of tuples, the three ratios
+  as a `Fraction`, the canonical texts and digests, and each checker's verdict. `tests/test_align_reference.py`
+  holds the built package to it on every pair of sequences of up to four tokens over three letters, the two domains
+  of the design to their sums, the answer under a renaming of the tokens, every limit at its value and one past,
+  every refusal in its order and its words, and forged runs, counts and texts, each refused while the true ones
+  pass.
+
+### Fixed
+
+- The refusal of a table of one cell, two empty sequences at a stated product of 0, now reads "a table of 1 cell",
+  where it read "1 cells"; every other refusal of `ground::align` reads as before.
+
 ## 0.9.15
 
 ### Added

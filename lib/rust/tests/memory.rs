@@ -129,11 +129,13 @@
 //! that draw; `pairing`, a largest pairing of 65,536 pairs between sides of 4,096, left node `a`
 //! with the right nodes `(17 a + 257 t) mod 4,096` for `t` below 16, then its check; `cheapest`,
 //! a cheapest assignment of a table of side 128, cell `(i, j)` of cost `(7 i j + i + 3 j) mod
-//! 101` and cell `(0, 0)` forbidden, then its check; and `concept`, the 4,096 closed sets of the
+//! 101` and cell `(0, 0)` forbidden, then its check; `concept`, the 4,096 closed sets of the
 //! table of 12 objects and 12 attributes in which object `g` has every attribute but `g`,
 //! listed, then the check of that listing, and the base of 2,016 rules of the table of 64
 //! objects and 64 attributes in which object `g` has attribute `g` alone, then the check of that
-//! base.
+//! base; and `align-runs`, two sequences of 1,000 tokens, token `i` of the first `t` followed by
+//! `i mod 97` and of the second by `i mod 89`: their shared runs of at least 1 token, then the
+//! overlap of their windows of 2.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -148,7 +150,7 @@
 
 mod workload;
 
-use fastwsp::ground::align::{diff_script, edit_script};
+use fastwsp::ground::align::{common_runs, diff_script, edit_script, overlap};
 use fastwsp::ground::assign::{
     cheapest, matching, verify_cheapest, verify_matching, Assignment, Cheapest, Only,
 };
@@ -1501,6 +1503,29 @@ fn main() {
             held.max(base_held),
         ),
     );
+
+    // The design's bounds for shared runs and an overlap: 24 bytes a run, and 8 bytes a window of
+    // the two sequences, beyond the inputs; each value is freed before the next is made.
+    let first: Vec<String> = (0..1_000_usize).map(|i| format!("t{}", i % 97)).collect();
+    let second: Vec<String> = (0..1_000_usize).map(|i| format!("t{}", i % 89)).collect();
+    let (runs_peak, runs_held, runs) =
+        measure(|| common_runs(&first, &second, 1, u64::MAX).expect("the runs"));
+    assert_eq!((runs.count(), runs.longest()), (132, 89));
+    assert_eq!(runs.window_pairs(2), Ok(10_219));
+    assert!(runs_peak <= 24 * runs.count() as usize, "{runs_peak}");
+    drop(runs);
+    let (peak, held, counts) = measure(|| {
+        let o = overlap(&first, &second, 2, u64::MAX).expect("the overlap");
+        (
+            o.first_distinct(),
+            o.second_distinct(),
+            o.shared(),
+            o.pairs(),
+        )
+    });
+    assert_eq!(counts, (97, 89, 88, 10_219));
+    assert!(peak <= 8 * (999 + 999), "{peak}");
+    print("align-runs", (runs_peak.max(peak), runs_held.max(held)));
 }
 
 /// The association case's counts for draw `i`: from `h = 2654435761 i mod 2^32`, the tokens
