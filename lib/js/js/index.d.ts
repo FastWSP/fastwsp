@@ -202,12 +202,17 @@ export declare namespace ground {
     const nest: typeof m.span_nest;
   }
   namespace tally {
+    const Association: typeof m.tally_Association;
+    type Association = m.tally_Association;
     const HeavyFold: typeof m.HeavyFold;
     type HeavyFold = m.HeavyFold;
     const PairFold: typeof m.PairFold;
     type PairFold = m.PairFold;
+    const checkAssociation: typeof m.tally_check_association;
+    const checkEnclosure: typeof m.tally_check_enclosure;
     const checkHeavy: typeof m.tally_check_heavy;
     const checkPairs: typeof m.tally_check_pairs;
+    const order: typeof m.tally_order;
   }
   namespace text {
     const length: typeof m.text_length;

@@ -58,6 +58,7 @@ rust in-force 577536
 rust exposure 54272
 rust many-coders 1730560
 rust block-test 865280
+rust tally-association 1024
 js load 1376256
 js forward 655360
 js stream 327680
@@ -112,3 +113,4 @@ js in-force 2359296
 js exposure 3080192
 js many-coders 1966080
 js block-test 8585216
+js tally-association 65536

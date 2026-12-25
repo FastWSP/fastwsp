@@ -1,10 +1,13 @@
-"""fastwsp.ground.tally on the built package: the pair fold and the heavy fold.
+"""fastwsp.ground.tally on the built package: the pair fold, the heavy fold and the association ratio.
 
 TALLY-PAIRS: the worked folds with their bytes and digests, the definition counted by two plain loops, a fold cut
 anywhere and merged, every refusal with the fold left as it was, check_pairs on true and forged folds, and the
 sentence Church and Hanks work on their page 24.
 TALLY-HEAVY: the worked folds, Misra and Gries's bag of their page 146, the bound of Agarwal and others' Lemma 1 on
 every short list however it is cut, a merge that is not the stream, the two groupings that differ, and check_heavy.
+TALLY-ASSOCIATION: the worked values of Church and Hanks's pages 24 to 27 with their bytes, digests and ends, the
+refusals in their order, every short sequence of marks, every small association and every two of them against the
+plain reference, and forged counts and ends.
 The extremes of every whole number that goes in are tried, and the exception each gives is written here.
 """
 import hashlib
@@ -12,9 +15,20 @@ import importlib.util
 import itertools
 import pathlib
 import unittest
+from fractions import Fraction
 
 import fastwsp
-from fastwsp.ground.tally import HeavyFold, PairFold, check_heavy, check_pairs
+from fastwsp.ground.lex import pair_likelihood
+from fastwsp.ground.tally import (
+    Association,
+    HeavyFold,
+    PairFold,
+    check_association,
+    check_enclosure,
+    check_heavy,
+    check_pairs,
+    order,
+)
 
 X1 = (b"record 11\ntally-pairs\nreach 1\n1\ntokens 1\n4\ncuts 1\n0\nhead 1\n1\ntoken 1\na\ntail 1\n1\ntoken 1\nb\n"
       b"ones 1\n2\ntoken 1\na\ncount 1\n2\ntoken 1\nb\ncount 1\n2\npairs 1\n2\nfirst 1\na\nsecond 1\nb\ncount 1\n2\n"
@@ -809,3 +823,381 @@ class Forged(unittest.TestCase):
             for fold, plain in folds:
                 for s in streams:
                     self.assertEqual(check_heavy(list(s), fold), reference.heavy_holds(s, plain), (counters, s))
+
+
+
+# The association ratio.
+
+UNIT = Fraction(1, 2**48)
+V1_BYTES = b"record 17\ntally-association\nreach 1\n4\npair 1\n2\nfirst 1\n1\nsecond 1\n2\ntokens 2\n12\n"
+V1_DIGEST = "1caedc450f96e8242a8f4535afb04538a31f272d8f901e88ae2ec6ddb7c7955e"
+OP = "the association"
+
+
+def units(end):
+    """An end in units of 2^-48."""
+    assert 2**48 % end.denominator == 0, end
+    return end.numerator * (2**48 // end.denominator)
+
+
+def unit_ends(ends):
+    return tuple(units(end) for end in ends)
+
+
+def five(v):
+    return (v.pair(), v.first(), v.second(), v.tokens(), v.reach())
+
+
+def small(tokens_most, reach_most):
+    """Every five numbers an association takes with tokens and reach at most these."""
+    return [(c, x, y, n, r) for r in range(1, reach_most + 1) for n in range(1, tokens_most + 1)
+            for x in range(1, n + 1) for y in range(1, n + 1) for c in range(r * min(x, y) + 1)]
+
+
+class AssociationWorked(unittest.TestCase):
+    def test_the_sentence_on_page_24(self):
+        at4 = Association.of(built(4, SENTENCE), "prohibited", "from")
+        self.assertEqual(at4, Association(2, 1, 2, 12, 4))
+        # A window of five words is a reach of four: one place fewer and the pair is counted once.
+        self.assertEqual(Association.of(built(3, SENTENCE), "prohibited", "from").pair(), 1)
+        self.assertEqual(at4.ratio(), 12)
+        self.assertTrue(at4.exceeds(3) and not at4.exceeds(4))
+        self.assertEqual(unit_ends(at4.information()), (1009077236399061, 1009077236399065))
+        self.assertEqual(unit_ends(at4.adjusted()), (446127282977749, 446127282977753))
+        self.assertEqual((at4.bytes(), at4.digest()), (V1_BYTES, V1_DIGEST))
+        self.assertEqual((reference.association_bytes(2, 1, 2, 12, 4), sha(V1_BYTES)), (V1_BYTES, V1_DIGEST))
+        self.assertEqual(Association.read(V1_BYTES), at4)
+        self.assertTrue(check_association(SENTENCE, "prohibited", "from", at4))
+        self.assertFalse(check_association(SENTENCE, "prohibited", "from", Association(1, 1, 2, 12, 4)))
+        self.assertEqual(repr(at4), "Association(pair=2, first=1, second=2, tokens=12, reach=4)")
+        self.assertEqual(order(at4, at4), 0)
+
+    def test_set_and_the_words_after_it_on_page_25(self):
+        # set (13,046 in 44,344,077) followed by up, off, out, on, in and about, with the values the page prints.
+        rows = ((64601, 2713, 7.3, 2014607218940403, 2014607218940419),
+                (20693, 463, 6.2, 1758917807693099, 1758917807693115),
+                (47956, 301, 4.4, 1242744148951105, 1242744148951121),
+                (258170, 162, 1.1, 307597636773270, 307597636773286),
+                (739932, 795, 1.8, 525991177703575, 525991177703591),
+                (82319, 16, -0.6, -168327571934397, -168327571934385))
+        for second, pair, printed, lo, hi in rows:
+            v = Association(pair, 13046, second, 44344077, 1)
+            self.assertEqual(unit_ends(v.information()), (lo, hi))
+            self.assertTrue(check_enclosure(v, False, *v.information()))
+            if second == 64601:
+                # "set up": its printed counts give 7.157, where the page prints 7.3.
+                self.assertGreater(abs(lo / 2**48 - printed), 0.1)
+            else:
+                self.assertLess(abs(lo / 2**48 - printed), 0.07, second)
+        off = Association(463, 13046, 20693, 44344077, 1)
+        self.assertEqual((len(off.bytes()), off.digest()),
+                         (96, "a791ad94e0c1e36cf45b5a7bd614bdbff9c69c413b4676d15a1827445afe7893"))
+        self.assertEqual(off.ratio(), Fraction(20531307651, 269960878))
+        self.assertTrue(off.exceeds(6) and not off.exceeds(7))
+
+    def test_section_7_and_tables_3_and_7(self):
+        v = Association(7, 84, 481, 4112943, 1)
+        self.assertEqual((v.ratio(), unit_ends(v.information())),
+                         (Fraction(1370981, 1924), (2667505720907643, 2667505720907651)))
+        w = Association(29, 660, 195, 4112943, 1)
+        self.assertEqual((w.ratio(), unit_ends(w.information())),
+                         (Fraction(39758449, 42900), (2774236543007371, 2774236543007387)))
+        n = 15_000_000
+        table_3 = ((12, 111, 621, 11.3), (8, 1105, 44, 11.3), (30, 1105, 241, 10.7), (8, 1105, 154, 9.4),
+                   (6, 275, 621, 9.0), (11, 1105, 317, 8.9), (25, 621, 1407, 8.7), (6, 621, 350, 8.7),
+                   (19, 1105, 676, 8.6), (6, 241, 1105, 8.4), (6, 621, 73785, 0.96), (41, 284690, 1105, 0.95),
+                   (12, 84716, 1105, 0.93))
+        for i, (pair, first, second, printed) in enumerate(table_3):
+            v = Association(pair, first, second, n, 1)
+            self.assertLess(abs(units(v.information()[0]) / 2**48 - printed), 0.1, i)
+            self.assertEqual(v.exceeds(3), i < 10, i)
+        self.assertEqual(unit_ends(Association(6, 621, 73785, n, 1).information()),
+                         (274137563607526, 274137563607538))
+        # "from 0.96 down to - 1.04": the window's adjustment at reach 4 is 2 bits.
+        self.assertEqual(unit_ends(Association(6, 621, 73785, n, 4).adjusted()),
+                         (-288812389813786, -288812389813774))
+        table_7 = ((6, 170, 9.5), (6, 180, 9.4), (37, 1697, 8.8), (6, 301, 8.7), (7, 447, 8.3), (20, 2001, 7.7),
+                   (64, 6776, 7.6), (36, 4875, 7.2), (8, 1668, 6.6), (7, 1719, 6.4), (6, 1481, 6.4),
+                   (9, 2590, 6.2), (6, 2311, 5.7), (6, 2387, 5.7), (7, 3141, 5.5), (24, 10880, 5.5),
+                   (39, 20846, 5.3), (8, 4398, 5.2), (6, 3513, 5.1), (7, 4590, 5.0), (7, 5798, 4.6),
+                   (7, 6028, 4.6), (15, 13010, 4.6), (8, 7434, 4.5), (15, 14296, 4.4), (64, 61262, 4.4),
+                   (23, 23258, 4.3), (25, 27367, 4.2), (8, 9249, 4.1), (6, 7114, 4.1))
+        for pair, second, printed in table_7:
+            v = Association(pair, 724, second, n, 1)
+            self.assertLess(abs(units(v.information()[0]) / 2**48 - printed), 0.1, second)
+            self.assertTrue(v.exceeds(3))
+
+    def test_powers_of_two_are_exact_and_the_extremes_hold(self):
+        most = 2**64 - 1
+        for v, e in ((Association(1, 2, 2, 8, 1), 1), (Association(1, 2, 4, 8, 1), 0),
+                     (Association(1, 4, 4, 8, 1), -1), (Association(most, most, most, most, 1), 0)):
+            self.assertEqual(v.information(), (e, e))
+        self.assertEqual(unit_ends(Association(1, 1, 1, most, 1).information()),
+                         (18014398509481982, 18014398509481986))
+        self.assertEqual(unit_ends(Association(1, most, most, most, 1).information()),
+                         (-18014398509481986, -18014398509481982))
+        self.assertEqual(unit_ends(Association(1, most, most, most, 1024).adjusted()),
+                         (-20829148276588546, -20829148276588542))
+        huge = Association(most, 2**63, 2**63, most, 1024)
+        with self.assertRaises(fastwsp.Overflow) as caught:
+            huge.ratio()
+        self.assertEqual(caught.exception.operation, OP)
+        self.assertEqual(unit_ends(huge.adjusted()), (-2251799813685252, -2251799813685244))
+        self.assertEqual(order(huge, huge), 0)
+        # (2^64 − 1)² / 2^126 is just below 4.
+        self.assertTrue(huge.exceeds(1) and not huge.exceeds(2))
+        longest = Association(most, most, most, most, 1024)
+        self.assertEqual((len(longest.bytes()), longest.digest()),
+                         (162, "5fc5568295cfea3ab41bdea97c54b5a06a89513043f7034577cd73384566bac3"))
+        one = Association(1, 1, 1, 1, 1)
+        self.assertTrue(one.exceeds(-2**31) and not one.exceeds(2**31 - 1))
+        lone = Association.of(built(1, ["x"]), "x", "x")
+        self.assertEqual((lone, len(lone.bytes()), lone.ratio()), (Association(0, 1, 1, 1, 1), 79, 0))
+        self.assertFalse(any(lone.exceeds(t) for t in (-2**31, -300, 0, 300, 2**31 - 1)))
+        for call in (lone.information, lone.adjusted):
+            with self.assertRaises(fastwsp.OutsideDomain) as caught:
+                call()
+            self.assertEqual(caught.exception.operation, OP)
+        with self.assertRaises(fastwsp.OutsideDomain) as caught:
+            lone.likelihood()
+        self.assertNotEqual(caught.exception.operation, OP)
+        self.assertEqual((order(lone, one), order(lone, Association(0, 5, 5, 9, 3))), (-1, 0))
+        with self.assertRaises(fastwsp.OutsideDomain):
+            Association.of(PairFold(1, 10), "x", "x")
+        self.assertFalse(check_association([], "x", "x", one))
+
+    def test_the_order_decides_where_the_enclosures_cannot(self):
+        left = Association(2**50 - 1, 2**50, 2**50, 2**62, 1)
+        right = Association(2**50 - 2, 2**50, 2**50, 2**62, 1)
+        self.assertEqual((left.ratio(), right.ratio()),
+                         (Fraction(1125899906842623, 274877906944), Fraction(562949953421311, 137438953472)))
+        self.assertEqual(unit_ends(left.information()), (3377699720527870, 3377699720527874))
+        self.assertEqual(left.information(), right.information())
+        self.assertEqual((order(left, right), order(right, left)), (1, -1))
+
+    def test_the_likelihood_is_dunnings_unchanged(self):
+        rows = ((270.72, (110, 2552, 221, 31777), (110, 2552, 111, 29225)),
+                (263.90, (29, 42, 152, 31777), (29, 42, 123, 31735)),
+                (256.84, (31, 54, 170, 31777), (31, 54, 139, 31723)),
+                (167.23, (10, 10, 13, 31777), (10, 10, 3, 31767)),
+                (157.21, (76, 180, 2552, 31777), (76, 180, 2476, 31597)))
+        for printed, (c, x, y, n), counts in rows:
+            found = Association(c, x, y, n, 1).likelihood()
+            self.assertEqual(found, pair_likelihood(c, x, y, n))
+            self.assertEqual(found.counts, counts)
+            self.assertTrue(found.ratio.lo - 0.005 <= printed <= found.ratio.hi + 0.005, printed)
+        with self.assertRaises(fastwsp.OutsideDomain) as caught:
+            Association(1, 1, 1, 2, 2).likelihood()
+        self.assertEqual(caught.exception.operation, OP)
+        # "x x": first + second − pair is 3, past 2 tokens; the log-likelihood ratio refuses, as it does.
+        with self.assertRaises(fastwsp.OutsideDomain) as ours:
+            Association(1, 2, 2, 2, 1).likelihood()
+        with self.assertRaises(fastwsp.OutsideDomain) as theirs:
+            pair_likelihood(1, 2, 2, 2)
+        self.assertEqual(str(ours.exception), str(theirs.exception))
+        self.assertNotEqual(ours.exception.operation, OP)
+
+    def test_the_spare_unit_is_used(self):
+        v = Association(1, 1, 1, 12146769, 1)
+        self.assertEqual((v.ratio(), unit_ends(v.information())), (12146769, (6624251601652713, 6624251601652717)))
+        self.assertTrue(check_enclosure(v, False, *v.information()))
+        self.assertEqual((len(v.bytes()), v.digest()),
+                         (86, "a78f1b8b9d52e1469c3b2fbd700a6bdc3df375478679c8840ea384d6eb518b06"))
+
+
+class AssociationRefused(unittest.TestCase):
+    def test_new_refuses_in_its_order(self):
+        def reason(*numbers):
+            with self.assertRaises(fastwsp.OutsideDomain) as caught:
+                Association(*numbers)
+            self.assertEqual(caught.exception.operation, OP)
+            return caught.exception.reason
+
+        # The reach comes first, then a word that never occurs, then the tokens, then the pair.
+        self.assertEqual(reason(1, 1, 1, 1, 0), "a reach of 0; it is 1 to 1024")
+        self.assertEqual(reason(1, 1, 1, 1, 1025), "a reach of 1025; it is 1 to 1024")
+        self.assertEqual(reason(9, 0, 0, 0, 0), "a reach of 0; it is 1 to 1024")
+        for numbers in ((0, 0, 1, 1, 1), (0, 1, 0, 1, 1), (0, 0, 0, 0, 1)):
+            self.assertIn("a word never occurs", reason(*numbers))
+        self.assertIn("more often than there are tokens", reason(0, 2, 1, 1, 1))
+        self.assertIn("more often than a reach of 1 allows", reason(2, 1, 2, 12, 1))
+        self.assertEqual(five(Association(2, 1, 2, 12, 2)), (2, 1, 2, 12, 2))
+        # Wider than what marks give: one x and one y make at most one pair, and this is taken.
+        self.assertEqual(five(Association(2, 1, 1, 12, 4)), (2, 1, 1, 12, 4))
+        with self.assertRaises(fastwsp.OutsideDomain) as caught:
+            Association(0, 1, 1, 2, 1).information()
+        self.assertEqual(caught.exception.operation, OP)
+
+    def test_of_refuses_a_token_the_fold_never_saw(self):
+        fold = built(1, ["x", "y"])
+        for first, second in (("x", "z"), ("z", "y")):
+            with self.assertRaises(fastwsp.OutsideDomain) as caught:
+                Association.of(fold, first, second)
+            self.assertEqual(caught.exception.operation, OP)
+        self.assertEqual(Association.of(fold, "x", "y"), Association(1, 1, 1, 2, 1))
+        # A fold read from bytes with a pair past what its counts allow is refused as a fold.
+        forged = (b"record 11\ntally-pairs\nreach 1\n1\ntokens 1\n2\ncuts 1\n0\nhead 1\n1\ntoken 1\nx\ntail 1\n1\n"
+                  b"token 1\ny\nones 1\n2\ntoken 1\nx\ncount 1\n1\ntoken 1\ny\ncount 1\n1\npairs 1\n1\nfirst 1\nx\n"
+                  b"second 1\ny\ncount 1\n3\n")
+        try:
+            read = PairFold.read(forged, 100)
+        except fastwsp.OutsideDomain:
+            read = None
+        if read is not None:
+            with self.assertRaises(fastwsp.OutsideDomain):
+                Association.of(read, "x", "y")
+
+    def test_read_takes_its_own_bytes_and_nothing_else(self):
+        text = V1_BYTES.decode()
+        bad = [text.replace("tally-association", "tally-associatioN"), text.replace("reach 1\n4\n", ""),
+               text.replace("tokens 2\n12\n", "tokens 2\n12\nextra 1\n1\n"),
+               text.replace("pair 1\n2\n", "pair 2\n02\n"), text.replace("pair 1\n2\n", "pair 2\n+2\n"),
+               text.replace("pair 1\n2\n", "pair 1\nx\n"), text.replace("reach 1\n4\n", "reach 1\n0\n"),
+               text.replace("first 1\n1\n", "first 1\n0\n"),
+               text.replace("pair 1\n2\nfirst 1\n1\n", "first 1\n1\npair 1\n2\n"), "not fields", ""]
+        for data in bad:
+            with self.subTest(data=data), self.assertRaises(fastwsp.OutsideDomain):
+                Association.read(data.encode())
+
+    def test_the_extremes_of_every_number_that_goes_in(self):
+        outside, over = fastwsp.OutsideDomain, fastwsp.Overflow
+        # Each value in place of pair, first, second, tokens and reach of (1, 2, 2, 4, 1); None where it is taken.
+        rows = ((-1, (outside,) * 5),
+                (0, (None, outside, outside, outside, outside)),
+                (2**32, (outside, outside, outside, None, over)),
+                (2**64, (over,) * 5),
+                (-2**127, (outside,) * 5),
+                (2**127 - 1, (over,) * 5),
+                (1.5, (outside,) * 5),
+                (True, (outside,) * 5),
+                (1.0, (outside,) * 5))
+        for value, refusals in rows:
+            for place, refusal in enumerate(refusals):
+                numbers = [1, 2, 2, 4, 1]
+                numbers[place] = value
+                with self.subTest(value=value, place=place):
+                    if refusal is None:
+                        self.assertEqual(five(Association(*numbers)), tuple(numbers))
+                    else:
+                        with self.assertRaises(refusal):
+                            Association(*numbers)
+        # bits: a whole number that fits in 32 bits, signed.
+        even = Association(1, 2, 2, 4, 1)
+        self.assertEqual((even.exceeds(-1), even.exceeds(0)), (True, False))
+        for value, refusal in ((2**32, over), (2**64, over), (-2**127, over), (2**127 - 1, over), (2**127, over),
+                               (1.5, outside), (True, outside), (1.0, outside)):
+            with self.subTest(bits=value), self.assertRaises(refusal):
+                even.exceeds(value)
+
+
+class AssociationEvery(unittest.TestCase):
+    def test_every_short_sequence_of_marks(self):
+        taken = refused = zero = 0
+        values = set()
+        for marks in reference.sequences(MARKS, 7):
+            marks = list(marks)
+            for reach in range(1, 5):
+                fold = built(reach, marks)
+                for first, second in itertools.product("ab", repeat=2):
+                    plain = reference.association_counts(marks, first, second, reach)
+                    if plain is None:
+                        with self.assertRaises(fastwsp.OutsideDomain):
+                            Association.of(fold, first, second)
+                        self.assertFalse(check_association(marks, first, second, Association(0, 1, 1, 1, reach)))
+                        refused += 1
+                        continue
+                    v = Association.of(fold, first, second)
+                    self.assertEqual(five(v), plain, (marks, reach, first, second))
+                    self.assertTrue(check_association(marks, first, second, v))
+                    taken += 1
+                    zero += plain[0] == 0
+                    values.add(plain)
+        self.assertEqual((taken + refused, taken, refused, zero, len(values)), (52480, 46424, 6056, 20392, 633))
+
+    def test_every_small_association_against_the_reference(self):
+        values = small(12, 3)
+        self.assertEqual(len(values), 16146)
+        enclosures = exact = widest = 0
+        for numbers in values:
+            c, x, y, n, r = numbers
+            self.assertTrue(reference.association_taken(*numbers))
+            v = Association(*numbers)
+            self.assertEqual(v.bytes(), reference.association_bytes(*numbers))
+            self.assertEqual(Association.read(v.bytes()), v)
+            self.assertEqual(v.ratio(), reference.association_ratio(c, x, y, n))
+            for t in range(-8, 9):
+                self.assertEqual(v.exceeds(t), reference.association_exceeds(c, x, y, n, t), (numbers, t))
+            if c == 0:
+                continue
+            for adjusted in (False, True):
+                ends = v.adjusted() if adjusted else v.information()
+                lo, hi = unit_ends(ends)
+                low, high = reference.association_bounds(*numbers, adjusted)
+                # The method's ends hold the reference's, which hold the value.
+                self.assertTrue(lo <= low and high <= hi, (numbers, adjusted))
+                self.assertLessEqual(hi - lo, 20 if adjusted else 16)
+                self.assertEqual(lo == hi, reference.association_power(*numbers, adjusted), numbers)
+                self.assertTrue(check_enclosure(v, adjusted, *ends))
+                self.assertTrue(check_enclosure(v, adjusted, ends[0] - UNIT, ends[1] + UNIT))
+                if not adjusted:
+                    for t in range(-8, 9):
+                        self.assertTrue(hi > t << 48 if v.exceeds(t) else lo <= t << 48, (numbers, t))
+                if r == 1:
+                    self.assertEqual(v.adjusted(), v.information())
+                enclosures += 1
+                exact += lo == hi
+                widest = max(widest, hi - lo)
+        self.assertEqual((enclosures, exact, widest), (28392, 3142, 20))
+
+    def test_the_order_of_every_two_small_associations(self):
+        values = small(6, 3)
+        self.assertEqual(len(values), 1449)
+        built_values = [Association(*numbers) for numbers in values]
+        keys = [reference.association_key(*numbers) for numbers in values]
+        distinct = set()
+        for left, key in zip(built_values, keys):
+            distinct.add(key)
+            for right, other in zip(built_values, keys):
+                self.assertEqual(order(left, right), (key > other) - (key < other))
+        self.assertEqual(len(distinct), 118)
+
+
+class AssociationForged(unittest.TestCase):
+    def test_forged_counts_are_refused_or_denied(self):
+        v = Association.of(built(4, SENTENCE), "prohibited", "from")
+        true = five(v)
+        denied = 0
+        for place in range(5):
+            for step in (-1, 1):
+                numbers = list(true)
+                numbers[place] += step
+                try:
+                    forged = Association.read(reference.association_bytes(*numbers))
+                except fastwsp.OutsideDomain:
+                    self.assertFalse(reference.association_taken(*numbers), numbers)
+                    continue
+                holds = reference.association_counts(SENTENCE, "prohibited", "from", numbers[4]) == tuple(numbers)
+                self.assertEqual(check_association(SENTENCE, "prohibited", "from", forged), holds, numbers)
+                denied += not holds
+                # Reach 5 is no forgery: the second "from" is four places on, so the counts are the same there.
+                self.assertEqual(holds, numbers == [2, 1, 2, 12, 5], numbers)
+        self.assertEqual(denied, 8)
+        self.assertFalse(check_association(SENTENCE, "prohibited", "ruins!", v))
+        # The control: the same marks pushed in two parts and merged.
+        left, right = PairFold(4, BUDGET), PairFold(4, BUDGET)
+        left.push(SENTENCE[:5])
+        right.push(SENTENCE[5:])
+        left.merge(right)
+        self.assertTrue(check_association(SENTENCE, "prohibited", "from", Association.of(left, "prohibited", "from")))
+
+    def test_forged_ends_are_not_confirmed(self):
+        v = Association(2, 1, 2, 12, 4)
+        lo, hi = v.information()
+        for forged in ((lo + 32 * UNIT, hi + 32 * UNIT), (lo - 32 * UNIT, hi - 32 * UNIT), (hi, lo),
+                       (lo - UNIT / 2, hi), (lo, hi + UNIT / 2), (2**100, 2**101)):
+            self.assertFalse(check_enclosure(v, False, *forged), forged)
+        # The ends of the ratio offered for the ratio over the reach: they differ by 2 bits.
+        self.assertFalse(check_enclosure(v, True, lo, hi))
+        self.assertFalse(check_enclosure(Association(0, 1, 2, 12, 4), False, -2**100, 2**100))
+        for control in ((lo, hi), (lo - UNIT, hi + UNIT), (-2**100, 2**100), (3, 4)):
+            self.assertTrue(check_enclosure(v, False, *control), control)

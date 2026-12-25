@@ -292,14 +292,19 @@ In order of publication. The notebook cites each one in the section that uses it
   `READ-DECISION-LIST`, named after the method.
 - Church, K. W., & Hanks, P. (1990). [Word Association Norms, Mutual Information, and
   Lexicography](https://aclanthology.org/J90-1003/). Computational Linguistics, 16(1), 22–29. The association ratio,
-  a measure of how strongly one word is tied to another, estimated from a corpus by three counts (§4): f(x) and
-  f(y), the observations of each word, and f(x, y), "the number of times that x is followed by y in a window of w
-  words", each normalised by N, the size of the corpus. The pair is ordered, x before y, and the window is set to
-  five words (p. 24). Its sentence of twelve words (p. 24), where f(prohibited) = 1 and f(prohibited, from) = 2,
-  shows that a pair's count may pass a word's. Credited in `TALLY-PAIRS`, extended: the three counts alone, as exact
-  whole numbers, with no ratio and no estimate; a reach of w − 1 places for their window of w words; a cut that no
-  pair crosses; and the counts as a fold that merges, so that a text cut anywhere and merged gives the counts of the
-  whole. The paper takes its measure from the mutual information of Fano (1961), which has not been read here.
+  a measure of how strongly one word is tied to another, estimated from a corpus by three counts (§4): f(x) and f(y),
+  the observations of each word, and f(x, y), "the number of times that x is followed by y in a window of w words",
+  each normalised by N, the size of the corpus. The pair is ordered, x before y, and the window is set to five words
+  (p. 24). Its sentence of twelve words (p. 24), where f(prohibited) = 1 and f(prohibited, from) = 2, shows that a
+  pair's count may pass a word's. Credited in `TALLY-PAIRS`, extended: the three counts alone, as exact whole
+  numbers, with no ratio and no estimate; a reach of w − 1 places for their window of w words; a cut that no pair
+  crosses; and the counts as a fold that merges, so that a text cut anywhere and merged gives the counts of the
+  whole. Credited in `TALLY-ASSOCIATION`, extended: their association ratio, log₂ of P(x, y) / (P(x) P(y)), each
+  probability a count over the size of the corpus and the joint count that of x followed by y in a window of w words
+  (§4), with their adjustment for the window, f(x, y) divided by w − 1 (p. 24); here the ratio is held as its counts,
+  the order of two associations, by the ratio over the reach, and a threshold in whole bits on the ratio are decided
+  exactly, and the logarithm is given as two fractions with the value between them. The paper takes its measure from
+  the mutual information of Fano (1961), which has not been read here.
 - Hecht-Nielsen, R. (1990). On the algebraic structure of feedforward network weight spaces. In Advanced Neural
   Computers (pp. 129–135). Elsevier. Credited in `SYM-PERMUTE`.
 - LeCun, Y., Boser, B., Denker, J. S., Henderson, D., Howard, R. E., Hubbard, W., & Jackel, L. D. (1990).

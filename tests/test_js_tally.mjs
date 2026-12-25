@@ -1,9 +1,10 @@
-// ground.tally on the npm package: the pair fold and the heavy fold give what Rust and Python give, byte for byte.
+// ground.tally on the npm package: the pair fold, the heavy fold and the association ratio give what Rust and
+// Python give, byte for byte.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ground } from "@fastwsp/fastwsp";
 
-const { PairFold, HeavyFold, checkPairs, checkHeavy } = ground.tally;
+const { Association, PairFold, HeavyFold, checkAssociation, checkEnclosure, checkPairs, checkHeavy, order } = ground.tally;
 const text = (bytes) => Buffer.from(bytes).toString("latin1");
 const bytes = (s) => new Uint8Array(Buffer.from(s, "latin1"));
 const X1 = "record 11\ntally-pairs\nreach 1\n1\ntokens 1\n4\ncuts 1\n0\nhead 1\n1\ntoken 1\na\ntail 1\n1\ntoken 1\nb\n" +
@@ -333,4 +334,288 @@ test("ground.tally.HeavyFold and checkHeavy: every refusal, the extremes, and a 
     ["token 1\na\n", "token 1\ne\n"], ["counters 1\n2\n", "counters 1\n6\n"], ["token 1\na\n", "token 1\nc\n"]]) {
     assert.equal(checkHeavy(tokens, HeavyFold.read(bytes(Y1.replace(from, to)))), false, from);
   }
+});
+
+// The association ratio.
+
+const SENTENCE = "Library workers were prohibited from saving books from this heap of ruins".split(" ");
+const V1 = "record 17\ntally-association\nreach 1\n4\npair 1\n2\nfirst 1\n1\nsecond 1\n2\ntokens 2\n12\n";
+const V1_DIGEST = "1caedc450f96e8242a8f4535afb04538a31f272d8f901e88ae2ec6ddb7c7955e";
+const OP = "the association";
+const SCALE = 2n ** 48n;
+
+// An exact text, p or p/q, in units of 2^-48.
+function units(end) {
+  const [p, q = "1"] = end.split("/");
+  assert.equal(SCALE % BigInt(q), 0n, end);
+  return BigInt(p) * (SCALE / BigInt(q));
+}
+const unitEnds = (ends) => ends.map(units);
+const five = (v) => [v.pair(), v.first(), v.second(), v.tokens(), v.reach()];
+
+function foldOf(reach, marks) {
+  const fold = new PairFold(reach, 2 ** 20);
+  let run = [];
+  for (const mark of marks) {
+    if (mark === null) {
+      fold.push(run);
+      fold.cut();
+      run = [];
+    } else {
+      run.push(mark);
+    }
+  }
+  fold.push(run);
+  return fold;
+}
+
+// The five numbers of two words in the marks, counted position by position; null where either does not occur.
+function plainCounts(marks, first, second, reach) {
+  const tokens = marks.filter((m) => m !== null);
+  if (!tokens.includes(first) || !tokens.includes(second)) return null;
+  let pair = 0;
+  marks.forEach((mark, start) => {
+    if (mark !== first) return;
+    for (let end = start + 1; end < marks.length && end - start <= reach; end++) {
+      if (marks[end] === null) break;
+      pair += marks[end] === second ? 1 : 0;
+    }
+  });
+  const count = (w) => tokens.filter((t) => t === w).length;
+  return [pair, count(first), count(second), tokens.length, reach];
+}
+
+test("ground.tally.Association: the sentence of page 24, its bytes, its digest and its ends", () => {
+  const at4 = Association.of(foldOf(4, SENTENCE), "prohibited", "from");
+  assert.deepEqual(five(at4), [2, 1, 2, 12, 4]);
+  assert.equal(Association.of(foldOf(3, SENTENCE), "prohibited", "from").pair(), 1);
+  assert.equal(at4.ratio(), "12");
+  assert.deepEqual([at4.exceeds(3), at4.exceeds(4)], [true, false]);
+  assert.deepEqual(unitEnds(at4.information()), [1009077236399061n, 1009077236399065n]);
+  assert.deepEqual(unitEnds(at4.adjusted()), [446127282977749n, 446127282977753n]);
+  assert.ok(Object.isFrozen(at4.information()));
+  assert.equal(text(at4.bytes()), V1);
+  assert.equal(at4.digest(), V1_DIGEST);
+  assert.equal(Association.read(bytes(V1)).digest(), V1_DIGEST);
+  assert.equal(new Association(2, 1, 2, 12, 4).digest(), V1_DIGEST);
+  assert.equal(checkAssociation(SENTENCE, "prohibited", "from", at4), true);
+  assert.equal(checkAssociation(SENTENCE, "prohibited", "from", new Association(1, 1, 2, 12, 4)), false);
+  assert.equal(order(at4, at4), 0);
+  assert.equal(checkEnclosure(at4, false, ...at4.information()), true);
+  assert.equal(checkEnclosure(at4, true, ...at4.information()), false);
+  assert.equal(checkEnclosure(at4, false, 3, 4), true);
+});
+
+test("ground.tally.Association: the tables of pages 24 to 27 and the extremes, as Rust and Python give them", () => {
+  const set = [[64601, 2713, 2014607218940403n, 2014607218940419n], [20693, 463, 1758917807693099n, 1758917807693115n],
+    [47956, 301, 1242744148951105n, 1242744148951121n], [258170, 162, 307597636773270n, 307597636773286n],
+    [739932, 795, 525991177703575n, 525991177703591n], [82319, 16, -168327571934397n, -168327571934385n]];
+  for (const [second, pair, lo, hi] of set) {
+    const v = new Association(pair, 13046, second, 44344077, 1);
+    assert.deepEqual(unitEnds(v.information()), [lo, hi]);
+    assert.equal(checkEnclosure(v, false, ...v.information()), true);
+  }
+  const off = new Association(463, 13046, 20693, 44344077, 1);
+  assert.deepEqual([off.bytes().length, off.digest(), off.ratio()],
+    [96, "a791ad94e0c1e36cf45b5a7bd614bdbff9c69c413b4676d15a1827445afe7893", "20531307651/269960878"]);
+  assert.deepEqual([off.exceeds(6), off.exceeds(7)], [true, false]);
+  const v4 = new Association(7, 84, 481, 4112943, 1);
+  assert.deepEqual([v4.ratio(), ...unitEnds(v4.information())], ["1370981/1924", 2667505720907643n, 2667505720907651n]);
+  const w = new Association(29, 660, 195, 4112943, 1);
+  assert.deepEqual([w.ratio(), ...unitEnds(w.information())], ["39758449/42900", 2774236543007371n, 2774236543007387n]);
+  assert.deepEqual(unitEnds(new Association(6, 621, 73785, 15000000, 1).information()),
+    [274137563607526n, 274137563607538n]);
+  assert.deepEqual(unitEnds(new Association(6, 621, 73785, 15000000, 4).adjusted()),
+    [-288812389813786n, -288812389813774n]);
+  for (const [v, e] of [[new Association(1, 2, 2, 8, 1), "1"], [new Association(1, 2, 4, 8, 1), "0"],
+    [new Association(1, 4, 4, 8, 1), "-1"], [new Association(MOST, MOST, MOST, MOST, 1), "0"]]) {
+    assert.deepEqual(v.information(), [e, e]);
+  }
+  assert.deepEqual(unitEnds(new Association(1, 1, 1, MOST, 1).information()), [18014398509481982n, 18014398509481986n]);
+  assert.deepEqual(unitEnds(new Association(1, MOST, MOST, MOST, 1).information()),
+    [-18014398509481986n, -18014398509481982n]);
+  assert.deepEqual(unitEnds(new Association(1, MOST, MOST, MOST, 1024).adjusted()),
+    [-20829148276588546n, -20829148276588542n]);
+  const huge = new Association(MOST, 2n ** 63n, 2n ** 63n, MOST, 1024);
+  assert.throws(() => huge.ratio(), { name: "Overflow", operation: OP });
+  assert.deepEqual(unitEnds(huge.adjusted()), [-2251799813685252n, -2251799813685244n]);
+  assert.deepEqual([huge.exceeds(1), huge.exceeds(2), order(huge, huge)], [true, false, 0]);
+  assert.deepEqual([huge.pair(), huge.first(), huge.tokens()], [MOST, 2n ** 63n, MOST]);
+  const longest = new Association(MOST, MOST, MOST, MOST, 1024);
+  assert.deepEqual([longest.bytes().length, longest.digest()],
+    [162, "5fc5568295cfea3ab41bdea97c54b5a06a89513043f7034577cd73384566bac3"]);
+  const left = new Association(2n ** 50n - 1n, 2n ** 50n, 2n ** 50n, 2n ** 62n, 1);
+  const right = new Association(2n ** 50n - 2n, 2n ** 50n, 2n ** 50n, 2n ** 62n, 1);
+  assert.deepEqual(unitEnds(left.information()), [3377699720527870n, 3377699720527874n]);
+  assert.deepEqual(left.information(), right.information());
+  assert.deepEqual([order(left, right), order(right, left)], [1, -1]);
+  const spare = new Association(1, 1, 1, 12146769, 1);
+  assert.deepEqual(unitEnds(spare.information()), [6624251601652713n, 6624251601652717n]);
+  assert.deepEqual([spare.bytes().length, spare.digest()],
+    [86, "a78f1b8b9d52e1469c3b2fbd700a6bdc3df375478679c8840ea384d6eb518b06"]);
+  const lone = Association.of(foldOf(1, ["x"]), "x", "x");
+  assert.deepEqual([...five(lone), lone.bytes().length, lone.ratio()], [0, 1, 1, 1, 1, 79, "0"]);
+  assert.throws(() => lone.information(), { name: "OutsideDomain", operation: OP });
+  assert.throws(() => lone.adjusted(), { name: "OutsideDomain", operation: OP });
+  assert.equal(order(lone, new Association(0, 5, 5, 9, 3)), 0);
+  assert.throws(() => Association.of(new PairFold(1, 10), "x", "x"), { name: "OutsideDomain", operation: OP });
+  assert.equal(checkAssociation([], "x", "x", new Association(1, 1, 1, 1, 1)), false);
+});
+
+test("ground.tally.Association: the likelihood is the log-likelihood ratio of the same counts, unchanged", () => {
+  for (const [c, x, y, n] of [[110, 2552, 221, 31777], [29, 42, 152, 31777], [10, 10, 13, 31777]]) {
+    assert.ok(new Association(c, x, y, n, 1).likelihood().equals(ground.lex.pairLikelihood(c, x, y, n)));
+  }
+  assert.throws(() => new Association(1, 1, 1, 2, 2).likelihood(), { name: "OutsideDomain", operation: OP });
+  assert.throws(() => new Association(1, 2, 2, 2, 1).likelihood(), (e) => e.name === "OutsideDomain" && e.operation !== OP);
+});
+
+test("ground.tally.Association: every refusal in its order, and the whole numbers at their extremes", () => {
+  const reason = (...numbers) => {
+    try {
+      new Association(...numbers);
+    } catch (e) {
+      assert.deepEqual([e.name, e.operation], ["OutsideDomain", OP]);
+      return e.reason;
+    }
+    assert.fail(String(numbers));
+  };
+  assert.equal(reason(1, 1, 1, 1, 0), "a reach of 0; it is 1 to 1024");
+  assert.equal(reason(1, 1, 1, 1, 1025), "a reach of 1025; it is 1 to 1024");
+  assert.equal(reason(9, 0, 0, 0, 0), "a reach of 0; it is 1 to 1024");
+  for (const numbers of [[0, 0, 1, 1, 1], [0, 1, 0, 1, 1], [0, 0, 0, 0, 1]]) {
+    assert.match(reason(...numbers), /a word never occurs/);
+  }
+  assert.match(reason(0, 2, 1, 1, 1), /more often than there are tokens/);
+  assert.match(reason(2, 1, 2, 12, 1), /more often than a reach of 1 allows/);
+  assert.deepEqual(five(new Association(2, 1, 1, 12, 4)), [2, 1, 1, 12, 4]);
+  // Each value in place of pair, first, second, tokens and reach of (1, 2, 2, 4, 1); null where it is taken.
+  const O = "OutsideDomain", F = "Overflow";
+  const rows = [[-1, [O, O, O, O, O]], [0, [null, O, O, O, O]], [2 ** 32, [O, O, O, null, F]], [2n ** 64n, [F, F, F, F, F]],
+    [-(2n ** 127n), [O, O, O, O, O]], [2n ** 127n - 1n, [F, F, F, F, F]], [1.5, [O, O, O, O, O]], ["1", [O, O, O, O, O]],
+    [true, [O, O, O, O, O]], [1.0, [null, null, null, O, null]]];
+  for (const [value, names] of rows) {
+    names.forEach((name, place) => {
+      const numbers = [1, 2, 2, 4, 1];
+      numbers[place] = value;
+      if (name === null) {
+        assert.deepEqual(five(new Association(...numbers)).map(Number), numbers.map(Number), String([value, place]));
+      } else {
+        assert.throws(() => new Association(...numbers), { name }, String([value, place]));
+      }
+    });
+  }
+  const even = new Association(1, 2, 2, 4, 1);
+  assert.deepEqual([even.exceeds(-1), even.exceeds(0), even.exceeds(1.0)], [true, false, false]);
+  for (const [value, name] of [[2 ** 32, F], [2n ** 64n, F], [-(2n ** 127n), F], [2n ** 127n - 1n, F], [1.5, O], ["1", O]]) {
+    assert.throws(() => even.exceeds(value), { name }, String(value));
+  }
+  const text1 = V1;
+  for (const bad of ["", "not fields", text1.replace("tally-association", "tally-associatioN"),
+    text1.replace("reach 1\n4\n", ""), text1 + "extra 1\n1\n", text1.replace("pair 1\n2\n", "pair 2\n02\n"),
+    text1.replace("reach 1\n4\n", "reach 1\n0\n"), text1.replace("first 1\n1\n", "first 1\n0\n")]) {
+    assert.throws(() => Association.read(bytes(bad)), { name: "OutsideDomain" }, bad);
+  }
+  assert.throws(() => checkEnclosure(even, false, 0.5, 1), { name: "InexactRefused" });
+});
+
+test("ground.tally.Association: every short sequence of marks, counted again", () => {
+  let taken = 0, refused = 0, zero = 0;
+  const values = new Set();
+  for (const marks of every(["a", "b", null], 7)) {
+    for (let reach = 1; reach <= 4; reach++) {
+      const fold = foldOf(reach, marks);
+      for (const [first, second] of [["a", "a"], ["a", "b"], ["b", "a"], ["b", "b"]]) {
+        const plain = plainCounts(marks, first, second, reach);
+        if (plain === null) {
+          assert.throws(() => Association.of(fold, first, second), { name: "OutsideDomain" });
+          refused++;
+          continue;
+        }
+        const v = Association.of(fold, first, second);
+        assert.deepEqual(five(v), plain);
+        assert.equal(checkAssociation(marks, first, second, v), true);
+        v.free();
+        taken++;
+        zero += plain[0] === 0 ? 1 : 0;
+        values.add(plain.join(" "));
+      }
+      fold.free();
+    }
+  }
+  assert.deepEqual([taken + refused, taken, refused, zero, values.size], [52480, 46424, 6056, 20392, 633]);
+});
+
+test("ground.tally.Association: forged counts and forged ends", () => {
+  const v = Association.of(foldOf(4, SENTENCE), "prohibited", "from");
+  const fields = ["pair", "first", "second", "tokens", "reach"];
+  let denied = 0;
+  fields.forEach((name, place) => {
+    for (const step of [-1, 1]) {
+      const numbers = five(v);
+      numbers[place] += step;
+      const forged = V1.replace(`${name} ${String(five(v)[place]).length}\n${five(v)[place]}\n`,
+        `${name} ${String(numbers[place]).length}\n${numbers[place]}\n`);
+      let read;
+      try {
+        read = Association.read(bytes(forged));
+      } catch (e) {
+        assert.equal(e.name, "OutsideDomain");
+        continue;
+      }
+      const holds = checkAssociation(SENTENCE, "prohibited", "from", read);
+      // Reach 5 is no forgery: the second "from" is four places on, so the counts are the same there.
+      assert.equal(holds, numbers.join(" ") === "2 1 2 12 5", forged);
+      denied += holds ? 0 : 1;
+    }
+  });
+  assert.equal(denied, 8);
+  const [lo, hi] = v.information().map(units);
+  const end = (u) => `${u}/${SCALE}`;
+  for (const [a, b] of [[lo + 32n, hi + 32n], [lo - 32n, hi - 32n], [hi, lo]]) {
+    assert.equal(checkEnclosure(v, false, end(a), end(b)), false);
+  }
+  assert.equal(checkEnclosure(v, false, `${2n * lo - 1n}/${2n * SCALE}`, end(hi)), false);
+  assert.equal(checkEnclosure(v, true, ...v.information()), false);
+  assert.equal(checkEnclosure(v, false, 2n ** 100n, 2n ** 101n), false);
+  assert.equal(checkEnclosure(new Association(0, 1, 2, 12, 4), false, -(2n ** 100n), 2n ** 100n), false);
+  assert.equal(checkEnclosure(v, false, -(2n ** 100n), 2n ** 100n), true);
+  assert.equal(checkEnclosure(v, false, end(lo - 1n), end(hi + 1n)), true);
+});
+
+test("ground.tally.checkAssociation: long runs at the longest reach, cut and uncut, counted again", () => {
+  // 3,000 marks of two words in a fixed pattern, cut every 700 places or never, at reaches 1, 7 and 1024.
+  for (const cutEvery of [0, 700]) {
+    const marks = Array.from({ length: 3000 }, (_, i) => (cutEvery && i % cutEvery === cutEvery - 1 ? null
+      : (i * 7) % 5 < 2 ? "a" : "b"));
+    for (const reach of [1, 7, 1024]) {
+      const fold = foldOf(reach, marks);
+      for (const [first, second] of [["a", "b"], ["b", "a"], ["a", "a"]]) {
+        const v = Association.of(fold, first, second);
+        assert.deepEqual(five(v).map(Number), plainCounts(marks, first, second, reach).map(Number));
+        assert.equal(checkAssociation(marks, first, second, v), true);
+        const [pair, x, y, n] = five(v).map(Number);
+        for (const forged of [[pair - 1, x, y, n, reach], [pair + 1, x, y, n, reach]]) {
+          if (forged[0] < 0 || forged[0] > reach * Math.min(x, y)) continue;
+          assert.equal(checkAssociation(marks, first, second, new Association(...forged)), false, String(forged));
+        }
+      }
+      fold.free();
+    }
+  }
+});
+
+test("ground.tally.Association.exceeds: the bits at both ends of a 32-bit signed number and just past them", () => {
+  const one = new Association(1, 1, 1, 1, 1);
+  const lone = new Association(0, 1, 1, 1, 1);
+  for (const [bits, a, b] of [[-(2 ** 31), true, false], [-(2n ** 31n), true, false], [2 ** 31 - 1, false, false],
+    [2n ** 31n - 1n, false, false], [-129, true, false], [-128, true, false], [127, false, false], [-1, true, false]]) {
+    assert.deepEqual([one.exceeds(bits), lone.exceeds(bits)], [a, b], String(bits));
+  }
+  for (const bits of [2 ** 31, -(2 ** 31) - 1, 2n ** 31n, -(2n ** 31n) - 1n]) {
+    assert.throws(() => one.exceeds(bits), { name: "Overflow", operation: OP }, String(bits));
+  }
+  const most = new Association(MOST, MOST, MOST, MOST, 1);
+  assert.deepEqual([most.exceeds(-1), most.exceeds(0), most.exceeds(-(2 ** 31)), most.exceeds(2 ** 31 - 1)],
+    [true, false, true, false]);
 });

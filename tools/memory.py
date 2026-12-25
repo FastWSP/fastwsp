@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders` and `block-test`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test` and `tally-association`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -39,7 +39,8 @@ CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "ta
          "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match", "bayes-prefix",
          "pattern-growth", "pattern-shared",
          "claim-record", "in-force", "exposure",
-         "many-coders", "block-test"]
+         "many-coders", "block-test",
+         "tally-association"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -638,6 +639,23 @@ def case(name):
             test = block_test(values, weights, [2] * (n // 2), "both", 100, 1, "memory")
             if (test.arrangements, test.exact) != (100, False):
                 raise SystemExit("memory: block-test judged other arrangements")
+    elif name == "tally-association":
+        try:
+            from fastwsp.ground.tally import Association, order
+        except ImportError:
+            return None  # a release from before the association ratio: no line
+
+        def drawn(i):
+            h = i * 2654435761 % 4294967296
+            first, second, reach = 1 + h % 1000, 1 + (h >> 10) % 1000, 1 + (h >> 20) % 8
+            return Association(1 + (h >> 3) % (reach * min(first, second)), first, second, 1000000 + h, reach)
+
+        before = peak_rss()
+        last = drawn(0)
+        for i in range(1, 100000):
+            v = drawn(i)
+            v.information(), v.adjusted(), v.bytes(), order(v, last)
+            last = v
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

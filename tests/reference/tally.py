@@ -1,11 +1,14 @@
-"""A plain reference of the two token tallies, written apart from the library.
+"""A plain reference of the token tallies, written apart from the library.
 
 The standard library only, and nothing of fastwsp: each function below is the definition of the design
-(FASTWSP-SPEC-LLD.md, the section of TALLY-PAIRS and TALLY-HEAVY) written out in the slowest plain way, so
-that tests/test_tally.py can hold the built package to it.
+(FASTWSP-SPEC-LLD.md, the sections of TALLY-PAIRS, TALLY-HEAVY and TALLY-ASSOCIATION) written out in the slowest
+plain way, so that tests/test_tally.py can hold the built package to it.
 
 A mark is a token (a `str`) or a cut (`None`). A token's order is the order of its UTF-8 bytes.
 """
+
+import functools
+from fractions import Fraction
 
 LIMIT = 2**64 - 1
 
@@ -231,3 +234,108 @@ def sequences(letters, longest):
     for _ in range(longest + 1):
         yield from level
         level = [one + (letter,) for one in level for letter in letters]
+
+
+# The association ratio.
+
+PLACES = 48
+REACH_MOST = 1024
+
+
+def association_counts(marks, first, second, reach):
+    """The five numbers (pair, first, second, tokens, reach) of two words in the marks, counted position by
+    position; None where either word does not occur."""
+    tokens = [m for m in marks if m is not None]
+    if first not in tokens or second not in tokens:
+        return None
+    pair = 0
+    for start, mark in enumerate(marks):
+        if mark != first:
+            continue
+        for end in range(start + 1, min(len(marks), start + reach + 1)):
+            if marks[end] is None:
+                break
+            pair += marks[end] == second
+    return (pair, tokens.count(first), tokens.count(second), len(tokens), reach)
+
+
+def association_taken(pair, first, second, tokens, reach):
+    """Whether five numbers are an association: the reach from 1 to 1024, each word seen and at most the tokens,
+    and the pair at most the reach times the rarer word."""
+    return (1 <= reach <= REACH_MOST and 1 <= first <= tokens and 1 <= second <= tokens
+            and 0 <= pair <= reach * min(first, second) and max(pair, first, second, tokens) <= LIMIT)
+
+
+def association_bytes(pair, first, second, tokens, reach):
+    """The association's one byte form: the record, then reach, pair, first, second and tokens."""
+    return (field("record", b"tally-association") + field("reach", number(reach)) + field("pair", number(pair))
+            + field("first", number(first)) + field("second", number(second)) + field("tokens", number(tokens)))
+
+
+def association_ratio(pair, first, second, tokens):
+    return Fraction(pair * tokens, first * second)
+
+
+def association_exceeds(pair, first, second, tokens, bits):
+    """Whether pair·tokens is above 2^bits·first·second, in whole numbers."""
+    if bits >= 0:
+        return pair * tokens > (first * second) << bits
+    return pair * tokens << -bits > first * second
+
+
+def association_key(pair, first, second, tokens, reach):
+    """The ratio over the reach, as an exact fraction: what the order compares."""
+    return Fraction(pair * tokens, first * second * reach)
+
+
+def association_reduced(pair, first, second, tokens, reach, adjusted):
+    """The numbers above and below the line, each pair divided by its greatest common divisor in the order
+    (pair, first), (pair, second), (pair, reach), (tokens, first), (tokens, second), (tokens, reach)."""
+    top, bottom = [pair, tokens], [first, second, reach if adjusted else 1]
+    for i in range(2):
+        for j in range(3):
+            g = gcd_plain(top[i], bottom[j])
+            top[i], bottom[j] = top[i] // g, bottom[j] // g
+    return top, bottom
+
+
+def gcd_plain(p, q):
+    while q:
+        p, q = q, p % q
+    return p
+
+
+@functools.lru_cache(maxsize=None)
+def log2_units(m, places=700):
+    """Two whole numbers lo and hi with lo <= log2(m)·2^48 <= hi, from m written with `places` binary places and
+    squared 48 times, once rounding down and once up; a point at a power of two."""
+    k = m.bit_length() - 1
+    if m == 1 << k:
+        return (k << PLACES, k << PLACES)
+    ends = []
+    for up in (False, True):
+        x, e = m << (places - k), k
+        for _ in range(PLACES):
+            square = x * x
+            x = (square >> places) + (up and square % (1 << places) != 0)
+            e *= 2
+            if x >> (places + 1):
+                x = (x >> 1) + (up and x & 1)
+                e += 1
+        ends.append(e)
+    return (ends[0], ends[1] + 1)
+
+
+def association_bounds(pair, first, second, tokens, reach, adjusted):
+    """Two whole numbers of units of 2^-48 that hold log2 of the ratio (or of the ratio over the reach):
+    the low ends of the numbers above the line less the high ends of those below, and the other way round."""
+    top, bottom = association_reduced(pair, first, second, tokens, reach, adjusted)
+    low = sum(log2_units(m)[0] for m in top) - sum(log2_units(m)[1] for m in bottom)
+    high = sum(log2_units(m)[1] for m in top) - sum(log2_units(m)[0] for m in bottom)
+    return low, high
+
+
+def association_power(pair, first, second, tokens, reach, adjusted):
+    """Whether the ratio (or the ratio over the reach) is a power of two."""
+    q = Fraction(pair * tokens, first * second * (reach if adjusted else 1))
+    return q.numerator & (q.numerator - 1) == 0 and q.denominator & (q.denominator - 1) == 0

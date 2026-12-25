@@ -112,13 +112,16 @@
 //! 1,024 letters, whose states share `C`'s ranges; `claim-record`, a check of a claim of 1 MiB
 //! with 16 reasons of 64 bytes recorded, and its record written; `in-force`, the ruling in force
 //! for a key among 8,192 rulings, a chain of 4,096 of that key and 4,096 of another, then the
-//! check of that answer;
-//! `exposure`, 65,536 calls counted against 4,096 differing arguments, then the plain recount. After
-//! it the run counts, with no line, 32,768 calls against 32,768 differing arguments, the most that
-//! may be read, and their recount. Then `many-coders`, the agreement of three coders over 65,536
-//! categories, 100,000 items added by their labels, item `i` labelled `i`, `7 i` and `13 i` modulo
-//! the categories, and its value; and `block-test`, the block test of 65,536 units in pairs, unit `i` of value `i mod 7` and weight
-//! 1 or −1 by turns, 100 arrangements drawn from seed 1 on the stream `memory`, under both tails.
+//! check of that answer; `exposure`, 65,536 calls counted against 4,096 differing arguments, then
+//! the plain recount. After it the run counts, with no line, 32,768 calls against 32,768 differing
+//! arguments, the most that may be read, and their recount. Then `many-coders`, the agreement of
+//! three coders over 65,536 categories, 100,000 items added by their labels, item `i` labelled
+//! `i`, `7 i` and `13 i` modulo the categories, and its value; `block-test`, the block test of
+//! 65,536 units in pairs, unit `i` of value `i mod 7` and weight 1 or −1 by turns, 100
+//! arrangements drawn from seed 1 on the stream `memory`, under both tails; and
+//! `tally-association`, 100,000 associations of counts drawn from `h = 2654435761 i mod 2^32`,
+//! each made with both enclosures, its bytes and its order against the one before, then dropped,
+//! run also at 10,000 to peak the same.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -151,7 +154,7 @@ use fastwsp::ground::pick::{apportion, decide, Method, Rule};
 use fastwsp::ground::scan::{Matcher, Names, MAX_NODES};
 use fastwsp::ground::seed::Seed;
 use fastwsp::ground::span::{cover, nest, Span, UnitIndex};
-use fastwsp::ground::tally::{HeavyFold, PairFold};
+use fastwsp::ground::tally::{order, Association, HeavyFold, PairFold};
 use fastwsp::ground::text::parse;
 use fastwsp::ground::token::{sentences, words};
 use fastwsp::ground::vec::Int8Vectors;
@@ -1326,6 +1329,41 @@ fn main() {
         measure(|| verify_block_test(&values, &weights, &test).expect("reasons"));
     assert!(reasons.is_empty());
     assert!(peak <= bound && peak <= 184 * n + 608);
+    drop(machine);
+
+    let associations = |n: u64| {
+        measure(|| {
+            let mut before = association_drawn(0);
+            let mut greater = 0_u64;
+            for i in 1..n {
+                let v = association_drawn(i);
+                let ends = (v.information(), v.adjusted());
+                black_box((
+                    ends.0.expect("the ends"),
+                    ends.1.expect("the ends"),
+                    v.bytes(),
+                ));
+                greater += u64::from(order(&v, &before) == std::cmp::Ordering::Greater);
+                before = v;
+            }
+            greater
+        })
+    };
+    let (short, _, _) = associations(10_000);
+    let (peak, held, greater) = associations(100_000);
+    assert!(greater > 0 && peak == short && held == 0);
+    assert!(peak <= 1024);
+    print("tally-association", (peak, held));
+}
+
+/// The association case's counts for draw `i`: from `h = 2654435761 i mod 2^32`, the tokens
+/// `1,000,000 + h`, the two words `1 + h mod 1000` and `1 + (h >> 10) mod 1000` times, the reach
+/// `1 + (h >> 20) mod 8`, and a pair from 1 to the most the reach allows.
+fn association_drawn(i: u64) -> Association {
+    let h = i * 2_654_435_761 % 4_294_967_296;
+    let (first, second, reach) = (1 + h % 1000, 1 + (h >> 10) % 1000, 1 + (h >> 20) % 8);
+    let pair = 1 + (h >> 3) % (reach * first.min(second));
+    Association::new(pair, first, second, 1_000_000 + h, reach as u32).expect("an association")
 }
 
 /// The tally cases' 100,000 tokens of so many names: token `i` is `w` followed by the top of

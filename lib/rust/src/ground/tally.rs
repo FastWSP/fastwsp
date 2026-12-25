@@ -4,6 +4,7 @@
 //!
 //! - TALLY-PAIRS ordered pairs of tokens within a reach, as a fold that merges: [`PairFold`], [`check_pairs`], [`MAX_REACH`], [`MAX_TOKEN`], implemented
 //! - TALLY-HEAVY the frequent tokens under a fixed number of counters, each count with its bound: [`HeavyFold`], [`check_heavy`], [`MAX_COUNTERS`], [`MAX_TOKEN`], implemented
+//! - TALLY-ASSOCIATION the association ratio of two words from their counts: the order exact, the logarithm enclosed: [`Association`], [`order`], [`check_association`], [`check_enclosure`], [`PLACES`], implemented
 //!
 //! **Tokens are values handed in.** A token is any text of at most [`MAX_TOKEN`] bytes, the
 //! empty text included. Two tokens are the same when their bytes are: nothing is split, folded
@@ -29,8 +30,11 @@
 //! **A fold is a claim until checked.** [`check_pairs`] and [`check_heavy`] count again from the
 //! input with code of their own and compare.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::ground::lex::{pair_likelihood, LogLikelihood};
+use crate::ground::num::{log2_fixed, Rational, LOG2_FRAC_BITS};
 use crate::ground::text::{field, hex, sha256, Fields};
 use crate::Error;
 
@@ -987,6 +991,616 @@ pub fn check_heavy<S: AsRef<str>>(tokens: &[S], fold: &HeavyFold) -> bool {
     })
 }
 
+// ---------------------------------------------------------------------------------------------
+// TALLY-ASSOCIATION
+// ---------------------------------------------------------------------------------------------
+
+const OP_ASSOCIATION: &str = "the association";
+
+/// The binary places of each end of an [`Association`]'s enclosures: every end is a whole
+/// multiple of 2⁻⁴⁸, the places of [`LOG2_FRAC_BITS`].
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::tally::{Association, PLACES};
+/// let (lower, _) = Association::new(2, 1, 2, 12, 4)?.information()?;
+/// assert_eq!((1i128 << PLACES) % lower.denominator(), 0); // a whole multiple of 2^-48
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub const PLACES: u32 = LOG2_FRAC_BITS;
+
+/// The association ratio of two words (TALLY-ASSOCIATION), held as its four counts and the reach
+/// they were counted at: how often the second word follows the first within the reach (`pair`),
+/// how often each occurs (`first`, `second`), and how many tokens were counted (`tokens`).
+///
+/// This is the measure of Church and Hanks (1990, §4): log₂ of `P(x, y) / (P(x) P(y))`, each
+/// probability a count over the size of the corpus, so the ratio is `pair · tokens / (first ·
+/// second)`. Their window of `w` words is a reach of `w − 1`, and their adjustment for the
+/// window, the pair divided by `w − 1`, is [`adjusted`](Self::adjusted). Two associations are
+/// ordered, and a ratio is tested against a whole number of bits, by whole numbers alone
+/// ([`order`], [`exceeds`](Self::exceeds)); the logarithm is given as two fractions with the
+/// value between them ([`information`](Self::information)).
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::tally::{Association, PairFold};
+///
+/// // Church and Hanks's sentence: "from" follows "prohibited" twice within a window of five.
+/// let words = "Library workers were prohibited from saving books from this heap of ruins";
+/// let mut fold = PairFold::new(4, 1_000)?;
+/// fold.push(&words.split(' ').collect::<Vec<_>>())?;
+/// let a = Association::of(&fold, "prohibited", "from")?;
+/// assert_eq!((a.pair(), a.first(), a.second(), a.tokens()), (2, 1, 2, 12));
+/// assert_eq!(a.ratio()?, Rational::integer(12));
+/// assert!(a.exceeds(3) && !a.exceeds(4)); // 2^3 < 12 < 2^4
+/// let (lower, upper) = a.information()?;  // log₂ 12 = 3.58496…
+/// assert!(lower < upper && upper.checked_sub(&lower)? <= Rational::new(1, 1 << 44)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Association {
+    pair: u64,
+    first: u64,
+    second: u64,
+    tokens: u64,
+    reach: u32,
+}
+
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
+impl Association {
+    /// An association from its five numbers.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`], in this order, where the reach is outside 1 to [`MAX_REACH`];
+    /// a word never occurs (`first` or `second` is 0); a word is counted more often than there
+    /// are tokens; or the pair is counted more often than the reach allows, `pair` past
+    /// `reach · min(first, second)`. Whether the counts come from one text is not `new`'s to
+    /// tell: [`check_association`] asks it of the marks.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::tally::Association;
+    /// assert!(Association::new(2, 1, 2, 12, 4).is_ok());
+    /// assert!(Association::new(1, 1, 1, 1, 0).is_err()); // no reach
+    /// assert!(Association::new(0, 0, 1, 1, 1).is_err()); // a word that never occurs
+    /// assert!(Association::new(2, 1, 2, 12, 1).is_err()); // two pairs from one word, reach 1
+    /// ```
+    pub fn new(pair: u64, first: u64, second: u64, tokens: u64, reach: u32) -> Result<Self, Error> {
+        let counts = || format!("pair {pair}, first {first}, second {second}, tokens {tokens}");
+        if reach == 0 || reach > MAX_REACH {
+            return Err(outside(
+                OP_ASSOCIATION,
+                format!("a reach of {reach}; it is 1 to {MAX_REACH}"),
+            ));
+        }
+        if first == 0 || second == 0 {
+            return Err(outside(
+                OP_ASSOCIATION,
+                format!("a word never occurs: {}", counts()),
+            ));
+        }
+        if first > tokens || second > tokens {
+            return Err(outside(
+                OP_ASSOCIATION,
+                format!(
+                    "a word is counted more often than there are tokens: {}",
+                    counts()
+                ),
+            ));
+        }
+        if u128::from(pair) > u128::from(reach) * u128::from(first.min(second)) {
+            return Err(outside(
+                OP_ASSOCIATION,
+                format!(
+                    "the pair is counted more often than a reach of {reach} allows: {}",
+                    counts()
+                ),
+            ));
+        }
+        Ok(Self {
+            pair,
+            first,
+            second,
+            tokens,
+            reach,
+        })
+    }
+
+    /// The association of two tokens in a [`PairFold`]: its pair count, the two tokens' counts,
+    /// its tokens and its reach.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`] where either token never occurs in the fold, an empty fold
+    /// included, or the fold's counts are ones [`new`](Self::new) refuses.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::tally::{Association, PairFold};
+    /// let mut fold = PairFold::new(1, 100)?;
+    /// fold.push(&["new", "york", "new", "jersey"])?;
+    /// assert_eq!(Association::of(&fold, "new", "york")?, Association::new(1, 2, 1, 4, 1)?);
+    /// assert!(Association::of(&fold, "new", "delhi").is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn of(fold: &PairFold, first: &str, second: &str) -> Result<Self, Error> {
+        let (a, b) = (fold.count(first), fold.count(second));
+        if a == 0 || b == 0 {
+            let which = if a == 0 { "first" } else { "second" };
+            return Err(outside(
+                OP_ASSOCIATION,
+                format!("the {which} token never occurs in the fold"),
+            ));
+        }
+        Self::new(fold.pair(first, second), a, b, fold.tokens(), fold.reach())
+    }
+
+    /// How often the second word follows the first within the reach, with no cut between.
+    pub const fn pair(&self) -> u64 {
+        self.pair
+    }
+
+    /// How often the first word occurs.
+    pub const fn first(&self) -> u64 {
+        self.first
+    }
+
+    /// How often the second word occurs.
+    pub const fn second(&self) -> u64 {
+        self.second
+    }
+
+    /// How many tokens were counted.
+    pub const fn tokens(&self) -> u64 {
+        self.tokens
+    }
+
+    /// The reach the pair was counted at, 1 to [`MAX_REACH`]: a window of `w` words is a reach
+    /// of `w − 1`.
+    pub const fn reach(&self) -> u32 {
+        self.reach
+    }
+
+    /// The numbers of the ratio, reduced against each other in a fixed order: `pair` against
+    /// `first`, `second` and (adjusted) the reach, then `tokens` the same. No numerator number
+    /// then shares a factor with a denominator number.
+    fn reduced(&self, adjusted: bool) -> ([u64; 2], [u64; 3]) {
+        let mut top = [self.pair, self.tokens];
+        let mut bottom = [
+            self.first,
+            self.second,
+            if adjusted { u64::from(self.reach) } else { 1 },
+        ];
+        for t in &mut top {
+            for b in &mut bottom {
+                let g = gcd(*t, *b);
+                if g > 1 {
+                    (*t, *b) = (*t / g, *b / g);
+                }
+            }
+        }
+        (top, bottom)
+    }
+
+    /// The ratio `pair · tokens / (first · second)`, in lowest terms.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Overflow`] where, in lowest terms, its numerator or denominator passes `i128`,
+    /// which needs counts of 2⁶³ or more.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::num::Rational;
+    /// use fastwsp::ground::tally::Association;
+    /// assert_eq!(Association::new(463, 13046, 20693, 44344077, 1)?.ratio()?,
+    ///            Rational::new(20531307651, 269960878)?);
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn ratio(&self) -> Result<Rational, Error> {
+        let ([c, n], [a, b, _]) = self.reduced(false);
+        let product = |x: u64, y: u64| {
+            i128::try_from(u128::from(x) * u128::from(y)).map_err(|_| Error::Overflow {
+                operation: OP_ASSOCIATION,
+            })
+        };
+        Rational::new(product(c, n)?, product(a, b)?)
+    }
+
+    /// Whether the ratio is above `2^bits`, exactly: `pair · tokens > 2^bits · first · second`,
+    /// by whole numbers, for every `bits`. Church and Hanks observe, "as a very rough rule of
+    /// thumb", that "pairs with I(x, y) > 3 tend to be interesting": that comparison is
+    /// `exceeds(3)`. It is total; with a pair of 0 it is false.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::tally::Association;
+    /// let set_off = Association::new(463, 13046, 20693, 44344077, 1)?;
+    /// assert!(set_off.exceeds(6) && !set_off.exceeds(7)); // "more than 2^6 = 64 times"
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn exceeds(&self, bits: i32) -> bool {
+        let top = u128::from(self.pair) * u128::from(self.tokens);
+        let bottom = u128::from(self.first) * u128::from(self.second);
+        let length = |v: u128| 128 - v.leading_zeros();
+        if top == 0 {
+            return false;
+        }
+        let shift = bits.unsigned_abs();
+        if bits >= 0 {
+            // top > bottom · 2^bits, where bottom · 2^bits ≥ 2^128 > top once its length passes 128.
+            length(bottom) + shift <= 128 && top > bottom << shift
+        } else {
+            length(top) + shift > 128 || top << shift > bottom
+        }
+    }
+
+    /// Two fractions with `log₂ ratio` between them, each a whole multiple of 2⁻⁴⁸, at most
+    /// 2⁻⁴⁴ apart, and one exact number where the ratio is a power of two. The same on every
+    /// platform: each reduced count is a point where it is a power of two, and otherwise the
+    /// interval `[L − 1, L + 3]` in units of 2⁻⁴⁸ about `L =` [`log2_fixed`] of it, and the ends
+    /// are their sums.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`] where the pair is 0: a pair never seen has no logarithm.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::num::Rational;
+    /// use fastwsp::ground::tally::Association;
+    /// let exact = Association::new(1, 2, 2, 8, 1)?; // the ratio is 2
+    /// assert_eq!(exact.information()?, (Rational::integer(1), Rational::integer(1)));
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn information(&self) -> Result<(Rational, Rational), Error> {
+        self.enclose(false)
+    }
+
+    /// Two fractions with `log₂(ratio / reach)` between them, Church and Hanks's adjustment for
+    /// the window (dividing the pair by `w − 1`, p. 24), each a whole multiple of 2⁻⁴⁸ and at
+    /// most 20 units of 2⁻⁴⁸ apart. At a reach of 1 they are those of
+    /// [`information`](Self::information).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`] where the pair is 0.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::num::Rational;
+    /// use fastwsp::ground::tally::Association;
+    /// let (lower, upper) = Association::new(2, 1, 2, 12, 4)?.adjusted()?; // log₂ 3
+    /// assert!(lower < Rational::new(1585, 1000)? && Rational::new(1584, 1000)? < upper);
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn adjusted(&self) -> Result<(Rational, Rational), Error> {
+        self.enclose(true)
+    }
+
+    fn enclose(&self, adjusted: bool) -> Result<(Rational, Rational), Error> {
+        if self.pair == 0 {
+            return Err(outside(
+                OP_ASSOCIATION,
+                "the pair was never seen, so it has no logarithm",
+            ));
+        }
+        let (top, bottom) = self.reduced(adjusted);
+        let term = |m: u64| -> Result<(i128, i128), Error> {
+            if m.is_power_of_two() {
+                let e = i128::from(m.trailing_zeros()) << PLACES;
+                return Ok((e, e));
+            }
+            let l = log2_fixed(&Rational::integer(i128::from(m)), PLACES)?;
+            Ok((l - 1, l + 3))
+        };
+        let (mut lower, mut upper) = (0i128, 0i128);
+        for m in top {
+            let (lo, hi) = term(m)?;
+            (lower, upper) = (lower + lo, upper + hi);
+        }
+        for m in bottom {
+            let (lo, hi) = term(m)?;
+            (lower, upper) = (lower - hi, upper - lo);
+        }
+        let unit = 1i128 << PLACES;
+        Ok((Rational::new(lower, unit)?, Rational::new(upper, unit)?))
+    }
+
+    /// Dunning's log-likelihood ratio of the pair, as the lexicon gives it for these four
+    /// counts: [`pair_likelihood`]`(pair, first, second, tokens)`, its value or its refusal
+    /// unchanged. Its two binomials are those of adjacent tokens, so only a reach of 1 has it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`] where the reach is not 1; otherwise whatever
+    /// [`pair_likelihood`] refuses, with its own operation.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::tally::Association;
+    /// // Dunning's Table 2: "the swiss", 270.72.
+    /// let swiss = Association::new(110, 2552, 221, 31777, 1)?.likelihood()?;
+    /// assert_eq!(swiss.counts(), (110, 2552, 111, 29225));
+    /// assert!((swiss.ratio().lo() - 270.72).abs() < 0.005);
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn likelihood(&self) -> Result<LogLikelihood, Error> {
+        if self.reach != 1 {
+            return Err(outside(
+                OP_ASSOCIATION,
+                format!(
+                    "the likelihood ratio compares adjacent tokens, and the reach is {}",
+                    self.reach
+                ),
+            ));
+        }
+        pair_likelihood(self.pair, self.first, self.second, self.tokens)
+    }
+
+    /// The association's one byte form, as ledger fields: `record tally-association`, `reach`,
+    /// `pair`, `first`, `second` and `tokens`, each number decimal. Between 79 and 162 bytes.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = field("record", "tally-association");
+        out.extend(field("reach", &self.reach.to_string()));
+        out.extend(field("pair", &self.pair.to_string()));
+        out.extend(field("first", &self.first.to_string()));
+        out.extend(field("second", &self.second.to_string()));
+        out.extend(field("tokens", &self.tokens.to_string()));
+        out
+    }
+
+    /// The SHA-256 of [`bytes`](Self::bytes), in lower-case hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+
+    /// The association these bytes write.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`] where the bytes are not ledger fields; the first field is not
+    /// `record tally-association`; a field is missing, out of place or left over; a number does
+    /// not read; the five numbers are ones [`new`](Self::new) refuses; or the bytes are not the
+    /// ones the association writes back, as a number with a leading zero is not.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::tally::Association;
+    /// let a = Association::new(2, 1, 2, 12, 4)?;
+    /// assert_eq!(Association::read(&a.bytes())?, a);
+    /// assert!(Association::read(b"record 17\ntally-association\n").is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut fields = Fields::of(bytes, OP_ASSOCIATION)?;
+        fields.header("tally-association")?;
+        let reach: u32 = fields.number("reach")?;
+        let pair: u64 = fields.number("pair")?;
+        let first: u64 = fields.number("first")?;
+        let second: u64 = fields.number("second")?;
+        let tokens: u64 = fields.number("tokens")?;
+        fields.end()?;
+        let value = Self::new(pair, first, second, tokens, reach)?;
+        fields.written_back(&value.bytes(), bytes)?;
+        Ok(value)
+    }
+}
+
+/// The order of two associations by the ratio divided by the reach, exactly: the fractions
+/// `pair · tokens / (reach · first · second)` compared by whole numbers, each side a product of
+/// five counts held in five 64-bit words. It never refuses, and it decides where the two
+/// enclosures overlap. Where the reaches are equal it is the order of the two ratios; an
+/// association with a pair of 0 is below every one with a pair, and equal to every other with
+/// none.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::tally::{order, Association};
+/// use std::cmp::Ordering;
+/// let l = Association::new((1 << 50) - 1, 1 << 50, 1 << 50, 1 << 62, 1)?;
+/// let m = Association::new((1 << 50) - 2, 1 << 50, 1 << 50, 1 << 62, 1)?;
+/// assert_eq!(l.information()?, m.information()?); // the enclosures cannot tell them apart
+/// assert_eq!(order(&l, &m), Ordering::Greater);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn order(left: &Association, right: &Association) -> Ordering {
+    // c · n · r′ · a′ · b′ against c′ · n′ · r · a · b, in five words, least significant first.
+    let product = |factors: [u64; 5]| {
+        let mut words = [0u64; 5];
+        words[0] = 1;
+        for f in factors {
+            let mut carry = 0u128;
+            for w in &mut words {
+                let v = u128::from(*w) * u128::from(f) + carry;
+                *w = v as u64;
+                carry = v >> 64;
+            }
+        }
+        words
+    };
+    let (l, r) = (left, right);
+    let lhs = product([l.pair, l.tokens, u64::from(r.reach), r.first, r.second]);
+    let rhs = product([r.pair, r.tokens, u64::from(l.reach), l.first, l.second]);
+    lhs.iter().rev().cmp(rhs.iter().rev())
+}
+
+/// Whether these counts are the association of `first` and `second` in the marks: counted again
+/// with code of its own, a `None` being a cut. Both words must be tokens of the marks; then the
+/// tokens, each word's count and the pairs within the association's reach with no cut between
+/// are counted in one pass and compared with the association's: each mark of `second` adds the
+/// marks of `first` within the reach before it since the last cut, a count the pass keeps by
+/// adding the mark it reaches and taking away the one the reach leaves behind. Each mark is read
+/// at most three times, whatever the reach. It is total.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::tally::{check_association, Association};
+/// let marks = [Some("new"), Some("york"), None, Some("new"), Some("york")];
+/// let a = Association::new(2, 2, 2, 4, 1)?;
+/// assert!(check_association(&marks, "new", "york", &a));
+/// assert!(!check_association(&marks, "new", "delhi", &a));
+/// assert!(!check_association(&marks, "new", "york", &Association::new(1, 2, 2, 4, 1)?));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_association<S: AsRef<str>>(
+    marks: &[Option<S>],
+    first: &str,
+    second: &str,
+    association: &Association,
+) -> bool {
+    let is = |i: usize, word: &str| marks[i].as_ref().is_some_and(|m| m.as_ref() == word);
+    let (mut tokens, mut x, mut y, mut pairs) = (0u64, 0u64, 0u64, 0u64);
+    let reach = association.reach() as usize;
+    // `behind`: the marks of `first` in [max(since, j − reach), j), `since` the place after the
+    // last cut.
+    let (mut behind, mut since) = (0u64, 0usize);
+    for (j, mark) in marks.iter().enumerate() {
+        if mark.is_none() {
+            (behind, since) = (0, j + 1);
+            continue;
+        }
+        tokens += 1;
+        if is(j, second) {
+            y += 1;
+            pairs += behind;
+        }
+        if is(j, first) {
+            x += 1;
+            behind += 1;
+        }
+        if j - since >= reach && is(j - reach, first) {
+            behind -= 1;
+        }
+    }
+    x >= 1
+        && y >= 1
+        && (pairs, x, y, tokens)
+            == (
+                association.pair(),
+                association.first(),
+                association.second(),
+                association.tokens(),
+            )
+}
+
+/// Whether `lower` and `upper` hold `log₂ ratio` (or, `adjusted`, `log₂(ratio / reach)`) between
+/// them, decided with code of its own: no logarithm, no reduction and no call of the
+/// association's methods beyond its five counts. The pair must be at least 1 and each end a
+/// whole multiple of 2⁻⁴⁸, `lower ≤ upper`. Each count, reduced in the same order as the method
+/// reduces it by a loop of its own, gets an interval of its own: a point at a power of two, and
+/// otherwise the exponents of two runs of 48 squarings of its mantissa, held with 126 binary
+/// places, one rounded down and one up. True is a proof that the ends hold the value; false
+/// means not confirmed, and the method's own ends are always confirmed. An end too large to
+/// scale is decided by its sign. It is total.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::tally::{check_enclosure, Association};
+/// let a = Association::new(2, 1, 2, 12, 4)?;
+/// let (lower, upper) = a.information()?;
+/// assert!(check_enclosure(&a, false, &lower, &upper));
+/// assert!(!check_enclosure(&a, true, &lower, &upper)); // log₂ 3 is 2 below
+/// assert!(check_enclosure(&a, false, &Rational::integer(3), &Rational::integer(4)));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_enclosure(
+    association: &Association,
+    adjusted: bool,
+    lower: &Rational,
+    upper: &Rational,
+) -> bool {
+    const P: u32 = 48;
+    // An end in units of 2^−48: Ok(units), or Err(sign) where it is too large to scale.
+    let units = |end: &Rational| -> Option<Result<i128, bool>> {
+        let d = end.denominator();
+        (d > 0 && d.count_ones() == 1 && d <= 1 << P)
+            .then(|| (end.numerator().checked_mul((1i128 << P) / d)).ok_or(end.numerator() > 0))
+    };
+    let (Some(lo), Some(hi)) = (units(lower), units(upper)) else {
+        return false;
+    };
+    if association.pair() == 0 || lower > upper {
+        return false;
+    }
+    let reach = if adjusted {
+        u64::from(association.reach())
+    } else {
+        1
+    };
+    let mut top = [association.pair(), association.tokens()];
+    let mut bottom = [association.first(), association.second(), reach];
+    for t in &mut top {
+        for b in &mut bottom {
+            let (mut p, mut q) = (*t, *b);
+            while q != 0 {
+                (p, q) = (q, p % q);
+            }
+            (*t, *b) = (*t / p, *b / p);
+        }
+    }
+    // A count's interval in units: [E₁, E₂ + 1], E₁ and E₂ the exponents of m^(2^48) rounded
+    // down and up, or a point at a power of two.
+    let term = |m: u64| -> (i128, i128) {
+        let k = 63 - m.leading_zeros();
+        if m.count_ones() == 1 {
+            return (i128::from(k) << P, i128::from(k) << P);
+        }
+        let run = |up: bool| {
+            let (mut x, mut e) = (u128::from(m) << (126 - k), i128::from(k));
+            for _ in 0..P {
+                // x² in two 128-bit words, from x's two 64-bit halves.
+                let (x1, x0) = (x >> 64, x & u128::from(u64::MAX));
+                let (square0, cross) = (x0 * x0, 2 * x1 * x0);
+                let low = square0.wrapping_add(cross << 64);
+                let high = x1 * x1 + (cross >> 64) + u128::from(low < square0);
+                x = (high << 2) | (low >> 126);
+                x += u128::from(up && low & ((1 << 126) - 1) != 0);
+                e *= 2;
+                if x >> 127 == 1 {
+                    x = (x >> 1) + u128::from(up && x & 1 == 1);
+                    e += 1;
+                }
+            }
+            e
+        };
+        (run(false), run(true) + 1)
+    };
+    let (mut l, mut u) = (0i128, 0i128);
+    for m in top {
+        let (a, b) = term(m);
+        (l, u) = (l + a, u + b);
+    }
+    for m in bottom {
+        let (a, b) = term(m);
+        (l, u) = (l - b, u - a);
+    }
+    lo.map_or_else(|positive| !positive, |v| v <= l)
+        && hi.map_or_else(|positive| positive, |v| u <= v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1911,5 +2525,757 @@ mod tests {
             &tokens[..6],
             &HeavyFold::read(Y1).expect("it reads")
         ));
+    }
+}
+
+#[cfg(test)]
+mod association_tests {
+    use super::*;
+    use crate::ground::num::Scalar;
+
+    const M: u64 = u64::MAX;
+
+    fn a(pair: u64, first: u64, second: u64, tokens: u64, reach: u32) -> Association {
+        Association::new(pair, first, second, tokens, reach).unwrap()
+    }
+
+    /// An end in units of 2^−48.
+    fn units(r: &Rational) -> i128 {
+        assert_eq!(
+            (1i128 << 48) % r.denominator(),
+            0,
+            "{r} is not a multiple of 2^-48"
+        );
+        r.numerator() * ((1i128 << 48) / r.denominator())
+    }
+
+    fn ends(e: (Rational, Rational)) -> (i128, i128) {
+        (units(&e.0), units(&e.1))
+    }
+
+    fn as_f64(units: i128) -> f64 {
+        units as f64 / (1u64 << 48) as f64
+    }
+
+    fn outside(r: Result<Association, Error>) -> bool {
+        matches!(r, Err(Error::OutsideDomain { operation, .. }) if operation == OP_ASSOCIATION)
+    }
+
+    fn words(text: &str) -> Vec<&str> {
+        text.split(' ').collect()
+    }
+
+    fn fold_of(marks: &[Option<&str>], reach: u32) -> PairFold {
+        let mut fold = PairFold::new(reach, 1 << 20).unwrap();
+        let mut run: Vec<&str> = Vec::new();
+        for m in marks {
+            match m {
+                Some(t) => run.push(t),
+                None => {
+                    fold.push(&run).unwrap();
+                    fold.cut().unwrap();
+                    run.clear();
+                }
+            }
+        }
+        fold.push(&run).unwrap();
+        fold
+    }
+
+    #[test]
+    fn the_sources_sentence_v1() {
+        let marks: Vec<Option<&str>> =
+            words("Library workers were prohibited from saving books from this heap of ruins")
+                .into_iter()
+                .map(Some)
+                .collect();
+        let at4 = Association::of(&fold_of(&marks, 4), "prohibited", "from").unwrap();
+        assert_eq!(at4, a(2, 1, 2, 12, 4));
+        let at3 = Association::of(&fold_of(&marks, 3), "prohibited", "from").unwrap();
+        assert_eq!(at3.pair(), 1);
+        assert_eq!(at4.ratio().unwrap(), Rational::integer(12));
+        assert!(at4.exceeds(3) && !at4.exceeds(4));
+        assert_eq!(
+            ends(at4.information().unwrap()),
+            (1009077236399061, 1009077236399065)
+        );
+        assert_eq!(
+            ends(at4.adjusted().unwrap()),
+            (446127282977749, 446127282977753)
+        );
+        assert_eq!(
+            at4.bytes(),
+            b"record 17\ntally-association\nreach 1\n4\npair 1\n2\nfirst 1\n1\nsecond 1\n2\ntokens 2\n12\n"
+        );
+        assert_eq!(
+            at4.digest(),
+            "1caedc450f96e8242a8f4535afb04538a31f272d8f901e88ae2ec6ddb7c7955e"
+        );
+        assert!(check_association(&marks, "prohibited", "from", &at4));
+        assert!(check_association(&marks, "prohibited", "from", &at3));
+        // Reach 3's counts claimed at reach 4 are not the marks' association.
+        assert!(!check_association(
+            &marks,
+            "prohibited",
+            "from",
+            &a(1, 1, 2, 12, 4)
+        ));
+    }
+
+    #[test]
+    fn the_sources_table_4_v2_and_v3() {
+        // set (13,046 in 44,344,077) followed by: up, off, out, on, in, about.
+        let rows: [(u64, u64, f64, i128, i128); 6] = [
+            (64601, 2713, 7.3, 2014607218940403, 2014607218940419),
+            (20693, 463, 6.2, 1758917807693099, 1758917807693115),
+            (47956, 301, 4.4, 1242744148951105, 1242744148951121),
+            (258170, 162, 1.1, 307597636773270, 307597636773286),
+            (739932, 795, 1.8, 525991177703575, 525991177703591),
+            (82319, 16, -0.6, -168327571934397, -168327571934385),
+        ];
+        for (second, pair, printed, lo, hi) in rows {
+            let v = a(pair, 13046, second, 44344077, 1);
+            assert_eq!(ends(v.information().unwrap()), (lo, hi));
+            assert!(check_enclosure(
+                &v,
+                false,
+                &v.information().unwrap().0,
+                &v.information().unwrap().1
+            ));
+            let value = as_f64(lo);
+            if second == 64601 {
+                // "set up": its printed counts give 7.157, where the page prints 7.3.
+                assert!((value - printed).abs() > 0.1, "{value}");
+            } else {
+                assert!((value - printed).abs() < 0.07, "{second}: {value}");
+            }
+        }
+        let off = a(463, 13046, 20693, 44344077, 1);
+        assert_eq!(off.bytes().len(), 96);
+        assert_eq!(
+            off.digest(),
+            "a791ad94e0c1e36cf45b5a7bd614bdbff9c69c413b4676d15a1827445afe7893"
+        );
+        assert!(off.exceeds(6) && !off.exceeds(7));
+        assert_eq!(
+            off.ratio().unwrap(),
+            Rational::new(20531307651, 269960878).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_sources_section_7_v4_and_tables_3_and_7_v5() {
+        let v = a(7, 84, 481, 4112943, 1);
+        assert_eq!(v.ratio().unwrap(), Rational::new(1370981, 1924).unwrap());
+        assert_eq!(
+            ends(v.information().unwrap()),
+            (2667505720907643, 2667505720907651)
+        );
+        let w = a(29, 660, 195, 4112943, 1);
+        assert_eq!(w.ratio().unwrap(), Rational::new(39758449, 42900).unwrap());
+        assert_eq!(
+            ends(w.information().unwrap()),
+            (2774236543007371, 2774236543007387)
+        );
+        let n = 15_000_000;
+        let table_3: [(u64, u64, u64, f64); 13] = [
+            (12, 111, 621, 11.3),
+            (8, 1105, 44, 11.3),
+            (30, 1105, 241, 10.7),
+            (8, 1105, 154, 9.4),
+            (6, 275, 621, 9.0),
+            (11, 1105, 317, 8.9),
+            (25, 621, 1407, 8.7),
+            (6, 621, 350, 8.7),
+            (19, 1105, 676, 8.6),
+            (6, 241, 1105, 8.4),
+            (6, 621, 73785, 0.96),
+            (41, 284690, 1105, 0.95),
+            (12, 84716, 1105, 0.93),
+        ];
+        for (i, (pair, first, second, printed)) in table_3.into_iter().enumerate() {
+            let v = a(pair, first, second, n, 1);
+            let (lo, _) = ends(v.information().unwrap());
+            assert!((as_f64(lo) - printed).abs() < 0.1, "{i}");
+            assert_eq!(v.exceeds(3), i < 10, "{i}");
+        }
+        assert_eq!(
+            ends(a(6, 621, 73785, n, 1).information().unwrap()),
+            (274137563607526, 274137563607538)
+        );
+        // "from 0.96 down to - 1.04": the window's adjustment at reach 4 is 2 bits.
+        let wide = a(6, 621, 73785, n, 4);
+        assert_eq!(
+            ends(wide.adjusted().unwrap()),
+            (-288812389813786, -288812389813774)
+        );
+        let table_7: [(u64, u64, f64); 30] = [
+            (6, 170, 9.5),
+            (6, 180, 9.4),
+            (37, 1697, 8.8),
+            (6, 301, 8.7),
+            (7, 447, 8.3),
+            (20, 2001, 7.7),
+            (64, 6776, 7.6),
+            (36, 4875, 7.2),
+            (8, 1668, 6.6),
+            (7, 1719, 6.4),
+            (6, 1481, 6.4),
+            (9, 2590, 6.2),
+            (6, 2311, 5.7),
+            (6, 2387, 5.7),
+            (7, 3141, 5.5),
+            (24, 10880, 5.5),
+            (39, 20846, 5.3),
+            (8, 4398, 5.2),
+            (6, 3513, 5.1),
+            (7, 4590, 5.0),
+            (7, 5798, 4.6),
+            (7, 6028, 4.6),
+            (15, 13010, 4.6),
+            (8, 7434, 4.5),
+            (15, 14296, 4.4),
+            (64, 61262, 4.4),
+            (23, 23258, 4.3),
+            (25, 27367, 4.2),
+            (8, 9249, 4.1),
+            (6, 7114, 4.1),
+        ];
+        for (pair, second, printed) in table_7 {
+            let v = a(pair, 724, second, n, 1);
+            let (lo, _) = ends(v.information().unwrap());
+            assert!((as_f64(lo) - printed).abs() < 0.1, "{second}");
+            assert!(v.exceeds(3));
+        }
+    }
+
+    #[test]
+    fn powers_of_two_are_exact_and_the_extremes_hold_v6_v7() {
+        let point = |v: Association, e: i128| {
+            assert_eq!(ends(v.information().unwrap()), (e << 48, e << 48));
+        };
+        point(a(1, 2, 2, 8, 1), 1);
+        point(a(1, 2, 4, 8, 1), 0);
+        point(a(1, 4, 4, 8, 1), -1);
+        point(a(M, M, M, M, 1), 0);
+        assert_eq!(
+            ends(a(1, 1, 1, M, 1).information().unwrap()),
+            (18014398509481982, 18014398509481986)
+        );
+        assert_eq!(
+            ends(a(1, M, M, M, 1).information().unwrap()),
+            (-18014398509481986, -18014398509481982)
+        );
+        assert_eq!(
+            ends(a(1, M, M, M, 1024).adjusted().unwrap()),
+            (-20829148276588546, -20829148276588542)
+        );
+        let huge = a(M, 1 << 63, 1 << 63, M, 1024);
+        assert!(matches!(huge.ratio(), Err(Error::Overflow { .. })));
+        assert_eq!(
+            ends(huge.adjusted().unwrap()),
+            (-2251799813685252, -2251799813685244)
+        );
+        assert_eq!(order(&huge, &huge), Ordering::Equal);
+        // (2^64 − 1)² / 2^126 is just below 4.
+        assert!(huge.exceeds(1) && !huge.exceeds(2));
+        let longest = a(M, M, M, M, 1024);
+        assert_eq!(longest.bytes().len(), 162);
+        assert_eq!(
+            longest.digest(),
+            "5fc5568295cfea3ab41bdea97c54b5a06a89513043f7034577cd73384566bac3"
+        );
+        assert!(Association::new(1, 1, 1, 1, 1024).is_ok());
+        assert!(outside(Association::new(1, 1, 1, 1, 1025)));
+        let one = a(1, 1, 1, 1, 1);
+        assert!(one.exceeds(i32::MIN) && !one.exceeds(i32::MAX));
+        // One element: x at reach 1.
+        let lone = Association::of(&fold_of(&[Some("x")], 1), "x", "x").unwrap();
+        assert_eq!(lone, a(0, 1, 1, 1, 1));
+        assert_eq!(lone.bytes().len(), 79);
+        assert_eq!(lone.ratio().unwrap(), Rational::integer(0));
+        assert!((-300..300).all(|t| !lone.exceeds(t)));
+        assert!(!lone.exceeds(i32::MIN) && !lone.exceeds(i32::MAX));
+        for r in [lone.information(), lone.adjusted()] {
+            assert!(
+                matches!(r, Err(Error::OutsideDomain { operation, .. }) if operation == OP_ASSOCIATION)
+            );
+        }
+        assert!(
+            matches!(lone.likelihood(), Err(Error::OutsideDomain { operation, .. }) if operation != OP_ASSOCIATION)
+        );
+        assert_eq!(order(&lone, &one), Ordering::Less);
+        assert_eq!(order(&lone, &a(0, 5, 5, 9, 3)), Ordering::Equal);
+        // Empty.
+        let empty = PairFold::new(1, 10).unwrap();
+        assert!(outside(Association::of(&empty, "x", "x")));
+        assert!(!check_association::<&str>(&[], "x", "x", &one));
+        assert_eq!(std::mem::size_of::<Association>(), 40);
+    }
+
+    #[test]
+    fn the_order_decides_where_the_enclosures_cannot_v8() {
+        let l = a((1 << 50) - 1, 1 << 50, 1 << 50, 1 << 62, 1);
+        let m = a((1 << 50) - 2, 1 << 50, 1 << 50, 1 << 62, 1);
+        assert_eq!(
+            l.ratio().unwrap(),
+            Rational::new(1125899906842623, 274877906944).unwrap()
+        );
+        assert_eq!(
+            m.ratio().unwrap(),
+            Rational::new(562949953421311, 137438953472).unwrap()
+        );
+        assert_eq!(
+            ends(l.information().unwrap()),
+            (3377699720527870, 3377699720527874)
+        );
+        assert_eq!(l.information().unwrap(), m.information().unwrap());
+        assert_eq!(order(&l, &m), Ordering::Greater);
+        assert_eq!(order(&m, &l), Ordering::Less);
+    }
+
+    #[test]
+    fn the_likelihood_is_dunnings_unchanged_v9() {
+        type Four = (u64, u64, u64, u64);
+        let rows: [(f64, Four, Four); 5] = [
+            (270.72, (110, 2552, 221, 31777), (110, 2552, 111, 29225)),
+            (263.90, (29, 42, 152, 31777), (29, 42, 123, 31735)),
+            (256.84, (31, 54, 170, 31777), (31, 54, 139, 31723)),
+            (167.23, (10, 10, 13, 31777), (10, 10, 3, 31767)),
+            (157.21, (76, 180, 2552, 31777), (76, 180, 2476, 31597)),
+        ];
+        for (printed, (c, x, y, n), counts) in rows {
+            let v = a(c, x, y, n, 1);
+            let found = v.likelihood().unwrap();
+            assert_eq!(found, pair_likelihood(c, x, y, n).unwrap());
+            assert_eq!(found.counts(), counts);
+            let r = found.ratio();
+            assert!(
+                r.lo() - 0.005 <= printed && printed <= r.hi() + 0.005,
+                "{printed}"
+            );
+        }
+        assert!(matches!(
+            a(1, 1, 1, 2, 2).likelihood(),
+            Err(Error::OutsideDomain { operation, .. }) if operation == OP_ASSOCIATION
+        ));
+        // "x x": first + second − pair is 3, past 2 tokens; pair_likelihood refuses, as it does.
+        let xx = a(1, 2, 2, 2, 1);
+        assert_eq!(
+            format!("{:?}", xx.likelihood()),
+            format!("{:?}", pair_likelihood(1, 2, 2, 2))
+        );
+        assert!(xx.likelihood().is_err());
+    }
+
+    #[test]
+    fn the_spare_unit_is_used_v10() {
+        let m = 12146769u64;
+        assert_eq!(
+            log2_fixed(&Rational::integer(i128::from(m)), 48).unwrap(),
+            6624251601652714
+        );
+        let v = a(1, 1, 1, m, 1);
+        assert_eq!(v.ratio().unwrap(), Rational::integer(12146769));
+        let (lo, hi) = v.information().unwrap();
+        assert_eq!(
+            (units(&lo), units(&hi)),
+            (6624251601652713, 6624251601652717)
+        );
+        assert!(check_enclosure(&v, false, &lo, &hi));
+        assert_eq!(v.bytes().len(), 86);
+        assert_eq!(
+            v.digest(),
+            "a78f1b8b9d52e1469c3b2fbd700a6bdc3df375478679c8840ea384d6eb518b06"
+        );
+    }
+
+    #[test]
+    fn new_refuses_in_its_order() {
+        let reason = |r: Result<Association, Error>| match r {
+            Err(Error::OutsideDomain { operation, reason }) if operation == OP_ASSOCIATION => {
+                reason
+            }
+            other => panic!("{other:?}"),
+        };
+        assert!(reason(Association::new(1, 1, 1, 1, 0)).contains("a reach of 0"));
+        // The reach comes first, then a word that never occurs, then the tokens, then the pair.
+        assert!(reason(Association::new(9, 0, 0, 0, 0)).contains("reach"));
+        for (c, x, y, n) in [(0, 0, 1, 1), (0, 1, 0, 1), (0, 0, 0, 0)] {
+            assert!(reason(Association::new(c, x, y, n, 1)).contains("never occurs"));
+        }
+        assert!(reason(Association::new(9, 2, 1, 1, 1)).contains("than there are tokens"));
+        assert!(reason(Association::new(2, 1, 2, 12, 1)).contains("a reach of 1 allows"));
+        assert!(Association::new(2, 1, 2, 12, 2).is_ok());
+        // Wider than what marks give: one x and one y make at most one pair, and this is taken.
+        assert!(Association::new(2, 1, 1, 12, 4).is_ok());
+    }
+
+    #[test]
+    fn of_refuses_a_token_the_fold_never_saw() {
+        let fold = fold_of(&[Some("x"), Some("y")], 1);
+        assert!(outside(Association::of(&fold, "x", "z")));
+        assert!(outside(Association::of(&fold, "z", "y")));
+        assert_eq!(Association::of(&fold, "x", "y").unwrap(), a(1, 1, 1, 2, 1));
+        // A fold read from bytes with a pair past what its counts allow.
+        let bytes = b"record 11\ntally-pairs\nreach 1\n1\ntokens 1\n2\ncuts 1\n0\nhead 1\n1\ntoken 1\nx\ntail 1\n1\ntoken 1\ny\nones 1\n2\ntoken 1\nx\ncount 1\n1\ntoken 1\ny\ncount 1\n1\npairs 1\n1\nfirst 1\nx\nsecond 1\ny\ncount 1\n3\n";
+        match PairFold::read(bytes, 100) {
+            Ok(forged) => assert!(outside(Association::of(&forged, "x", "y"))),
+            Err(e) => assert!(matches!(e, Error::OutsideDomain { .. }), "{e:?}"),
+        }
+    }
+
+    #[test]
+    fn read_takes_its_own_bytes_and_nothing_else() {
+        let v = a(2, 1, 2, 12, 4);
+        assert_eq!(Association::read(&v.bytes()).unwrap(), v);
+        let good = String::from_utf8(v.bytes()).unwrap();
+        let bad = [
+            good.replace("tally-association", "tally-associatioN"),
+            good.replace("reach 1\n4\n", ""),
+            good.replace("tokens 2\n12\n", "tokens 2\n12\nextra 1\n1\n"),
+            good.replace("pair 1\n2\n", "pair 2\n02\n"),
+            good.replace("pair 1\n2\n", "pair 2\n+2\n"),
+            good.replace("pair 1\n2\n", "pair 1\nx\n"),
+            good.replace("reach 1\n4\n", "reach 1\n0\n"),
+            good.replace("first 1\n1\n", "first 1\n0\n"),
+            good.replace("pair 1\n2\nfirst 1\n1\n", "first 1\n1\npair 1\n2\n"),
+            String::from("not fields"),
+            String::new(),
+        ];
+        for b in bad {
+            assert!(
+                matches!(
+                    Association::read(b.as_bytes()),
+                    Err(Error::OutsideDomain { .. })
+                ),
+                "{b:?}"
+            );
+        }
+    }
+
+    /// Every association of small counts, against plain whole numbers.
+    fn small(tokens_max: u64, reach_max: u32) -> Vec<Association> {
+        let mut out = Vec::new();
+        for r in 1..=reach_max {
+            for n in 1..=tokens_max {
+                for x in 1..=n {
+                    for y in 1..=n {
+                        for c in 0..=u64::from(r) * x.min(y) {
+                            out.push(a(c, x, y, n, r));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_laws_on_every_small_association() {
+        let all = small(12, 3);
+        assert_eq!(all.len(), 16146);
+        let (mut exact, mut widest) = (0, 0);
+        for v in &all {
+            let (c, x, y, n, r) = (v.pair, v.first, v.second, v.tokens, v.reach);
+            // A4.
+            let q = v.ratio().unwrap();
+            assert_eq!(
+                q.numerator() * i128::from(x) * i128::from(y),
+                i128::from(c) * i128::from(n) * q.denominator()
+            );
+            // A6.
+            for t in -8i32..=8 {
+                let lhs = i128::from(c * n) << 8;
+                let rhs = (i128::from(x * y) << 8) << t.max(0) >> (-t).max(0);
+                assert_eq!(v.exceeds(t), lhs > rhs, "{v:?} {t}");
+            }
+            // A11.
+            assert_eq!(Association::read(&v.bytes()).unwrap(), *v);
+            if c == 0 {
+                continue;
+            }
+            for adjusted in [false, true] {
+                let e = if adjusted {
+                    v.adjusted()
+                } else {
+                    v.information()
+                }
+                .unwrap();
+                let (lo, hi) = ends(e);
+                // A7, A8: the value lies between the ends; at a power of two they meet.
+                let den = x * y * if adjusted { u64::from(r) } else { 1 };
+                let value = (c * n) as f64 / den as f64;
+                let truth = value.log2() * (1u64 << 48) as f64;
+                assert!(
+                    lo as f64 <= truth + 1.0 && truth - 1.0 <= hi as f64,
+                    "{v:?}"
+                );
+                assert!(hi - lo <= if adjusted { 20 } else { 16 });
+                let power = (c * n) % den == 0 && ((c * n) / den).is_power_of_two()
+                    || den % (c * n) == 0 && (den / (c * n)).is_power_of_two();
+                assert_eq!(lo == hi, power, "{v:?}");
+                exact += usize::from(lo == hi);
+                widest = widest.max(hi - lo);
+                // A14: the checker confirms the method's ends and each widened by a unit.
+                assert!(check_enclosure(v, adjusted, &e.0, &e.1), "{v:?}");
+                let unit = Rational::new(1, 1 << 48).unwrap();
+                assert!(check_enclosure(
+                    v,
+                    adjusted,
+                    &e.0.checked_sub(&unit).unwrap(),
+                    &e.1.add(&unit).unwrap()
+                ));
+                // A9.
+                if !adjusted {
+                    for t in -8i32..=8 {
+                        let t_units = i128::from(t) << 48;
+                        if v.exceeds(t) {
+                            assert!(hi > t_units);
+                        } else {
+                            assert!(lo <= t_units);
+                        }
+                    }
+                }
+                if r == 1 {
+                    assert_eq!(v.adjusted().unwrap(), v.information().unwrap());
+                }
+            }
+        }
+        assert!(exact > 0 && widest == 20, "{exact} {widest}");
+    }
+
+    #[test]
+    fn the_order_is_exact_on_every_small_pair() {
+        let all = small(6, 3);
+        assert_eq!(all.len(), 1449);
+        let key = |v: &Association| {
+            (
+                u128::from(v.pair * v.tokens),
+                u128::from(v.first * v.second) * u128::from(v.reach),
+            )
+        };
+        for l in &all {
+            for m in &all {
+                let ((p, q), (s, t)) = (key(l), key(m));
+                assert_eq!(order(l, m), (p * t).cmp(&(s * q)), "{l:?} {m:?}");
+                if l.pair >= 1 && m.pair >= 1 && order(l, m) == Ordering::Greater {
+                    let (lu, ml) = (l.adjusted().unwrap().1, m.adjusted().unwrap().0);
+                    assert!(lu > ml);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_small_text_is_counted_as_the_marks_give() {
+        // Every sequence over {a, b, cut} up to length 7, at reach 1 to 4.
+        let (mut cases, mut taken, mut refused, mut zero) = (0, 0, 0, 0);
+        let mut distinct = std::collections::BTreeSet::new();
+        for len in 0..=7u32 {
+            for code in 0..3usize.pow(len) {
+                let marks: Vec<Option<&str>> = (0..len)
+                    .map(|i| match code / 3usize.pow(i) % 3 {
+                        0 => Some("a"),
+                        1 => Some("b"),
+                        _ => None,
+                    })
+                    .collect();
+                for reach in 1..=4 {
+                    let fold = fold_of(&marks, reach);
+                    for (x, y) in [("a", "a"), ("a", "b"), ("b", "a"), ("b", "b")] {
+                        cases += 1;
+                        match Association::of(&fold, x, y) {
+                            Ok(v) => {
+                                taken += 1;
+                                zero += usize::from(v.pair() == 0);
+                                distinct.insert(v.bytes());
+                                assert!(check_association(&marks, x, y, &v));
+                                assert_eq!(v.reach(), reach);
+                                assert_eq!(
+                                    Association::new(
+                                        v.pair(),
+                                        v.first(),
+                                        v.second(),
+                                        v.tokens(),
+                                        reach
+                                    )
+                                    .unwrap(),
+                                    v
+                                );
+                            }
+                            Err(e) => {
+                                refused += 1;
+                                assert!(matches!(e, Error::OutsideDomain { .. }));
+                                assert!(!marks.contains(&Some(x)) || !marks.contains(&Some(y)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            (cases, taken, refused, zero, distinct.len()),
+            (52480, 46424, 6056, 20392, 633)
+        );
+    }
+
+    #[test]
+    fn the_checkers_find_every_forgery() {
+        let marks: Vec<Option<&str>> =
+            words("Library workers were prohibited from saving books from this heap of ruins")
+                .into_iter()
+                .map(Some)
+                .collect();
+        let v = a(2, 1, 2, 12, 4);
+        assert!(check_association(&marks, "prohibited", "from", &v));
+        for forged in [
+            Association::new(1, 1, 2, 12, 4),
+            Association::new(2, 2, 2, 12, 4),
+            Association::new(2, 1, 3, 12, 4),
+            Association::new(2, 1, 2, 13, 4),
+            Association::new(2, 1, 2, 12, 3),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!(
+                !check_association(&marks, "prohibited", "from", &forged),
+                "{forged:?}"
+            );
+        }
+        assert!(!check_association(&marks, "prohibited", "ruin", &v));
+        // At a reach of 5 or more the pair is still 2: that is the marks' association there.
+        assert!(check_association(
+            &marks,
+            "prohibited",
+            "from",
+            &a(2, 1, 2, 12, 5)
+        ));
+        // The control: the same marks cut another way give the same association.
+        let cut = Association::of(&fold_of(&marks, 4), "prohibited", "from").unwrap();
+        assert!(check_association(&marks, "prohibited", "from", &cut));
+        // The enclosure.
+        let (lo, hi) = v.information().unwrap();
+        let shift = |r: &Rational, k: i128| r.add(&Rational::new(k, 1 << 48).unwrap()).unwrap();
+        assert!(!check_enclosure(
+            &v,
+            false,
+            &shift(&lo, 32),
+            &shift(&hi, 32)
+        ));
+        assert!(!check_enclosure(
+            &v,
+            false,
+            &shift(&lo, -32),
+            &shift(&hi, -32)
+        ));
+        assert!(!check_enclosure(&v, false, &hi, &lo));
+        let half = Rational::new(1, 1 << 49).unwrap();
+        assert!(!check_enclosure(
+            &v,
+            false,
+            &lo.checked_sub(&half).unwrap(),
+            &hi
+        ));
+        assert!(!check_enclosure(&v, true, &lo, &hi));
+        assert!(!check_enclosure(&a(0, 1, 2, 12, 4), false, &lo, &hi));
+        let far = |k: u32| {
+            Rational::new(1 << 100, 1)
+                .unwrap()
+                .mul(&Rational::integer(1 << k))
+                .unwrap()
+        };
+        assert!(!check_enclosure(&v, false, &far(0), &far(1)));
+        let minus = Rational::integer(0).checked_sub(&far(0)).unwrap();
+        assert!(check_enclosure(&v, false, &minus, &far(0)));
+        assert!(check_enclosure(&v, false, &shift(&lo, -1), &shift(&hi, 1)));
+        let (alo, ahi) = v.adjusted().unwrap();
+        assert!(check_enclosure(&v, true, &alo, &ahi));
+    }
+
+    #[test]
+    fn check_association_reads_each_mark_a_fixed_number_of_times() {
+        // A mark that counts how often it is read: the checker's work is linear in the marks,
+        // whatever the reach, as the capability's cost says.
+        struct Counted<'a>(&'a str, &'a std::cell::Cell<u64>);
+        impl AsRef<str> for Counted<'_> {
+            fn as_ref(&self) -> &str {
+                self.1.set(self.1.get() + 1);
+                self.0
+            }
+        }
+        let reads = std::cell::Cell::new(0);
+        for (reach, cut) in [(1024, false), (1024, true), (1, false), (7, true)] {
+            let marks: Vec<Option<Counted>> = (0..10_000)
+                .map(|i| (!cut || i % 100 != 99).then_some(Counted("a", &reads)))
+                .collect();
+            let plain: Vec<Option<&str>> = marks.iter().map(|m| m.as_ref().map(|c| c.0)).collect();
+            let fold = fold_of(&plain, reach);
+            let v = Association::of(&fold, "a", "a").unwrap();
+            reads.set(0);
+            assert!(check_association(&marks, "a", "a", &v));
+            assert!(
+                reads.get() <= 4 * 10_000,
+                "{} reads at reach {reach}",
+                reads.get()
+            );
+            reads.set(0);
+            assert!(!check_association(
+                &marks,
+                "a",
+                "a",
+                &a(v.pair() - 1, v.first(), v.second(), v.tokens(), reach)
+            ));
+            assert!(
+                reads.get() <= 4 * 10_000,
+                "{} reads at reach {reach}",
+                reads.get()
+            );
+        }
+    }
+
+    #[test]
+    fn the_checkers_share_nothing_with_the_method() {
+        // The source as it is checked out, and with a carriage return before every line feed, as
+        // a checkout on Windows writes it.
+        let source = include_str!("tally.rs");
+        for text in [source.to_string(), source.replace('\n', "\r\n")] {
+            the_checkers_in(&text);
+        }
+    }
+
+    fn the_checkers_in(source: &str) {
+        let body = |name: &str| {
+            let start = source.find(&format!("pub fn {name}")).expect("the checker");
+            &source[start..start + source[start..].find("\n}").expect("its end") + 2]
+        };
+        let (pairs, enclosure) = (body("check_association"), body("check_enclosure"));
+        assert!(pairs.lines().count() <= 40, "{}", pairs.lines().count());
+        assert!(
+            enclosure.lines().count() <= 75,
+            "{}",
+            enclosure.lines().count()
+        );
+        for checker in [pairs, enclosure] {
+            for name in [
+                "Association::new",
+                "Self::new",
+                "::of(",
+                "::read(",
+                ".ratio(",
+                ".exceeds(",
+                ".information(",
+                ".adjusted(",
+                ".reduced(",
+                "order(",
+                "gcd(",
+                "log2_fixed",
+                "check_pairs",
+                "fold.",
+            ] {
+                assert!(!checker.contains(name), "a checker reaches {name}");
+            }
+        }
     }
 }

@@ -20,7 +20,8 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match", "bayes-prefix",
   "pattern-growth", "pattern-shared",
   "claim-record", "in-force", "exposure",
-  "many-coders", "block-test"];
+  "many-coders", "block-test",
+  "tally-association"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -670,6 +671,28 @@ if (isMainThread) {
       }
     } else {
       line = false; // a release from before the agreement of many coders and the block test
+    }
+  } else if (name === "tally-association") {
+    if (ground.tally?.Association) {
+      const { Association, order } = ground.tally;
+      const drawn = (i) => {
+        const h = (i * 2654435761) % 4294967296;
+        const [first, second, reach] = [1 + (h % 1000), 1 + (Math.floor(h / 1024) % 1000), 1 + (Math.floor(h / 1048576) % 8)];
+        return new Association(1 + (Math.floor(h / 8) % (reach * Math.min(first, second))), first, second, 1000000 + h, reach);
+      };
+      before = memory();
+      held = drawn(0);
+      for (let i = 1; i < 100000; i++) {
+        const v = drawn(i);
+        v.information();
+        v.adjusted();
+        v.bytes();
+        order(v, held);
+        held.free();
+        held = v;
+      }
+    } else {
+      line = false; // a release from before the association ratio
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

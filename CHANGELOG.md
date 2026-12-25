@@ -7,6 +7,39 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::tally::Association`, `order`, `check_association`, `check_enclosure` and `PLACES` (TALLY-ASSOCIATION):
+  the association ratio of Church & Hanks (1990, §4), held as its counts, `pair`, `first`, `second`, `tokens` and the
+  `reach` they were counted at, their window of w words being a reach of w − 1. `Association::of(fold, first,
+  second)` takes them from a `PairFold`. `ratio()` is `pair·tokens / (first·second)` in lowest terms; `order` compares
+  two ratios over their reaches and `exceeds(bits)` a ratio with `2^bits`, both by whole numbers alone, with no
+  logarithm; `information()` and `adjusted()` give log₂ of the ratio and of the ratio over the reach, their
+  adjustment for the window, as two fractions, whole multiples of 2⁻⁴⁸ at most 2⁻⁴⁴ and 20·2⁻⁴⁸ apart, with the value
+  between them, the same on every platform and one point where the ratio is a power of two; `likelihood()` is
+  `lex::pair_likelihood` of the same counts at reach 1. An association has canonical bytes and a SHA-256 digest.
+  `check_association` counts the marks again for the two words in one pass, reading each mark at most three times
+  whatever the reach, and `check_enclosure` forms each end's terms again by a ladder of its own, calling nothing of the
+  method
+  ([§6.61 of the design](FASTWSP-SPEC-LLD.md#661-the-association-ratio-of-two-words-its-order-exact-and-its-logarithm-enclosed-tally-association)).
+- Python `fastwsp.ground.tally.Association`, `order`, `check_association` and `check_enclosure`, the ratio a
+  `Fraction` and the ends a tuple of two; JavaScript `ground.tally.Association`, `order`, `checkAssociation` and
+  `checkEnclosure`, the ratio and the ends exact text.
+- The memory run's case `tally-association`, in Rust, Python and JavaScript: 100,000 associations, each with both
+  enclosures, its bytes and its order against the one before, held in Rust to the same peak as 10,000 and to nothing
+  held.
+- `tests/reference/tally.py` gains a plain reference for the association ratio, whose enclosure is a ladder of 700
+  binary places; `tests/test_tally.py` holds the built package to it on every association with at most 12 tokens and
+  a reach up to 3, and on the order of every two with at most 6 tokens.
+- `tests/reference/tally_association.py`, a second plain reference for the association ratio written apart from the
+  crate and from the first, which forms the method's ends from the definition and decides whether two ends hold the
+  value by a ladder of powers of two of its own; `tests/test_tally_association_reference.py` holds the built package
+  to it on every short sequence of marks with every count forged by one, on every small association and the order of
+  every two, on 3,000 drawn by a seed with counts up to 2⁶⁴ − 1, on every byte of four values forged and on forged
+  ends.
+
 ## 0.9.10
 
 ### Added

@@ -891,6 +891,33 @@ def tally_heavy():
             run(lambda: HeavyFold(2).merge(HeavyFold(3))), run(lambda: HeavyFold(1).push(["x" * 65536])))
 
 
+@case("ground.tally.Association", "ground.tally.order", "ground.tally.check_association",
+      "ground.tally.check_enclosure")
+def tally_association():
+    from fastwsp.ground.tally import Association, PairFold, check_association, check_enclosure, order
+    marks = "Library workers were prohibited from saving books from this heap of ruins".split()
+    most = 2**64 - 1
+    values = [Association(2, 1, 2, 12, 4), Association(463, 13046, 20693, 44344077, 1), Association(1, 2, 2, 8, 1),
+              Association(0, 1, 1, 1, 1), Association(1, most, most, most, 1024), Association(most, 2**63, 2**63, most, 1024)]
+    out = []
+    for v in values:
+        out.append((v.pair(), v.first(), v.second(), v.tokens(), v.reach(), run(v.ratio), v.exceeds(3), v.exceeds(-3),
+                    run(v.information), run(v.adjusted), run(v.likelihood), v.bytes(), v.digest(),
+                    Association.read(v.bytes()) == v, repr(v), [order(v, w) for w in values]))
+    v = values[0]
+    lo, hi = v.information()
+    fold = PairFold(4, 100)
+    fold.push(marks)
+    out.append((Association.of(fold, "prohibited", "from") == v, check_association(marks, "prohibited", "from", v),
+                check_association(marks, "prohibited", "books", v), check_enclosure(v, False, lo, hi),
+                check_enclosure(v, True, lo, hi), check_enclosure(v, False, -2**100, 2**100)))
+    out += [run(lambda: Association(1, 1, 1, 1, 0)), run(lambda: Association(0, 0, 1, 1, 1)),
+            run(lambda: Association(0, 2, 1, 1, 1)), run(lambda: Association(2, 1, 2, 12, 1)),
+            run(lambda: Association.of(fold, "prohibited", "ruin")), run(lambda: Association.read(b"x")),
+            run(lambda: values[0].exceeds(2**31)), run(lambda: Association(1, 2, 2, 2, 1).likelihood())]
+    return out
+
+
 @case("ground.wide.WideInteger", "ground.wide.Division", "ground.wide.DigitDivision", "ground.wide.check_division",
       "ground.wide.divide_digits")
 def wide_integer():

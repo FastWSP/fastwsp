@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 172 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 173 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -55,6 +55,7 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`PICK-APPORTION`](crate::ground::pick::Method) | whole seats from claims, a tie as the set of fair answers | exact | 90 |
 | [`TALLY-PAIRS`](crate::ground::tally::PairFold) | ordered pairs of tokens within a reach, as a fold that merges | exact | 90 |
 | [`TALLY-HEAVY`](crate::ground::tally::HeavyFold) | the frequent tokens under a fixed number of counters, each count with its bound | bounded | 79 |
+| [`TALLY-ASSOCIATION`](crate::ground::tally::Association) | the association ratio of two words from their counts: the order exact, the logarithm enclosed | certified | 87 |
 | [`WIDE-INTEGER`](crate::ground::wide::WideInteger) | whole numbers of any size, under a stated budget of 64-bit limbs | exact | 90 |
 | [`WIDE-RATIONAL`](crate::ground::wide::WideRational) | fractions of two wide whole numbers, in lowest terms, under the same budget | exact | 90 |
 | [`TOKEN-SPAN`](crate::ground::token::Tokens) | words and sentences as offsets that tile the text | exact | 95 |
