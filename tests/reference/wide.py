@@ -445,3 +445,228 @@ def check_nearest(p, q, claimed):
     if a < lo or a > hi:
         return False
     return b % 2 == 0 or lo < a < hi
+
+
+# ---- a wide fraction as a double in a chosen direction, and a double as a wide fraction ----
+
+ROUNDINGS = ("nearest_even", "floor", "ceiling", "towards_zero")
+EDGES = ("refuse", "extended", "largest")
+TINY = Fraction(1, 2**1074)  # the least subnormal double
+
+
+def exact_of_bits(b):
+    """The exact value of the double with the encoding b, from its three fields read by struct: the sign bit, the
+    eleven bits of the exponent and the 52 of the fraction. Exponent 0 is the subnormals, f·2^-1074; exponent 2047 is
+    not finite and is refused; otherwise (2^52 + f)·2^(exponent − 1075). -0.0 gives 0."""
+    sign, exponent, f = b >> 63, (b >> 52) & 0x7FF, b & (2**52 - 1)
+    if exponent == 0x7FF:
+        raise Refused("OutsideDomain", "an exact float")
+    if exponent == 0:
+        value = Fraction(f, 2**1074)
+    else:
+        value = Fraction(2**52 + f) * Fraction(2) ** (exponent - 1075)
+    return -value if sign else value
+
+
+def from_f64(x, budget=64):
+    """A double as its exact fraction, as the bindings read it: what is not a float is refused first (operation "a
+    float"); then a budget outside 1 to 4,096; then NaN and the infinities; then a part past the budget."""
+    if not isinstance(x, float):
+        raise Refused("OutsideDomain", "a float")
+    budget_of(budget)
+    value = exact_of_bits(bits_of(x))
+    held(value.numerator, budget)
+    held(value.denominator, budget)
+    return value
+
+
+def is_double_value(c):
+    """Whether the Fraction c is the exact value of some finite double, by a search of the encodings: the largest
+    encoding of magnitude at or below |c|, found by bisection on the ordered encodings of the non-negative doubles."""
+    a = abs(c)
+    if a > exact_of_bits(LARGEST):
+        return False
+    lo, hi = 0, LARGEST
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if exact_of_bits(mid) <= a:
+            lo = mid
+        else:
+            hi = mid - 1
+    return exact_of_bits(lo) == a
+
+
+def _signed(d, v):
+    """The double d (not below zero) with the sign of the Fraction v, read by its order alone."""
+    return -d if v < 0 else d
+
+
+def _rounding(word):
+    if word not in ROUNDINGS:
+        raise Refused("OutsideDomain", "a rounding")
+    return word
+
+
+def _edge(word):
+    if word not in EDGES:
+        raise Refused("OutsideDomain", "an edge")
+    return word
+
+
+def _neighbours(v):
+    """For |v| <= the largest double: the largest double at or below v and the smallest at or above, each found from a
+    candidate by math.nextafter and compared with v as Fractions; the two are one double where v is one, and a zero
+    end takes the sign of v (+0.0 for 0)."""
+    a = abs(v)
+    g = _below(a)  # the largest double at or below |v|
+    if Fraction(g) == a:
+        low = high = g
+    else:
+        low, high = g, math.nextafter(g, math.inf)
+    assert Fraction(low) <= a <= Fraction(high)
+    if v < 0:
+        low, high = -high, -low
+    if v == 0:
+        return 0.0, 0.0
+    if low == 0:
+        low = _signed(0.0, v)
+    if high == 0:
+        high = _signed(0.0, v)
+    return low, high
+
+
+MAX_DOUBLE = exact_of_bits(LARGEST)
+PAST = "past the largest double"  # a result of the unbounded exponent beyond the largest finite double
+
+
+def _unbounded(v, rounding):
+    """The result of a direction with the exponent unbounded: a double where it is within the largest finite one,
+    else PAST. Past the largest double the next value of the doubles' pattern is 2^1024, whose significand 2^52 is
+    even."""
+    a = abs(v)
+    if a <= MAX_DOUBLE:
+        low, high = _neighbours(v)
+    else:
+        low = _signed(math.inf, v) if a >= TWO_1024 else _signed(float(MAX_DOUBLE), v)
+        high = _signed(math.inf, v)
+        if v < 0:
+            low, high = high, low
+    # low and high: the two values either side of v, an infinity standing for the pattern's values past MAX
+    if rounding == "towards_zero":
+        rounding = "floor" if v >= 0 else "ceiling"
+    if rounding == "floor":
+        r = low
+    elif rounding == "ceiling":
+        r = high
+    else:
+        def value(d):
+            return (TWO_1024 if d > 0 else -TWO_1024) if math.isinf(d) else Fraction(d)
+        down, rise = v - value(low), value(high) - v
+        if down < rise:
+            r = low
+        elif rise < down:
+            r = high
+        else:  # a tie: the even significand; 2^1024's is even, and so is a zero's
+            def even(d):
+                return True if math.isinf(d) else bits_of(d) % 2 == 0
+            r = low if even(low) else high
+    return PAST if math.isinf(r) else r
+
+
+def to_f64(v, rounding="nearest_even", edge="refuse"):
+    """The double the direction gives for the Fraction v with the exponent unbounded, then the edge where that is
+    beyond the largest finite double: "refuse" refuses with Overflow; "largest" gives the largest double with the sign
+    of v; "extended" gives ±∞ to nearest, and the directed modes read on the doubles with −∞ and +∞ added (floor the
+    largest of them at or below v, ceiling the smallest at or above, towards zero the one of those two nearer zero)."""
+    _rounding(rounding)
+    _edge(edge)
+    r = _unbounded(v, rounding)
+    if r is not PAST:
+        return r
+    if edge == "refuse":
+        raise Refused("Overflow", NEAREST)
+    largest = _signed(float(MAX_DOUBLE), v)
+    if edge == "largest":
+        return largest
+    if rounding == "nearest_even":
+        return _signed(math.inf, v)
+    floor = largest if v > 0 else -math.inf
+    ceiling = math.inf if v > 0 else largest
+    if rounding == "floor":
+        return floor
+    if rounding == "ceiling":
+        return ceiling
+    return floor if v >= 0 else ceiling
+
+
+def enclose_f64(v, edge="refuse"):
+    """(to_f64 towards −∞, to_f64 towards +∞) under the edge; "largest" is refused for every value."""
+    _edge(edge)
+    if edge == "largest":
+        raise Refused("OutsideDomain", "an enclosure")
+    return to_f64(v, "floor", edge), to_f64(v, "ceiling", edge)
+
+
+def f64_of(r, rounding="nearest_even"):
+    """The double of a Rational of i128 parts in a direction: never refused, as |r| <= 2^127."""
+    return to_f64(Fraction(r), rounding, "refuse")
+
+
+def check_f64(v, claimed, rounding="nearest_even", edge="refuse"):
+    """True exactly when the claimed double has the bits of to_f64(v, rounding, edge): false where that is refused,
+    and for a NaN. Only an unknown choice is refused."""
+    _rounding(rounding)
+    _edge(edge)
+    try:
+        r = to_f64(v, rounding, edge)
+    except Refused:
+        return False
+    return bits_of(claimed) == bits_of(r)
+
+
+def check_f64_exact(v, claimed, rounding="nearest_even", edge="refuse"):
+    """True exactly when the Fraction claimed is the value of a finite double and equals the exact value of
+    to_f64(v, rounding, edge): a zero claim matches either zero, an infinite result no claim."""
+    _rounding(rounding)
+    _edge(edge)
+    try:
+        r = to_f64(v, rounding, edge)
+    except Refused:
+        return False
+    if math.isinf(r) or not is_double_value(claimed):
+        return False
+    return Fraction(r) == claimed
+
+
+def check_nearest_exact(v, claimed):
+    return check_f64_exact(v, claimed, "nearest_even", "refuse")
+
+
+def check_enclosure(v, lo, hi, edge="refuse"):
+    """True exactly when (lo, hi) has the bits of enclose_f64(v, edge): false for every pair under "largest"."""
+    _edge(edge)
+    try:
+        low, high = enclose_f64(v, edge)
+    except Refused:
+        return False
+    return bits_of(lo) == bits_of(low) and bits_of(hi) == bits_of(high)
+
+
+def from_rational(x, budget=64):
+    """Python's WideRational.from_rational as repaired: text refused (OutsideDomain, "an exact number"), then a float
+    (InexactRefused), then a bool (OutsideDomain, "an integer"); an int or an object with integer numerator and
+    denominator read exactly at any size, refused only past the budget (BudgetSpent)."""
+    if isinstance(x, str):
+        raise Refused("OutsideDomain", "an exact number")
+    if isinstance(x, float):
+        raise Refused("InexactRefused")
+    if isinstance(x, bool):
+        raise Refused("OutsideDomain", "an integer")
+    budget_of(budget)
+    if isinstance(x, int):
+        value = Fraction(x)
+    else:
+        value = Fraction(int(x.numerator), int(x.denominator))
+    held(value.numerator, budget)
+    held(value.denominator, budget)
+    return value

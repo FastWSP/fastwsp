@@ -290,10 +290,16 @@ export declare namespace ground {
     const WideRational: typeof m.WideRational;
     type WideRational = m.WideRational;
     const checkDivision: typeof m.wide_check_division;
+    const checkEnclosure: typeof m.wide_check_enclosure;
+    const checkF64: typeof m.wide_check_f64;
+    const checkF64Exact: typeof m.wide_check_f64_exact;
     const checkFraction: typeof m.wide_check_fraction;
     const checkNearest: typeof m.wide_check_nearest;
+    const checkNearestExact: typeof m.wide_check_nearest_exact;
     const checkRoot: typeof m.wide_check_root;
     const divideDigits: typeof m.wide_divide_digits;
+    const f64Of: typeof m.wide_f64_of;
+    const nearestF64Of: typeof m.wide_nearest_f64_of;
   }
 }
 

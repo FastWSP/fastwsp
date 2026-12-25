@@ -435,11 +435,37 @@ impl PyWideRational {
             .map_err(refused)
     }
 
-    /// A `Rational`, an `int` or a `Fraction` under `budget` limbs.
+    /// A `Rational`, an `int` or a `Fraction` of any size, or a wide value, under `budget` limbs,
+    /// read exactly and refused with `BudgetSpent` only past `budget`. Text is refused (parse it
+    /// with `parse`), a `float` with `InexactRefused` and a `bool` with `OutsideDomain`.
     #[staticmethod]
     #[pyo3(signature = (r, budget = Count(64)))]
-    fn from_rational(r: Exact, budget: Count<u32>) -> PyResult<Self> {
-        wide::WideRational::from_rational(&r.0, budget.0)
+    fn from_rational(r: &Bound<'_, PyAny>, budget: Count<u32>) -> PyResult<Self> {
+        if r.is_instance_of::<PyString>() {
+            return Err(refused(fastwsp::Error::OutsideDomain {
+                operation: "an exact number",
+                reason: "it has no integer numerator and denominator".into(),
+            }));
+        }
+        rational(r, budget.0)?
+            .with_budget(budget.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The exact value of a `float`, read from its bits, under `budget` limbs; `-0.0` gives 0.
+    /// What is not a `float` is refused, named by its type alone; NaN and the infinities are
+    /// refused with `OutsideDomain`, and a part past `budget` with `BudgetSpent`.
+    #[staticmethod]
+    #[pyo3(signature = (x, budget = Count(64)))]
+    fn from_f64(x: &Bound<'_, PyAny>, budget: Count<u32>) -> PyResult<Self> {
+        let Ok(x) = x.cast::<PyFloat>() else {
+            return Err(refused(fastwsp::Error::OutsideDomain {
+                operation: "a float",
+                reason: format!("a value of the type {} is not a float", type_name(x)),
+            }));
+        };
+        wide::WideRational::from_f64(x.value(), budget.0)
             .map(Self)
             .map_err(refused)
     }
@@ -485,6 +511,22 @@ impl PyWideRational {
     /// The nearest 64-bit float, a tie going to the even one; `Overflow` from `2**1024 - 2**970`.
     fn nearest_f64(&self) -> PyResult<f64> {
         self.0.nearest_f64().map_err(refused)
+    }
+
+    /// The float `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"` or `"towards_zero"`),
+    /// with `edge` past the largest finite float (`"refuse"`, `"extended"` or `"largest"`).
+    #[pyo3(signature = (rounding = "nearest_even", edge = "refuse"))]
+    fn to_f64(&self, rounding: &str, edge: &str) -> PyResult<f64> {
+        self.0
+            .to_f64(rounding_of(rounding)?, edge_of(edge)?)
+            .map_err(refused)
+    }
+
+    /// The largest float at or below the value and the smallest at or above it, `(lo, hi)`;
+    /// `edge="largest"` is refused for every value.
+    #[pyo3(signature = (edge = "refuse"))]
+    fn enclose_f64(&self, edge: &str) -> PyResult<(f64, f64)> {
+        self.0.enclose_f64(edge_of(edge)?).map_err(refused)
     }
 
     /// `float(x)`: the nearest 64-bit float, as `nearest_f64`.
@@ -573,22 +615,147 @@ fn wide_check_fraction(
     wide::check_fraction(&numerator.0, &denominator.0, &claimed.0).map_err(refused)
 }
 
-/// Whether `claimed`, a `float` taken by its bits, is the float nearest to `value`. What is not a
-/// `float` is refused, never read as one, and named by its type alone, so that no text is made of
-/// it, whatever its size.
+/// Whether `claimed`, a `float` taken by its bits, is the float nearest to `value`, an exact number
+/// of any size. What is not a `float` is refused, never read as one, and named by its type alone,
+/// so that no text is made of it, whatever its size.
 #[pyfunction]
-fn wide_check_nearest(value: &PyWideRational, claimed: &Bound<'_, PyAny>) -> PyResult<bool> {
+fn wide_check_nearest(value: &Bound<'_, PyAny>, claimed: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let value = exact_value(value)?;
+    wide::check_nearest(&value, claimed_float(claimed)?).map_err(refused)
+}
+
+/// The name of a value's type, and no text of the value, whatever its size.
+fn type_name(x: &Bound<'_, PyAny>) -> String {
+    x.get_type()
+        .name()
+        .map_or_else(|_| "?".into(), |name| name.to_string())
+}
+
+/// A claimed float, taken by its bits; what is not a `float` is refused, never read as one.
+fn claimed_float(claimed: &Bound<'_, PyAny>) -> PyResult<f64> {
     let Ok(claimed) = claimed.cast::<PyFloat>() else {
-        let kind = claimed
-            .get_type()
-            .name()
-            .map_or_else(|_| "?".into(), |name| name.to_string());
         return Err(refused(fastwsp::Error::OutsideDomain {
             operation: "a claimed float",
-            reason: format!("a value of the type {kind} is not a float"),
+            reason: format!("a value of the type {} is not a float", type_name(claimed)),
         }));
     };
-    wide::check_nearest(&value.0, claimed.value()).map_err(refused)
+    Ok(claimed.value())
+}
+
+/// An exact number of any size, at the ceiling: a `WideRational` or a `WideInteger` as it is, a
+/// `Rational`, an `int` or a `Fraction`. A `float` is `InexactRefused`, text `OutsideDomain`
+/// (parse it with `WideRational.parse`), and a `bool` `OutsideDomain`.
+fn exact_value(ob: &Bound<'_, PyAny>) -> PyResult<wide::WideRational> {
+    if ob.is_instance_of::<PyFloat>() {
+        return Err(inexact());
+    }
+    if ob.is_instance_of::<PyString>() {
+        return Err(refused(fastwsp::Error::OutsideDomain {
+            operation: "an exact number",
+            reason: "text is not read as a number here: parse it with WideRational.parse".into(),
+        }));
+    }
+    rational(ob, wide::MAX_LIMBS)
+}
+
+/// A rounding from its word.
+fn rounding_of(word: &str) -> PyResult<wide::Rounding> {
+    match word {
+        "nearest_even" => Ok(wide::Rounding::NearestEven),
+        "floor" => Ok(wide::Rounding::Floor),
+        "ceiling" => Ok(wide::Rounding::Ceiling),
+        "towards_zero" => Ok(wide::Rounding::TowardsZero),
+        _ => Err(refused(fastwsp::Error::OutsideDomain {
+            operation: "a rounding",
+            reason: format!(
+                "{word:?} is not \"nearest_even\", \"floor\", \"ceiling\" or \"towards_zero\""
+            ),
+        })),
+    }
+}
+
+/// An edge from its word.
+fn edge_of(word: &str) -> PyResult<wide::Edge> {
+    match word {
+        "refuse" => Ok(wide::Edge::Refuse),
+        "extended" => Ok(wide::Edge::Extended),
+        "largest" => Ok(wide::Edge::Largest),
+        _ => Err(refused(fastwsp::Error::OutsideDomain {
+            operation: "an edge",
+            reason: format!("{word:?} is not \"refuse\", \"extended\" or \"largest\""),
+        })),
+    }
+}
+
+/// The float `rounding` gives for a `Rational`, an `int` or a `Fraction` whose parts fit `i128`;
+/// it never refuses such a value. A wider value goes through `WideRational.from_rational`.
+#[pyfunction]
+#[pyo3(signature = (x, rounding = "nearest_even"))]
+fn wide_f64_of(x: Exact, rounding: &str) -> PyResult<f64> {
+    Ok(wide::f64_of(&x.0, rounding_of(rounding)?))
+}
+
+/// The nearest float to a `Rational`, an `int` or a `Fraction` whose parts fit `i128`, a tie to
+/// the even one.
+#[pyfunction]
+fn wide_nearest_f64_of(x: Exact) -> f64 {
+    wide::nearest_f64_of(&x.0)
+}
+
+/// Whether `claimed`, a `float` taken by its bits, is the float `rounding` gives for `value` with
+/// `edge`; `value` is an exact number of any size.
+#[pyfunction]
+#[pyo3(signature = (value, claimed, rounding = "nearest_even", edge = "refuse"))]
+fn wide_check_f64(
+    value: &Bound<'_, PyAny>,
+    claimed: &Bound<'_, PyAny>,
+    rounding: &str,
+    edge: &str,
+) -> PyResult<bool> {
+    let value = exact_value(value)?;
+    let claimed = claimed_float(claimed)?;
+    wide::check_f64(&value, claimed, rounding_of(rounding)?, edge_of(edge)?).map_err(refused)
+}
+
+/// Whether `claimed`, an exact number taken by its value, is the value of the float `rounding`
+/// gives for `value` with `edge`; a zero claim matches either zero.
+#[pyfunction]
+#[pyo3(signature = (value, claimed, rounding = "nearest_even", edge = "refuse"))]
+fn wide_check_f64_exact(
+    value: &Bound<'_, PyAny>,
+    claimed: &Bound<'_, PyAny>,
+    rounding: &str,
+    edge: &str,
+) -> PyResult<bool> {
+    let value = exact_value(value)?;
+    let claimed = exact_value(claimed)?;
+    wide::check_f64_exact(&value, &claimed, rounding_of(rounding)?, edge_of(edge)?).map_err(refused)
+}
+
+/// Whether `claimed`, an exact number taken by its value, is the value of the float nearest to
+/// `value`.
+#[pyfunction]
+fn wide_check_nearest_exact(
+    value: &Bound<'_, PyAny>,
+    claimed: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let value = exact_value(value)?;
+    let claimed = exact_value(claimed)?;
+    wide::check_nearest_exact(&value, &claimed).map_err(refused)
+}
+
+/// Whether `(lo, hi)`, two `float`s taken by their bits, is `value.enclose_f64(edge)`.
+#[pyfunction]
+#[pyo3(signature = (value, lo, hi, edge = "refuse"))]
+fn wide_check_enclosure(
+    value: &Bound<'_, PyAny>,
+    lo: &Bound<'_, PyAny>,
+    hi: &Bound<'_, PyAny>,
+    edge: &str,
+) -> PyResult<bool> {
+    let value = exact_value(value)?;
+    let (lo, hi) = (claimed_float(lo)?, claimed_float(hi)?);
+    wide::check_enclosure(&value, lo, hi, edge_of(edge)?).map_err(refused)
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -603,5 +770,11 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(wide_check_fraction, m)?)?;
     m.add_function(wrap_pyfunction!(wide_check_root, m)?)?;
     m.add_function(wrap_pyfunction!(wide_check_nearest, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_f64_of, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_nearest_f64_of, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_f64, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_f64_exact, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_nearest_exact, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_enclosure, m)?)?;
     Ok(())
 }

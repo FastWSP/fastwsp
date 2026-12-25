@@ -1140,6 +1140,52 @@ def wide_root_and_float():
     return roots, claims, floats, refusals
 
 
+@case("ground.wide.check_enclosure", "ground.wide.check_f64", "ground.wide.check_f64_exact",
+      "ground.wide.check_nearest_exact", "ground.wide.f64_of", "ground.wide.nearest_f64_of",
+      needs=("ground.wide.WideRational.to_f64", "ground.wide.WideRational.enclose_f64",
+             "ground.wide.WideRational.from_f64"))
+def wide_float_directions():
+    import struct
+    from fastwsp.ground.num import Rational
+    from fastwsp.ground.wide import (WideRational, check_enclosure, check_f64, check_f64_exact, check_nearest_exact,
+                                     f64_of, nearest_f64_of)
+
+    def refused(call):
+        try:
+            return call()
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}: {e}"
+
+    def bits(x):
+        return struct.unpack("<Q", struct.pack("<d", x))[0]
+
+    directions = ("nearest_even", "floor", "ceiling", "towards_zero")
+    rows = []
+    for n, d in ((0, 1), (1, 3), (-1, 3), (1, 10), (1, 2**1100), (-1, 2**1100), (2**1024 - 2**971 + 1, 1),
+                 (2**1100, 1), (-2**1100, 1), (2**1024 - 2**970, 1), (3, 2**1076)):
+        x = WideRational(n, d, 64)
+        for edge in ("refuse", "extended", "largest"):
+            got = [refused(lambda: x.to_f64(r, edge)) for r in directions]
+            rows.append(([bits(g) if isinstance(g, float) else g for g in got],
+                         [check_f64(x, g, r, edge) for r, g in zip(directions, got) if isinstance(g, float)],
+                         refused(lambda: x.enclose_f64(edge)),
+                         refused(lambda: check_enclosure(x, -1.0, 1.0, edge))))
+    v1 = Rational(1252281126245216946637, 9938239455012149)
+    of = ([bits(f64_of(v1, r)) for r in directions], bits(nearest_f64_of(v1)), bits(nearest_f64_of(-2**127)))
+    exact = []
+    for x in (0.1, 5e-324, -0.0, -2.5, 1.7976931348623157e308):
+        w = WideRational.from_f64(x)
+        exact.append((str(w), check_nearest_exact(w, w), check_f64_exact(WideRational(1, 3), w, "ceiling")))
+    claims = [check_nearest_exact(WideRational(1, 3), WideRational(1, 3)), check_nearest_exact(1, 1),
+              check_nearest_exact(WideRational(-1, 2**1080, 64), 0), check_f64_exact(WideRational(1, 10), 0, "floor")]
+    refusals = [refused(lambda: WideRational.from_f64(float("nan"))), refused(lambda: WideRational.from_f64(1)),
+                refused(lambda: WideRational.from_f64(5e-324, 16)), refused(lambda: WideRational(1, 3).to_f64("down")),
+                refused(lambda: WideRational(1, 3).enclose_f64("saturate")),
+                refused(lambda: WideRational.from_rational(True)), refused(lambda: nearest_f64_of(2**127)),
+                str(WideRational.from_rational(2**127, 3)), refused(lambda: check_nearest_exact(1, 0.5))]
+    return rows, of, exact, claims, refusals
+
+
 @case("ground.token.Tokens", "ground.token.words", "ground.token.sentences", "ground.token.check_words",
       "ground.token.check_sentences")
 def token_spans():

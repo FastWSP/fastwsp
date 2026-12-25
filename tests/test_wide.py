@@ -1109,5 +1109,858 @@ class ReferenceNearest(unittest.TestCase):
         self.assertFalse(_check_nearest(x, Double(-1 / 3)))
 
 
+# ---- a wide fraction as a double in a chosen direction, and a double as a wide fraction ----
+
+from fastwsp.ground.wide import (check_enclosure, check_f64, check_f64_exact, check_nearest_exact,  # noqa: E402
+                                 f64_of, nearest_f64_of)
+from fastwsp.measure.score import pairs_in_order  # noqa: E402
+
+DIRECTIONS = ("nearest_even", "floor", "ceiling", "towards_zero")
+SIDES = ("refuse", "extended", "largest")
+TOP_DOUBLE = from_bits(0x7fefffffffffffff)
+_MAX = Fraction(LARGEST)
+_HAIR = Fraction(1, 2**1100)
+NEAR = "the nearest float"
+
+
+def _down_up(a):
+    """For a Fraction 0 <= a < 2^1024: the largest double g <= a, and the next value above g among the doubles with
+    2^1024 after the largest, found with Python's own float of a Fraction and math.nextafter."""
+    g = float(a) if a <= _MAX else TOP_DOUBLE
+    while Fraction(g) > a:
+        g = math.nextafter(g, 0.0)
+    while True:
+        up = math.nextafter(g, math.inf)
+        upper = Fraction(2**1024) if up == math.inf else Fraction(up)
+        if upper > a:
+            return g, upper
+        g = up
+
+
+def _model(x, rounding, edge):
+    """The double a direction gives for the Fraction x by its definition, the exponent unbounded, and then the edge:
+    a float, or "Overflow". A zero result has the sign of x."""
+    if x == 0:
+        return 0.0
+    negative, a = x < 0, abs(x)
+    away = {"nearest_even": None, "floor": negative, "ceiling": not negative, "towards_zero": False}[rounding]
+    beyond, m = True, None
+    if a < 2**1024:
+        g, upper = _down_up(a)
+        if away is None:
+            low, high = a - Fraction(g), upper - a
+            up = high < low or (high == low and double_bits(g) % 2 == 1)
+        else:
+            up = away and Fraction(g) != a
+        beyond = up and upper == 2**1024
+        m = math.nextafter(g, math.inf) if up else g
+    if beyond:
+        if edge == "refuse":
+            return "Overflow"
+        m = TOP_DOUBLE if edge == "largest" or away is False else math.inf
+    return -m if negative else m
+
+
+def _w(x):
+    x = Fraction(x)
+    return WideRational(x.numerator, x.denominator, 4096)
+
+
+def _given(call):
+    """A double as its bits, or the class of a refusal and its operation."""
+    answer = built(call)
+    return double_bits(answer[1]) if answer[0] == "value" else answer
+
+
+def _expected(x, rounding, edge):
+    m = _model(x, rounding, edge)
+    return ("Overflow", "the nearest float") if m == "Overflow" else double_bits(m)
+
+
+def _at_the_edges():
+    """The largest double, where each direction passes it, the zeros, the least subnormal and the least normal, each
+    with a hair either side, in both signs."""
+    out = [Fraction(0), _HAIR, -_HAIR, Fraction(2**1100), -Fraction(2**1100)]
+    for b in (_MAX, Fraction(2**1024 - 2**970), Fraction(2**1024), Fraction(1, 2**1074), Fraction(1, 2**1075),
+              Fraction(3, 2**1076), Fraction(1, 2**1022), Fraction(1)):
+        for v in (b - b * _HAIR, b, b + b * _HAIR):
+            out += [v, -v]
+    return out
+
+
+class WideFloats(unittest.TestCase):
+    def test_the_worked_figures_come_out_in_every_direction_and_edge(self):
+        largest, infinite = 0x7fefffffffffffff, 0x7ff0000000000000
+        over = ("Overflow", "the nearest float")
+        rows = [
+            (Fraction(1, 3), [0x3fd5555555555555, 0x3fd5555555555555, 0x3fd5555555555556, 0x3fd5555555555555]),
+            (Fraction(-1, 3), [0xbfd5555555555555, 0xbfd5555555555556, 0xbfd5555555555555, 0xbfd5555555555555]),
+            (Fraction(1, 10), [0x3fb999999999999a, 0x3fb9999999999999, 0x3fb999999999999a, 0x3fb9999999999999]),
+            (Fraction(1, 2**1100), [0, 0, 1, 0]),
+            (Fraction(-1, 2**1100), [1 << 63, 0x8000000000000001, 1 << 63, 1 << 63]),
+            (Fraction(0), [0, 0, 0, 0]),
+        ]
+        for x, bits in rows:
+            for edge in SIDES:
+                self.assertEqual([_given(lambda: _w(x).to_f64(d, edge)) for d in DIRECTIONS], bits, (x, edge))
+        # Past the largest double: refused, read on the doubles with the two infinities, or the largest double.
+        edges = {
+            Fraction(2**1024 - 2**971 + 1): {"refuse": [largest, largest, over, largest],
+                                             "extended": [largest, largest, infinite, largest],
+                                             "largest": [largest] * 4},
+            Fraction(2**1100): {"refuse": [over] * 4, "extended": [infinite, largest, infinite, largest],
+                                "largest": [largest] * 4},
+            Fraction(-2**1100): {"refuse": [over] * 4,
+                                 "extended": [0xfff0000000000000, 0xfff0000000000000, 0xffefffffffffffff,
+                                              0xffefffffffffffff],
+                                 "largest": [0xffefffffffffffff] * 4},
+        }
+        for x, by_edge in edges.items():
+            for edge, bits in by_edge.items():
+                self.assertEqual([_given(lambda: _w(x).to_f64(d, edge)) for d in DIRECTIONS], bits, (edge, x > 0))
+        # The example of Rational's own float, to nearest and in each direction.
+        v1 = Rational(1252281126245216946637, 9938239455012149)
+        self.assertEqual([double_bits(f64_of(v1, d)) for d in DIRECTIONS],
+                         [0x40fec3655a9483fb, 0x40fec3655a9483fa, 0x40fec3655a9483fb, 0x40fec3655a9483fa])
+        self.assertEqual((double_bits(nearest_f64_of(v1)), double_bits(float(v1))), (0x40fec3655a9483fb, 0x40fec3655a9483fd))
+        # The enclosures of the worked values.
+        for x, pair in [(Fraction(1, 3), (0.3333333333333333, 0.33333333333333337)),
+                        (Fraction(-1, 3), (-0.33333333333333337, -0.3333333333333333)),
+                        (Fraction(1, 10), (0.09999999999999999, 0.1)), (Fraction(1, 2**1100), (0.0, 5e-324)),
+                        (Fraction(0), (0.0, 0.0)), (Fraction(-1, 2**1100), (-5e-324, -0.0))]:
+            for edge in ("refuse", "extended"):
+                got = _w(x).enclose_f64(edge)
+                self.assertIsInstance(got, tuple)
+                self.assertEqual([double_bits(e) for e in got], [double_bits(e) for e in pair])
+                self.assertTrue(check_enclosure(_w(x), *pair, edge))
+                self.assertFalse(check_enclosure(_w(x), pair[1], pair[0], edge) and pair[0] != pair[1])
+        with self.assertRaises(fastwsp.Overflow) as e:
+            _w(2**1100).enclose_f64()
+        self.assertEqual(e.exception.operation, "the nearest float")
+        self.assertEqual(_w(2**1100).enclose_f64("extended"), (TOP_DOUBLE, math.inf))
+        self.assertEqual(_w(-2**1100).enclose_f64("extended"), (-math.inf, -TOP_DOUBLE))
+        for x in (0, 1, Fraction(1, 3), 2**1100):
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                _w(x).enclose_f64("largest")
+            self.assertEqual(e.exception.operation, "an enclosure")
+            self.assertIn("a saturated end does not hold the value", str(e.exception))
+
+    def test_every_direction_under_every_edge_at_the_edges_is_the_definitions(self):
+        for x in _at_the_edges():
+            w = _w(x)
+            for edge in SIDES:
+                for d in DIRECTIONS:
+                    want = _expected(x, d, edge)
+                    self.assertEqual(_given(lambda: w.to_f64(d, edge)), want, (x > 0, d, edge))
+                    if d == "nearest_even":
+                        reference = said(lambda: ref.nearest(x.numerator, x.denominator))
+                        expected = double_bits(reference[1]) if reference[0] == "value" else ("Overflow", NEAR)
+                        self.assertEqual(_expected(x, d, "refuse"), expected)
+                    # The checkers pass the result and nothing else: its neighbours, the other zero, the largest
+                    # double, the infinities and a NaN.
+                    claims = [0.0, -0.0, 5e-324, -5e-324, TOP_DOUBLE, -TOP_DOUBLE, math.inf, -math.inf, math.nan]
+                    if isinstance(want, int):
+                        m = from_bits(want)
+                        claims += [m, math.nextafter(m, math.inf), math.nextafter(m, -math.inf)]
+                    for c in claims:
+                        truth = isinstance(want, int) and double_bits(c) == want
+                        self.assertIs(check_f64(w, c, d, edge), truth, (d, edge, c))
+                        if math.isfinite(c):
+                            result = from_bits(want) if isinstance(want, int) else math.nan
+                            exact_truth = math.isfinite(result) and Fraction(c) == Fraction(result)
+                            self.assertIs(check_f64_exact(w, Fraction(c), d, edge), exact_truth, (d, edge, c))
+                    # Negation: Floor and Ceiling trade places, the others are odd.
+                    if x != 0:
+                        other = {"floor": "ceiling", "ceiling": "floor"}.get(d, d)
+                        minus = _given(lambda: (-w).to_f64(other, edge))
+                        self.assertEqual(minus, want if not isinstance(want, int) else want ^ (1 << 63))
+                # Floor and Ceiling hold the value where both are given, the nearest is one of them, and
+                # the edges agree wherever the first is given.
+                lo, hi = (_given(lambda: w.to_f64(d, edge)) for d in ("floor", "ceiling"))
+                if isinstance(lo, int) and isinstance(hi, int) and (edge != "largest" or abs(x) <= _MAX):
+                    a, b = from_bits(lo), from_bits(hi)
+                    self.assertTrue((a == -math.inf or Fraction(a) <= x) and (b == math.inf or x <= Fraction(b)))
+                    self.assertEqual(lo == hi, abs(x) <= _MAX and Fraction(float(x)) == x)
+                    near = _given(lambda: w.to_f64("nearest_even", edge))
+                    self.assertTrue(not isinstance(near, int) or near in (lo, hi))
+                for d in DIRECTIONS:
+                    first = _given(lambda: w.to_f64(d, "refuse"))
+                    if isinstance(first, int):
+                        self.assertEqual(_given(lambda: w.to_f64(d, edge)), first)
+                # The enclosure is Floor and Ceiling under its edge, and its checker passes it alone.
+                if edge == "largest":
+                    self.assertEqual(built(lambda: w.enclose_f64(edge))[0], "OutsideDomain")
+                    self.assertFalse(check_enclosure(w, -TOP_DOUBLE, TOP_DOUBLE, edge))
+                elif isinstance(lo, int) and isinstance(hi, int):
+                    pair = w.enclose_f64(edge)
+                    self.assertEqual((double_bits(pair[0]), double_bits(pair[1])), (lo, hi))
+                    self.assertTrue(check_enclosure(w, *pair, edge))
+                    for forged in [(pair[0], math.nextafter(pair[1], math.inf)),
+                                   (math.nextafter(pair[0], -math.inf), pair[1]),
+                                   (pair[0], pair[0]) if lo != hi else (pair[0], -pair[0]), (-pair[1], -pair[0])]:
+                        if double_bits(forged[0]) != lo or double_bits(forged[1]) != hi:
+                            self.assertFalse(check_enclosure(w, *forged, edge), (x > 0, forged, edge))
+                else:
+                    self.assertEqual(built(lambda: w.enclose_f64(edge)), ("Overflow", "the nearest float"))
+                    self.assertFalse(check_enclosure(w, -TOP_DOUBLE, TOP_DOUBLE, edge))
+                    self.assertFalse(check_enclosure(w, TOP_DOUBLE, math.inf, edge))
+
+    def test_a_double_is_read_as_its_exact_fraction_and_back(self):
+        for x, value, limbs in [(0.1, Fraction(3602879701896397, 36028797018963968), 1), (5e-324, Fraction(1, 2**1074), 17),
+                                (2.2250738585072014e-308, Fraction(1, 2**1022), 16), (TOP_DOUBLE, _MAX, 16),
+                                (-0.0, Fraction(0), 1), (1.0, Fraction(1), 1), (-2.5, Fraction(-5, 2), 1)]:
+            w = WideRational.from_f64(x)
+            self.assertEqual((frac(w), max(w.numerator.limbs, w.denominator.limbs), w.budget), (value, limbs, 64))
+            self.assertEqual(frac(WideRational.from_f64(x, limbs)), value)
+            if limbs > 1:
+                with self.assertRaises(fastwsp.BudgetSpent) as e:
+                    WideRational.from_f64(x, limbs - 1)
+                self.assertEqual(e.exception.budget, limbs - 1)
+        # The reader of the float first, then the budget, then a value that is not finite.
+        for x, budget, refusal in [(1, 0, "a float"), (True, 64, "a float"), (Fraction(1, 2), 64, "a float"),
+                                   ("0.5", 64, "a float"), (math.nan, 0, "wide budget"), (1.0, 4097, "wide budget"),
+                                   (math.nan, 64, "an exact float"), (math.inf, 64, "an exact float"),
+                                   (-math.inf, 1, "an exact float")]:
+            with self.assertRaises(fastwsp.OutsideDomain, msg=(x, budget)) as e:
+                WideRational.from_f64(x, budget)
+            self.assertEqual(e.exception.operation, refusal)
+        with self.assertRaises(fastwsp.OutsideDomain) as e:
+            WideRational.from_f64(1)
+        self.assertIn("a value of the type int is not a float", str(e.exception))
+
+        class Double(float):
+            pass
+
+        self.assertEqual(frac(WideRational.from_f64(Double(0.75))), Fraction(3, 4))
+        # The round trip on every boundary double and seeded bit patterns, -0.0 coming back as +0.0.
+        rng = random.Random(2025)
+        patterns = [0, 1 << 63, 1, (1 << 63) | 1, 2**52 - 1, 2**52, 0x3ff0000000000000, 0x7fefffffffffffff,
+                    0xffefffffffffffff] + [rng.getrandbits(64) for _ in range(3000)]
+        for b in patterns:
+            x = from_bits(b)
+            if not math.isfinite(x):
+                continue
+            w = WideRational.from_f64(x, 17)
+            self.assertEqual(frac(w), Fraction(x))
+            self.assertEqual(double_bits(w.nearest_f64()), b & ~(1 << 63) if x == 0 else b)
+            for d in DIRECTIONS:
+                for edge in SIDES:
+                    self.assertEqual(double_bits(w.to_f64(d, edge)), double_bits(w.nearest_f64()))
+            self.assertEqual(w.enclose_f64(), (x + 0.0, x + 0.0) if x == 0 else (x, x))
+
+    def test_an_exact_claim_and_a_float_claim_agree(self):
+        third, tenth = Fraction(1, 3), Fraction(1, 10)
+        cases = [(third, third, False), (third, Fraction(0.3333333333333333), True), (Fraction(1, 2), 1, False),
+                 (1, 1, True), (Fraction(1, 2), Fraction(1, 2), True), (Fraction(-1, 2**1080), 0, True),
+                 (Fraction(1, 2**1080), 0, True), (0, 0, True), (LIMIT, Fraction(TOP_DOUBLE), False),
+                 (LIMIT - 1, Fraction(TOP_DOUBLE), True), (Fraction(1, 2**1075), 0, True),
+                 (Fraction(3, 2**1076), Fraction(5e-324), True), (tenth, tenth, False), (tenth, Fraction(0.1), True)]
+        for value, claim, truth in cases:
+            self.assertIs(check_nearest_exact(value, claim), truth, (value, claim))
+            self.assertIs(check_f64_exact(value, claim), truth)
+            self.assertIs(check_nearest_exact(_w(value), _w(claim)), truth)
+        # The two paths agree, a zero claimed by its value matching either zero.
+        rng = random.Random(7)
+        values = [Fraction(n, d) for n in range(-9, 10) for d in (1, 2, 3, 7, 10)] + [
+            Fraction(rng.getrandbits(80) - 2**79, rng.getrandbits(70) + 1) for _ in range(150)] + _at_the_edges()
+        for v in values:
+            x = _given(lambda: _w(v).nearest_f64())
+            claims = [0.0, -0.0, 5e-324, 1.0, -1.0, TOP_DOUBLE]
+            if isinstance(x, int):
+                claims += [from_bits(x), from_bits(x ^ 1), from_bits(x ^ (1 << 63))]
+            for c in claims:
+                if not math.isfinite(c):
+                    continue
+                if c == 0:
+                    self.assertIs(check_nearest_exact(v, 0), check_nearest(v, 0.0) or check_nearest(v, -0.0))
+                else:
+                    self.assertIs(check_nearest_exact(v, Fraction(c)), check_nearest(v, c), (v, c))
+                    self.assertIs(check_nearest_exact(v, WideRational.from_f64(c, 17)), check_nearest(v, c))
+        # Neither path reads a claim the other way: a float to the exact path is inexact, and text is not a number.
+        for call in (lambda: check_nearest_exact(third, 0.5), lambda: check_nearest_exact(0.5, third),
+                     lambda: check_f64_exact(third, 1.0), lambda: nearest_f64_of(0.5),
+                     lambda: f64_of(0.5, "floor"), lambda: WideRational.from_rational(0.5)):
+            self.assertRaises(fastwsp.InexactRefused, call)
+        for call in (lambda: check_nearest_exact(third, "1/3"), lambda: check_nearest("1/3", 0.25),
+                     lambda: check_f64("1/3", 0.25), lambda: WideRational.from_rational("1/3")):
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                call()
+            self.assertEqual(e.exception.operation, "an exact number")
+        for call in (lambda: check_f64(third, 1), lambda: check_f64(third, Fraction(1, 3)),
+                     lambda: check_enclosure(third, 0, 1.0), lambda: check_enclosure(third, 0.25, "1")):
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                call()
+            self.assertEqual(e.exception.operation, "a claimed float")
+        # The value of check_nearest is read as an exact number of any size.
+        self.assertEqual([check_nearest(third, 1 / 3), check_nearest(Rational(1, 3), 1 / 3), check_nearest(1, 1.0),
+                          check_nearest(WideInteger(2**2000, 64), TOP_DOUBLE), check_nearest(2**2000, math.inf)],
+                         [True, True, True, False, False])
+        with self.assertRaises(fastwsp.OutsideDomain) as e:
+            check_nearest_exact(True, 1)
+        self.assertEqual(e.exception.operation, "an integer")
+
+    def test_a_rational_goes_to_its_double_in_every_direction(self):
+        rng = random.Random(11)
+        extremes = [(MIN, 1), (MIN + 1, 1), (MAX, 1), (1, MAX), (-1, MAX), (MIN, MAX),
+                    (1252281126245216946637, 9938239455012149)]
+        seeded = [(rng.getrandbits(127) - 2**126 >> rng.randrange(127), (rng.getrandbits(127) >> rng.randrange(1, 127)) or 1)
+                  for _ in range(2000)]
+        differ = 0
+        for n, d in extremes + seeded:
+            r, x = Rational(n, d), Fraction(n, d)
+            near = nearest_f64_of(r)
+            self.assertEqual(double_bits(near), double_bits(ref.nearest(n, d)))
+            self.assertEqual(double_bits(near), double_bits(WideRational.from_rational(r, 2).nearest_f64()))
+            self.assertEqual(double_bits(near), double_bits(nearest_f64_of(x)))
+            for dr in DIRECTIONS:
+                self.assertEqual(double_bits(f64_of(r, dr)), double_bits(WideRational.from_rational(r, 2).to_f64(dr)))
+                self.assertEqual(double_bits(f64_of(x, dr)), _expected(x, dr, "refuse"))
+            lo, hi = f64_of(r, "floor"), f64_of(r, "ceiling")
+            self.assertTrue(Fraction(lo) <= x <= Fraction(hi))
+            differ += double_bits(float(r)) != double_bits(near)
+        # Rational's own float, within three units, is not the nearest on a share of them.
+        self.assertTrue(0 < differ < len(extremes) + len(seeded), differ)
+        self.assertEqual(double_bits(f64_of(MIN, "floor")), double_bits(-2.0**127))
+        self.assertEqual([nearest_f64_of(True), f64_of(False, "ceiling")], [1.0, 0.0])
+        for call in (lambda: nearest_f64_of(2**127), lambda: f64_of(Fraction(1, 2**127), "floor")):
+            with self.assertRaises(fastwsp.Overflow) as e:
+                call()
+            self.assertEqual(e.exception.operation, "an exact number")
+
+    def test_from_rational_reads_numbers_of_any_size_under_its_budget(self):
+        for x, budget, value in [(2**127, 3, Fraction(2**127)), (Fraction(2**127, 3), 3, Fraction(2**127, 3)),
+                                 (-2**200, 4, Fraction(-2**200)), (Rational(MIN, MAX), 2, Fraction(MIN, MAX)),
+                                 (WideRational(2**130, 3, 9), 3, Fraction(2**130, 3)), (WideInteger(-5, 9), 1, Fraction(-5)),
+                                 (7, 64, Fraction(7))]:
+            w = WideRational.from_rational(x, budget)
+            self.assertEqual((frac(w), w.budget), (value, budget))
+        self.assertEqual(WideRational.from_rational(1).budget, 64)
+        for x, budget in [(2**64, 1), (Fraction(1, 2**64), 1), (WideRational(2**130, 1, 9), 2)]:
+            with self.assertRaises(fastwsp.BudgetSpent) as e:
+                WideRational.from_rational(x, budget)
+            self.assertEqual(e.exception.budget, budget)
+        for x, refusal in [(True, "an integer"), (False, "an integer"), ("1/3", "an exact number")]:
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                WideRational.from_rational(x)
+            self.assertEqual(e.exception.operation, refusal)
+        with self.assertRaises(fastwsp.OutsideDomain) as e:
+            WideRational.from_rational(1, 0)
+        self.assertEqual(e.exception.operation, "wide budget")
+
+    def test_a_choice_is_read_by_its_word_and_the_defaults_are_the_released_ones(self):
+        third = _w(Fraction(1, 3))
+        self.assertEqual(third.to_f64(), third.nearest_f64())
+        self.assertEqual(third.to_f64(edge="largest"), third.nearest_f64())
+        self.assertEqual(f64_of(Fraction(1, 3)), nearest_f64_of(Fraction(1, 3)))
+        self.assertTrue(check_f64(third, 1 / 3) and check_f64_exact(third, Fraction(1 / 3)))
+        self.assertTrue(check_enclosure(third, 0.3333333333333333, 0.33333333333333337))
+        with self.assertRaises(fastwsp.Overflow):
+            _w(LIMIT).to_f64()
+        for call, word in [(lambda: third.to_f64("down"), "down"), (lambda: third.to_f64("Floor"), "Floor"),
+                           (lambda: f64_of(1, "nearest"), "nearest"), (lambda: check_f64(third, 0.5, "up"), "up"),
+                           (lambda: check_f64_exact(third, 1, "away_from_zero"), "away_from_zero")]:
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                call()
+            self.assertEqual(e.exception.operation, "a rounding")
+            self.assertIn(f'"{word}" is not "nearest_even", "floor", "ceiling" or "towards_zero"', str(e.exception))
+        for call in (lambda: third.to_f64("floor", "saturate"), lambda: third.enclose_f64("saturate"),
+                     lambda: check_f64(third, 0.5, "floor", "saturate"),
+                     lambda: check_enclosure(third, 0.25, 0.5, "saturate")):
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                call()
+            self.assertEqual(e.exception.operation, "an edge")
+            self.assertIn('"saturate" is not "refuse", "extended" or "largest"', str(e.exception))
+        self.assertRaises(TypeError, lambda: third.to_f64(1))
+
+    def test_a_share_goes_to_its_double_and_back_exactly(self):
+        share = pairs_in_order([3, 2, 2, 1], [2, 1, 0]).share
+        self.assertEqual(share, Fraction(19, 24))
+        x = nearest_f64_of(share)
+        self.assertEqual(x, 19 / 24)
+        self.assertTrue(check_nearest_exact(share, WideRational.from_f64(x)))
+        self.assertTrue(check_nearest(share, x))
+        lo, hi = _w(share).enclose_f64()
+        self.assertTrue(Fraction(lo) < share < Fraction(hi) and math.nextafter(lo, 1.0) == hi)
+        self.assertTrue(check_enclosure(share, lo, hi))
+
+
+# ---- a double in a chosen direction and a double as a fraction, against tests/reference/wide.py ----
+
+from fastwsp.ground.wide import f64_of as _f64_of, nearest_f64_of as _nearest_f64_of  # noqa: E402
+
+ROUNDINGS, EDGE_CHOICES = ref.ROUNDINGS, ref.EDGES
+TINY = Fraction(1, 2**1074)
+TWO_1024 = Fraction(2**1024)
+MAXV = Fraction(LARGEST)
+
+
+def said_bits(call):
+    """What the reference answers, a double given by its bits."""
+    kind, out = said(call)
+    return (kind, double_bits(out)) if kind == "value" else (kind, out)
+
+
+def built_bits(call):
+    kind, out = built(call)
+    return (kind, double_bits(out)) if kind == "value" and isinstance(out, float) else (kind, out)
+
+
+def wr(v):
+    """A Fraction as a WideRational at the ceiling."""
+    return WideRational(v.numerator, v.denominator, 4096)
+
+
+def step(x, k):
+    """The double k encodings above x in the order of the doubles (−0.0 and +0.0 one apart), the infinities ends."""
+    for _ in range(abs(k)):
+        x = math.nextafter(x, math.inf if k > 0 else -math.inf)
+    return x
+
+
+def edge_values():
+    """Each direction's threshold past the largest double and a hair either side, the largest double and its
+    neighbours, both signs; the zeros, the least subnormal and its midpoints, the least normal."""
+    hair = Fraction(1, 2**1100)
+    marks = [MAXV, TWO_1024 - 2**970, TWO_1024, Fraction(2**1100), TWO_1024 - 2**971 + 1, Fraction(LARGEST - 2**971),
+             TINY, TINY / 2, 3 * TINY / 2, TINY / 3, Fraction(1, 2**1022), Fraction(1, 2**1022) - TINY / 2, Fraction(1)]
+    out = {Fraction(0)}
+    for m in marks:
+        for h in (-hair * m, 0, hair * m):
+            out |= {m + h, -(m + h)}
+    return sorted(out)
+
+
+def double_values():
+    """Doubles of three significands at a wide sample of exponents, the subnormals, the least normal, 1 and the
+    largest, each with its two midpoints and a hair either side of each, both signs."""
+    out = set()
+    exps = sorted(set(list(range(-1074, -1040)) + list(range(-1040, 940, 37)) + list(range(940, 972)) + [-1022, 0, -52, 52]))
+    for e in exps:
+        for m in (2**52, 2**52 + 1, 2**53 - 1, 3, 1):
+            if e > -1074 and m < 2**52:
+                continue
+            d = Fraction(m) * Fraction(2) ** e
+            if d > MAXV:
+                continue
+            x = float(d)
+            for n in (step(x, -1), step(x, 1)):
+                mid = (d + Fraction(n)) / 2 if math.isfinite(n) else (d + TWO_1024) / 2
+                h = abs(mid) / 2**70
+                out |= {mid - h, mid, mid + h}
+            out.add(d)
+    out = {v for v in out if v >= 0}
+    return sorted(out | {-v for v in out})
+
+
+def small_fractions(bound=64):
+    return sorted({Fraction(p, q) for p in range(-bound + 1, bound) for q in range(1, bound)})
+
+
+class ReferenceDirections(unittest.TestCase):
+    """Every rounding and every edge held to the reference on the small, at the edges and at the ceiling."""
+
+    def assert_value(self, v, rows=None):
+        x = wr(v)
+        for e in EDGE_CHOICES:
+            for d in ROUNDINGS:
+                want = said_bits(lambda: ref.to_f64(v, d, e))
+                self.assertEqual(built_bits(lambda: x.to_f64(d, e)), want, (v, d, e))
+                if rows is not None:
+                    rows.append((v, d, e, want))
+            wl = said(lambda: ref.enclose_f64(v, e))
+            got = built(lambda: x.enclose_f64(e))
+            if wl[0] == "value":
+                self.assertEqual(got[0], "value", (v, e))
+                self.assertEqual(tuple(map(double_bits, got[1])), tuple(map(double_bits, wl[1])), (v, e))
+            else:
+                self.assertEqual(got, wl, (v, e))
+
+    def test_every_small_fraction_in_every_direction_under_every_edge(self):
+        for v in small_fractions():
+            self.assert_value(v)
+
+    def test_every_threshold_of_every_direction_and_a_hair_either_side(self):
+        for v in edge_values():
+            self.assert_value(v)
+
+    def test_doubles_their_midpoints_and_a_hair_either_side_at_every_scale(self):
+        for v in double_values():
+            self.assert_value(v)
+
+    def test_fractions_whose_parts_fill_the_budget(self):
+        rk = 2**262089 + 1
+        for v in [Fraction(TOP, TOP - 2), Fraction(TOP - 2, TOP), Fraction((2**53 + 1) * rk, 2**53 * rk),
+                  Fraction((2**53 + 1) * rk + 1, 2**53 * rk), Fraction((2**53 + 1) * rk - 1, 2**53 * rk),
+                  Fraction(2**261069, TOP), Fraction(2**261069 - 1, TOP), Fraction(2**261070, TOP),
+                  Fraction(TOP, 2**261119 - 1), Fraction(TOP, 2**261044), Fraction(1, TOP), Fraction(TOP)]:
+            self.assert_value(v)
+            self.assert_value(-v)
+
+    def test_a_rational_of_i128_parts_in_every_direction(self):
+        rng = random.Random(20261225)
+        values = [Fraction(a, b) for a in EXTREMES for b in (1, MAX, 3, 2**64 + 1)]
+        values += [Fraction(1252281126245216946637, 9938239455012149)]
+        values += [Fraction(rng.randint(MIN, MAX), max(1, rng.randint(1, MAX) >> rng.randrange(127))) for _ in range(2000)]
+        for v in values:
+            r = Rational(v.numerator, v.denominator)
+            for d in ROUNDINGS:
+                want = said_bits(lambda: ref.f64_of(v, d))
+                self.assertEqual(want[0], "value")
+                self.assertEqual(built_bits(lambda: _f64_of(r, d)), want, (v, d))
+                self.assertEqual(built_bits(lambda: _f64_of(v, rounding=d)), want, (v, d))
+            self.assertEqual(built_bits(lambda: _nearest_f64_of(r)), said_bits(lambda: ref.f64_of(v)), v)
+            self.assertEqual(double_bits(_nearest_f64_of(r)), double_bits(WideRational.from_rational(r, 2).nearest_f64()))
+
+    def test_every_double_is_read_as_its_exact_value_and_goes_back_to_its_bits(self):
+        rng = random.Random(1075)
+        patterns = [0, 1, 2, 2**52 - 1, 2**52, 2**52 + 1, 0x3FF0000000000000, LARGEST_BITS - 1, LARGEST_BITS]
+        patterns += [rng.getrandbits(63) for _ in range(3000)]
+        for b in patterns:
+            for s in (0, 1 << 63):
+                bits = b | s
+                if (bits >> 52) & 0x7FF == 0x7FF:
+                    continue
+                x = from_bits(bits)
+                want = ref.from_f64(x, 17)
+                self.assertEqual(want, Fraction(x))  # Python's own reading, a second opinion
+                got = WideRational.from_f64(x, 17)
+                self.assertEqual(frac(got), want, hex(bits))
+                self.assertEqual(got.budget, 17)
+                self.assertEqual(double_bits(got.nearest_f64()), 0 if bits == 1 << 63 else bits, hex(bits))
+                for d in ROUNDINGS:
+                    self.assertEqual(double_bits(got.to_f64(d, "refuse")), 0 if bits == 1 << 63 else bits)
+                self.assertTrue(check_nearest_exact(got, got))
+        for x, limbs in [(5e-324, 17), (2.2250738585072014e-308, 16), (1.7976931348623157e308, 16), (0.1, 1),
+                         (-0.0, 1), (1.0, 1), (-2.5, 1)]:
+            self.assertEqual(said(lambda: ref.from_f64(x, limbs)), built(lambda: frac(WideRational.from_f64(x, limbs))))
+            self.assertEqual(said(lambda: ref.from_f64(x, limbs - 1)) if limbs > 1 else ("value", None),
+                             built(lambda: frac(WideRational.from_f64(x, limbs - 1))) if limbs > 1 else ("value", None))
+        self.assertEqual(built(lambda: WideRational.from_f64(5e-324, 16)), ("BudgetSpent", 16))
+        self.assertEqual(frac(WideRational.from_f64(1.5)), Fraction(3, 2))
+        self.assertEqual(WideRational.from_f64(1.5).budget, 64)
+
+    def test_from_f64_refuses_in_its_order_and_words(self):
+        class Sub(float):
+            pass
+        self.assertEqual(frac(WideRational.from_f64(Sub(0.75), 1)), Fraction(3, 4))
+        for x, budget in [(math.nan, 0), (math.inf, 4097), (1.0, 0), (1.0, 4097)]:
+            self.assertEqual(built(lambda: WideRational.from_f64(x, budget)), said(lambda: ref.from_f64(x, budget)))
+            self.assertEqual(built(lambda: WideRational.from_f64(x, budget)), ("OutsideDomain", "wide budget"))
+        for x in (math.nan, math.inf, -math.inf):
+            self.assertEqual(built(lambda: WideRational.from_f64(x, 1)), ("OutsideDomain", "an exact float"))
+            self.assertEqual(said(lambda: ref.from_f64(x, 1)), ("OutsideDomain", "an exact float"))
+        for x, name in [(1, "int"), (True, "bool"), (Fraction(1, 2), "Fraction"), ("0.5", "str"), (None, "NoneType"),
+                        (10**5000, "int"), (Rational(1, 2), "Rational"), (WideRational(1, 2), "WideRational")]:
+            for budget in (1, 0):
+                self.assertEqual(built(lambda: WideRational.from_f64(x, budget)), ("OutsideDomain", "a float"), name)
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                WideRational.from_f64(x)
+            self.assertIn(f"a value of the type {name} is not a float", str(e.exception))
+
+    def test_the_worked_figures_of_the_choices(self):
+        for v, (ne, fl, ce, tz) in [
+                (Fraction(1, 3), ("3fd5555555555555", "3fd5555555555555", "3fd5555555555556", "3fd5555555555555")),
+                (Fraction(-1, 3), ("bfd5555555555555", "bfd5555555555556", "bfd5555555555555", "bfd5555555555555")),
+                (Fraction(1, 10), ("3fb999999999999a", "3fb9999999999999", "3fb999999999999a", "3fb9999999999999")),
+                (Fraction(1, 2**1100), ("0000000000000000", "0000000000000000", "0000000000000001", "0000000000000000")),
+                (Fraction(-1, 2**1100), ("8000000000000000", "8000000000000001", "8000000000000000", "8000000000000000")),
+                (Fraction(0), ("0000000000000000",) * 4),
+                (Fraction(1252281126245216946637, 9938239455012149),
+                 ("40fec3655a9483fb", "40fec3655a9483fa", "40fec3655a9483fb", "40fec3655a9483fa"))]:
+            for e in EDGE_CHOICES:
+                for d, want in zip(ROUNDINGS, (ne, fl, ce, tz)):
+                    self.assertEqual(f"{double_bits(wr(v).to_f64(d, e)):016x}", want, (v, d, e))
+                    self.assertEqual(said_bits(lambda: ref.to_f64(v, d, e)), ("value", int(want, 16)))
+        m, inf = "7fefffffffffffff", "7ff0000000000000"
+        table = {
+            (TWO_1024 - 2**971 + 1, "refuse"): (m, m, "Overflow", m),
+            (TWO_1024 - 2**971 + 1, "extended"): (m, m, inf, m),
+            (TWO_1024 - 2**971 + 1, "largest"): (m, m, m, m),
+            (Fraction(2**1100), "refuse"): ("Overflow",) * 4,
+            (Fraction(2**1100), "extended"): (inf, m, inf, m),
+            (Fraction(2**1100), "largest"): (m,) * 4,
+            (-Fraction(2**1100), "refuse"): ("Overflow",) * 4,
+            (-Fraction(2**1100), "extended"): ("fff0000000000000", "fff0000000000000", "ffefffffffffffff", "ffefffffffffffff"),
+            (-Fraction(2**1100), "largest"): ("ffefffffffffffff",) * 4}
+        for (v, e), wants in table.items():
+            for d, want in zip(ROUNDINGS, wants):
+                got = built_bits(lambda: wr(v).to_f64(d, e))
+                self.assertEqual(got, ("Overflow", "the nearest float") if want == "Overflow" else ("value", int(want, 16)))
+                self.assertEqual(said_bits(lambda: ref.to_f64(v, d, e)), got)
+        # E1 to E6, under refuse and extended
+        for v, lo, hi in [(Fraction(1, 3), 0.3333333333333333, 0.33333333333333337),
+                          (Fraction(-1, 3), -0.33333333333333337, -0.3333333333333333),
+                          (Fraction(1, 10), 0.09999999999999999, 0.1), (Fraction(1, 2**1100), 0.0, 5e-324), (Fraction(0), 0.0, 0.0)]:
+            for e in ("refuse", "extended"):
+                got = wr(v).enclose_f64(e)
+                self.assertEqual(tuple(map(double_bits, got)), (double_bits(lo), double_bits(hi)))
+                self.assertTrue(check_enclosure(wr(v), lo, hi, e))
+        self.assertEqual(built(lambda: wr(Fraction(2**1100)).enclose_f64()), ("Overflow", "the nearest float"))
+        self.assertEqual(tuple(map(double_bits, wr(Fraction(2**1100)).enclose_f64("extended"))),
+                         (LARGEST_BITS, 0x7FF0000000000000))
+        with self.assertRaises(fastwsp.OutsideDomain) as e:
+            wr(Fraction(1, 3)).enclose_f64("largest")
+        self.assertEqual(e.exception.operation, "an enclosure")
+        self.assertIn("a saturated end does not hold the value", str(e.exception))
+        # X1 to X7 and C1 to C14
+        self.assertEqual(frac(WideRational.from_f64(0.1)), Fraction(3602879701896397, 36028797018963968))
+        cases = [(Fraction(1, 3), Fraction(1, 3), False), (Fraction(1, 3), Fraction(0.3333333333333333), True),
+                 (Fraction(1, 2), Fraction(1), False), (Fraction(1), Fraction(1), True), (Fraction(1, 2), Fraction(1, 2), True),
+                 (Fraction(-1, 2**1080), Fraction(0), True), (Fraction(1, 2**1080), Fraction(0), True),
+                 (Fraction(0), Fraction(0), True), (TWO_1024 - 2**970, MAXV, False), (TWO_1024 - 2**970 - 1, MAXV, True),
+                 (Fraction(1, 2**1075), Fraction(0), True), (Fraction(3, 2**1076), TINY, True),
+                 (Fraction(1, 10), Fraction(1, 10), False), (Fraction(1, 10), Fraction(0.1), True)]
+        for v, c, want in cases:
+            self.assertEqual(ref.check_nearest_exact(v, c), want, (v, c))
+            self.assertEqual(check_nearest_exact(v, c), want, (v, c))
+            self.assertEqual(check_nearest_exact(wr(v), wr(c)), want, (v, c))
+        v1 = Rational(1252281126245216946637, 9938239455012149)
+        self.assertEqual(double_bits(float(v1)), 0x40FEC3655A9483FD)
+        self.assertEqual(double_bits(_nearest_f64_of(v1)), 0x40FEC3655A9483FB)
+
+    def test_the_laws_of_the_directions_hold_on_every_value_tried(self):
+        values = small_fractions(24) + edge_values() + double_values()[::5]
+        for v in values:
+            x, nx = wr(v), wr(-v)
+            for e in EDGE_CHOICES:
+                res = {d: built_bits(lambda: x.to_f64(d, e)) for d in ROUNDINGS}
+                neg = {d: built_bits(lambda: nx.to_f64(d, e)) for d in ROUNDINGS}
+                fl, ce, ne, tz = res["floor"], res["ceiling"], res["nearest_even"], res["towards_zero"]
+                # Floor and Ceiling hold the value, one double where it is one, the nearest one of them
+                if e != "largest" or abs(v) <= MAXV:
+                    if fl[0] == ce[0] == "value":
+                        lo, hi = from_bits(fl[1]), from_bits(ce[1])
+                        self.assertTrue((lo == -math.inf or Fraction(lo) <= v) and (hi == math.inf or v <= Fraction(hi)))
+                        self.assertEqual(fl[1] == ce[1], ref.is_double_value(v) and abs(v) <= MAXV, v)
+                    if ne[0] == "value":
+                        self.assertIn(ne, (fl, ce))
+                else:
+                    self.assertEqual(set(res.values()), {("value", LARGEST_BITS if v > 0 else LARGEST_BITS | 1 << 63)})
+                self.assertEqual(tz, fl if v >= 0 else ce)
+                if e == "extended":
+                    self.assertEqual(fl[0], "value")
+                    self.assertEqual(ce[0], "value")
+                # the edges agree wherever Refuse gives a double
+                for d in ROUNDINGS:
+                    r, xx, la = (built_bits(lambda: x.to_f64(d, g)) for g in EDGE_CHOICES)
+                    if r[0] == "value":
+                        self.assertEqual((r, r), (xx, la))
+                # negation turns Floor into Ceiling and keeps the other two
+                if v != 0:
+                    flip = lambda t: t if t[0] != "value" else ("value", t[1] ^ (1 << 63))  # noqa: E731
+                    self.assertEqual(neg["floor"], flip(ce), v)
+                    self.assertEqual(neg["nearest_even"], flip(ne), v)
+                    self.assertEqual(neg["towards_zero"], flip(tz), v)
+                # the checkers pass what the methods give
+                for d in ROUNDINGS:
+                    if res[d][0] == "value":
+                        y = from_bits(res[d][1])
+                        self.assertTrue(check_f64(x, y, d, e), (v, d, e))
+                        if math.isfinite(y):
+                            self.assertTrue(check_f64_exact(x, wr(Fraction(y)), d, e), (v, d, e))
+                            self.assertTrue(check_f64_exact(v, Fraction(y), d, e), (v, d, e))
+                enc = built(lambda: x.enclose_f64(e))
+                if enc[0] == "value":
+                    self.assertTrue(check_enclosure(x, *enc[1], e))
+        # negation does not hold at zero: every direction gives +0.0 there
+        z = WideRational(0, 1)
+        self.assertEqual(double_bits(z.to_f64("floor")), 0)
+        self.assertEqual(double_bits(z.to_f64("ceiling")), 0)
+
+    def test_the_exact_and_the_float_paths_agree(self):
+        """The exact and the float claims agree on every double tried, and f64_of is to_f64 of the same Rational."""
+        rng = random.Random(55)
+        values = small_fractions(16) + edge_values()[::3] + double_values()[::11]
+        claims = [0.0, -0.0, 5e-324, -5e-324, 1.0, from_bits(LARGEST_BITS)]
+        for v in values:
+            x = wr(v)
+            near = built(lambda: x.nearest_f64())
+            cs = list(claims) + ([near[1], step(near[1], 1), step(near[1], -1)] if near[0] == "value" else [])
+            for c in cs:
+                if not math.isfinite(c):
+                    continue
+                if c == 0:
+                    want = check_nearest(x, 0.0) or check_nearest(x, -0.0)
+                else:
+                    want = check_nearest(x, c)
+                self.assertEqual(check_nearest_exact(x, WideRational.from_f64(c, 17)), want, (v, c))
+                self.assertEqual(ref.check_nearest_exact(v, Fraction(c)), want, (v, c))
+        for _ in range(300):
+            r = Rational(rng.randint(MIN, MAX), rng.randint(1, MAX))
+            for d in ROUNDINGS:
+                self.assertEqual(double_bits(_f64_of(r, d)), double_bits(WideRational.from_rational(r, 2).to_f64(d, "refuse")))
+            self.assertEqual(double_bits(_nearest_f64_of(r)), double_bits(_f64_of(r)))
+
+    def test_limits_at_their_value_and_one_past(self):
+        self.assertEqual(double_bits(_nearest_f64_of(MAX)), 0x47E0000000000000)
+        self.assertEqual(double_bits(_nearest_f64_of(MIN)), 0xC7E0000000000000)
+        self.assertEqual(double_bits(_f64_of(MIN, "floor")), 0xC7E0000000000000)
+        self.assertEqual(double_bits(_f64_of(MAX, "floor")), 0x47DFFFFFFFFFFFFF)
+        for x in (MAX + 1, MIN - 1, Fraction(1, MAX + 1), Fraction(MAX + 1, 3)):
+            self.assertEqual(built(lambda: _nearest_f64_of(x)), ("Overflow", "an exact number"))
+            self.assertEqual(built(lambda: _f64_of(x, "ceiling")), ("Overflow", "an exact number"))
+        for f in (lambda x: _nearest_f64_of(x), lambda x: _f64_of(x), lambda x: check_nearest_exact(x, 0)):
+            with self.assertRaises(fastwsp.InexactRefused):
+                f(0.5)
+        self.assertEqual(double_bits(_nearest_f64_of(True)), 0x3FF0000000000000)  # the Rational reader reads True as 1
+        self.assertEqual(check_nearest_exact(TOP, TOP), False)
+        self.assertEqual(check_f64_exact(Fraction(1, TOP), 0, "floor"), True)
+        self.assertEqual(built(lambda: check_nearest_exact(TOP + 1, 0)), ("BudgetSpent", 4096))
+        self.assertEqual(built(lambda: check_f64_exact(1, TOP + 1)), ("BudgetSpent", 4096))
+        for bad in (True, "1/2"):
+            self.assertEqual(built(lambda: check_nearest_exact(bad, 1))[0], "OutsideDomain")
+            self.assertEqual(built(lambda: check_f64_exact(1, bad))[0], "OutsideDomain")
+        self.assertEqual(built(lambda: check_nearest_exact("1/2", 1)), ("OutsideDomain", "an exact number"))
+        self.assertEqual(built(lambda: check_nearest_exact(True, 1)), ("OutsideDomain", "an integer"))
+        for v in (Fraction(1, 3), 1, WideInteger(5), WideRational(1, 3), Rational(1, 3), TOP):
+            fv = _as_frac(v)
+            self.assertEqual(check_nearest(v, 0.5), ref.check_nearest(fv.numerator, fv.denominator, 0.5), v)
+
+    def test_the_repaired_from_rational_reads_any_size_and_refuses_as_it_says(self):
+        for x in (2**127, -2**127 - 1, Fraction(2**127, 3), Fraction(-3, 2**200), 10**1000, Rational(MIN, MAX)):
+            for budget in (64, 1, 4096):
+                want = said(lambda: ref.from_rational(x, budget))
+                self.assertEqual(built(lambda: frac(WideRational.from_rational(x, budget))), want, (x, budget))
+        self.assertEqual(frac(WideRational.from_rational(2**127)), Fraction(2**127))
+        self.assertEqual(frac(WideRational.from_rational(Fraction(2**127, 3))), Fraction(2**127, 3))
+        self.assertEqual(built(lambda: WideRational.from_rational(2**64, 1)), ("BudgetSpent", 1))
+        self.assertEqual(built(lambda: WideRational.from_rational("1/3")), ("OutsideDomain", "an exact number"))
+        self.assertEqual(built(lambda: WideRational.from_rational(True)), ("OutsideDomain", "an integer"))
+        self.assertEqual(built(lambda: WideRational.from_rational(False, 1)), ("OutsideDomain", "an integer"))
+        with self.assertRaises(fastwsp.InexactRefused):
+            WideRational.from_rational(0.5)
+        self.assertEqual(WideRational.from_rational(WideRational(1, 3, 4096), 2).budget, 2)
+        self.assertEqual(WideRational.from_rational(WideInteger(7, 9), 3).budget, 3)
+        self.assertEqual(frac(WideRational.from_rational(WideInteger(7, 9), 3)), Fraction(7))
+        self.assertEqual(built(lambda: WideRational.from_rational(WideRational(2**64, 3, 4096), 1)), ("BudgetSpent", 1))
+
+    def test_the_choices_are_named_alike_with_the_released_defaults(self):
+        x = wr(Fraction(1, 3))
+        self.assertEqual(double_bits(x.to_f64()), double_bits(x.nearest_f64()))
+        self.assertEqual(double_bits(x.to_f64("nearest_even", "refuse")), double_bits(x.nearest_f64()))
+        self.assertEqual(double_bits(x.to_f64(rounding="ceiling", edge="extended")), 0x3FD5555555555556)
+        self.assertEqual(tuple(map(double_bits, x.enclose_f64())), tuple(map(double_bits, x.enclose_f64(edge="refuse"))))
+        self.assertTrue(check_f64(x, 1 / 3))
+        self.assertTrue(check_f64_exact(x, Fraction(1 / 3)))
+        self.assertTrue(check_f64(x, 0.33333333333333337, rounding="ceiling", edge="refuse"))
+        self.assertEqual(built(lambda: wr(Fraction(2**1100)).to_f64("floor")), ("Overflow", "the nearest float"))
+        self.assertTrue(check_enclosure(x, 1 / 3, 0.33333333333333337, edge="refuse"))
+        for word in ("Nearest_even", "nearest-even", "", "down", "up", "toward_zero", " floor"):
+            for call in (lambda: x.to_f64(word), lambda: _f64_of(1, word), lambda: check_f64(x, 0.5, word),
+                         lambda: check_f64_exact(x, 1, word)):
+                with self.assertRaises(fastwsp.OutsideDomain) as e:
+                    call()
+                self.assertEqual(e.exception.operation, "a rounding")
+                self.assertEqual(e.exception.reason, f'{word!r}'.replace("'", '"') + ' is not "nearest_even", "floor", "ceiling" or "towards_zero"')
+                self.assertEqual(said(lambda: ref.to_f64(Fraction(1), word)), ("OutsideDomain", "a rounding"))
+        for word in ("Refuse", "saturate", "", "infinite"):
+            for call in (lambda: x.to_f64("floor", word), lambda: x.enclose_f64(word), lambda: check_f64(x, 0.5, "floor", word),
+                         lambda: check_f64_exact(x, 1, "floor", word), lambda: check_enclosure(x, 0.25, 0.5, word)):
+                with self.assertRaises(fastwsp.OutsideDomain) as e:
+                    call()
+                self.assertEqual(e.exception.operation, "an edge")
+                self.assertEqual(e.exception.reason, f'"{word}" is not "refuse", "extended" or "largest"')
+
+
+def _as_frac(v):
+    if isinstance(v, (WideInteger, WideRational)):
+        return Fraction(int(v.numerator), int(v.denominator)) if isinstance(v, WideRational) else Fraction(int(v))
+    if isinstance(v, Rational):
+        return Fraction(int(v.numerator), int(v.denominator))
+    return Fraction(v)
+
+
+LARGEST_BITS = 0x7FEFFFFFFFFFFFFF
+
+
+class ForgedDirectedClaims(unittest.TestCase):
+    """Claims forged one way at a time, each refused by its checker exactly where the reference refuses it,
+    the true claim passing."""
+
+    def forged_floats(self, r):
+        out = [step(r, 1), step(r, -1), -r, 0.0, -0.0, 5e-324, -5e-324, math.inf, -math.inf, math.nan,
+               from_bits(LARGEST_BITS), -from_bits(LARGEST_BITS), 1 / 3]
+        if math.isfinite(r):
+            out += [step(r, 2), step(r, -2)]
+        return out
+
+    def check_value(self, v):
+        x = wr(v)
+        for e in EDGE_CHOICES:
+            for d in ROUNDINGS:
+                truth = said(lambda: ref.to_f64(v, d, e))
+                if truth[0] == "value":
+                    r = truth[1]
+                    self.assertTrue(check_f64(x, r, d, e), (v, d, e))
+                    forged = self.forged_floats(r)
+                else:
+                    forged = self.forged_floats(from_bits(LARGEST_BITS)) + [from_bits(LARGEST_BITS)]
+                for c in forged:
+                    want = ref.check_f64(v, c, d, e)
+                    self.assertEqual(check_f64(x, c, d, e), want, (v, c, d, e))
+                    if want:
+                        self.assertEqual(double_bits(c), double_bits(truth[1]))
+                exact_claims = [Fraction(1, 3), Fraction(0), TINY, -TINY, MAXV, -MAXV, TWO_1024, v]
+                if truth[0] == "value" and math.isfinite(truth[1]):
+                    t = Fraction(truth[1])
+                    exact_claims += [t, t + TINY, t - TINY, t + t / 2**60, -t]
+                    exact_claims += [Fraction(step(truth[1], k)) for k in (1, -1) if math.isfinite(step(truth[1], k))]
+                for c in exact_claims:
+                    want = ref.check_f64_exact(v, c, d, e)
+                    self.assertEqual(check_f64_exact(x, wr(c), d, e), want, (v, c, d, e))
+                    if d == "nearest_even" and e == "refuse":
+                        self.assertEqual(check_nearest_exact(x, wr(c)), want, (v, c))
+            # the enclosure: the true pair, either end moved one step inwards or outwards, the ends swapped
+            truth = said(lambda: ref.enclose_f64(v, e))
+            pairs = [(0.0, 0.0), (-0.0, 0.0), (-from_bits(LARGEST_BITS), from_bits(LARGEST_BITS)), (-math.inf, math.inf)]
+            if truth[0] == "value":
+                lo, hi = truth[1]
+                self.assertTrue(check_enclosure(x, lo, hi, e), (v, e))
+                pairs += [(step(lo, 1), hi), (lo, step(hi, -1)), (hi, lo), (step(lo, -1), hi), (lo, step(hi, 1)),
+                          (-hi, -lo), (lo, lo), (hi, hi)]
+            for lo, hi in pairs:
+                want = ref.check_enclosure(v, lo, hi, e)
+                self.assertEqual(check_enclosure(x, lo, hi, e), want, (v, lo, hi, e))
+
+    def test_forged_claims_on_the_small_at_the_edges_and_at_every_scale(self):
+        for v in small_fractions(12) + edge_values() + double_values()[::23]:
+            self.check_value(v)
+
+    def test_at_a_tie_the_other_neighbour_is_refused(self):
+        for e in range(-1074, 972, 13):
+            for m in (2**52, 2**52 + 1, 2**53 - 2, 3, 2):
+                lo = Fraction(m) * Fraction(2) ** e
+                if lo + Fraction(2) ** e > MAXV or (e > -1074 and m < 2**52):
+                    continue
+                for s in (1, -1):
+                    v = s * (lo + Fraction(2) ** (e - 1))  # halfway between m·2^e and (m + 1)·2^e
+                    even = s * (lo if m % 2 == 0 else lo + Fraction(2) ** e)
+                    odd = s * (lo if m % 2 == 1 else lo + Fraction(2) ** e)
+                    self.assertTrue(check_f64(wr(v), float(even)))
+                    self.assertFalse(check_f64(wr(v), float(odd)))
+                    self.assertTrue(check_nearest_exact(wr(v), wr(even)))
+                    self.assertFalse(check_nearest_exact(wr(v), wr(odd)))
+                    self.assertEqual(ref.check_f64(v, float(odd)), False)
+
+    def test_no_checker_refuses_what_the_methods_give(self):
+        rng = random.Random(1100)
+        for _ in range(400):
+            p = rng.getrandbits(rng.randint(1, 1300)) * rng.choice((1, -1))
+            q = rng.getrandbits(rng.randint(1, 1300)) + 1
+            v = Fraction(p, q)
+            x = wr(v)
+            for e in EDGE_CHOICES:
+                for d in ROUNDINGS:
+                    got = built(lambda: x.to_f64(d, e))
+                    self.assertEqual(said_bits(lambda: ref.to_f64(v, d, e)), built_bits(lambda: x.to_f64(d, e)))
+                    if got[0] == "value":
+                        self.assertTrue(check_f64(x, got[1], d, e))
+                        if math.isfinite(got[1]):
+                            self.assertTrue(check_f64_exact(x, WideRational.from_f64(got[1], 17), d, e))
+                enc = built(lambda: x.enclose_f64(e))
+                if enc[0] == "value":
+                    self.assertTrue(check_enclosure(x, *enc[1], e))
+
+
 if __name__ == "__main__":
     unittest.main()

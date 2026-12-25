@@ -2,7 +2,7 @@
 // 64-bit limbs, against JavaScript's own BigInt.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ground } from "@fastwsp/fastwsp";
+import { ground, measure } from "@fastwsp/fastwsp";
 
 const { DigitDivision, Division, Root, WideInteger, WideRational, checkDivision, checkFraction, checkNearest, checkRoot,
   divideDigits } = ground.wide;
@@ -499,4 +499,468 @@ test("ground.wide.WideInteger.sqrtRem: every root to 2^12 by bisection, squares 
     assert.equal(checkRoot(n, new Root(a, b)), false);
   }
   assert.equal(checkRoot(new WideInteger((2n ** 64n - 1n) ** 2n + 5n, 2), new Root(new WideInteger(2n ** 64n - 1n, 1), new WideInteger(5n, 1))), true);
+});
+
+// ---- a wide fraction as a double in a chosen direction, and a double as a wide fraction ----
+
+const { checkEnclosure, checkF64, checkF64Exact, checkNearestExact, f64Of, nearestF64Of } = ground.wide;
+const { pairsInOrder } = measure.score;
+const DIRECTIONS = ["nearest_even", "floor", "ceiling", "towards_zero"], SIDES = ["refuse", "extended", "largest"];
+const TOP_DOUBLE = fromBits(0x7fefffffffffffffn), TWO_1024 = 2n ** 1024n;
+const same = (a, b) => Object.is(a, b);
+// The exact value of a finite double as [numerator, denominator], read from its bits here.
+const valueOf = (x) => {
+  const b = bitsOf(x), e = Number((b >> 52n) & 0x7ffn), f = b & (2n ** 52n - 1n);
+  const [m, k] = e === 0 ? [f, -1074] : [f | 2n ** 52n, e - 1075];
+  if (m === 0n) return [0n, 1n];
+  const [n, d] = k >= 0 ? [m << BigInt(k), 1n] : [m, 1n << BigInt(-k)], g = gcd(n, d);
+  return [(b >> 63n ? -n : n) / g, d / g];
+};
+const order = ([a, b], [c, d]) => { const l = a * d, r = c * b; return l < r ? -1 : l > r ? 1 : 0; };
+const half = ([a, b], [c, d]) => [a * d + c * b, 2n * b * d];
+// The next value above and below a double among the doubles with ±2^1024 past the largest.
+const above = (x) => same(x, TOP_DOUBLE) ? [TWO_1024, 1n] : x === 0 ? valueOf(5e-324)
+  : same(x, -5e-324) ? [0n, 1n] : valueOf(fromBits(bitsOf(x) + (x > 0 ? 1n : -1n)));
+const below = (x) => { const [n, d] = above(-x); return [-n, d]; };
+// Whether a direction passes the largest double for p/q, by the thresholds of the definitions.
+const passes = ([p, q], d) => {
+  const a = [p < 0n ? -p : p, q], negative = p < 0n;
+  const lift = (d === "floor" && negative) || (d === "ceiling" && !negative);
+  if (d === "nearest_even") return order(a, [TWO_1024 - 2n ** 970n, 1n]) >= 0;
+  return lift ? order(a, [LARGEST, 1n]) > 0 : order(a, [TWO_1024, 1n]) >= 0;
+};
+// Whether x is the double a direction gives for p/q inside the range, by the definition: its sign, then the value
+// against its neighbours, the midpoints for the nearest, a tie to the even one.
+const isResult = (v, x, d) => {
+  if (!Number.isFinite(x) || same(x, -0) !== (v[0] < 0n && x === 0) || (x !== 0 && (x < 0) !== (v[0] < 0n))) return false;
+  const c = valueOf(x);
+  if (d === "towards_zero") d = v[0] < 0n ? "ceiling" : "floor";
+  if (d === "floor") return order(c, v) <= 0 && order(v, above(x)) < 0;
+  if (d === "ceiling") return order(below(x), v) < 0 && order(v, c) <= 0;
+  const even = (bitsOf(x) & 1n) === 0n, lo = order(half(below(x), c), v), hi = order(v, half(c, above(x)));
+  return (lo < 0 || (lo === 0 && even)) && (hi < 0 || (hi === 0 && even));
+};
+const hair = (p, q, s) => [p * (2n ** 1100n + s), q * 2n ** 1100n];
+const AT_THE_EDGES = [[0n, 1n], [1n, 2n ** 1100n], [-1n, 2n ** 1100n], [2n ** 1100n, 1n], [-(2n ** 1100n), 1n]];
+for (const [p, q] of [[LARGEST, 1n], [LIMIT, 1n], [TWO_1024, 1n], [1n, 2n ** 1074n], [1n, 2n ** 1075n], [3n, 2n ** 1076n],
+  [1n, 2n ** 1022n], [1n, 1n]]) {
+  for (const s of [-1n, 0n, 1n]) { const [n, d] = hair(p, q, s); AT_THE_EDGES.push([n, d], [-n, d]); }
+}
+
+test("ground.wide.WideRational.toF64: every direction under every edge at the edges is the definitions", () => {
+  for (const v of AT_THE_EDGES) {
+    const w = new WideRational(v[0], v[1], 4096);
+    for (const edge of SIDES) {
+      const got = {};
+      for (const d of DIRECTIONS) {
+        const truncates = d === "towards_zero" || (d === "floor" && v[0] >= 0n) || (d === "ceiling" && v[0] < 0n);
+        if (passes(v, d)) {
+          if (edge === "refuse") {
+            assert.throws(() => w.toF64(d, edge), refusal("Overflow", { operation: "the nearest float" }));
+            for (const c of [TOP_DOUBLE, -TOP_DOUBLE, Infinity, -Infinity]) assert.equal(checkF64(w, c, d, edge), false);
+            continue;
+          }
+          const m = edge === "largest" || truncates ? TOP_DOUBLE : Infinity;
+          got[d] = w.toF64(d, edge);
+          assert.ok(same(got[d], v[0] < 0n ? -m : m), `${d} ${edge}`);
+        } else {
+          got[d] = w.toF64(d, edge);
+          assert.ok(isResult(v, got[d], d), `${d} ${edge} ${got[d]}`);
+        }
+        const x = got[d];
+        // The checkers pass the result and nothing else, a zero claimed by its value matching either zero.
+        for (const c of [x, 0, -0, 5e-324, -5e-324, TOP_DOUBLE, -TOP_DOUBLE, Infinity, -Infinity, NaN,
+          ...(Number.isFinite(x) && x !== 0 ? [fromBits(bitsOf(x) + 1n), fromBits(bitsOf(x) - 1n)] : [])]) {
+          assert.equal(checkF64(w, c, d, edge), same(c, x), `${d} ${edge} ${c}`);
+          if (Number.isFinite(c)) {
+            assert.equal(checkF64Exact(w, WideRational.fromF64(c, 17), d, edge), Number.isFinite(x) && c === x);
+          }
+        }
+        // Negation: floor and ceiling trade places, the others are odd.
+        if (v[0] !== 0n) {
+          const other = { floor: "ceiling", ceiling: "floor" }[d] ?? d;
+          assert.ok(same(w.neg().toF64(other, edge), -x));
+        }
+      }
+      // Floor and ceiling hold the value, one double exactly when the value is one, the nearest one of them;
+      // and every edge agrees where the first is given.
+      if ("floor" in got && "ceiling" in got && (edge !== "largest" || !passes(v, "ceiling") && !passes(v, "floor"))) {
+        const [lo, hi] = [got.floor, got.ceiling];
+        assert.ok((lo === -Infinity || order(valueOf(lo), v) <= 0) && (hi === Infinity || order(v, valueOf(hi)) <= 0));
+        assert.ok(!("nearest_even" in got) || same(got.nearest_even, lo) || same(got.nearest_even, hi));
+        if (edge !== "largest") {
+          const pair = w.encloseF64(edge);
+          assert.ok(Object.isFrozen(pair) && same(pair[0], lo) && same(pair[1], hi));
+          assert.equal(checkEnclosure(w, lo, hi, edge), true);
+          assert.equal(checkEnclosure(w, hi, lo, edge), same(lo, hi));
+          if (Number.isFinite(hi) && hi !== 0) assert.equal(checkEnclosure(w, lo, fromBits(bitsOf(hi) + 1n), edge), false);
+        }
+      } else if (edge !== "largest") {
+        assert.throws(() => w.encloseF64(edge), refusal("Overflow", { operation: "the nearest float" }));
+      }
+      if (edge === "largest") {
+        assert.throws(() => w.encloseF64(edge), refusal("OutsideDomain", { operation: "an enclosure" }));
+        assert.equal(checkEnclosure(w, -TOP_DOUBLE, TOP_DOUBLE, edge), false);
+      }
+      for (const d of DIRECTIONS) {
+        if (!passes(v, d)) assert.ok(same(w.toF64(d, edge), w.toF64(d, "refuse")));
+      }
+    }
+  }
+});
+
+test("ground.wide.WideRational.toF64: the worked figures, the defaults, and an unknown choice refused by its word", () => {
+  const q = (n, d = 1n) => new WideRational(n, d, 4096);
+  const rows = [[q(1n, 3n), [0x3fd5555555555555n, 0x3fd5555555555555n, 0x3fd5555555555556n, 0x3fd5555555555555n]],
+    [q(-1n, 3n), [0xbfd5555555555555n, 0xbfd5555555555556n, 0xbfd5555555555555n, 0xbfd5555555555555n]],
+    [q(1n, 10n), [0x3fb999999999999an, 0x3fb9999999999999n, 0x3fb999999999999an, 0x3fb9999999999999n]],
+    [q(1n, 2n ** 1100n), [0n, 0n, 1n, 0n]], [q(-1n, 2n ** 1100n), [1n << 63n, 0x8000000000000001n, 1n << 63n, 1n << 63n]],
+    [q(0n), [0n, 0n, 0n, 0n]]];
+  for (const [x, bits] of rows) {
+    for (const edge of SIDES) assert.deepEqual(DIRECTIONS.map((d) => bitsOf(x.toF64(d, edge))), bits);
+  }
+  const big = q(2n ** 1024n - 2n ** 971n + 1n);
+  assert.deepEqual(["nearest_even", "floor", "towards_zero"].map((d) => bitsOf(big.toF64(d))), Array(3).fill(0x7fefffffffffffffn));
+  assert.throws(() => big.toF64("ceiling"), refusal("Overflow", { operation: "the nearest float" }));
+  assert.deepEqual([big.toF64("ceiling", "extended"), big.toF64("ceiling", "largest")], [Infinity, TOP_DOUBLE]);
+  assert.deepEqual(q(-(2n ** 1100n)).encloseF64("extended"), [-Infinity, -TOP_DOUBLE]);
+  assert.deepEqual(q(2n ** 1100n).encloseF64("extended"), [TOP_DOUBLE, Infinity]);
+  const v1 = "1252281126245216946637/9938239455012149";
+  assert.deepEqual(DIRECTIONS.map((d) => bitsOf(f64Of(v1, d))), [0x40fec3655a9483fbn, 0x40fec3655a9483fan, 0x40fec3655a9483fbn, 0x40fec3655a9483fan]);
+  assert.equal(bitsOf(nearestF64Of(v1)), 0x40fec3655a9483fbn);
+  for (const [x, pair] of [[q(1n, 3n), [0.3333333333333333, 0.33333333333333337]], [q(-1n, 3n), [-0.33333333333333337, -0.3333333333333333]],
+    [q(1n, 10n), [0.09999999999999999, 0.1]], [q(1n, 2n ** 1100n), [0, 5e-324]], [q(0n), [0, 0]], [q(-1n, 2n ** 1100n), [-5e-324, -0]]]) {
+    const got = x.encloseF64();
+    assert.ok(same(got[0], pair[0]) && same(got[1], pair[1]));
+    assert.equal(checkEnclosure(x, pair[0], pair[1]), true);
+  }
+  // The defaults are the released behaviour; undefined and null take them.
+  const third = q(1n, 3n);
+  assert.deepEqual([third.toF64(), third.toF64(undefined, "largest"), third.toF64(null, null), f64Of("1/3")],
+    Array(4).fill(third.nearestF64()));
+  assert.equal(checkF64(third, 1 / 3) && checkF64Exact(third, WideRational.fromF64(1 / 3)) && checkEnclosure(third, 1 / 3, 0.33333333333333337), true);
+  for (const [call, word] of [[() => third.toF64("down"), '"down"'], [() => third.toF64("Floor"), '"Floor"'],
+    [() => f64Of(1, "nearest"), '"nearest"'], [() => checkF64(third, 0.5, 1), "1"], [() => checkF64Exact(third, third, 1n), "1n"]]) {
+    assert.throws(call, (e) => e.name === "OutsideDomain" && e.operation === "a rounding"
+      && e.message.includes(`${word} is not "nearest_even", "floor", "ceiling" or "towards_zero"`));
+  }
+  for (const call of [() => third.toF64("floor", "saturate"), () => third.encloseF64("saturate"),
+    () => checkF64(third, 0.5, "floor", "saturate"), () => checkEnclosure(third, 0.25, 0.5, "saturate")]) {
+    assert.throws(call, (e) => e.name === "OutsideDomain" && e.operation === "an edge"
+      && e.message.includes('"saturate" is not "refuse", "extended" or "largest"'));
+  }
+  assert.throws(() => q(1n).encloseF64("largest"), (e) => e.name === "OutsideDomain" && e.operation === "an enclosure"
+    && e.message.includes("a saturated end does not hold the value"));
+  for (const call of [() => checkF64(third, 1n), () => checkF64(third, "0.5"), () => checkEnclosure(third, 0.25, null)]) {
+    assert.throws(call, refusal("OutsideDomain", { operation: "a claimed float" }));
+  }
+  assert.throws(() => f64Of(0.5, "floor"), refusal("InexactRefused"));
+  assert.throws(() => nearestF64Of(2n ** 127n), refusal("Overflow"));
+});
+
+test("ground.wide.WideRational.fromF64: a double as its exact fraction, the round trip, and the refusals in order", () => {
+  for (const [x, n, d, budget] of [[0.1, 3602879701896397n, 36028797018963968n, 1], [5e-324, 1n, 2n ** 1074n, 17],
+    [2.2250738585072014e-308, 1n, 2n ** 1022n, 16], [TOP_DOUBLE, LARGEST, 1n, 16], [-0, 0n, 1n, 1], [1, 1n, 1n, 1], [-2.5, -5n, 2n, 1]]) {
+    const w = WideRational.fromF64(x, budget);
+    assert.deepEqual([w.numerator.toBigInt(), w.denominator.toBigInt()], [n, d]);
+    assert.equal(WideRational.fromF64(x).budget, 64);
+    if (budget > 1) assert.throws(() => WideRational.fromF64(x, budget - 1), refusal("BudgetSpent", { budget: budget - 1 }));
+  }
+  for (const [x, budget, operation] of [[1n, 0, "a float"], ["0.5", 64, "a float"], [undefined, 64, "a float"],
+    [NaN, 0, "wide budget"], [1, 4097, "wide budget"], [NaN, 64, "an exact float"], [Infinity, 64, "an exact float"],
+    [-Infinity, 1, "an exact float"]]) {
+    assert.throws(() => WideRational.fromF64(x, budget), refusal("OutsideDomain", { operation }));
+  }
+  // Every boundary double and seeded bit patterns come back bit for bit, -0 as +0, with no fraction of JavaScript's.
+  let state = 0x2545f4914f6cdd1dn;
+  const next = () => { state ^= state << 13n; state &= 2n ** 64n - 1n; state ^= state >> 7n; state ^= state << 17n; state &= 2n ** 64n - 1n; return state; };
+  const patterns = [0n, 1n << 63n, 1n, (1n << 63n) | 1n, 2n ** 52n - 1n, 2n ** 52n, 0x3ff0000000000000n, 0x7fefffffffffffffn,
+    0xffefffffffffffffn, ...Array.from({ length: 2000 }, next)];
+  for (const b of patterns) {
+    const x = fromBits(b);
+    if (!Number.isFinite(x)) continue;
+    const w = WideRational.fromF64(x, 17);
+    assert.deepEqual([w.numerator.toBigInt(), w.denominator.toBigInt()], valueOf(x));
+    assert.ok(same(w.nearestF64(), x === 0 ? 0 : x));
+    assert.ok(DIRECTIONS.every((d) => same(w.toF64(d, "largest"), x === 0 ? 0 : x)));
+    assert.equal(checkNearestExact(w, w), true);
+  }
+});
+
+test("ground.wide.checkNearestExact: an exact claim and a float claim agree, and a share goes to its double and back", () => {
+  const q = (n, d = 1n) => new WideRational(n, d, 4096);
+  const f = (x) => WideRational.fromF64(x, 17);
+  const cases = [[q(1n, 3n), q(1n, 3n), false], [q(1n, 3n), f(0.3333333333333333), true], [q(1n, 2n), q(1n), false],
+    [q(1n), q(1n), true], [q(1n, 2n), q(1n, 2n), true], [q(-1n, 2n ** 1080n), q(0n), true], [q(1n, 2n ** 1080n), q(0n), true],
+    [q(0n), q(0n), true], [q(LIMIT), f(TOP_DOUBLE), false], [q(LIMIT - 1n), f(TOP_DOUBLE), true], [q(1n, 2n ** 1075n), q(0n), true],
+    [q(3n, 2n ** 1076n), f(5e-324), true], [q(1n, 10n), q(1n, 10n), false], [q(1n, 10n), f(0.1), true]];
+  for (const [value, claim, truth] of cases) {
+    assert.equal(checkNearestExact(value, claim), truth);
+    assert.equal(checkF64Exact(value, claim), truth);
+  }
+  for (const v of AT_THE_EDGES) {
+    const w = q(v[0], v[1]);
+    for (const c of [0.5, 1, -1, 5e-324, TOP_DOUBLE, ...[-1n, 0n, 1n].map((s) => fromBits(bitsOf(1 / 3) + s))]) {
+      assert.equal(checkNearestExact(w, f(c)), checkNearest(w, c));
+    }
+    assert.equal(checkNearestExact(w, q(0n)), checkNearest(w, 0) || checkNearest(w, -0));
+  }
+  for (const wrong of [0.5, 1n, "1/3"]) assert.throws(() => checkNearestExact(q(1n, 3n), wrong));
+  // The share of the pairs a score puts in order, an exact fraction, to its nearest double and back exactly.
+  const share = pairsInOrder([3, 2, 2, 1], [2, 1, 0]).share;
+  assert.equal(share, "19/24");
+  const w = WideRational.parse(share, 1);
+  const x = w.nearestF64();
+  assert.equal(x, 19 / 24);
+  assert.equal(checkNearestExact(w, WideRational.fromF64(x)), true);
+  const [lo, hi] = w.encloseF64();
+  assert.ok(order(valueOf(lo), [19n, 24n]) < 0 && order([19n, 24n], valueOf(hi)) < 0 && bitsOf(hi) === bitsOf(lo) + 1n);
+  assert.equal(checkEnclosure(w, lo, hi), true);
+});
+
+test("ground.wide.WideRational.encloseF64: two doubles hold a wide fraction, as the nearest and one comparison give them", () => {
+  let state = 0x9e3779b97f4a7c15n;
+  const next = () => { state = (state * 6364136223846793005n + 1442695040888963407n) & (2n ** 64n - 1n); return state; };
+  const wideBits = (n) => { let v = 0n; for (let i = 0; i < 7; i++) v = v << 64n | next(); return v >> BigInt(448 - n); };
+  const up = (x) => fromBits(bitsOf(x) + (x > 0 ? 1n : -1n)), down = (x) => fromBits(bitsOf(x) + (x > 0 ? -1n : 1n));
+  for (let i = 0; i < 400; i++) {
+    const p = wideBits(Number(next() % 400n) + 1), q = wideBits(Number(next() % 400n) + 1) | 1n;
+    if (p === 0n) continue;
+    const v = [next() & 1n ? -p : p, q], w = new WideRational(v[0], v[1], 4096);
+    const [lo, hi] = w.encloseF64();
+    const x = w.nearestF64(), side = order(valueOf(x), v);
+    const byNearest = side === 0 ? [x, x] : side < 0 ? [x, up(x)] : [down(x), x];
+    assert.ok(same(lo, byNearest[0]) && same(hi, byNearest[1]), `${v[0]}/${v[1]}`);
+    assert.ok(order(valueOf(lo), v) <= 0 && order(v, valueOf(hi)) <= 0);
+    assert.equal(checkEnclosure(w, lo, hi), true);
+    assert.equal(checkEnclosure(w, hi, lo), same(lo, hi));
+  }
+});
+
+test("ground.wide.f64Of: the double of a Rational in every direction is the definition's, as WideRational's at two limbs", () => {
+  let state = 0x853c49e6748fea9bn;
+  const next = () => { state = (state * 6364136223846793005n + 1442695040888963407n) & (2n ** 64n - 1n); return state; };
+  const I = 2n ** 127n;
+  const cases = [[-I, 1n], [-I + 1n, 1n], [I - 1n, 1n], [1n, I - 1n], [-1n, I - 1n], [-I, I - 1n],
+    [1252281126245216946637n, 9938239455012149n]];
+  for (let i = 0; i < 1500; i++) {
+    const n = BigInt.asIntN(128, next() << 64n | next()) >> (1n + next() % 127n);
+    const d = ((next() << 64n | next()) >> (1n + next() % 127n)) || 1n;
+    cases.push([n, d]);
+  }
+  let differ = 0;
+  for (const [n, d] of cases) {
+    const text = `${n}/${d}`, wide = new WideRational(n, d, 2);
+    const x = nearestF64Of(text);
+    assert.ok(isResult([n, d], x, "nearest_even"), text);
+    assert.ok(same(x, wide.nearestF64()));
+    for (const r of DIRECTIONS) {
+      const y = f64Of(text, r);
+      assert.ok(isResult([n, d], y, r) && same(y, wide.toF64(r)), `${text} ${r}`);
+    }
+    // Rational's own number, within three units, beside the nearest: the two paths are counted where they differ.
+    if (!same(new ground.num.Rational(n, d).toNumber(), x)) differ += 1;
+  }
+  assert.ok(differ > 0 && differ < cases.length, `${differ} of ${cases.length}`);
+});
+
+// ---- a double in a chosen direction, held to a plain model written apart: a bisection over the ordered doubles ----
+
+const mBits = (x) => { const v = new DataView(new ArrayBuffer(8)); v.setFloat64(0, x); return v.getBigUint64(0); };
+const mDouble = (b) => { const v = new DataView(new ArrayBuffer(8)); v.setBigUint64(0, b); return v.getFloat64(0); };
+const M_MAXB = 0x7fefffffffffffffn, M_SIGN = 1n << 63n;
+// The exact value of an encoding, from its three fields: [numerator, denominator], the denominator above zero.
+const mExact = (b) => {
+  const sign = b >> 63n, ex = (b >> 52n) & 0x7ffn, f = b & (2n ** 52n - 1n);
+  let n, d;
+  if (ex === 0n) { n = f; d = 2n ** 1074n; } else if (ex >= 1075n) { n = (2n ** 52n + f) << (ex - 1075n); d = 1n; } else { n = 2n ** 52n + f; d = 2n ** (1075n - ex); }
+  return [sign ? -n : n, d];
+};
+// A key orders the finite doubles: k >= 0 the encoding k, k < 0 the negation of the encoding -k.
+const mKeyValue = (k) => (k >= 0n ? mExact(k) : ((v) => [-v[0], v[1]])(mExact(-k)));
+const mKeyDouble = (k, v) => (k === 0n ? (v[0] < 0n ? -0 : 0) : k > 0n ? mDouble(k) : mDouble(-k | M_SIGN));
+const mCmp = ([a, b], [c, d]) => { const l = a * d, r = c * b; return l < r ? -1 : l > r ? 1 : 0; };
+const mFloorKey = (v) => {  // the largest key at or below v; null below -MAX
+  let lo = -M_MAXB, hi = M_MAXB;
+  if (mCmp(mKeyValue(lo), v) > 0) return null;
+  while (lo < hi) { const mid = (lo + hi + 1n) >> 1n; if (mCmp(mKeyValue(mid), v) <= 0) lo = mid; else hi = mid - 1n; }
+  return lo;
+};
+const mCeilKey = (v) => {  // the smallest key at or above v; null above MAX
+  let lo = -M_MAXB, hi = M_MAXB;
+  if (mCmp(mKeyValue(hi), v) < 0) return null;
+  while (lo < hi) { const mid = (lo + hi) >> 1n; if (mCmp(mKeyValue(mid), v) >= 0) hi = mid; else lo = mid + 1n; }
+  return lo;
+};
+const M_MAX = mExact(M_MAXB), M_TWO = [2n ** 1024n, 1n];
+// The double a direction gives with the exponent unbounded, or "past" beyond the largest double; then the edge.
+const mUnbounded = (v, d) => {
+  if (v[0] === 0n) return 0;
+  if (d === "towards_zero") d = v[0] > 0n ? "floor" : "ceiling";
+  const neg = (x) => [-x[0], x[1]];
+  const fk = mFloorKey(v), ck = mCeilKey(v);
+  if (d === "floor") {
+    if (v[0] > 0n ? mCmp(v, M_TWO) >= 0 : fk === null) return "past";
+    return mKeyDouble(fk, v);
+  }
+  if (d === "ceiling") {
+    if (v[0] > 0n ? ck === null : mCmp(v, neg(M_TWO)) <= 0) return "past";
+    return mKeyDouble(ck, v);
+  }
+  // to nearest: the two values either side, 2^1024 standing past the largest double, a tie to the even significand
+  const a = v[0] < 0n ? neg(v) : v;
+  if (mCmp(a, M_TWO) >= 0) return "past";
+  const lowK = mFloorKey(a), highK = mCeilKey(a);
+  const low = mKeyValue(lowK), high = highK === null ? M_TWO : mKeyValue(highK);
+  const down = [a[0] * low[1] - low[0] * a[1], a[1] * low[1]], rise = [high[0] * a[1] - a[0] * high[1], a[1] * high[1]];
+  const c = mCmp(down, rise);
+  const pick = c < 0 ? lowK : c > 0 ? highK : (lowK % 2n === 0n ? lowK : highK);
+  if (pick === null) return "past";
+  const x = mKeyDouble(pick, a);
+  return v[0] < 0n ? -x : x;
+};
+const mToF64 = (v, d, e) => {
+  const r = mUnbounded(v, d);
+  if (r !== "past") return r;
+  if (e === "refuse") return "Overflow";
+  const top = mDouble(M_MAXB), pos = v[0] > 0n;
+  if (e === "largest") return pos ? top : -top;
+  if (d === "nearest_even") return pos ? Infinity : -Infinity;
+  if (d === "floor") return pos ? top : -Infinity;
+  if (d === "ceiling") return pos ? Infinity : -top;
+  return pos ? top : -top;
+};
+const mWide = ([n, d]) => new WideRational(n, d, 4096);
+const mTried = (f) => { try { return f(); } catch (e) { return e.name; } };
+const mRows = () => {
+  const out = [];
+  for (let p = -23n; p <= 23n; p++) for (let q = 1n; q <= 23n; q++) out.push([p, q]);
+  const h = 2n ** 1100n;
+  const marks = [M_MAX, [2n ** 1024n - 2n ** 970n, 1n], M_TWO, [2n ** 1100n, 1n], [2n ** 1024n - 2n ** 971n + 1n, 1n],
+    [1n, 2n ** 1074n], [1n, 2n ** 1075n], [3n, 2n ** 1075n], [1n, 3n * 2n ** 1074n], [1n, 2n ** 1022n], [2n ** 53n - 1n, 2n ** 1075n],
+    [2n ** 53n + 1n, 1n], [2n ** 53n + 3n, 1n], [2n ** 127n - 1n, 1n], [2n ** 127n, 1n]];
+  for (const [n, d] of marks) for (const s of [-1n, 0n, 1n]) { out.push([n * (h + s), d * h]); out.push([-n * (h + s), d * h]); }
+  out.push([TOP, TOP - 2n], [TOP - 2n, TOP], [2n ** 261069n, TOP], [-(2n ** 261069n - 1n), TOP], [TOP, 2n ** 261119n - 1n]);
+  return out;
+};
+
+test("ground.wide.WideRational.toF64: every direction under every edge, as a bisection over the doubles gives it", () => {
+  for (const v of mRows()) {
+    const x = mWide(v);
+    for (const e of SIDES) {
+      for (const d of DIRECTIONS) {
+        const want = mToF64(v, d, e), got = mTried(() => x.toF64(d, e));
+        assert.ok(same(got, want), `${v} ${d} ${e}: ${got} against ${want}`);
+        if (typeof want === "number") assert.equal(checkF64(x, want, d, e), true);
+      }
+      const lo = mToF64(v, "floor", e), hi = mToF64(v, "ceiling", e);
+      const enc = mTried(() => x.encloseF64(e));
+      if (e === "largest") { assert.equal(enc, "OutsideDomain"); continue; }
+      if (typeof lo === "string" || typeof hi === "string") { assert.equal(enc, "Overflow", `${v} ${e}`); continue; }
+      assert.ok(same(enc[0], lo) && same(enc[1], hi), `${v} ${e}: ${enc}`);
+      assert.equal(checkEnclosure(x, lo, hi, e), true);
+    }
+  }
+});
+
+test("ground.wide: forged claims are refused by their checkers where the model refuses them, the true one passing", () => {
+  const top = mDouble(M_MAXB), next = (x, k) => { for (let i = 0; i < Math.abs(k); i++) x = k > 0 ? (Object.is(x, -0) ? 0 : x === 0 ? 5e-324 : mDouble(mBits(x) + (x > 0 ? 1n : -1n))) : -next(-x, 1); return x; };
+  for (const v of mRows().filter((_, i) => i % 3 === 0)) {
+    const x = mWide(v);
+    for (const e of SIDES) {
+      for (const d of DIRECTIONS) {
+        const want = mToF64(v, d, e);
+        const claims = [0, -0, 5e-324, -5e-324, top, -top, Infinity, -Infinity, NaN, 1 / 3];
+        if (typeof want === "number") claims.push(want, -want, ...(Number.isFinite(want) ? [next(want, 1), next(want, -1)] : []));
+        for (const c of claims) assert.equal(checkF64(x, c, d, e), same(c, want), `${v} ${d} ${e}: ${c}`);
+        const exact = [[1n, 3n], [0n, 1n], [1n, 2n ** 1074n], M_MAX, M_TWO, v];
+        if (typeof want === "number" && Number.isFinite(want)) {
+          const t = mExact(mBits(want));
+          exact.push(t, [t[0] * 2n ** 1100n + 1n, t[1] * 2n ** 1100n], [t[0] * 2n ** 1100n - 1n, t[1] * 2n ** 1100n]);
+        }
+        for (const c of exact) {
+          const truth = typeof want === "number" && Number.isFinite(want) && mCmp(mExact(mBits(want)), c) === 0;
+          assert.equal(checkF64Exact(x, mWide(c), d, e), truth, `${v} ${d} ${e}: ${c}`);
+          if (d === "nearest_even" && e === "refuse") assert.equal(checkNearestExact(x, mWide(c)), truth);
+        }
+      }
+      const lo = mToF64(v, "floor", e), hi = mToF64(v, "ceiling", e);
+      const pairs = [[0, 0], [-0, 0], [-top, top], [-Infinity, Infinity]];
+      if (typeof lo === "number" && typeof hi === "number" && e !== "largest") {
+        pairs.push([lo, hi], [hi, lo], [lo, lo], [hi, hi], [-hi, -lo]);
+        if (Number.isFinite(lo)) pairs.push([next(lo, 1), hi], [next(lo, -1), hi]);
+        if (Number.isFinite(hi)) pairs.push([lo, next(hi, -1)], [lo, next(hi, 1)]);
+      }
+      for (const [a, b] of pairs) {
+        const truth = e !== "largest" && typeof lo === "number" && typeof hi === "number" && same(a, lo) && same(b, hi);
+        assert.equal(checkEnclosure(x, a, b, e), truth, `${v} ${e}: ${a}, ${b}`);
+      }
+    }
+  }
+});
+
+test("ground.wide: the exact value of a double from its bits, numbers past 2^53, the defaults and the words of a refusal", () => {
+  const top = mDouble(M_MAXB);
+  for (const b of [0n, 1n, 2n, 2n ** 52n - 1n, 2n ** 52n, 0x3ff0000000000000n, M_MAXB - 1n, M_MAXB, 0x0123456789abcdefn, 0x7fe0000000000001n]) {
+    for (const s of [0n, M_SIGN]) {
+      const xd = mDouble(b | s), w = WideRational.fromF64(xd, 17), [n0, d0] = mExact(b | s), g = gcd(n0, d0), [n, d] = [n0 / g, d0 / g];
+      assert.deepEqual([w.numerator.toBigInt(), w.denominator.toBigInt()], [n, d]);
+      assert.ok(same(w.toF64("nearest_even", "refuse"), b === 0n ? 0 : xd));
+    }
+  }
+  assert.throws(() => WideRational.fromF64(5e-324, 16), refusal("BudgetSpent", { budget: 16 }));
+  for (const bad of [1n, "0.5", null, true, {}]) assert.throws(() => WideRational.fromF64(bad, 1), refusal("OutsideDomain", { operation: "a float" }));
+  for (const bad of [NaN, Infinity, -Infinity]) assert.throws(() => WideRational.fromF64(bad, 1), refusal("OutsideDomain", { operation: "an exact float" }));
+  assert.throws(() => WideRational.fromF64(NaN, 0), refusal("OutsideDomain", { operation: "wide budget" }));
+  // past 2^53: the parts are BigInts, read exactly, in every direction
+  for (const [n, want] of [[2n ** 53n + 1n, [2 ** 53, 2 ** 53, 2 ** 53 + 2, 2 ** 53]], [-(2n ** 53n + 1n), [-(2 ** 53), -(2 ** 53 + 2), -(2 ** 53), -(2 ** 53)]],
+    [2n ** 53n + 3n, [2 ** 53 + 4, 2 ** 53 + 2, 2 ** 53 + 4, 2 ** 53 + 2]], [MAX, [2 ** 127, 2 ** 127 - 2 ** 74, 2 ** 127, 2 ** 127 - 2 ** 74]],
+    [MIN, [-(2 ** 127), -(2 ** 127), -(2 ** 127), -(2 ** 127)]]]) {
+    DIRECTIONS.forEach((d, i) => {
+      assert.ok(same(f64Of(n, d), want[i]), `${n} ${d}`);
+      assert.ok(same(new WideRational(n, 1n, 2).toF64(d, "refuse"), want[i]));
+      assert.ok(same(f64Of(n.toString(), d), want[i]));
+    });
+    assert.ok(same(nearestF64Of(n), want[0]));
+  }
+  const one = new ground.num.Rational(1n, 1n);  // the released reader of an exact number, through Rational's add
+  for (const bad of [MAX + 1n, MIN - 1n, 2 ** 53 + 2, 0.5, true, null]) {
+    const kind = mTried(() => one.add(bad));
+    assert.equal(typeof kind, "string");
+    assert.equal(mTried(() => nearestF64Of(bad)), kind, `${bad}`);
+    assert.equal(mTried(() => f64Of(bad, "floor")), kind, `${bad}`);
+  }
+  // defaults: an omitted choice is the released one
+  const third = new WideRational(1n, 3n, 2), big = new WideRational(2n ** 1100n, 1n, 64);
+  assert.ok(same(third.toF64(), third.nearestF64()));
+  assert.ok(same(third.toF64(undefined, undefined), third.nearestF64()));
+  assert.ok(same(third.toF64("ceiling"), 0.33333333333333337));
+  assert.ok(same(f64Of(1n), 1));
+  assert.deepEqual(third.encloseF64(), [1 / 3, 0.33333333333333337]);
+  assert.throws(() => big.toF64("floor"), refusal("Overflow", { operation: "the nearest float" }));
+  assert.throws(() => big.encloseF64(), refusal("Overflow", { operation: "the nearest float" }));
+  assert.equal(checkF64(third, 1 / 3), true);
+  assert.equal(checkF64Exact(third, WideRational.fromF64(1 / 3, 1)), true);
+  assert.equal(checkEnclosure(third, 1 / 3, 0.33333333333333337), true);
+  assert.ok(same(big.toF64("nearest_even", "extended"), Infinity) && same(big.toF64("floor", "extended"), top));
+  assert.ok(same(new WideRational(-1n, 2n ** 1100n, 64).toF64("ceiling"), -0));
+  assert.deepEqual(big.encloseF64("extended"), [top, Infinity]);
+  assert.throws(() => third.encloseF64("largest"), (e) => e.name === "OutsideDomain" && e.operation === "an enclosure" && /a saturated end does not hold the value/.test(e.message));
+  for (const word of ["down", "Nearest_even", "", "toward_zero"]) {
+    for (const f of [() => third.toF64(word), () => f64Of(1n, word), () => checkF64(third, 0.5, word), () => checkF64Exact(third, third, word)]) {
+      assert.throws(f, (e) => e.name === "OutsideDomain" && e.operation === "a rounding"
+        && e.message.includes(`"${word}" is not "nearest_even", "floor", "ceiling" or "towards_zero"`), word);
+    }
+  }
+  for (const word of ["saturate", "Refuse", ""]) {
+    for (const f of [() => third.toF64("floor", word), () => third.encloseF64(word), () => checkF64(third, 0.5, "floor", word),
+      () => checkF64Exact(third, third, "floor", word), () => checkEnclosure(third, 0.25, 0.5, word)]) {
+      assert.throws(f, (e) => e.name === "OutsideDomain" && e.operation === "an edge"
+        && e.message.includes(`"${word}" is not "refuse", "extended" or "largest"`), word);
+    }
+  }
+  for (const bad of [1, 1n, true, {}]) {
+    assert.throws(() => third.toF64(bad), refusal("OutsideDomain", { operation: "a rounding" }));
+    assert.throws(() => third.encloseF64(bad), refusal("OutsideDomain", { operation: "an edge" }));
+  }
 });

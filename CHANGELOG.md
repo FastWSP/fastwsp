@@ -7,6 +7,70 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::wide::Rounding`, `Edge`, `WideRational::to_f64` and `f64_of` (WIDE-FLOAT): a wide fraction, or a
+  `num::Rational`, as a 64-bit float in a chosen direction, to nearest with a tie to the even float (the default),
+  towards −∞ (`Floor`), towards +∞ (`Ceiling`) or towards zero, each first as if the exponent were unbounded, the
+  subnormal floats included and a zero result keeping the value's sign; and past the largest finite float the chosen
+  edge: refused with `Overflow` (the default), the directions read on the floats with the two infinities added
+  (`Extended`), or the largest finite float with the value's sign (`Largest`). `nearest_f64` is `to_f64` with the two
+  defaults, and `nearest_f64_of` is `f64_of` to nearest. `f64_of` and `nearest_f64_of` never refuse.
+- `WideRational::enclose_f64` (WIDE-FLOAT): the largest float at or below a wide fraction and the smallest at or above
+  it, one float where the fraction is one; under `Refuse` it is refused where an end would pass the largest finite
+  float, under `Extended` that end is an infinity, and `Largest` is refused for every value, since a saturated end
+  would not hold it.
+- `WideRational::from_f64` (WIDE-FLOAT): every finite float as its exact fraction, read from its bits, in at most 17
+  limbs, −0.0 as 0; NaN and the infinities are refused with `OutsideDomain`, and a part past the budget with
+  `BudgetSpent`.
+- `check_f64`, `check_f64_exact`, `check_nearest_exact` and `check_enclosure` (WIDE-FLOAT): a claimed float read by
+  its bits, or a claimed exact number read by its value, decided at the claim's own scale against the midpoints to its
+  neighbours, or against the neighbours themselves for a direction, by the order of fractions; a zero claimed by its
+  value matches either zero. They call nothing of the methods they check and refuse nothing
+  ([§6.69 of the design](FASTWSP-SPEC-LLD.md#669-a-wide-fraction-as-a-double-in-a-chosen-direction-and-a-double-as-a-wide-fraction-wide-float)).
+- Python `fastwsp.ground.wide`: `WideRational.to_f64(rounding="nearest_even", edge="refuse")`,
+  `enclose_f64(edge="refuse")`, which gives a tuple, `WideRational.from_f64(x, budget=64)`, which takes a `float`
+  alone, `f64_of`, `nearest_f64_of`, `check_f64`, `check_f64_exact`, `check_nearest_exact` and `check_enclosure`;
+  a direction is one of the words `"nearest_even"`, `"floor"`, `"ceiling"` and `"towards_zero"`, an edge one of
+  `"refuse"`, `"extended"` and `"largest"`, and any other word is refused with `OutsideDomain`. JavaScript
+  `ground.wide`: `toF64`, `encloseF64`, which gives a frozen array, `WideRational.fromF64`, `f64Of`, `nearestF64Of`,
+  `checkF64`, `checkF64Exact`, `checkNearestExact` and `checkEnclosure`, with the same words, a choice left out,
+  `undefined` or `null` taking its default.
+
+### Changed
+
+- Python `check_nearest(value, claimed)` takes for `value` an exact number of any size, as `check_nearest_exact`
+  does: a `WideRational`, a `WideInteger`, a `Rational`, an `int` or a `Fraction`. A `float` value is refused with
+  `InexactRefused` and text with `OutsideDomain`; the claim is still a `float` and nothing else.
+
+### Fixed
+
+- Python `WideRational.from_rational(x, budget)` reads an `int` or a `Fraction` of any size exactly, and refuses it
+  with `BudgetSpent` only past `budget`, where a part past 127 bits was refused with `Overflow` at any budget; a
+  `WideRational` or a `WideInteger` given is restated at `budget`. A `bool` is now refused with `OutsideDomain`, as
+  the `WideRational` constructor refuses one, where it was read as 0 or 1.
+
+### Tests
+
+- The worked figures in Rust, Python and JavaScript: 1/3, −1/3, 1/10, 2¹⁰²⁴ − 2⁹⁷¹ + 1, ±2¹¹⁰⁰ and ±1/2¹¹⁰⁰ in
+  every direction under every edge, bit for bit, with their enclosures, the exact values of seven floats and fourteen
+  exact claims. Every direction under every edge at the largest finite float, at the value where each direction
+  passes it, at the zeros, the least subnormal and the least normal, a hair either side and in both signs, against
+  the definitions, with the checkers passing the result and refusing its neighbours, the other zero, the largest
+  float, the infinities and a NaN; the round trip of every boundary float and of seeded bit patterns through
+  `from_f64`; the exact and the float claims agreeing; the float of a `Rational` against the plain reference's
+  nearest float in Python; and a share of `measure::score::pairs_in_order` to its nearest float and back. In Rust a
+  test reads the four checkers' sources and holds them apart from what they check. The built packages are held to a
+  plain reference written apart, the part of `tests/reference/wide.py` for these floats (each direction by its
+  definition, the two floats either side found by `math.nextafter` and compared as fractions), in Python on every
+  fraction of parts below 64, floats of five significands at 124 exponents with the midpoints to their neighbours,
+  every threshold of the edge, fractions of two 4,096-limb parts and seeded bit patterns, and in JavaScript to a
+  model written in the test, a bisection over the ordered floats on `BigInt`s; claims forged one way at a time, a
+  float a step either way, the other sign, the other zero, an exact claim that is no float's value and an enclosure
+  with an end moved or its ends swapped, are each refused where the reference refuses them.
+
 ## 0.9.19
 
 ### Added

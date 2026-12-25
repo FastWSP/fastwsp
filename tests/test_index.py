@@ -83,7 +83,7 @@ class Edges(unittest.TestCase):
         self.assertEqual((winnow.rests_on, winnow.carries, winnow.checked_by),
                          (("NUM-RATIONAL", "NET-VALUE", "EDIT-DIFF"), ("TABLE-AGREEMENT", "REPAIR-PERCEPTRON"), ()))
         self.assertEqual(caps["SYM-CANONICAL"].checked_by, ("SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"))
-        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 397)
+        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 400)
         # A batch draws itself on the stream it is given, and the host rests on the batch.
         batch, host = caps["ORACLE-BATCH"], caps["ORACLE-HOST"]
         self.assertEqual((batch.entry, batch.rests_on), (("oracle::Batch", "oracle::Batch::draw"), ("SEED-STREAMS",)))
@@ -148,8 +148,19 @@ class SecondScoring(unittest.TestCase):
         rows = self.tool.second_scoring(self.ix)
         self.assertEqual([r["code"] for r in rows], [c.code for c in registry.capabilities()])
         ruled = [r["code"] for r in rows if any(r["settled_" + c] for c in "GKCS")]
-        self.assertEqual(len(ruled), 79)
-        self.assertEqual(sum(r["exposed"] == "yes" for r in rows), 63)
+        self.assertEqual(len(ruled), 80)
+        self.assertEqual(sum(r["exposed"] == "yes" for r in rows), 64)
+
+    def test_the_design_names_every_code_marked_exposed_beside_the_fourteen_of_0_5_0(self):
+        """LLD §4.5, "What it could see besides": the fourteen re-scored by 0.5.0, and then every other code marked
+        exposed, by name."""
+        text = (ROOT / "FASTWSP-SPEC-LLD.md").read_text(encoding="utf-8")
+        line = next(t for t in text.splitlines() if t.startswith("**What it could see besides.**"))
+        listed = line.split("and so are ", 1)[1].split(", whose second scorers", 1)[0]
+        named = [w.strip() for w in listed.replace(" and ", ", ").split(",")]
+        exposed = [r["code"] for r in self.tool.second_scoring(self.ix) if r["exposed"] == "yes"]
+        self.assertEqual(sorted(set(named) - set(exposed)), [])
+        self.assertEqual(len(exposed), 14 + len(named), sorted(set(exposed) - set(named)))
 
     def test_a_disagreement_without_its_ruling_is_refused(self):
         self.assertIn("NUM-RATIONAL C", self.refusal(self.edit("NUM-RATIONAL", "settled_C", "")))

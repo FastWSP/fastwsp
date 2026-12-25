@@ -1,7 +1,8 @@
 //! The binding of `fastwsp::ground::wide`.
 
 use super::{
-    count, digits, exact, given, outside, refused, safe_integer, show, JsRational, Out, INEXACT,
+    count, digits, exact, frozen, given, outside, refused, safe_integer, show, JsRational, Out,
+    INEXACT,
 };
 use fastwsp::ground::wide;
 use js_sys::BigInt;
@@ -330,6 +331,19 @@ impl JsWideRational {
             .map_err(refused)
     }
 
+    /// The exact value of a `number`, read from its bits, under `budget` limbs; `-0` gives 0. What
+    /// is not a `number` is refused; NaN and the infinities with `OutsideDomain`, and a part past
+    /// `budget` with `BudgetSpent`.
+    #[wasm_bindgen(js_name = fromF64)]
+    pub fn from_f64(x: JsValue, budget: JsValue) -> Out<JsWideRational> {
+        let Some(x) = x.as_f64() else {
+            return Err(outside("a float", format!("{} is not a number", show(&x))));
+        };
+        wide::WideRational::from_f64(x, limbs(&budget)?)
+            .map(JsWideRational)
+            .map_err(refused)
+    }
+
     /// The fraction as a `Rational`, refused with `Overflow` where a part does not fit one.
     #[wasm_bindgen(js_name = toRational)]
     pub fn to_rational(&self) -> Out<JsRational> {
@@ -377,6 +391,24 @@ impl JsWideRational {
     #[wasm_bindgen(js_name = nearestF64)]
     pub fn nearest_f64(&self) -> Out<f64> {
         self.0.nearest_f64().map_err(refused)
+    }
+
+    /// The float `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"` or `"towards_zero"`,
+    /// `"nearest_even"` when none is given), with `edge` past the largest finite float
+    /// (`"refuse"`, `"extended"` or `"largest"`, `"refuse"` when none is given).
+    #[wasm_bindgen(js_name = toF64)]
+    pub fn to_f64(&self, rounding: JsValue, edge: JsValue) -> Out<f64> {
+        self.0
+            .to_f64(rounding_in(&rounding)?, edge_in(&edge)?)
+            .map_err(refused)
+    }
+
+    /// The largest float at or below the value and the smallest at or above it, a frozen
+    /// `[lo, hi]`; `"largest"` is refused for every value.
+    #[wasm_bindgen(js_name = encloseF64, unchecked_return_type = "readonly [number, number]")]
+    pub fn enclose_f64(&self, edge: JsValue) -> Out<JsValue> {
+        let (lo, hi) = self.0.enclose_f64(edge_in(&edge)?).map_err(refused)?;
+        Ok(frozen([JsValue::from_f64(lo), JsValue::from_f64(hi)]))
     }
 
     /// The fraction with its sign turned.
@@ -441,11 +473,115 @@ pub fn wide_check_fraction(
 /// `number` is refused, never read as one.
 #[wasm_bindgen]
 pub fn wide_check_nearest(value: &JsWideRational, claimed: JsValue) -> Out<bool> {
-    let Some(claimed) = claimed.as_f64() else {
-        return Err(outside(
+    wide::check_nearest(&value.0, claimed_number(&claimed)?).map_err(refused)
+}
+
+/// A claimed float, a `number` taken by its bits; anything else is refused, never read as one.
+fn claimed_number(claimed: &JsValue) -> Out<f64> {
+    claimed.as_f64().ok_or_else(|| {
+        outside(
             "a claimed float",
-            format!("{} is not a number", show(&claimed)),
-        ));
+            format!("{} is not a number", show(claimed)),
+        )
+    })
+}
+
+/// A rounding from its word, `"nearest_even"` when none is given.
+fn rounding_in(v: &JsValue) -> Out<wide::Rounding> {
+    let Some(v) = given(v) else {
+        return Ok(wide::Rounding::NearestEven);
     };
-    wide::check_nearest(&value.0, claimed).map_err(refused)
+    match v.as_string().as_deref() {
+        Some("nearest_even") => Ok(wide::Rounding::NearestEven),
+        Some("floor") => Ok(wide::Rounding::Floor),
+        Some("ceiling") => Ok(wide::Rounding::Ceiling),
+        Some("towards_zero") => Ok(wide::Rounding::TowardsZero),
+        _ => Err(outside(
+            "a rounding",
+            format!(
+                "{} is not \"nearest_even\", \"floor\", \"ceiling\" or \"towards_zero\"",
+                show(v)
+            ),
+        )),
+    }
+}
+
+/// An edge from its word, `"refuse"` when none is given.
+fn edge_in(v: &JsValue) -> Out<wide::Edge> {
+    let Some(v) = given(v) else {
+        return Ok(wide::Edge::Refuse);
+    };
+    match v.as_string().as_deref() {
+        Some("refuse") => Ok(wide::Edge::Refuse),
+        Some("extended") => Ok(wide::Edge::Extended),
+        Some("largest") => Ok(wide::Edge::Largest),
+        _ => Err(outside(
+            "an edge",
+            format!("{} is not \"refuse\", \"extended\" or \"largest\"", show(v)),
+        )),
+    }
+}
+
+/// The float `rounding` gives for an exact number within `i128`, as `Rational` reads one; it never
+/// refuses such a value. A wider value goes through `WideRational` and its `toF64`.
+#[wasm_bindgen]
+pub fn wide_f64_of(x: JsValue, rounding: JsValue) -> Out<f64> {
+    let x = exact(&x)?;
+    Ok(wide::f64_of(&x, rounding_in(&rounding)?))
+}
+
+/// The nearest float to an exact number within `i128`, a tie to the even one.
+#[wasm_bindgen]
+pub fn wide_nearest_f64_of(x: JsValue) -> Out<f64> {
+    Ok(wide::nearest_f64_of(&exact(&x)?))
+}
+
+/// Whether `claimed`, a `number` taken by its bits, is the float `rounding` gives for `value` with
+/// `edge`.
+#[wasm_bindgen]
+pub fn wide_check_f64(
+    value: &JsWideRational,
+    claimed: JsValue,
+    rounding: JsValue,
+    edge: JsValue,
+) -> Out<bool> {
+    let claimed = claimed_number(&claimed)?;
+    wide::check_f64(&value.0, claimed, rounding_in(&rounding)?, edge_in(&edge)?).map_err(refused)
+}
+
+/// Whether `claimed`, a `WideRational` taken by its value, is the value of the float `rounding`
+/// gives for `value` with `edge`; a zero claim matches either zero.
+#[wasm_bindgen]
+pub fn wide_check_f64_exact(
+    value: &JsWideRational,
+    claimed: &JsWideRational,
+    rounding: JsValue,
+    edge: JsValue,
+) -> Out<bool> {
+    wide::check_f64_exact(
+        &value.0,
+        &claimed.0,
+        rounding_in(&rounding)?,
+        edge_in(&edge)?,
+    )
+    .map_err(refused)
+}
+
+/// Whether `claimed`, a `WideRational` taken by its value, is the value of the float nearest to
+/// `value`.
+#[wasm_bindgen]
+pub fn wide_check_nearest_exact(value: &JsWideRational, claimed: &JsWideRational) -> Out<bool> {
+    wide::check_nearest_exact(&value.0, &claimed.0).map_err(refused)
+}
+
+/// Whether `lo` and `hi`, two `number`s taken by their bits, are `value.encloseF64(edge)`.
+#[wasm_bindgen]
+pub fn wide_check_enclosure(
+    value: &JsWideRational,
+    lo: JsValue,
+    hi: JsValue,
+    edge: JsValue,
+) -> Out<bool> {
+    let (lo, hi) = (claimed_number(&lo)?, claimed_number(&hi)?);
+    wide::check_enclosure(&value.0, lo, hi, edge_in(&edge)?).map_err(refused)
 }
