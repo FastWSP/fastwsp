@@ -643,8 +643,9 @@ In order of publication. The notebook cites each one in the section that uses it
   answer fair under a tie are the crate's own derivation.
 - Dettmers, T., Lewis, M., Belkada, Y., & Zettlemoyer, L. (2022). [LLM.int8(): 8-bit Matrix Multiplication for
   Transformers at Scale](https://arxiv.org/abs/2208.07339). NeurIPS 2022. Absmax quantization into [−127, 127], with a
-  scale for each vector. Credited in `VEC-INT8`, extended: the scale is the least 24-bit dyadic number that holds the
-  vector's peak, so the codes, the similarity of two vectors and its bound are exact numbers.
+  scale for each vector. Credited in `VEC-INT8` and `VEC-INT16`, extended: the scale is the least 24-bit dyadic
+  number that holds the vector's peak, so the codes, the similarity of two vectors and its bound are exact numbers;
+  in `VEC-INT16` the codes are 16 bits wide, in [−32767, 32767].
 - Wikipedia contributors (2026). [Tseytin transformation](https://en.wikipedia.org/wiki/Tseytin_transformation).
   Wikipedia, The Free Encyclopedia, as read on 2026-12-24. The clause form in which each joined part of a formula takes
   a new variable and a few clauses say the two are equal, given there for a circuit's gates: for `C = A·B`,

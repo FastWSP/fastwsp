@@ -35,6 +35,8 @@ mod stat_block;
 mod stat_coders;
 mod tally;
 mod token;
+mod vec_int16;
+mod vec_space;
 mod wide;
 
 mod rank_match;

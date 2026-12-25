@@ -233,8 +233,16 @@ export declare namespace ground {
     const words: typeof m.token_words;
   }
   namespace vec {
+    const Int16Vectors: typeof m.Int16Vectors;
+    type Int16Vectors = m.Int16Vectors;
     const Int8Vectors: typeof m.Int8Vectors;
     type Int8Vectors = m.Int8Vectors;
+    const Meeting: typeof m.vec_Meeting;
+    type Meeting = m.vec_Meeting;
+    const Space: typeof m.vec_Space;
+    type Space = m.vec_Space;
+    const meet: typeof m.vec_meet;
+    const verifyMeeting: typeof m.vec_verify_meeting;
   }
   namespace wide {
     const DigitDivision: typeof m.wide_DigitDivision;

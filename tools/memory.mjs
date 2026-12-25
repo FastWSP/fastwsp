@@ -16,12 +16,12 @@ import { pathToFileURL } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
 const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
-  "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
+  "bayes", "lex", "vectors", "vectors-int16", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
   "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match", "bayes-prefix",
   "pattern-growth", "pattern-shared",
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
-  "tally-association"];
+  "tally-association", "meeting"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -169,6 +169,18 @@ if (isMainThread) {
       held.named = held.digest();
     } else {
       line = false; // a release from before cosines
+    }
+  } else if (name === "vectors-int16") {
+    if (ground.vec?.Int16Vectors) {
+      const rules = ground.lex.SuffixRules.read(readFileSync(new URL("lex-porter-1980.txt", import.meta.url), "utf8"));
+      const documents = Array.from({ length: 2000 }, (_, j) => sentenceWords(j).map((w) => rules.stem(w)));
+      before = memory();
+      const rows = documents.map((d) => ground.lex.hashedCounts(d, 4096));
+      held = ground.vec.Int16Vectors.fromSparse(4096, rows);
+      held.ranked = held.cosines(0, held, 16);
+      held.named = held.digest();
+    } else {
+      line = false; // a release from before the int16 vectors
     }
   } else if (name === "two-way") {
     if (fastwsp.measure.stat?.TwoWayFold) {
@@ -693,6 +705,20 @@ if (isMainThread) {
       }
     } else {
       line = false; // a release from before the association ratio
+    }
+  } else if (name === "meeting") {
+    if (ground.vec?.meet) {
+      const space = new ground.vec.Space(1 << 20, "counts", "none");
+      const a = Array.from({ length: 100000 }, (_, k) => [2 * k, k - 50000]);
+      const b = Array.from({ length: 100000 }, (_, k) => [3 * k, 1]);
+      before = memory();
+      held = ground.vec.meet(space, a, space, b);
+      if (held.shared !== 33334 || ground.vec.verifyMeeting(space, a, space, b, held).length !== 0) {
+        throw new Error("memory: meeting met other slots");
+      }
+      space.free();
+    } else {
+      line = false; // a release from before spaces
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

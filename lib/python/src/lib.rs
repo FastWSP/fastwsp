@@ -27,6 +27,8 @@ mod stat_block;
 mod stat_coders;
 mod tally;
 mod token;
+mod vec_int16;
+mod vec_space;
 mod wide;
 
 mod rank_match;
@@ -9050,5 +9052,7 @@ fn _fastwsp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     ledger_exposure::register(m)?;
     stat_coders::register(m)?;
     stat_block::register(m)?;
+    vec_int16::register(m)?;
+    vec_space::register(m)?;
     Ok(())
 }

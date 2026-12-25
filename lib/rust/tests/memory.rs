@@ -26,7 +26,8 @@
 //! Porter's rules in `tests/lex-porter-1980.txt`, and the stems hashed into 2^16 signed slots;
 //! `vectors`, the same 2,000 sentences as documents, each sentence's words stemmed, the stems hashed
 //! into 4,096 signed slots, the counts read as int8 vectors given sparsely, each vector's cosine to
-//! the first, and the vectors' digest; `two-way`, a two-way fold of 2,000 rows of 100 columns, then its analysis; `permutation`, 999
+//! the first, and the vectors' digest; `vectors-int16`, the same counts read as int16 vectors, with
+//! the same cosines and digest; `two-way`, a two-way fold of 2,000 rows of 100 columns, then its analysis; `permutation`, 999
 //! arrangements drawn of 1,000 units in ten blocks of 100, a statistic computed at each, and their
 //! p-value; `learning`, the perceptron for five passes over 1,000 points of 64 values in four
 //! classes from a zero network, and Winnow's demotion for five passes over 1,000 points of 64 bits;
@@ -118,10 +119,12 @@
 //! three coders over 65,536 categories, 100,000 items added by their labels, item `i` labelled
 //! `i`, `7 i` and `13 i` modulo the categories, and its value; `block-test`, the block test of
 //! 65,536 units in pairs, unit `i` of value `i mod 7` and weight 1 or −1 by turns, 100
-//! arrangements drawn from seed 1 on the stream `memory`, under both tails; and
+//! arrangements drawn from seed 1 on the stream `memory`, under both tails;
 //! `tally-association`, 100,000 associations of counts drawn from `h = 2654435761 i mod 2^32`,
 //! each made with both enclosures, its bytes and its order against the one before, then dropped,
-//! run also at 10,000 to peak the same.
+//! run also at 10,000 to peak the same; and `meeting`, two rows of 100,000 entries in one unhashed
+//! space of 2^20 slots counted, entry `k` of the first at slot `2 k` with the value `k − 50,000`
+//! and of the second at slot `3 k` with 1, met, then the check of that meeting.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -157,7 +160,9 @@ use fastwsp::ground::span::{cover, nest, Span, UnitIndex};
 use fastwsp::ground::tally::{order, Association, HeavyFold, PairFold};
 use fastwsp::ground::text::parse;
 use fastwsp::ground::token::{sentences, words};
-use fastwsp::ground::vec::Int8Vectors;
+use fastwsp::ground::vec::{
+    meet, verify_meeting, Coding, Family, Int16Vectors, Int8Vectors, Space,
+};
 use fastwsp::ground::wide::{WideInteger, WideRational};
 use fastwsp::know::infer::{horn_closure, HornRules};
 use fastwsp::law::table::{Keep, Point, Role};
@@ -418,6 +423,21 @@ fn main() {
         (vectors, cosines, digest)
     });
     print("vectors", (peak, held));
+    drop(vectors);
+
+    // The design's formula: two bytes a code and eight a scale, held by the vectors.
+    let (peak, held, vectors) = measure(|| {
+        let rows: Vec<Vec<(u64, i64)>> = documents
+            .iter()
+            .map(|d| hashed_counts(d, 4_096, true).expect("the counts"))
+            .collect();
+        let vectors = Int16Vectors::from_sparse(4_096, &rows).expect("the vectors");
+        let cosines = vectors.cosines(0, &vectors, 16).expect("the cosines");
+        let digest = vectors.digest();
+        (vectors, cosines, digest)
+    });
+    assert!(held >= 2 * 4_096 * documents.len() + 8 * documents.len());
+    print("vectors-int16", (peak, held));
     drop(vectors);
 
     let rows: Vec<Vec<Rational>> = (0..2_000_i128)
@@ -1354,6 +1374,21 @@ fn main() {
     assert!(greater > 0 && peak == short && held == 0);
     assert!(peak <= 1024);
     print("tally-association", (peak, held));
+
+    drop((values, weights, blocks, test));
+
+    // The design's bound: a meeting and its check hold nothing that grows with the rows.
+    let space = Space::new(None, None, Family::Unhashed, 1 << 20, Coding::Counts).expect("a space");
+    let a: Vec<(u64, i64)> = (0..100_000).map(|k| (2 * k, k as i64 - 50_000)).collect();
+    let b: Vec<(u64, i64)> = (0..100_000).map(|k| (3 * k, 1)).collect();
+    let (peak, held, met) = measure(|| meet(&space, &a, &space, &b).expect("a meeting"));
+    assert_eq!(met.shared(), 33_334);
+    assert!(peak <= 1_024);
+    print("meeting", (peak, held));
+    let (peak, _, reasons) =
+        measure(|| verify_meeting(&space, &a, &space, &b, &met).expect("reasons"));
+    assert!(reasons.is_empty());
+    assert!(peak <= 4_096);
 }
 
 /// The association case's counts for draw `i`: from `h = 2654435761 i mod 2^32`, the tokens

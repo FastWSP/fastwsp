@@ -454,6 +454,43 @@ def vec_int8_cosines():
             run(lambda: v.cosines(0, other, 63)), run(lambda: v.cosines(0, Int8Vectors.from_i64(2, [1, 1]), 16)))
 
 
+@case("ground.vec.Int16Vectors")
+def vec_int16():
+    from fastwsp.ground.vec import Int16Vectors
+    v = Int16Vectors.from_f64(3, [1.0, 2.0, 3.0, 100.0, 200.0, 300.0, -3.0, 0.5, 0.0, 0.0, -0.0, 0.0, 32767.0, 2.5,
+                                  3.5, 1e-300, 2.0 ** -1074, -3 * 2.0 ** -1074])
+    w = Int16Vectors.from_i64(2, [5, -7, -(1 << 63), (1 << 63) - 1, 32767 * (1 << 24) - 1, 0])
+    s = Int16Vectors.from_sparse(4, [[(0, 3), (3, -(1 << 63))], [], [(1, 0), (2, 9)]])
+    pairs = [(0, 1), (0, 2), (2, 2), (1, 4)]
+    return [v.codes(), [v.scale(i) for i in range(len(v))], w.codes(), [w.scale(i) for i in range(len(w))],
+            [(v.code_dot(i, v, j), v.cosine(i, v, j, 16), v.similarity(i, v, j), v.bound(i, v, j)) for i, j in pairs],
+            v.cosines(0, v, 62), v.digest(), w.digest(), s.codes(), s.digest(), Int16Vectors.read(v.bytes()) == v,
+            run(lambda: v.cosine(3, v, 0, 16)), run(lambda: v.similarity(5, v, 5)),
+            run(lambda: Int16Vectors.from_f64(2, [1.0])), run(lambda: Int16Vectors.from_f64(1, [float("nan")])),
+            run(lambda: v.code_dot(0, w, 0)), run(lambda: Int16Vectors.from_sparse(4, [[(4, 1)]])),
+            run(lambda: Int16Vectors.read(v.bytes()[:-1]))]
+
+
+@case("ground.vec.Space", "ground.vec.Meeting", "ground.vec.meet", "ground.vec.verify_meeting")
+def vec_space():
+    from fastwsp.ground.vec import Meeting, Space, meet, verify_meeting
+    s = Space(1024, "counts", "fnv1a64")
+    t = Space(1024, "int8", "fnv1a64-signed", splitter="ab" * 32, rules="0" * 64)
+    a, b = s.counts(["to", "be", "or", "not", "to", "be"]), s.counts(["to", "be"])
+    low, high = -(1 << 63), (1 << 63) - 1
+    meetings = [meet(s, a, s, b), meet(s, a, s, s.counts(["that", "is"])), meet(s, [(3, 1), (5, 1)], s, [(3, 1), (5, -1)]),
+                meet(s, [(0, low), (1, low), (2, 1)], s, [(0, low), (1, low), (2, -1)]),
+                meet(s, [(0, low), (1, low), (2, low)], s, [(0, high), (1, high), (2, 2)])]
+    forged = Meeting(s.digest(), 2, 164, 6)
+    return [s.text(), s.digest(), t.text(), t.digest(), [(m.text(), m.digest()) for m in meetings],
+            [verify_meeting(s, a, s, b, m) for m in (meetings[0], forged, Meeting(s.digest(), 0))],
+            run(lambda: s.same(t)), run(lambda: meet(s, a, t, b)), run(lambda: meet(s, [(5, 1), (3, 1)], s, [])),
+            run(lambda: meet(t, [(0, 128)], t, [])), run(lambda: meet(s, [(0, low), (1, low)], s, [(0, low), (1, low)])),
+            run(lambda: Space(0, "counts", "none")), run(lambda: Space(1, "int32", "none")),
+            run(lambda: Space(1, "counts", "none").counts(["a"])), run(lambda: Meeting(s.digest(), 1, 3)),
+            run(lambda: Meeting(s.digest(), 0, 3))]
+
+
 @case("ground.lp.maximize", "ground.lp.verify")
 def lp_simplex():
     from fastwsp.ground.lp import maximize, verify

@@ -10,8 +10,8 @@ the timing run's workload through every exact, float and scaled pass; `stream`, 
 points added 1,000 times; `stream-block`, the same with the points given as two blocks, the inputs and the classes;
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
-`two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test` and `tally-association`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`vectors-int16`, `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association` and `meeting`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -35,12 +35,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUDGET = ROOT / "tests" / "memory-budget.txt"
 CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "table-1000", "tiling", "bm25", "rank",
-         "bayes", "lex", "vectors", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
+         "bayes", "lex", "vectors", "vectors-int16", "two-way", "permutation", "learning", "averaged", "rows", "pagerank", "bits", "gain",
          "ranking", "mcnemar", "punkt", "likelihood", "punkt-token", "align", "span", "strict", "collection-bytes", "scan-names", "scan-matcher", "pick", "tally-pairs", "tally-heavy", "wide-64", "wide-4096", "token", "claims", "horn", "score-confusion", "components", "sample", "fact-store", "fact-merge", "match", "bayes-prefix",
          "pattern-growth", "pattern-shared",
          "claim-record", "in-force", "exposure",
          "many-coders", "block-test",
-         "tally-association"]
+         "tally-association", "meeting"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -214,6 +214,19 @@ def case(name):
         before = peak_rss()
         rows = [hashed_counts(d, 4096, True) for d in documents]
         vectors = Int8Vectors.from_sparse(4096, rows)
+        cosines = vectors.cosines(0, vectors, 16)  # noqa: F841
+        digest = vectors.digest()  # noqa: F841
+    elif name == "vectors-int16":
+        try:
+            from fastwsp.ground.vec import Int16Vectors
+        except ImportError:
+            return None  # a release from before the int16 vectors: no line
+        from fastwsp.ground.lex import SuffixRules, hashed_counts
+        rules = SuffixRules.read((ROOT / "tests" / "lex-porter-1980.txt").read_text(encoding="utf-8"))
+        documents = [[rules.stem(w) for w in sentence_words(j)] for j in range(2000)]
+        before = peak_rss()
+        rows = [hashed_counts(d, 4096, True) for d in documents]
+        vectors = Int16Vectors.from_sparse(4096, rows)
         cosines = vectors.cosines(0, vectors, 16)  # noqa: F841
         digest = vectors.digest()  # noqa: F841
     elif name == "two-way":
@@ -656,6 +669,18 @@ def case(name):
             v = drawn(i)
             v.information(), v.adjusted(), v.bytes(), order(v, last)
             last = v
+    elif name == "meeting":
+        try:
+            from fastwsp.ground.vec import Space, meet, verify_meeting
+        except ImportError:
+            return None  # a release from before spaces: no line
+        space = Space(1 << 20, "counts", "none")
+        a = [(2 * k, k - 50000) for k in range(100000)]
+        b = [(3 * k, 1) for k in range(100000)]
+        before = peak_rss()
+        met = meet(space, a, space, b)
+        if met.shared != 33334 or verify_meeting(space, a, space, b, met):
+            raise SystemExit("memory: meeting met other slots")
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

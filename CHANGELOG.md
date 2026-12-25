@@ -7,6 +7,39 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::vec::Int16Vectors` (VEC-INT16): vectors as int16 codes in [−32767, 32767], each vector with one dyadic
+  scale, in the form of `Int8Vectors`: `from_f64`, `from_i64` and `from_sparse`, `code_dot`, `cosine`, `cosines`,
+  and `similarity` and `bound` as exact numbers, with canonical bytes, a SHA-256 digest and `read`. The scale is the
+  least 24-bit dyadic number `s` with `32767·s` at least the vector's peak, each code is rounded to the nearest, ties
+  to even, and for the same values the bound is at most that of the int8 codes. Memory for the codes is reserved with a
+  check, and its failure is refused as `Overflow`
+  ([§6.62 of the design](FASTWSP-SPEC-LLD.md#662-int16-codes-and-the-space-a-vector-was-made-in-vec-int16-vec-space)).
+- `ground::vec::Space`, `Family`, `Coding`, `Meeting`, `meet` and `verify_meeting` (VEC-SPACE): a space as a value,
+  the digests of the splitter and of the rules that made a row, its hash family, its width and its coding, named by
+  the SHA-256 of its six lines of text. `same` refuses two spaces whose digests differ, `counts` makes a row by the
+  space's own hashing, and `holds_int8` and `holds_int16` hold a set of codes of its coding and width. `meet` refuses
+  two rows of different spaces before it reads them, and otherwise tells a disjoint pair, which shares no slot, from
+  a scored one, with the number of shared slots, the least of them and the exact dot product over them in `i128`,
+  which may be 0. `verify_meeting` checks a meeting from the two spaces and rows alone, by digests it computes
+  itself and a pass of its own, and never calls `meet`.
+- Python `fastwsp.ground.vec.Int16Vectors`, `Space`, `Meeting`, `meet` and `verify_meeting`, a family and a coding
+  as their words, `first` and `dot` `None` where there is none, and numpy reading the codes in place; JavaScript
+  `ground.vec.Int16Vectors`, `Space`, `Meeting`, `meet` and `verifyMeeting`, the codes an `Int16Array`, a count a
+  number while it is safe and a `BigInt` past it, `dot` decimal text and an absent value `undefined`.
+- `tests/reference/vec.py` is a plain reference for the int16 codes, the space and the meeting, the slow and obvious
+  method in standard-library Python, written apart from the crate; `tests/test_vec_reference.py` holds the built
+  package to it on every small vector, pair, space, meeting and pair of rows, with their bytes and digests, on seeded
+  vectors of doubles drawn over the whole range of `f64` and of whole numbers over all of `i64`, and on every byte of
+  a worked value changed in turn, and gives the checker forged meetings and rows, each found while the true one
+  passes.
+- The memory run's cases `vectors-int16` and `meeting`, in Rust, Python and JavaScript: the 2,000 hashed sentences
+  of `vectors` read as int16 codes, 16,464,064 bytes held in Rust, and two rows of 100,000 entries met and checked,
+  the meeting at a peak of 236 bytes in Rust.
+
 ## 0.9.11
 
 ### Added
@@ -476,8 +509,6 @@ Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHu
   `(body, head)`, `len(rules)` counts them, and `reason` and `rule` give `None` where there is none. JavaScript
   `know.infer.HornRules`, `HornClosure`, `hornClosure` and `hornCheck`: rules are pairs `[body, head]`, with `len()`
   and `isEmpty()`, and `reason` and `rule` give `undefined` where there is none.
-
-Placed under `## Unreleased`, before `### Changed`. Two entries: the capability, and the names of the two bindings.
 - `measure::score`, a new module: `Confusion`, `ClassCounts`, `ClassMean`, `confusion`, `check_confusion` and
   `MAX_CLASSES` (SCORE-CONFUSION). `Confusion` is the table of true against given classes, a fold: `add`,
   `add_count` and `add_all` count items, `merge` adds another table of the same classes, and any cut and any order

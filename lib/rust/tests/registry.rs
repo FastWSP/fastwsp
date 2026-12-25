@@ -260,22 +260,22 @@ fn cds_is_the_sum_of_its_four_parts_and_bands_partition_it() {
 
 #[test]
 fn the_figures_are_the_ones_the_design_publishes() {
-    assert_eq!(CAPABILITIES.len(), 173);
+    assert_eq!(CAPABILITIES.len(), 175);
     let by_class: Vec<usize> = Guarantee::ALL
         .iter()
         .map(|g| count(|c| c.guarantee == *g))
         .collect();
     assert_eq!(
         by_class,
-        [125, 27, 8, 7, 6],
+        [126, 28, 8, 7, 6],
         "exact, certified, bounded, seeded, open"
     );
-    assert_eq!(count(Capability::is_extension), 97);
+    assert_eq!(count(Capability::is_extension), 99);
     let by_relation: Vec<usize> = ["as published", "extended", "own"]
         .iter()
         .map(|w| count(|c| c.relation.word() == *w))
         .collect();
-    assert_eq!(by_relation, [10, 78, 85], "as published, extended, own");
+    assert_eq!(by_relation, [10, 79, 86], "as published, extended, own");
     assert_eq!(mean_cds(CAPABILITIES.iter()), "87.8");
     let by_band: Vec<usize> = Band::ALL
         .iter()
@@ -283,7 +283,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .collect();
     assert_eq!(
         by_band,
-        [90, 56, 14, 7, 6],
+        [91, 57, 14, 7, 6],
         "Law, Proof, Bound, Trial, Frontier"
     );
     let by_stratum: Vec<(usize, String)> = Stratum::ALL
@@ -291,7 +291,7 @@ fn the_figures_are_the_ones_the_design_publishes() {
         .map(|s| (s.capabilities().count(), mean_cds(s.capabilities())))
         .collect();
     let want = [
-        (55, "91.8"),
+        (57, "91.8"),
         (15, "92.2"),
         (26, "91.4"),
         (16, "87.8"),
@@ -342,6 +342,8 @@ fn exactly_these_capabilities_are_implemented() {
             "LEX-DUNNING",
             "LEX-PUNKT-TOKEN",
             "VEC-INT8",
+            "VEC-INT16",
+            "VEC-SPACE",
             "LP-SIMPLEX",
             "LP-STRICT",
             "GRAPH-ROWS",
@@ -751,6 +753,16 @@ const GUARANTEE_HELD_BY: &[(&str, &str, &str)] = &[
         "NUM-LOG2-FIXED",
         "its stated error is enclosed: each end is widened past it, and the order and the threshold are exact",
     ),
+    (
+        "VEC-SPACE",
+        "VEC-INT8",
+        "a guard reads only the coding and the dimension of a set, never a code",
+    ),
+    (
+        "VEC-SPACE",
+        "VEC-INT16",
+        "a guard reads only the coding and the dimension of a set, never a code",
+    ),
 ];
 const COST_HELD_BY: &[(&str, &str, &str)] = &[
     (
@@ -870,7 +882,7 @@ fn the_declared_edges_are_the_ones_read() {
             count(|c| c.carries.len()),
             count(|c| c.checked_by.len())
         ],
-        [378, 119, 49]
+        [384, 119, 49]
     );
     assert!(cap("SHRINK-DEAD").rests_on.contains(&"BOUND-UNIT-STATUS"));
     assert!(cap("REPAIR-WINNOW").carries.contains(&"REPAIR-PERCEPTRON"));
