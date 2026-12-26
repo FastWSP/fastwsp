@@ -142,8 +142,15 @@
 //! largest number of distinct scores, 65,536, item `i` of 200,000 scored `(7919 i mod 65,536)/7`
 //! and on the high side where `i` is even: the fold, then its pairs counted; `wide-sqrt-4096`, the
 //! floor of the square root of 2^262,144 − 1, the largest number of 4,096 limbs, with its
-//! remainder, then their check; and `wide-nearest-4096`, the nearest float to
-//! (2^262,144 − 1)/(2^262,144 − 3), a fraction of two parts of 4,096 limbs, then its check.
+//! remainder, then their check; `wide-nearest-4096`, the nearest float to
+//! (2^262,144 − 1)/(2^262,144 − 3), a fraction of two parts of 4,096 limbs, then its check;
+//! `wide-matrix-64`, a 64 × 64 matrix of whole entries below 2^20 at a budget of 64 limbs,
+//! eliminated, solved for `b_i = i + 1` and both answers checked; and `wide-matrix-cap`, the same
+//! on a 2 × 4 matrix of whole entries of 500 limbs at a budget of 1,024, whose minors take up to
+//! 1,001 limbs. Both matrices' entries are read from the sequence
+//! s ← 6364136223846793005 s + 1442695040888963407 mod 2^64 from s = 1: in the first each the
+//! top 20 bits of the next value, in the second each 500 values, least significant first, the
+//! last with its high bit set.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -185,7 +192,10 @@ use fastwsp::ground::token::{sentences, words};
 use fastwsp::ground::vec::{
     meet, verify_meeting, Coding, Family, Int16Vectors, Int8Vectors, Space,
 };
-use fastwsp::ground::wide::{check_nearest, check_root, WideInteger, WideRational};
+use fastwsp::ground::wide::{
+    check_nearest, check_root, eliminate, solve, verify_elimination, verify_solution, Matrix,
+    Pivot, WideInteger, WideRational,
+};
 use fastwsp::know::infer::{horn_closure, HornRules};
 use fastwsp::law::table::{Keep, Point, Role};
 use fastwsp::make::concept::{concepts, implications, verify_basis, verify_listing, Context};
@@ -1668,6 +1678,77 @@ fn main() {
     assert!(peak <= 8 * (3 * parts + 40), "{peak}");
     assert!(check <= 8 * (2 * parts + 60), "{check}");
     print("wide-nearest-4096", (peak.max(check), held));
+
+    // The design's bounds, w = 8 B + 40 bytes a whole number: eliminate at most
+    // w (m n + m + 2 (r² + 2 r n) + 10) + 4,096 bytes, solve w (m (n + m + 1) + m + 2 max(m, n) + 10)
+    // + 4,096, and each checker 6 (8 · 8,192 + 40).
+    let checker = 6 * (8 * 8192 + 40);
+    for (name, m, n, budget, entries) in [
+        ("wide-matrix-64", 64, 64, 64, matrix_64()),
+        ("wide-matrix-cap", 2, 4, 1024, matrix_cap()),
+    ] {
+        let a = Matrix::new(m, n, entries, budget).expect("the matrix");
+        let b: Vec<WideRational> = (1..=m as u64)
+            .map(|i| WideRational::integer(&WideInteger::new(i as i128, budget).expect("b")))
+            .collect();
+        let (peak, held, e) = measure(|| eliminate(&a, Pivot::First).expect("the elimination"));
+        assert_eq!(e.rank(), m);
+        let (solving, _, x) = measure(|| solve(&a, &b, Pivot::First).expect("the solution"));
+        assert!(x.is_solved());
+        let (check, _, reasons) = measure(|| verify_elimination(&a, &e).expect("the check"));
+        assert!(reasons.is_empty(), "{reasons:?}");
+        let (checking, _, reasons) = measure(|| verify_solution(&a, &b, &x).expect("the check"));
+        assert!(reasons.is_empty(), "{reasons:?}");
+        let (w, r) = (8 * budget as usize + 40, e.rank());
+        assert!(
+            peak <= w * (m * n + m + 2 * (r * r + 2 * r * n) + 10) + 4096,
+            "{name} {peak}"
+        );
+        assert!(
+            solving <= w * (m * (n + m + 1) + m + 2 * m.max(n) + 10) + 4096,
+            "{name} {solving}"
+        );
+        assert!(check.max(checking) <= checker, "{name} {check} {checking}");
+        print(name, (peak.max(solving).max(check).max(checking), held));
+    }
+}
+
+/// The next of the sequence s ← 6364136223846793005 s + 1442695040888963407 mod 2^64 that both
+/// matrices of the memory case read, from s = 1.
+fn step(s: &mut u64) -> u64 {
+    *s = s
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    *s
+}
+
+/// The 64 × 64 matrix of the memory case: each entry the top 20 bits of the next of the sequence,
+/// below 2^20.
+fn matrix_64() -> Vec<WideRational> {
+    let mut s = 1_u64;
+    (0..64 * 64)
+        .map(|_| {
+            let v = step(&mut s) >> 44;
+            WideRational::integer(&WideInteger::new(i128::from(v), 64).expect("an entry"))
+        })
+        .collect()
+}
+
+/// The 2 × 4 matrix of the memory case: each entry a whole number of 500 limbs, the next 500 of
+/// the sequence, least significant first, the top limb's high bit set.
+fn matrix_cap() -> Vec<WideRational> {
+    let mut s = 1_u64;
+    (0..2 * 4)
+        .map(|_| {
+            let mut bytes = format!("{:<23}\n", "wide integer + 500").into_bytes();
+            for k in 0..500 {
+                let limb = step(&mut s);
+                let limb = if k == 499 { limb | 1 << 63 } else { limb };
+                bytes.extend_from_slice(&limb.to_le_bytes());
+            }
+            WideRational::integer(&WideInteger::read(&bytes, 1024).expect("an entry"))
+        })
+        .collect()
 }
 
 /// The association case's counts for draw `i`: from `h = 2654435761 i mod 2^32`, the tokens

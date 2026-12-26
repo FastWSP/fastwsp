@@ -172,6 +172,18 @@ In order of publication. The notebook cites each one in the section that uses it
   multipliers that combine the rows to `0 ≤ a negative number` or to `0 < 0`, checked against the rows alone. The
   book attributes the first to Farkas (its reference "Farkas, 1902-1") and the second to Motzkin ("Motzkin's
   Transposition Theorem [1936-1]"); neither has yet been read here.
+  Its §4-1 (pp. 71–72): a system of linear equations has no solution where a combination of its equations reads
+  `0x1 + 0x2 + . . . + 0xn = d` with `d ≠ 0`, and elimination applied to such a system comes in due course to that
+  equation. Credited in `WIDE-BAREISS` as the earliest record of that solver that has been read, extended: the
+  elimination is free of fractions, each step dividing exactly by the pivot before, so every whole number held is a
+  minor of the matrix, the algorithm that a history, Corless, Norman, Recio, Turkel and Watt, *Symbolic Mathematical
+  Computation 1965–1975: The emergence of a discipline* (arXiv:2501.16457, read in part), says is widely known as
+  Bareiss's, naming his report of 1966 and paper of 1968, which have not yet been read here; the rank, the two
+  factors of the pivot rows and the reduced rows are a value checked against the matrix alone, the null space is
+  read from it, and the determinant is the product of the diagonal of the upper factor, with the sign of the order of
+  the pivot rows. Its worked numbers are tests: the inconsistent pair of p. 71 and the system (10) of p. 72, whose
+  particular solution with `x3 = 0` is `(3, 1, 0)`. The book credits the process of elimination to Gauss (its
+  reference "Gauss, 1826-1", p. 75), which has not yet been read here.
 - Galler, B. A., & Fisher, M. J. (1964). [An Improved Equivalence
   Algorithm](https://doi.org/10.1145/364099.364331). Communications of the ACM, 7(5), 301–303. "Each equivalence class
   will be represented by a tree", each node "linked to the node just above it in the tree", the table "constructed in
@@ -727,6 +739,11 @@ In order of publication. The notebook cites each one in the section that uses it
   known and gives no source for it there. Credited also in `GRAPH-STRONG`, whose order of the parts is that
   certificate for the graph of its parts, extended: each part given with a tree out of its least node and a tree into
   it, and a cycle named where the graph has one.
+  Its §9.2 (pp. 55–56 of the preprint): a system `A x = b` declared to have no solution is refuted by an `m`-vector
+  `c` with `cᵀA = 0` and `cᵀb ≠ 0`, and Gaussian elimination, which gives a solution of a solvable system, gives such
+  a witness for one that has none, so that it "easily turns into a certifying solver"; it names no source for either.
+  Credited also in `WIDE-BAREISS`, beside Dantzig (1963), the earlier record read, for the same solver as a certifying
+  algorithm with the combination as its witness; it is not the origin.
 - Stafford, D. (2011, September 28). [Better Bit Mixing - Improving on MurmurHash3's 64-bit
   Finalizer](http://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html). Twiddling the Bits (blog). The
   Mix13 finalizer. Credited in `SEED-STREAMS`.

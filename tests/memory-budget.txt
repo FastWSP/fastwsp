@@ -70,6 +70,8 @@ rust strong 3080192
 rust score-pairs 5219328
 rust wide-sqrt-4096 126976
 rust wide-nearest-4096 144384
+rust wide-matrix-64 2163712
+rust wide-matrix-cap 280576
 js load 1376256
 js forward 655360
 js stream 327680
@@ -136,3 +138,5 @@ js strong 1441792
 js score-pairs 5373952
 js wide-sqrt-4096 131072
 js wide-nearest-4096 65536
+js wide-matrix-64 2818048
+js wide-matrix-cap 458752

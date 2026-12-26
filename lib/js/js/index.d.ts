@@ -283,8 +283,14 @@ export declare namespace ground {
     type DigitDivision = m.wide_DigitDivision;
     const Division: typeof m.wide_Division;
     type Division = m.wide_Division;
+    const Elimination: typeof m.wide_Elimination;
+    type Elimination = m.wide_Elimination;
+    const Matrix: typeof m.wide_Matrix;
+    type Matrix = m.wide_Matrix;
     const Root: typeof m.wide_Root;
     type Root = m.wide_Root;
+    const Solution: typeof m.wide_Solution;
+    type Solution = m.wide_Solution;
     const WideInteger: typeof m.WideInteger;
     type WideInteger = m.WideInteger;
     const WideRational: typeof m.WideRational;
@@ -301,9 +307,13 @@ export declare namespace ground {
     const checkRounded: typeof m.wide_check_rounded;
     const checkWhole: typeof m.wide_check_whole;
     const divideDigits: typeof m.wide_divide_digits;
+    const eliminate: typeof m.wide_eliminate;
     const f64Of: typeof m.wide_f64_of;
     const nearestF64Of: typeof m.wide_nearest_f64_of;
     const roundOf: typeof m.wide_round_of;
+    const solve: typeof m.wide_solve;
+    const verifyElimination: typeof m.wide_verify_elimination;
+    const verifySolution: typeof m.wide_verify_solution;
     const wholeOf: typeof m.wide_whole_of;
   }
 }

@@ -4,7 +4,7 @@ use super::{refused, Count, Exact, PyRational, Signed};
 use fastwsp::ground::wide;
 use pyo3::basic::CompareOp;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyString};
+use pyo3::types::{PyBool, PyBytes, PyFloat, PyInt, PyString, PyTuple};
 
 /// The refusal of a float where an exact number is expected.
 fn inexact() -> PyErr {
@@ -481,7 +481,7 @@ fn wide_divide_digits(
 /// A fraction of two wide whole numbers, in lowest terms, with a positive denominator. Arithmetic
 /// is exact; a result either part of which needs more limbs than the budget is refused.
 #[pyclass(frozen, module = "fastwsp.ground.wide", name = "WideRational")]
-struct PyWideRational(wide::WideRational);
+pub(crate) struct PyWideRational(pub(crate) wide::WideRational);
 
 #[pymethods]
 impl PyWideRational {
@@ -988,6 +988,393 @@ fn wide_check_division_rounded(
         .map_err(refused)
 }
 
+/// Exact numbers of any size from a sequence, each read at the ceiling as an exact number is read
+/// here: a `WideRational`, a `WideInteger`, a `Rational`, an `int` or a `Fraction`. A `float` is
+/// `InexactRefused`; text, whether an entry or the whole sequence, is `OutsideDomain`, so that a
+/// string is never read character by character.
+fn values(ob: &Bound<'_, PyAny>) -> PyResult<Vec<wide::WideRational>> {
+    let not_a_list = || {
+        refused(fastwsp::Error::OutsideDomain {
+            operation: "a list of exact numbers",
+            reason: format!("a value of the type {} is not a list", type_name(ob)),
+        })
+    };
+    if ob.is_instance_of::<PyString>() || ob.is_instance_of::<PyBytes>() {
+        return Err(not_a_list());
+    }
+    let items = ob.try_iter().map_err(|_| not_a_list())?;
+    items.map(|x| exact_value(&x?)).collect()
+}
+
+/// Wide fractions as a tuple of `WideRational`.
+fn wide_tuple<'py>(
+    py: Python<'py>,
+    values: &[wide::WideRational],
+) -> PyResult<Bound<'py, PyTuple>> {
+    PyTuple::new(py, values.iter().map(|x| PyWideRational(x.clone())))
+}
+
+/// A pivot rule from its word.
+fn pivot_of(word: &str) -> PyResult<wide::Pivot> {
+    match word {
+        "first" => Ok(wide::Pivot::First),
+        "fewest_bits" => Ok(wide::Pivot::FewestBits),
+        _ => Err(refused(fastwsp::Error::OutsideDomain {
+            operation: "a pivot rule",
+            reason: format!("{word:?} is not \"first\" or \"fewest_bits\""),
+        })),
+    }
+}
+
+/// A matrix of wide fractions, `rows × columns`, its entries given row by row, under a budget of
+/// 64-bit limbs for each entry and for every number its elimination holds. Refused with
+/// `OutsideDomain`: a budget outside 1 to 1,024; more than 64 rows or columns; `entries` not
+/// `rows * columns` long; or `rows * (columns + rows + 1) * budget` past 2**20. An entry past the
+/// budget is `BudgetSpent`.
+#[pyclass(frozen, module = "fastwsp.ground.wide", name = "Matrix")]
+pub(crate) struct PyMatrix(pub(crate) wide::Matrix);
+
+#[pymethods]
+impl PyMatrix {
+    #[new]
+    #[pyo3(signature = (rows, columns, entries, budget = Count(64)))]
+    fn new(
+        rows: Count<usize>,
+        columns: Count<usize>,
+        entries: &Bound<'_, PyAny>,
+        budget: Count<u32>,
+    ) -> PyResult<Self> {
+        wide::Matrix::new(rows.0, columns.0, values(entries)?, budget.0)
+            .map(Self)
+            .map_err(refused)
+    }
+
+    /// The number of rows.
+    #[getter]
+    fn rows(&self) -> usize {
+        self.0.rows()
+    }
+
+    /// The number of columns.
+    #[getter]
+    fn columns(&self) -> usize {
+        self.0.columns()
+    }
+
+    /// The budget in 64-bit limbs.
+    #[getter]
+    fn budget(&self) -> u32 {
+        self.0.budget()
+    }
+
+    /// The entry at `row` and `column`, counted from 0, or `None` outside the matrix.
+    fn entry(&self, row: Count<usize>, column: Count<usize>) -> Option<PyWideRational> {
+        self.0.entry(row.0, column.0).cloned().map(PyWideRational)
+    }
+
+    /// The canonical bytes: the line `wide matrix <rows> <columns>`, filled to a multiple of 8
+    /// bytes, then the bytes of each entry, row by row. The budget is not in them.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// Equal when the shapes and the entries are, whatever the budgets.
+    fn __eq__(&self, other: &PyMatrix) -> bool {
+        self.0 == other.0
+    }
+
+    /// The hash of the canonical bytes, so equal matrices hash alike.
+    fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
+        PyBytes::new(py, &self.0.bytes()).hash()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Matrix(rows={}, columns={}, budget={})",
+            self.0.rows(),
+            self.0.columns(),
+            self.0.budget()
+        )
+    }
+}
+
+/// What `eliminate` gives and `verify_elimination` checks: the rank, the pivot rows in the order
+/// taken and the pivot columns, increasing; the factors of the pivot rows, `lower` (rank by rank, 1
+/// on its diagonal and 0 above it) and `upper` (rank by columns, row `k` 0 before its pivot column
+/// and not 0 at it), with `lower * upper` the pivot rows of the matrix; the reduced rows (rank by
+/// columns, the identity on the pivot columns), of which every row of the matrix is a combination;
+/// and, for a square matrix, the determinant (`None` for any other). The constructor tests the
+/// shapes alone; whether the value belongs to a matrix is the checker's.
+#[pyclass(frozen, module = "fastwsp.ground.wide", name = "Elimination")]
+struct PyElimination(wide::Elimination);
+
+#[pymethods]
+impl PyElimination {
+    #[new]
+    #[pyo3(signature = (
+        rows, columns, pivot_rows, pivot_columns, lower, upper, reduced, determinant,
+        budget = Count(64)
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        rows: Count<usize>,
+        columns: Count<usize>,
+        pivot_rows: Vec<Count<usize>>,
+        pivot_columns: Vec<Count<usize>>,
+        lower: &Bound<'_, PyAny>,
+        upper: &Bound<'_, PyAny>,
+        reduced: &Bound<'_, PyAny>,
+        determinant: Option<&Bound<'_, PyAny>>,
+        budget: Count<u32>,
+    ) -> PyResult<Self> {
+        let indexes = |list: Vec<Count<usize>>| list.into_iter().map(|i| i.0).collect();
+        let determinant = determinant.map(exact_value).transpose()?;
+        wide::Elimination::new(
+            rows.0,
+            columns.0,
+            indexes(pivot_rows),
+            indexes(pivot_columns),
+            values(lower)?,
+            values(upper)?,
+            values(reduced)?,
+            determinant,
+            budget.0,
+        )
+        .map(Self)
+        .map_err(refused)
+    }
+
+    /// The number of rows of the matrix.
+    #[getter]
+    fn rows(&self) -> usize {
+        self.0.rows()
+    }
+
+    /// The number of columns of the matrix.
+    #[getter]
+    fn columns(&self) -> usize {
+        self.0.columns()
+    }
+
+    /// The budget in 64-bit limbs.
+    #[getter]
+    fn budget(&self) -> u32 {
+        self.0.budget()
+    }
+
+    /// The rank: the number of pivots.
+    #[getter]
+    fn rank(&self) -> usize {
+        self.0.rank()
+    }
+
+    /// The pivot rows, in the order taken.
+    #[getter]
+    fn pivot_rows<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.0.pivot_rows().iter().copied())
+    }
+
+    /// The pivot columns, increasing.
+    #[getter]
+    fn pivot_columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.0.pivot_columns().iter().copied())
+    }
+
+    /// `lower`, rank by rank, row by row.
+    #[getter]
+    fn lower<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        wide_tuple(py, self.0.lower())
+    }
+
+    /// `upper`, rank by columns, row by row.
+    #[getter]
+    fn upper<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        wide_tuple(py, self.0.upper())
+    }
+
+    /// The reduced rows, rank by columns, row by row.
+    #[getter]
+    fn reduced<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        wide_tuple(py, self.0.reduced())
+    }
+
+    /// The determinant of a square matrix, or `None`.
+    #[getter]
+    fn determinant(&self) -> Option<PyWideRational> {
+        self.0.determinant().cloned().map(PyWideRational)
+    }
+
+    /// A basis of the null space, read from the reduced rows: for each column `f` that is not a
+    /// pivot column, increasing, the vector that is 1 at `f`, 0 at every other column that is not a
+    /// pivot column, and minus the reduced row's entry at `f` at each pivot column.
+    fn null_space<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let vectors = self
+            .0
+            .null_space()
+            .iter()
+            .map(|v| wide_tuple(py, v))
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, vectors)
+    }
+
+    /// The canonical bytes: the line `wide elimination <rows> <columns> <rank> <d>`, `d` 1 where a
+    /// determinant follows and 0 where none does, filled to a multiple of 8 bytes; the pivot rows
+    /// and then the pivot columns as little-endian `u64`; then the bytes of `lower`, `upper`,
+    /// `reduced` and the determinant. The budget is not in them.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// Equal when every part is, whatever the budgets.
+    fn __eq__(&self, other: &PyElimination) -> bool {
+        self.0 == other.0
+    }
+
+    /// The hash of the canonical bytes, so equal eliminations hash alike.
+    fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
+        PyBytes::new(py, &self.0.bytes()).hash()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Elimination(rows={}, columns={}, rank={})",
+            self.0.rows(),
+            self.0.columns(),
+            self.0.rank()
+        )
+    }
+}
+
+/// What `solve` gives and `verify_solution` checks: `Solution.solved(x)`, a point `x` with
+/// `A x = b`, one entry a column, or `Solution.refuted(y)`, a combination `y` of the equations with
+/// `y A = 0` and `y b != 0`, one entry a row, which proves that no point exists.
+#[pyclass(frozen, module = "fastwsp.ground.wide", name = "Solution")]
+struct PySolution(wide::Solution);
+
+#[pymethods]
+impl PySolution {
+    /// A point claimed to solve the system.
+    #[staticmethod]
+    fn solved(x: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self(wide::Solution::solved(values(x)?)))
+    }
+
+    /// A combination of the equations claimed to prove that no point solves the system.
+    #[staticmethod]
+    fn refuted(y: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self(wide::Solution::refuted(values(y)?)))
+    }
+
+    /// Whether it is a point.
+    #[getter]
+    fn is_solved(&self) -> bool {
+        self.0.is_solved()
+    }
+
+    /// The point, or `None` for a refutation.
+    #[getter]
+    fn point<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.0.point().map(|x| wide_tuple(py, x)).transpose()
+    }
+
+    /// The combination of the equations, or `None` for a point.
+    #[getter]
+    fn combination<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.0.combination().map(|y| wide_tuple(py, y)).transpose()
+    }
+
+    /// The smallest budget of its entries, 4,096 when it has none.
+    #[getter]
+    fn budget(&self) -> u32 {
+        self.0.budget()
+    }
+
+    /// The canonical bytes: the line `wide solution x <len>` or `wide solution y <len>`, filled to
+    /// a multiple of 8 bytes, then the bytes of each entry.
+    fn bytes<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.0.bytes())
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// Equal when the kinds and the entries are, whatever the budgets.
+    fn __eq__(&self, other: &PySolution) -> bool {
+        self.0 == other.0
+    }
+
+    /// The hash of the canonical bytes, so equal solutions hash alike.
+    fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
+        PyBytes::new(py, &self.0.bytes()).hash()
+    }
+
+    fn __repr__(&self) -> String {
+        let (kind, len) = match (self.0.point(), self.0.combination()) {
+            (Some(x), _) => ("solved", x.len()),
+            (_, Some(y)) => ("refuted", y.len()),
+            _ => ("?", 0),
+        };
+        format!("Solution({kind}, len={len})")
+    }
+}
+
+/// The rank, the null space and the determinant of `a`, with the factors and the reduced rows that
+/// prove them, by elimination free of fractions, each division exact, under the pivot rule `pivot`:
+/// `"first"`, the first row not yet taken with an entry not zero in the pivot column, or
+/// `"fewest_bits"`, the one whose entry has the fewest bits, the first of those on a tie. The rank,
+/// the pivot columns, the reduced rows, the null space and the determinant do not depend on the
+/// rule. A number past the matrix's budget is `BudgetSpent`, and nothing partial is returned.
+#[pyfunction]
+#[pyo3(signature = (a, pivot = "first"))]
+fn wide_eliminate(a: &PyMatrix, pivot: &str) -> PyResult<PyElimination> {
+    let pivot = pivot_of(pivot)?;
+    wide::eliminate(&a.0, pivot)
+        .map(PyElimination)
+        .map_err(refused)
+}
+
+/// The reasons `claimed` is not the elimination of `a`, empty when it is: by products and sums
+/// alone, with no division and nothing of `eliminate`; it never refuses what `eliminate` gives.
+#[pyfunction]
+fn wide_verify_elimination(a: &PyMatrix, claimed: &PyElimination) -> PyResult<Vec<String>> {
+    wide::verify_elimination(&a.0, &claimed.0).map_err(refused)
+}
+
+/// `A x = b` solved, or refuted with a combination of the equations, under the pivot rule `pivot`
+/// (`"first"` or `"fewest_bits"`); `b` has one exact number for each row. A point is the same
+/// under either rule; a refutation may differ, and each holds.
+#[pyfunction]
+#[pyo3(signature = (a, b, pivot = "first"))]
+fn wide_solve(a: &PyMatrix, b: &Bound<'_, PyAny>, pivot: &str) -> PyResult<PySolution> {
+    let pivot = pivot_of(pivot)?;
+    wide::solve(&a.0, &values(b)?, pivot)
+        .map(PySolution)
+        .map_err(refused)
+}
+
+/// The reasons `claimed` does not hold for `A x = b`, empty when it does: a point with `A x = b`,
+/// or a combination with `y A = 0` and `y b != 0`.
+#[pyfunction]
+fn wide_verify_solution(
+    a: &PyMatrix,
+    b: &Bound<'_, PyAny>,
+    claimed: &PySolution,
+) -> PyResult<Vec<String>> {
+    wide::verify_solution(&a.0, &values(b)?, &claimed.0).map_err(refused)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add("wide_WideInteger", py.get_type::<PyWideInteger>())?;
@@ -995,6 +1382,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("wide_DigitDivision", py.get_type::<PyDigitDivision>())?;
     m.add("wide_WideRational", py.get_type::<PyWideRational>())?;
     m.add("wide_Root", py.get_type::<PyRoot>())?;
+    m.add("wide_Matrix", py.get_type::<PyMatrix>())?;
+    m.add("wide_Elimination", py.get_type::<PyElimination>())?;
+    m.add("wide_Solution", py.get_type::<PySolution>())?;
     m.add_function(wrap_pyfunction!(wide_check_division, m)?)?;
     m.add_function(wrap_pyfunction!(wide_divide_digits, m)?)?;
     m.add_function(wrap_pyfunction!(wide_check_fraction, m)?)?;
@@ -1011,5 +1401,9 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(wide_check_whole, m)?)?;
     m.add_function(wrap_pyfunction!(wide_check_rounded, m)?)?;
     m.add_function(wrap_pyfunction!(wide_check_division_rounded, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_eliminate, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_verify_elimination, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_solve, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_verify_solution, m)?)?;
     Ok(())
 }

@@ -7,6 +7,59 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::wide::Matrix` (WIDE-BAREISS): a matrix of wide fractions, at most `MAX_ORDER` = 64 rows and columns, every
+  entry held at one budget of at most `MAX_MATRIX_LIMBS` = 1,024 limbs, and `rows · (columns + rows + 1) · budget` at
+  most `MAX_WORK_LIMBS` = 2²⁰, with `entry`, `bytes` and `digest`.
+- `eliminate` and `Elimination` (WIDE-BAREISS): the rank, the pivot rows and columns, the two factors of the pivot
+  rows, `lower` and `upper`, the reduced rows, the null space and, for a square matrix, the determinant, by an
+  elimination free of fractions: each row cleared of its denominators, and each step dividing exactly by the pivot
+  before, so that every whole number held is a minor of the cleared rows. `BudgetSpent` with the matrix's budget
+  where a number held or a reduced part of a result needs more limbs; nothing partial is returned.
+- `Pivot` (WIDE-BAREISS): the row taken in each pivot column, `First` (the default), the first row not yet taken whose
+  entry is not zero, or `FewestBits`, the one whose number held has the fewest bits, the first on a tie. The rank, the
+  pivot columns, the reduced rows, the null space and the determinant are the same under both; the pivot rows, the
+  two factors and a refusal past the budget may differ, each way.
+- `solve` and `Solution` (WIDE-BAREISS): a point `x` with `A x = b`, its free columns zero, or a combination `y` of the
+  rows with `y A = 0` and `y b = 1`, which proves that no point exists (Dantzig 1963, §4-1).
+- `verify_elimination` and `verify_solution` (WIDE-BAREISS): the reasons a claimed elimination or solution is not one
+  of the matrix, empty where it is, read against the matrix and the right-hand side alone. They call nothing of the
+  methods, and never refuse a value the methods give; a quantity past the ceiling of 4,096 limbs, which only a forged
+  value can need, is `BudgetSpent`
+  ([§6.71 of the design](FASTWSP-SPEC-LLD.md#671-the-rank-the-null-space-and-the-determinant-of-a-matrix-of-wide-fractions-and-a-solution-of-a-x--b-or-its-refutation-wide-bareiss)).
+- Python `fastwsp.ground.wide`: `Matrix(rows, columns, entries, budget=64)`, entries any exact number, `eliminate(a,
+  pivot="first")`, `solve(a, b, pivot="first")`, the words `"first"` and `"fewest_bits"`, `Elimination`, `Solution`
+  with `Solution.solved(x)` and `Solution.refuted(y)`, `verify_elimination` and `verify_solution`, each list a tuple
+  and the null space a tuple of tuples. JavaScript `ground.wide`: `Matrix`, `Elimination`, `Solution`, `eliminate(a,
+  pivot)`, `solve(a, b, pivot)`, `verifyElimination` and `verifySolution`, `undefined` and `null` the default rule,
+  an entry an exact number as text, a `BigInt`, a safe integer or a class whose text is one.
+
+### Fixed
+
+- `check_division` and `check_fraction` were refused with `BudgetSpent` where their method's true answer reaches the
+  ceiling of 4,096 limbs, since they formed their products at the ceiling: `check_division(−(2²⁶²¹⁴⁴ − 1), 2, …)` of
+  `div_rem`'s own answer, and `check_fraction` of `(2²⁶²¹⁴⁴ − 1)/(2²⁶²¹⁴³ + 1)`, whose parts share the factor 3. Both now
+  form their products with no budget and answer: true for the method's answer, false for any other. The other
+  checkers of `ground::wide` already answered at the ceiling.
+
+### Tests
+
+- The worked matrices M1 to M15 and systems S1 to S13, every byte and digest equal in Rust, Python and JavaScript; the
+  extremes of no row, no column, `i128::MIN` and the ends of `i128`; every matrix of up to six entries from
+  `{−1, 0, 1, 2}` under both rules, the five values that do not depend on the rule equal on all 8,619 and the pivot
+  rows differing on 1,983; seeded matrices of fractions up to 8 × 8 and systems, each value held to its laws on Python's
+  `Fraction`s and on `BigInt`s; the two systems of Dantzig's §4-1 as examples; one system refuted under each rule by
+  a different combination, each a proof; two matrices whose refusal at a budget of one limb falls on each rule in turn;
+  forged eliminations and solutions, each field changed in turn, refused, and any multiple of a refutation passed;
+  every refusal by its variant and operation; the checkers at the largest budget; and in Rust a test that reads the
+  two checkers' sources and holds them apart from what they check. The memory run gains `wide-matrix-64` and
+  `wide-matrix-cap` in Rust, Python and JavaScript.
+- `check_division` and `check_fraction` at the ceiling, true for the method's answers and false for their neighbours,
+  in Rust, Python and JavaScript, where the released tests held the refusal.
+
 ## 0.9.21
 
 ### Added

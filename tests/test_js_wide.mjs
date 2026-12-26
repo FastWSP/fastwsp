@@ -217,10 +217,21 @@ test("ground.wide.WideRational: the budget holds for each part of the reduced re
   }
   assert.equal(new WideRational(1, 3).add(new WideRational(1, 2n ** 130n)).toString(),
     "1361129467683753853853498429727072845827/4083388403051261561560495289181218537472");
-  // A check whose own product passes the ceiling is refused, never passed.
+  // A check forms its products with no budget, so it answers at the ceiling, where 0.9.21 and before refused.
   const top = new WideInteger(TOP, 4096);
-  assert.throws(() => checkFraction(top, top, wide), refusal("BudgetSpent", { budget: 4096 }));
+  assert.equal(checkFraction(top, top, wide), false);
   assert.equal(checkFraction(top, top, new WideRational(1)), true);
+  const below = 2n ** 262143n + 1n, value = new WideRational(TOP, below, 4096);
+  assert.deepEqual([value.numerator.toBigInt(), value.denominator.toBigInt()], [TOP / 3n, below / 3n]);
+  for (const [p, q, claim, holds] of [[TOP, below, value, true], [-TOP, -below, value, true], [-TOP, below, value.neg(), true],
+    [TOP, below, value.neg(), false], [TOP, below, new WideRational(TOP / 3n + 1n, below / 3n, 4096), false]]) {
+    assert.equal(checkFraction(new WideInteger(p, 4096), new WideInteger(q, 4096), claim), holds);
+  }
+  const [n, two] = [new WideInteger(-TOP, 4096), new WideInteger(2, 4096)];
+  const d = n.divRem(two), turned = n.divRem(two.neg());
+  assert.deepEqual([d.quotient.toBigInt(), d.remainder.toBigInt(), turned.quotient.toBigInt()], [-(2n ** 262143n), 1n, 2n ** 262143n]);
+  assert.deepEqual([checkDivision(n, two, d), checkDivision(n, two.neg(), turned)], [true, true]);
+  assert.equal(checkDivision(n, two, new Division(d.quotient.add(new WideInteger(1, 4096)), d.remainder)), false);
 });
 
 test("ground.wide.WideInteger: the worked numbers of Brent & Zimmermann (2010) come out, by the printed page", () => {

@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 188 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 189 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -77,6 +77,7 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`ASSIGN-COST`](crate::ground::assign::cheapest) | a cheapest one-to-one assignment with its prices, and whether it is the only one | exact | 90 |
 | [`WIDE-FLOAT`](crate::ground::wide::Rounding) | a wide fraction as a double in a chosen direction, a double as a wide fraction, each checked | exact | 95 |
 | [`WIDE-ROUND`](crate::ground::wide::whole_of) | an exact number to a whole number or a decimal place in a chosen direction, and a quotient by a chosen rounding, each checked | exact | 90 |
+| [`WIDE-BAREISS`](crate::ground::wide::Matrix) | the rank, the null space and the determinant of a matrix of wide fractions, and a solution of A x = b or its refutation | certified | 82 |
 
 ## [`law`]
 

@@ -1242,6 +1242,51 @@ def wide_rounding():
     return wholes, places, quotients, hosts, refusals
 
 
+@case("ground.wide.Elimination", "ground.wide.Matrix", "ground.wide.Solution", "ground.wide.eliminate",
+      "ground.wide.solve", "ground.wide.verify_elimination", "ground.wide.verify_solution")
+def wide_matrix():
+    from fastwsp.ground.wide import Elimination, Matrix, Solution, eliminate, solve, verify_elimination, verify_solution
+
+    def refused(call):
+        try:
+            return call()
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}: {e}"
+
+    def texts(values):
+        return [str(x) for x in values]
+
+    matrices = [(3, 3, [2, 1, 1, 1, 3, 2, 1, 0, 0], [4, 6, 1]), (3, 3, list(range(1, 10)), [1, 1, 2]),
+                (3, 3, [0, 1, 2, 0, 3, 4, 5, 6, 7], [1, 2, 3]), (2, 4, [1, 2, 0, 3, 2, 4, 1, 7], [1, 2]),
+                (2, 2, [F(1, 2), F(1, 3), F(1, 4), F(1, 5)], [1, 1]), (4, 1, [2, -2, 0, 1], [1, -3, -2, 3]),
+                (3, 2, [1443914797, 5597297493, -8246471015, -905785474, 5, 5], [1, 0, 0]),
+                (2, 2, [2**127 - 1, -2**127, -2**127, 2**127 - 1], [0, 1]), (0, 0, [], []), (3, 0, [], [0, 5, 0])]
+    out = []
+    for m, n, entries, b in matrices:
+        a = Matrix(m, n, entries, 4)
+        row = [a.digest()]
+        for rule in ("first", "fewest_bits"):
+            e, x = eliminate(a, rule), solve(a, b, rule)
+            row.append((e.rank, e.pivot_rows, e.pivot_columns, texts(e.lower), texts(e.upper), texts(e.reduced),
+                        str(e.determinant), [texts(v) for v in e.null_space()], e.digest(), verify_elimination(a, e),
+                        x.is_solved, texts(x.point or x.combination or ()), x.digest(), verify_solution(a, b, x)))
+        out.append(row)
+    a = Matrix(3, 3, [0, 1, 2, 0, 3, 4, 5, 6, 7])
+    e = eliminate(a)
+    forged = [verify_elimination(a, Elimination(3, 3, e.pivot_rows, e.pivot_columns, e.lower, e.upper, e.reduced,
+                                                e.determinant + 1)),
+              verify_elimination(Matrix(3, 3, list(range(1, 10))), e),
+              verify_solution(a, [1, 1, 1], Solution.solved([0, 0, 0])),
+              verify_solution(Matrix(2, 2, [1, 2, 2, 4]), [1, 3], Solution.refuted([1, 0]))]
+    refusals = [refused(lambda: Matrix(1, 1, [1], 0)), refused(lambda: Matrix(65, 0, [])),
+                refused(lambda: Matrix(2, 2, [1, 2, 3])), refused(lambda: Matrix(23, 23, [0] * 529, 1024)),
+                refused(lambda: Matrix(1, 1, [2**64], 1)),
+                refused(lambda: eliminate(Matrix(3, 2, matrices[6][2], 1), "first")),
+                refused(lambda: eliminate(Matrix(1, 1, [1]), "last")), refused(lambda: solve(Matrix(2, 1, [1, 1]), [1])),
+                refused(lambda: Elimination(2, 3, [], [], [], [], [], 1))]
+    return out, forged, refusals
+
+
 @case("ground.token.Tokens", "ground.token.words", "ground.token.sentences", "ground.token.check_words",
       "ground.token.check_sentences")
 def token_spans():

@@ -1,4 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities WIDE-ROUND is added after WIDE-FLOAT: an exact number to a whole number or a decimal place in a chosen direction, the floor, the ceiling, towards zero or the nearest with a tie to the even one, and a quotient by a chosen rounding with its remainder on the side that rounding gives, each checked by the order of fractions or the side of the remainder, credited to Boute 1992 and resting on NUM-RATIONAL, WIDE-INTEGER, WIDE-RATIONAL and WIDE-FLOAT
-registry_records the registry holds 188 capabilities, with WIDE-ROUND
+registry_capabilities WIDE-BAREISS is added after WIDE-ROUND: the rank, the null space and the determinant of a matrix of wide fractions, by an elimination free of fractions under a chosen pivot rule, and a solution of A x = b or a combination of its rows that refutes it, each checked against the matrix alone
+registry_records the registry holds 189 capabilities, with WIDE-BAREISS

@@ -317,17 +317,28 @@ class Rationals(unittest.TestCase):
             self.assertEqual(e.exception.operation, "wide rational")
         self.assertEqual((str(WideRational.parse("-0.50")), str(WideRational.parse("6/3"))), ("-1/2", "2"))
 
-    def test_a_check_past_the_ceiling_is_refused_never_passed(self):
+    def test_a_check_at_the_ceiling_answers_and_never_passes_what_is_false(self):
+        # Each check forms its products with no budget, so it answers what div_rem and WideRational give at the
+        # ceiling, where 0.9.21 and before refused with BudgetSpent(4096).
         top = WideInteger(TOP, 4096)
-        power = WideRational(7**48, 8**48, 4096)
-        with self.assertRaises(fastwsp.BudgetSpent) as e:
-            check_fraction(top, top, power)
-        self.assertEqual(e.exception.budget, 4096)
+        self.assertFalse(check_fraction(top, top, WideRational(7**48, 8**48, 4096)))
         self.assertTrue(check_fraction(top, top, WideRational(1)))
-        division = WideInteger(-TOP, 4096).div_rem(WideInteger(2, 4096))
+        below = 2**262143 + 1
+        value = WideRational(TOP, below, 4096)
+        self.assertEqual(Fraction(int(value.numerator), int(value.denominator)), Fraction(TOP, below))
+        for p, q, claim, holds in ((TOP, below, value, True), (-TOP, -below, value, True), (-TOP, below, -value, True),
+                                   (TOP, -below, -value, True), (TOP, below, -value, False),
+                                   (TOP, below, WideRational(TOP // 3 + 1, below // 3, 4096), False)):
+            self.assertIs(check_fraction(WideInteger(p, 4096), WideInteger(q, 4096), claim), holds)
+        n, two = WideInteger(-TOP, 4096), WideInteger(2, 4096)
+        division = n.div_rem(two)
         self.assertEqual((int(division.quotient), int(division.remainder)), (-(2**262143), 1))
-        with self.assertRaises(fastwsp.BudgetSpent):
-            check_division(WideInteger(-TOP, 4096), WideInteger(2, 4096), division)
+        self.assertTrue(check_division(n, two, division))
+        turned = n.div_rem(-two)
+        self.assertEqual((int(turned.quotient), int(turned.remainder)), (2**262143, 1))
+        self.assertTrue(check_division(n, -two, turned))
+        self.assertFalse(check_division(n, two, Division(division.quotient + 1, division.remainder)))
+        self.assertTrue(check_division(top, two, top.div_rem(two)))
         self.assertEqual(repr(Division(WideInteger(3), WideInteger(1))), "Division(3, 1)")
 
 
@@ -700,7 +711,7 @@ class ReferenceChecks(unittest.TestCase):
                         passed.append(f)
                 self.assertEqual(passed, [Fraction(p, q)])  # the control
 
-    def test_a_check_at_the_ceiling_is_refused_or_false_as_the_reference_says_and_never_wrongly_true(self):
+    def test_a_check_at_the_ceiling_answers_as_the_reference_says_and_never_wrongly_true(self):
         half = 2**262143
         for n, d in ((TOP, 3), (-TOP, 3), (TOP, TOP), (1 - TOP, half), (-TOP, TOP), (TOP, -TOP), (-TOP, 2),
                      (TOP, 2**64), (-half, half - 1), (TOP, -1), (-TOP, 1), (0, TOP), (half, -half)):

@@ -246,20 +246,21 @@ def gcd(a, b):
 
 def check_division(n, d, q, r):
     """Whether q and r are the Euclidean quotient and remainder of n by d: the sign and the range of the remainder
-    first, then one product and one sum, each refused where it passes 4,096 limbs."""
+    first, then one product and one sum, with no budget on either, so that nothing but a divisor of zero is
+    refused."""
     if d == 0:
         raise Refused("OutsideDomain", "wide division")
     if r < 0 or r >= abs(d):
         return False
-    return held(held(q * d, MAX_LIMBS) + r, MAX_LIMBS) == n
+    return q * d + r == n
 
 
 def check_fraction(p, q, numerator, denominator):
-    """Whether numerator/denominator is the value of p/q, by the two cross products, each refused where it passes
-    4,096 limbs."""
+    """Whether numerator/denominator is the value of p/q, by the two cross products, with no budget on either, so
+    that nothing but a denominator of zero is refused."""
     if q == 0:
         raise Refused("OutsideDomain", "wide rational")
-    return held(p * denominator, MAX_LIMBS) == held(numerator * q, MAX_LIMBS)
+    return p * denominator == numerator * q
 
 
 # ---- fractions ----

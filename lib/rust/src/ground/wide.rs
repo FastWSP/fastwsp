@@ -716,9 +716,9 @@ impl Division {
 /// negative and lies below `|divisor|`, and `quotient × divisor + remainder` is the dividend.
 ///
 /// It multiplies and adds; it never divides. The sign and the range are tested before the
-/// arithmetic, on copies restated at [`MAX_LIMBS`], so no operand's own budget decides the answer.
-/// A divisor of zero is `OutsideDomain`. Where the product the check needs passes the ceiling, the
-/// answer is `BudgetSpent { budget: 4096 }`: nothing is accepted unchecked.
+/// arithmetic, so no operand's own budget decides the answer, and the product and the sum are
+/// formed with no budget, at most `2·MAX_LIMBS + 1` limbs, so that it never refuses an answer
+/// [`WideInteger::div_rem`] gives. A divisor of zero is `OutsideDomain`; it refuses nothing else.
 ///
 /// # Example
 ///
@@ -743,22 +743,15 @@ pub fn check_division(
             reason: "division by zero".into(),
         });
     }
-    let divisor = divisor.with_budget(MAX_LIMBS)?;
-    let remainder = claimed.remainder.with_budget(MAX_LIMBS)?;
-    // 0 ≤ r < |d| with no copy of the divisor: r below d where d is positive, −r above d where not.
-    let below = if divisor.signum() > 0 {
-        remainder < divisor
-    } else {
-        remainder.negated() > divisor
-    };
-    if remainder.signum() < 0 || !below {
+    let (q, r) = (&claimed.quotient, &claimed.remainder);
+    // 0 ≤ r < |d|, by the magnitudes, before any product.
+    if r.signum() < 0 || mag_cmp(&r.limbs, &divisor.limbs) != Ordering::Less {
         return Ok(false);
     }
-    let product = claimed
-        .quotient
-        .with_budget(MAX_LIMBS)?
-        .checked_mul(&divisor)?;
-    Ok(product.checked_add(&remainder)? == *dividend)
+    // dividend = q·d + r, with no budget on the product or the sum.
+    let product = mag_mul(&q.limbs, &divisor.limbs);
+    let (negative, sum) = signed_add(q.negative != divisor.negative, &product, false, &r.limbs);
+    Ok(signed_order((negative, &sum), (dividend.negative, &dividend.limbs)) == Ordering::Equal)
 }
 
 /// The quotient and remainder of two digit lists, with the count of the two rare steps.
@@ -1286,9 +1279,9 @@ impl Scalar for WideRational {
 /// `numerator × claimed.denominator` equals `claimed.numerator × denominator`.
 ///
 /// It multiplies; it never divides and never takes a greatest common divisor. It proves the value,
-/// not the lowest terms: those are the type's own invariant. The products are formed on copies
-/// restated at [`MAX_LIMBS`]. A denominator of zero is `OutsideDomain`; a product past the ceiling
-/// is `BudgetSpent { budget: 4096 }`: nothing is accepted unchecked.
+/// not the lowest terms: those are the type's own invariant. The products are formed with no
+/// budget, at most `2·MAX_LIMBS` limbs, so that it never refuses the fraction [`WideRational::new`]
+/// gives. A denominator of zero is `OutsideDomain`; it refuses nothing else.
 ///
 /// # Example
 ///
@@ -1310,10 +1303,14 @@ pub fn check_fraction(
     if denominator.signum() == 0 {
         return Err(zero_denominator());
     }
-    let wide = |x: &WideInteger| x.with_budget(MAX_LIMBS);
-    let left = wide(numerator)?.checked_mul(&wide(claimed.denominator())?)?;
-    let right = wide(claimed.numerator())?.checked_mul(&wide(denominator)?)?;
-    Ok(left == right)
+    // numerator·b = a·denominator for the claim a/b, b positive, with no budget on the products.
+    let (a, b) = (claimed.numerator(), claimed.denominator());
+    let left = mag_mul(&numerator.limbs, &b.limbs);
+    let right = mag_mul(&a.limbs, &denominator.limbs);
+    Ok(signed_order(
+        (numerator.negative, &left),
+        (a.negative != denominator.negative, &right),
+    ) == Ordering::Equal)
 }
 
 /// A magnitude times `2^by`.
@@ -2863,6 +2860,1129 @@ pub fn check_division_rounded(
     Ok(signed_order((negative, &sum), (dividend.negative, &dividend.limbs)) == Ordering::Equal)
 }
 
+/// The most rows of a [`Matrix`], and the most columns: 64.
+pub const MAX_ORDER: usize = 64;
+
+/// The most work a [`Matrix`] may ask for: `rows · (columns + rows + 1) · budget` limbs, 2^20, the
+/// whole numbers [`solve`] holds at once times the limbs each may hold.
+pub const MAX_WORK_LIMBS: usize = 1 << 20;
+
+/// The largest budget of a [`Matrix`]: 1,024 limbs, a quarter of [`MAX_LIMBS`], so that every
+/// quantity [`verify_elimination`] and [`verify_solution`] form from a value [`eliminate`] or
+/// [`solve`] gives fits the ceiling.
+pub const MAX_MATRIX_LIMBS: u32 = MAX_LIMBS / 4;
+
+/// The refusal of a shape or a budget by one of the matrices' operations.
+fn shape_refused(operation: &'static str, reason: String) -> Error {
+    Error::OutsideDomain { operation, reason }
+}
+
+/// The budget of a matrix or an elimination, where it is 1 to [`MAX_MATRIX_LIMBS`].
+fn matrix_budget(budget: u32, operation: &'static str) -> Result<u32, Error> {
+    if (1..=MAX_MATRIX_LIMBS).contains(&budget) {
+        Ok(budget)
+    } else {
+        Err(shape_refused(
+            operation,
+            format!("a matrix's budget is 1 to {MAX_MATRIX_LIMBS} limbs, and {budget} was given"),
+        ))
+    }
+}
+
+/// Each fraction at `budget`, or `BudgetSpent` where a part needs more limbs.
+fn held_at(values: &[WideRational], budget: u32) -> Result<Vec<WideRational>, Error> {
+    values.iter().map(|x| x.with_budget(budget)).collect()
+}
+
+/// Which row of the pivot column a step of [`eliminate`] or [`solve`] takes. The column is not a
+/// choice: it is the first, after the last pivot's, that holds an entry not zero in a row not yet
+/// taken.
+///
+/// The rank, the pivot columns, the reduced rows, the null space and the determinant do not depend
+/// on the rule, nor does the point [`solve`] gives; the pivot rows, the factors `lower` and
+/// `upper`, a refuting combination and a refusal past the budget do. `FewestBits` is the crate's
+/// own rule. The default is `First`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{eliminate, Matrix, Pivot, WideRational};
+///
+/// let w = |text: &str| WideRational::parse(text, 4);
+/// let a = Matrix::new(2, 2, vec![w("6")?, w("1")?, w("1")?, w("2")?], 4)?;
+/// let (first, fewest) = (eliminate(&a, Pivot::First)?, eliminate(&a, Pivot::FewestBits)?);
+/// assert_eq!((first.pivot_rows(), fewest.pivot_rows()), (&[0, 1][..], &[1, 0][..]));
+/// assert_eq!((first.reduced(), first.determinant()), (fewest.reduced(), fewest.determinant()));
+/// assert_eq!(first.determinant().map(ToString::to_string), Some("11".to_string()));
+/// assert_eq!(Pivot::default(), Pivot::First);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Pivot {
+    /// The first row not yet taken whose entry in the pivot column is not zero.
+    #[default]
+    First,
+    /// The row not yet taken whose entry in the pivot column, a whole number held, has the fewest
+    /// bits; of those, the first.
+    FewestBits,
+}
+
+/// A matrix of wide fractions, every entry held at one budget of at most [`MAX_MATRIX_LIMBS`].
+///
+/// At most [`MAX_ORDER`] rows and columns, and `rows · (columns + rows + 1) · budget` at most
+/// [`MAX_WORK_LIMBS`]. Equality goes by the shape and the numbers; the budget is not part of the
+/// value, nor of its bytes.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{Matrix, WideRational};
+/// use fastwsp::Error;
+///
+/// let w = |text: &str| WideRational::parse(text, 2);
+/// let a = Matrix::new(1, 2, vec![w("1/2")?, w("-3")?], 2)?;
+/// assert_eq!((a.rows(), a.columns(), a.budget()), (1, 2, 2));
+/// assert_eq!(a.entry(0, 1), Some(&w("-3")?));
+/// assert_eq!(a.entry(1, 0), None);
+/// assert!(matches!(Matrix::new(1, 2, vec![w("1")?], 2), Err(Error::OutsideDomain { .. })));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Matrix {
+    rows: usize,
+    columns: usize,
+    entries: Vec<WideRational>,
+    budget: u32,
+}
+
+impl Matrix {
+    /// The `rows × columns` matrix of `entries`, row by row, under `budget` limbs. Refused with
+    /// `OutsideDomain`, operation "a wide matrix", in this order: a budget outside `1 ..=`
+    /// [`MAX_MATRIX_LIMBS`]; more than [`MAX_ORDER`] rows or columns; `entries` not
+    /// `rows · columns` long; and `rows · (columns + rows + 1) · budget` past [`MAX_WORK_LIMBS`].
+    /// An entry that needs more limbs than the budget is `BudgetSpent`.
+    pub fn new(
+        rows: usize,
+        columns: usize,
+        entries: Vec<WideRational>,
+        budget: u32,
+    ) -> Result<Self, Error> {
+        const OPERATION: &str = "a wide matrix";
+        let budget = matrix_budget(budget, OPERATION)?;
+        if rows > MAX_ORDER || columns > MAX_ORDER {
+            return Err(shape_refused(
+                OPERATION,
+                format!("a matrix has at most {MAX_ORDER} rows and columns, and {rows} × {columns} was given"),
+            ));
+        }
+        if entries.len() != rows * columns {
+            return Err(shape_refused(
+                OPERATION,
+                format!(
+                    "a {rows} × {columns} matrix has {} entries, and {} were given",
+                    rows * columns,
+                    entries.len()
+                ),
+            ));
+        }
+        let work = rows * (columns + rows + 1) * budget as usize;
+        if work > MAX_WORK_LIMBS {
+            return Err(shape_refused(
+                OPERATION,
+                format!(
+                    "a {rows} × {columns} matrix at a budget of {budget} limbs asks for {work} limbs of work, past {MAX_WORK_LIMBS}"
+                ),
+            ));
+        }
+        Ok(Self {
+            rows,
+            columns,
+            entries: held_at(&entries, budget)?,
+            budget,
+        })
+    }
+
+    /// The number of rows.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The number of columns.
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+
+    /// The number of limbs each part of an entry may hold.
+    pub fn budget(&self) -> u32 {
+        self.budget
+    }
+
+    /// The entry at `(row, column)`, or `None` outside the matrix.
+    pub fn entry(&self, row: usize, column: usize) -> Option<&WideRational> {
+        (row < self.rows && column < self.columns)
+            .then(|| &self.entries[row * self.columns + column])
+    }
+
+    /// The canonical bytes: the line `wide matrix <rows> <columns>`, padded with spaces so that it
+    /// and its line feed fill a multiple of 8 bytes, then the bytes of every entry, row by row.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = head(format!("wide matrix {} {}", self.rows, self.columns)).into_bytes();
+        for x in &self.entries {
+            out.extend_from_slice(&x.bytes());
+        }
+        out
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    pub fn digest(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(&self.bytes());
+        hex(&hasher.finish())
+    }
+}
+
+impl PartialEq for Matrix {
+    fn eq(&self, o: &Self) -> bool {
+        self.rows == o.rows && self.columns == o.columns && self.entries == o.entries
+    }
+}
+
+impl Eq for Matrix {}
+
+/// What [`eliminate`] gives and [`verify_elimination`] checks: the rank, the pivot rows in the
+/// order taken and the pivot columns, increasing; the factors of the pivot rows, `lower`
+/// (`rank × rank`, 1 on its diagonal and 0 above it) and `upper` (`rank × columns`, row `k` 0
+/// before its pivot column and not 0 at it), with `lower · upper` the pivot rows of the matrix; the
+/// reduced rows (`rank × columns`, the identity on the pivot columns), of which every row of the
+/// matrix is a combination; and, for a square matrix, the determinant.
+///
+/// The constructor tests the shapes alone; whether the value belongs to a matrix is the
+/// checker's. Equality goes by every field but the budget.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{eliminate, Matrix, Pivot, WideRational};
+///
+/// let w = |n: i64| WideRational::parse(&n.to_string(), 4);
+/// let a = Matrix::new(3, 3, (1..=9).map(w).collect::<Result<_, _>>()?, 4)?;
+/// let e = eliminate(&a, Pivot::First)?;
+/// assert_eq!((e.rank(), e.pivot_rows(), e.pivot_columns()), (2, &[0, 1][..], &[0, 1][..]));
+/// let reduced: Vec<String> = e.reduced().iter().map(ToString::to_string).collect();
+/// assert_eq!(reduced, ["1", "0", "-1", "0", "1", "2"]);
+/// let null: Vec<Vec<String>> =
+///     e.null_space().iter().map(|v| v.iter().map(ToString::to_string).collect()).collect();
+/// assert_eq!(null, [["1", "-2", "1"]]);
+/// assert_eq!(e.determinant().map(ToString::to_string), Some("0".to_string()));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Elimination {
+    rows: usize,
+    columns: usize,
+    pivot_rows: Vec<usize>,
+    pivot_columns: Vec<usize>,
+    lower: Vec<WideRational>,
+    upper: Vec<WideRational>,
+    reduced: Vec<WideRational>,
+    determinant: Option<WideRational>,
+    budget: u32,
+}
+
+impl Elimination {
+    /// A claimed elimination of a `rows × columns` matrix, as given: [`verify_elimination`] says
+    /// whether it belongs to a matrix. Refused with `OutsideDomain`, operation "a wide
+    /// elimination": more than [`MAX_ORDER`] rows or columns; pivot rows and pivot columns of
+    /// different lengths; a pivot row repeated or not below `rows`; pivot columns not rising or not
+    /// below `columns`; `lower` not `rank · rank` long, or `upper` or `reduced` not
+    /// `rank · columns`; a determinant given for a matrix that is not square or missing for one
+    /// that is; and a budget outside `1 ..=` [`MAX_MATRIX_LIMBS`]. An entry that needs more limbs
+    /// than the budget is `BudgetSpent`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        rows: usize,
+        columns: usize,
+        pivot_rows: Vec<usize>,
+        pivot_columns: Vec<usize>,
+        lower: Vec<WideRational>,
+        upper: Vec<WideRational>,
+        reduced: Vec<WideRational>,
+        determinant: Option<WideRational>,
+        budget: u32,
+    ) -> Result<Self, Error> {
+        const OPERATION: &str = "a wide elimination";
+        let refused = |reason: String| Err(shape_refused(OPERATION, reason));
+        let budget = matrix_budget(budget, OPERATION)?;
+        if rows > MAX_ORDER || columns > MAX_ORDER {
+            return refused(format!(
+                "a matrix has at most {MAX_ORDER} rows and columns, and {rows} × {columns} was given"
+            ));
+        }
+        let rank = pivot_rows.len();
+        if pivot_columns.len() != rank {
+            return refused(format!(
+                "{rank} pivot rows and {} pivot columns",
+                pivot_columns.len()
+            ));
+        }
+        let mut seen = vec![false; rows];
+        for &i in &pivot_rows {
+            if i >= rows || std::mem::replace(&mut seen[i], true) {
+                return refused(format!(
+                    "the pivot row {i} is repeated or not a row of {rows}"
+                ));
+            }
+        }
+        let rising = pivot_columns.windows(2).all(|pair| pair[0] < pair[1]);
+        if !rising || pivot_columns.last().is_some_and(|&c| c >= columns) {
+            return refused(format!(
+                "the pivot columns {pivot_columns:?} do not rise below {columns}"
+            ));
+        }
+        if lower.len() != rank * rank
+            || upper.len() != rank * columns
+            || reduced.len() != rank * columns
+        {
+            return refused(format!(
+                "lower has {} entries, upper {} and reduced {}, where a rank of {rank} and {columns} columns ask for {}, {} and {}",
+                lower.len(),
+                upper.len(),
+                reduced.len(),
+                rank * rank,
+                rank * columns,
+                rank * columns
+            ));
+        }
+        if determinant.is_some() != (rows == columns) {
+            return refused(format!(
+                "a determinant is given exactly for a square matrix, and this one is {rows} × {columns}"
+            ));
+        }
+        Ok(Self {
+            rows,
+            columns,
+            pivot_rows,
+            pivot_columns,
+            lower: held_at(&lower, budget)?,
+            upper: held_at(&upper, budget)?,
+            reduced: held_at(&reduced, budget)?,
+            determinant: determinant.map(|d| d.with_budget(budget)).transpose()?,
+            budget,
+        })
+    }
+
+    /// The number of rows of the matrix.
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The number of columns of the matrix.
+    pub fn columns(&self) -> usize {
+        self.columns
+    }
+
+    /// The number of limbs each part of an entry may hold.
+    pub fn budget(&self) -> u32 {
+        self.budget
+    }
+
+    /// The rank: the number of pivots.
+    pub fn rank(&self) -> usize {
+        self.pivot_rows.len()
+    }
+
+    /// The pivot rows, in the order they were taken.
+    pub fn pivot_rows(&self) -> &[usize] {
+        &self.pivot_rows
+    }
+
+    /// The pivot columns, increasing.
+    pub fn pivot_columns(&self) -> &[usize] {
+        &self.pivot_columns
+    }
+
+    /// `lower`, `rank × rank`, row by row.
+    pub fn lower(&self) -> &[WideRational] {
+        &self.lower
+    }
+
+    /// `upper`, `rank × columns`, row by row.
+    pub fn upper(&self) -> &[WideRational] {
+        &self.upper
+    }
+
+    /// The reduced rows, `rank × columns`, row by row.
+    pub fn reduced(&self) -> &[WideRational] {
+        &self.reduced
+    }
+
+    /// The determinant: `Some` exactly for a square matrix.
+    pub fn determinant(&self) -> Option<&WideRational> {
+        self.determinant.as_ref()
+    }
+
+    /// A basis of the null space, read from the reduced rows: for each column `f` that is not a
+    /// pivot column, increasing, the vector that is 1 at `f`, 0 at every other column that is not a
+    /// pivot column, and minus the reduced row's entry at `f` at each pivot column.
+    pub fn null_space(&self) -> Vec<Vec<WideRational>> {
+        let n = self.columns;
+        let mut pivot_of = vec![None; n];
+        for (k, &c) in self.pivot_columns.iter().enumerate() {
+            pivot_of[c] = Some(k);
+        }
+        let whole = |v: u64| WideRational::integer(&WideInteger::small(v, self.budget));
+        (0..n)
+            .filter(|&f| pivot_of[f].is_none())
+            .map(|f| {
+                (0..n)
+                    .map(|g| match pivot_of[g] {
+                        Some(k) => self.reduced[k * n + f].negated(),
+                        None => whole(u64::from(g == f)),
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The canonical bytes: the line `wide elimination <rows> <columns> <rank> <d>`, `d` 1 where a
+    /// determinant follows and 0 where none does, padded with spaces so that it and its line feed
+    /// fill a multiple of 8 bytes; the pivot rows in the order taken and then the pivot columns,
+    /// each a `u64` little-endian; then the bytes of the entries of `lower`, of `upper` and of the
+    /// reduced rows, row by row, and of the determinant.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut out = head(format!(
+            "wide elimination {} {} {} {}",
+            self.rows,
+            self.columns,
+            self.rank(),
+            u8::from(self.determinant.is_some())
+        ))
+        .into_bytes();
+        for &i in self.pivot_rows.iter().chain(&self.pivot_columns) {
+            out.extend_from_slice(&(i as u64).to_le_bytes());
+        }
+        for x in self
+            .lower
+            .iter()
+            .chain(&self.upper)
+            .chain(&self.reduced)
+            .chain(&self.determinant)
+        {
+            out.extend_from_slice(&x.bytes());
+        }
+        out
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    pub fn digest(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(&self.bytes());
+        hex(&hasher.finish())
+    }
+}
+
+impl PartialEq for Elimination {
+    fn eq(&self, o: &Self) -> bool {
+        self.rows == o.rows
+            && self.columns == o.columns
+            && self.pivot_rows == o.pivot_rows
+            && self.pivot_columns == o.pivot_columns
+            && self.lower == o.lower
+            && self.upper == o.upper
+            && self.reduced == o.reduced
+            && self.determinant == o.determinant
+    }
+}
+
+impl Eq for Elimination {}
+
+/// What [`solve`] gives and [`verify_solution`] checks: a point `x` with `A x = b`, one entry a
+/// column, or a combination `y` of the equations with `y A = 0` and `y b ≠ 0`, one entry a row,
+/// which proves that no point exists.
+///
+/// Its budget is the smallest of its entries' budgets, [`MAX_LIMBS`] when it has none. Equality
+/// goes by the kind and the numbers.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{solve, verify_solution, Matrix, Pivot, Solution, WideRational};
+///
+/// let w = |n: i64| WideRational::parse(&n.to_string(), 4);
+/// // Dantzig (1963, p. 71): x1 + x2 + x3 = 5 and x1 + x2 + x3 = 4 give 0 = 1.
+/// let a = Matrix::new(2, 3, vec![w(1)?; 6], 4)?;
+/// let b = [w(5)?, w(4)?];
+/// let answer = solve(&a, &b, Pivot::First)?;
+/// assert_eq!(answer, Solution::refuted(vec![w(1)?, w(-1)?]));
+/// assert!(verify_solution(&a, &b, &answer)?.is_empty());
+/// assert!(!verify_solution(&a, &b, &Solution::solved(vec![w(5)?, w(0)?, w(0)?]))?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Solution {
+    solved: bool,
+    vector: Vec<WideRational>,
+    budget: u32,
+}
+
+impl Solution {
+    fn of(solved: bool, vector: Vec<WideRational>) -> Self {
+        let budget = vector
+            .iter()
+            .map(WideRational::budget)
+            .min()
+            .unwrap_or(MAX_LIMBS);
+        Self {
+            solved,
+            vector,
+            budget,
+        }
+    }
+
+    /// A claimed point, one entry a column. It refuses nothing.
+    pub fn solved(x: Vec<WideRational>) -> Self {
+        Self::of(true, x)
+    }
+
+    /// A claimed combination of the equations, one entry a row. It refuses nothing.
+    pub fn refuted(y: Vec<WideRational>) -> Self {
+        Self::of(false, y)
+    }
+
+    /// Whether it is a point.
+    pub fn is_solved(&self) -> bool {
+        self.solved
+    }
+
+    /// The point, where it is one.
+    pub fn point(&self) -> Option<&[WideRational]> {
+        self.solved.then_some(&self.vector[..])
+    }
+
+    /// The combination, where it is one.
+    pub fn combination(&self) -> Option<&[WideRational]> {
+        (!self.solved).then_some(&self.vector[..])
+    }
+
+    /// The smallest of its entries' budgets, [`MAX_LIMBS`] when it has none.
+    pub fn budget(&self) -> u32 {
+        self.budget
+    }
+
+    /// The canonical bytes: the line `wide solution <kind> <length>`, `kind` `x` for a point and
+    /// `y` for a combination, padded with spaces so that it and its line feed fill a multiple of 8
+    /// bytes, then the bytes of every entry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let kind = if self.solved { 'x' } else { 'y' };
+        let mut out = head(format!("wide solution {kind} {}", self.vector.len())).into_bytes();
+        for x in &self.vector {
+            out.extend_from_slice(&x.bytes());
+        }
+        out
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    pub fn digest(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(&self.bytes());
+        hex(&hasher.finish())
+    }
+}
+
+impl PartialEq for Solution {
+    fn eq(&self, o: &Self) -> bool {
+        self.solved == o.solved && self.vector == o.vector
+    }
+}
+
+impl Eq for Solution {}
+
+/// The rows of `a`, with `b` beside them where it is given, cleared of their denominators: row `i`
+/// times `L_i`, the least common multiple of its denominators, built one denominator at a time;
+/// with `b`, the identity of order `rows` set beside, not cleared. The rows held and the `L_i`, or
+/// `BudgetSpent` where an `L_i` or a cleared entry needs more limbs than the matrix's budget.
+fn cleared_rows(
+    a: &Matrix,
+    b: Option<&[WideRational]>,
+) -> Result<(Vec<Vec<WideInteger>>, Vec<WideInteger>), Error> {
+    let (m, n, budget) = (a.rows, a.columns, a.budget);
+    let mut held = Vec::with_capacity(m);
+    let mut multipliers = Vec::with_capacity(m);
+    for i in 0..m {
+        let row: Vec<&WideRational> = a.entries[i * n..(i + 1) * n]
+            .iter()
+            .chain(b.map(|b| &b[i]))
+            .collect();
+        let mut lcm = vec![1u64];
+        for x in &row {
+            let d = &x.denominator.limbs;
+            let common = mag_gcd(&lcm, d);
+            let part = if common == [1] {
+                lcm
+            } else {
+                long_division(&lcm, &common, 64).quotient
+            };
+            lcm = mag_mul(&part, d);
+        }
+        let multiplier = WideInteger::from_parts(false, lcm, budget)?;
+        let mut cleared = Vec::with_capacity(row.len() + if b.is_some() { m } else { 0 });
+        for x in &row {
+            let share = long_division(&multiplier.limbs, &x.denominator.limbs, 64).quotient;
+            cleared.push(WideInteger::from_parts(
+                x.numerator.negative,
+                mag_mul(&x.numerator.limbs, &share),
+                budget,
+            )?);
+        }
+        if b.is_some() {
+            cleared.extend((0..m).map(|k| WideInteger::small(u64::from(k == i), budget)));
+        }
+        held.push(cleared);
+        multipliers.push(multiplier);
+    }
+    Ok((held, multipliers))
+}
+
+/// What the elimination leaves: the numbers held at the end, row by row; the pivots in the order
+/// taken, with their values `p_1 .. p_rank`; and, where asked, each pivot row as held before its
+/// step over the first `eligible` columns, and each pivot column as every row held it then.
+struct Run {
+    held: Vec<Vec<WideInteger>>,
+    pivot_rows: Vec<usize>,
+    pivot_columns: Vec<usize>,
+    pivots: Vec<WideInteger>,
+    rows_before: Vec<Vec<WideInteger>>,
+    columns_before: Vec<Vec<WideInteger>>,
+}
+
+/// The elimination free of fractions on rows of whole numbers, with pivots in the first `eligible`
+/// columns: step `k` takes the first column after the last pivot's with an entry not zero in a row
+/// not yet taken, and in it the row `pivot` names, its entry `p_k`; then every other row, pivot
+/// rows included, becomes `(W(i, j)·p_k − W(i, c_k)·W(r_k, j)) / p_(k−1)`, entry by entry, the
+/// division exact, `p_0 = 1`. Each number held is a minor of the rows, so each division is exact;
+/// the products on the way are formed with no budget, and a number held that needs more limbs than
+/// `budget` is `BudgetSpent`.
+fn run_elimination(
+    mut held: Vec<Vec<WideInteger>>,
+    eligible: usize,
+    pivot: Pivot,
+    budget: u32,
+    keep: bool,
+) -> Result<Run, Error> {
+    let m = held.len();
+    let mut taken = vec![false; m];
+    let mut run = Run {
+        held: Vec::new(),
+        pivot_rows: Vec::new(),
+        pivot_columns: Vec::new(),
+        pivots: Vec::new(),
+        rows_before: Vec::new(),
+        columns_before: Vec::new(),
+    };
+    let (mut before, mut before_negative) = (vec![1u64], false);
+    let mut from = 0;
+    while let Some((r, c)) = (from..eligible).find_map(|c| {
+        let candidates = (0..m).filter(|&i| !taken[i] && held[i][c].signum() != 0);
+        match pivot {
+            Pivot::First => candidates.min(),
+            Pivot::FewestBits => candidates.min_by_key(|&i| held[i][c].bits()),
+        }
+        .map(|r| (r, c))
+    }) {
+        let row = held[r].clone();
+        let p = row[c].clone();
+        if keep {
+            run.rows_before.push(row[..eligible].to_vec());
+            run.columns_before
+                .push(held.iter().map(|h| h[c].clone()).collect());
+        }
+        for (i, line) in held.iter_mut().enumerate() {
+            if i == r {
+                continue;
+            }
+            let factor = line[c].clone();
+            for (x, y) in line.iter_mut().zip(&row) {
+                let left = mag_mul(&x.limbs, &p.limbs);
+                let right = mag_mul(&factor.limbs, &y.limbs);
+                let (negative, numerator) = signed_add(
+                    x.negative != p.negative,
+                    &left,
+                    factor.negative == y.negative,
+                    &right,
+                );
+                let quotient = if before == [1] {
+                    numerator
+                } else {
+                    long_division(&numerator, &before, 64).quotient
+                };
+                *x = WideInteger::from_parts(negative != before_negative, quotient, budget)?;
+            }
+        }
+        taken[r] = true;
+        (before, before_negative) = (p.limbs.clone(), p.negative);
+        run.pivot_rows.push(r);
+        run.pivot_columns.push(c);
+        run.pivots.push(p);
+        from = c + 1;
+    }
+    run.held = held;
+    Ok(run)
+}
+
+/// `numerator / denominator` of two signed magnitudes in lowest terms at `budget`, or
+/// `BudgetSpent` where a reduced part needs more limbs.
+fn fraction_of(
+    numerator: (bool, Vec<u64>),
+    denominator: (bool, &[u64]),
+    budget: u32,
+) -> Result<WideRational, Error> {
+    lowest(
+        numerator.0 != denominator.0,
+        numerator.1,
+        denominator.1.to_vec(),
+        budget,
+    )
+}
+
+/// The rank, the null space and the determinant of `a`, with the factors and the reduced rows
+/// that prove them, by elimination free of fractions under the pivot rule `pivot`.
+///
+/// Each row is cleared of its denominators, multiplied by `L_i`, the least common multiple of
+/// them; then step `k` takes as pivot the first column after the last pivot's with an entry not
+/// zero in a row not yet taken, and in it the row [`Pivot`] names, its entry `p_k`, and every
+/// other row, pivot rows included, becomes `(W(i, j)·p_k − W(i, c_k)·W(r_k, j)) / p_(k−1)`, the
+/// division exact, `p_0 = 1`, so that every whole number held is a minor of the cleared rows. Row
+/// `k` of `upper` is the row `r_k` as held before step `k`, over `p_(k−1)·L_(r_k)`; `lower[t][k]`,
+/// `t > k`, is the number held at `(r_t, c_k)` before step `k`, times `L_(r_k)`, over
+/// `p_k·L_(r_t)`; the reduced row `t` is the row `r_t` at the end over `p_rank`. A square
+/// matrix's determinant is 0 where the rank falls short, and otherwise the product of the diagonal
+/// of `upper` with the sign of the order of the pivot rows.
+///
+/// `BudgetSpent { budget }`, the matrix's budget, exactly where an `L_i`, a cleared entry, a
+/// whole number held at any step, a reduced part of an entry of `lower`, `upper` or the reduced
+/// rows, or, for a square matrix of full rank, a reduced part of a product of the first `s`
+/// entries of `upper`'s diagonal needs more limbs than the budget. The products on the way are
+/// formed with no budget, and nothing partial is returned.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{eliminate, verify_elimination, Matrix, Pivot, WideRational};
+///
+/// let w = |text: &str| WideRational::parse(text, 4);
+/// // A row that starts with zero: the pivot of the first column is in the third row.
+/// let a = Matrix::new(3, 3, ["0", "1", "2", "0", "3", "4", "5", "6", "7"].map(w).into_iter().collect::<Result<_, _>>()?, 4)?;
+/// let e = eliminate(&a, Pivot::First)?;
+/// assert_eq!((e.rank(), e.pivot_rows()), (3, &[2, 0, 1][..]));
+/// assert_eq!(e.determinant(), Some(&w("-10")?));
+/// assert!(verify_elimination(&a, &e)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn eliminate(a: &Matrix, pivot: Pivot) -> Result<Elimination, Error> {
+    let (n, budget) = (a.columns, a.budget);
+    let (held, multipliers) = cleared_rows(a, None)?;
+    let Run {
+        held,
+        pivot_rows,
+        pivot_columns,
+        pivots,
+        rows_before,
+        columns_before,
+    } = run_elimination(held, n, pivot, budget, true)?;
+    let rank = pivot_rows.len();
+    let one = [1u64];
+    let last = pivots
+        .last()
+        .map_or((false, &one[..]), |p| (p.negative, &p.limbs[..]));
+    let mut upper = Vec::with_capacity(rank * n);
+    for (k, row) in rows_before.into_iter().enumerate() {
+        // p_(k−1)·L_(r_k), p_0 = 1.
+        let (negative, before) = match k {
+            0 => (false, one.to_vec()),
+            _ => (pivots[k - 1].negative, pivots[k - 1].limbs.clone()),
+        };
+        let below = mag_mul(&before, &multipliers[pivot_rows[k]].limbs);
+        for x in row {
+            upper.push(fraction_of(
+                (x.negative, x.limbs),
+                (negative, &below),
+                budget,
+            )?);
+        }
+    }
+    let mut lower = Vec::with_capacity(rank * rank);
+    for (t, &i) in pivot_rows.iter().enumerate() {
+        for k in 0..rank {
+            lower.push(match k.cmp(&t) {
+                Ordering::Less => {
+                    let x = &columns_before[k][i];
+                    let above = mag_mul(&x.limbs, &multipliers[pivot_rows[k]].limbs);
+                    let below = mag_mul(&pivots[k].limbs, &multipliers[i].limbs);
+                    fraction_of((x.negative, above), (pivots[k].negative, &below), budget)?
+                }
+                Ordering::Equal => WideRational::integer(&WideInteger::small(1, budget)),
+                Ordering::Greater => WideRational::integer(&WideInteger::small(0, budget)),
+            });
+        }
+    }
+    let mut reduced = Vec::with_capacity(rank * n);
+    for &i in &pivot_rows {
+        for x in &held[i] {
+            reduced.push(fraction_of((x.negative, x.limbs.clone()), last, budget)?);
+        }
+    }
+    let determinant = if a.rows != n {
+        None
+    } else if rank < n {
+        Some(WideRational::integer(&WideInteger::small(0, budget)))
+    } else {
+        // The product of the diagonal of upper, each partial product under the budget.
+        let mut product = WideRational::integer(&WideInteger::small(1, budget));
+        for k in 0..n {
+            product = product.checked_mul(&upper[k * n + k])?;
+        }
+        let inversions = (0..n)
+            .flat_map(|s| (s + 1..n).map(move |t| (s, t)))
+            .filter(|&(s, t)| pivot_rows[s] > pivot_rows[t])
+            .count();
+        Some(if inversions % 2 == 1 {
+            product.negated()
+        } else {
+            product
+        })
+    };
+    Ok(Elimination {
+        rows: a.rows,
+        columns: n,
+        pivot_rows,
+        pivot_columns,
+        lower,
+        upper,
+        reduced,
+        determinant,
+        budget,
+    })
+}
+
+/// A solution of `A x = b`, or a combination of the equations that refutes it, by elimination
+/// free of fractions on `[A' | b' | I]` under the pivot rule `pivot`, its pivots in the first
+/// `columns + 1` columns: each row of `A` with `b`'s entry cleared of its denominators, and the
+/// identity of order `rows` set beside.
+///
+/// Where the column of `b` is not a pivot column, the point `x` is the reduced rows' entry in that
+/// column at each pivot column and 0 at every other, and `A x = b`. Where it is, pivot `k`, the
+/// combination `y` is read from the identity's columns of the row `r_k`, `y_i` the number held at
+/// `(r_k, columns + 1 + i)` times `L_i` over `p_k`, and `y A = 0` with `y b = 1`: no point exists
+/// (Dantzig 1963, §4-1). Exactly one of the two is given. A matrix of no row gives the point 0.
+///
+/// Refused: `b` not `rows` long, `OutsideDomain`, operation "a wide solution"; an entry of `b`
+/// past the matrix's budget, `BudgetSpent`; then `BudgetSpent { budget }` exactly where an `L_i`,
+/// a cleared entry, a whole number held at any step or a reduced part of an entry of `x` or `y`
+/// needs more limbs than the budget. Nothing partial is returned.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{solve, verify_solution, Matrix, Pivot, Solution, WideRational};
+///
+/// let w = |n: i64| WideRational::parse(&n.to_string(), 4);
+/// // Dantzig (1963, p. 72): x1 − x2 + x3 = 2 and 2x1 + x2 − x3 = 7, with x3 = 0.
+/// let a = Matrix::new(2, 3, vec![w(1)?, w(-1)?, w(1)?, w(2)?, w(1)?, w(-1)?], 4)?;
+/// let b = [w(2)?, w(7)?];
+/// let answer = solve(&a, &b, Pivot::First)?;
+/// assert_eq!(answer, Solution::solved(vec![w(3)?, w(1)?, w(0)?]));
+/// assert!(verify_solution(&a, &b, &answer)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn solve(a: &Matrix, b: &[WideRational], pivot: Pivot) -> Result<Solution, Error> {
+    let (m, n, budget) = (a.rows, a.columns, a.budget);
+    if b.len() != m {
+        return Err(shape_refused(
+            "a wide solution",
+            format!(
+                "a matrix of {m} rows takes a right-hand side of {m}, and {} was given",
+                b.len()
+            ),
+        ));
+    }
+    let b = held_at(b, budget)?;
+    let (held, multipliers) = cleared_rows(a, Some(&b))?;
+    let run = run_elimination(held, n + 1, pivot, budget, false)?;
+    let one = [1u64];
+    let last = run
+        .pivots
+        .last()
+        .map_or((false, &one[..]), |p| (p.negative, &p.limbs[..]));
+    if let (Some(&c), Some(&row)) = (run.pivot_columns.last(), run.pivot_rows.last()) {
+        if c == n {
+            let mut y = Vec::with_capacity(m);
+            for (x, l) in run.held[row][n + 1..].iter().zip(&multipliers) {
+                y.push(fraction_of(
+                    (x.negative, mag_mul(&x.limbs, &l.limbs)),
+                    last,
+                    budget,
+                )?);
+            }
+            return Ok(Solution::refuted(y));
+        }
+    }
+    let mut x = vec![WideRational::integer(&WideInteger::small(0, budget)); n];
+    for (&c, &i) in run.pivot_columns.iter().zip(&run.pivot_rows) {
+        let h = &run.held[i][n];
+        x[c] = fraction_of((h.negative, h.limbs.clone()), last, budget)?;
+    }
+    Ok(Solution::solved(x))
+}
+
+/// The sum, in order, of the products of the pairs, each factor restated at [`MAX_LIMBS`]: `None`
+/// for the empty sum, `BudgetSpent { budget: 4096 }` where a reduced part passes the ceiling. The
+/// checkers' own.
+fn sum_of_products<'a>(
+    pairs: impl Iterator<Item = (&'a WideRational, &'a WideRational)>,
+) -> Result<Option<WideRational>, Error> {
+    let mut sum: Option<WideRational> = None;
+    for (x, y) in pairs {
+        let term = x
+            .with_budget(MAX_LIMBS)?
+            .checked_mul(&y.with_budget(MAX_LIMBS)?)?;
+        sum = Some(match sum {
+            None => term,
+            Some(s) => s.checked_add(&term)?,
+        });
+    }
+    Ok(sum)
+}
+
+/// Whether a sum, `None` being zero, is the fraction `target`. The checkers' own.
+fn sum_is(sum: Option<&WideRational>, target: &WideRational) -> bool {
+    sum.map_or(target.numerator().signum() == 0, |s| s == target)
+}
+
+/// The reasons `claimed` is not an elimination of `a`, empty where it is one.
+///
+/// It is written apart from [`eliminate`] and calls nothing of it, using only the number types'
+/// own arithmetic and order on values restated at [`MAX_LIMBS`]. The steps run in this order and
+/// the first reason found ends the check: (1) the shapes, by the checker's own comparisons; (2) the
+/// structure, `lower` 1 on its diagonal and 0 above it, row `k` of `upper` 0 before its pivot
+/// column and not 0 at it, the reduced rows the identity on the pivot columns; (3)
+/// `lower · upper` is the pivot rows of `a`, each sum taken in order; (4) every row of `a` is its
+/// entries in the pivot columns times the reduced rows; (5) for a square `a`, the determinant is 0
+/// where the rank falls short, and otherwise the product of `upper`'s diagonal with the sign of the
+/// order of the pivot rows, 1 for the `0 × 0` matrix.
+///
+/// A value that passes proves the rank, the null space [`Elimination::null_space`] reads and the
+/// determinant, whatever rows were taken. Where a quantity passes the ceiling, which only a forged
+/// value can need, the answer is `BudgetSpent { budget: 4096 }`: nothing is accepted unchecked.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{eliminate, verify_elimination, Elimination, Matrix, Pivot, WideRational};
+///
+/// let w = |n: i64| WideRational::parse(&n.to_string(), 4);
+/// let a = Matrix::new(2, 2, vec![w(1)?, w(2)?, w(3)?, w(4)?], 4)?;
+/// let e = eliminate(&a, Pivot::First)?;
+/// assert!(verify_elimination(&a, &e)?.is_empty());
+/// // The same value with its determinant changed is refused, with its reason.
+/// let forged = Elimination::new(2, 2, e.pivot_rows().to_vec(), e.pivot_columns().to_vec(),
+///     e.lower().to_vec(), e.upper().to_vec(), e.reduced().to_vec(), Some(w(2)?), 4)?;
+/// assert_eq!(verify_elimination(&a, &forged)?.len(), 1);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn verify_elimination(a: &Matrix, claimed: &Elimination) -> Result<Vec<String>, Error> {
+    let reason = |text: String| Ok(vec![text]);
+    let (m, n) = (a.rows(), a.columns());
+    let e = claimed;
+    // (1) The shapes.
+    if e.rows != m || e.columns != n {
+        return reason(format!(
+            "the elimination is of a {} × {} matrix, and the matrix is {m} × {n}",
+            e.rows, e.columns
+        ));
+    }
+    let (rows, columns) = (&e.pivot_rows, &e.pivot_columns);
+    let r = rows.len();
+    if columns.len() != r {
+        return reason(format!(
+            "{r} pivot rows and {} pivot columns",
+            columns.len()
+        ));
+    }
+    for (k, &i) in rows.iter().enumerate() {
+        if i >= m || rows[..k].contains(&i) {
+            return reason(format!("the pivot row {i} is repeated or not a row of {m}"));
+        }
+    }
+    for (k, &c) in columns.iter().enumerate() {
+        if c >= n || (k > 0 && columns[k - 1] >= c) {
+            return reason(format!("the pivot columns do not rise below {n} at {c}"));
+        }
+    }
+    if e.lower.len() != r * r || e.upper.len() != r * n || e.reduced.len() != r * n {
+        return reason("the factors and the reduced rows are not of the rank's shape".into());
+    }
+    if e.determinant.is_some() != (m == n) {
+        return reason("a determinant is given exactly for a square matrix".into());
+    }
+    // (2) The structure, with no arithmetic.
+    let zero = |x: &WideRational| x.numerator().signum() == 0;
+    let one = |x: &WideRational| x.numerator().signum() > 0 && x.numerator() == x.denominator();
+    for t in 0..r {
+        for k in t..r {
+            let x = &e.lower[t * r + k];
+            if !(if k == t { one(x) } else { zero(x) }) {
+                return reason(format!(
+                    "lower is not 1 on its diagonal and 0 above it at ({t}, {k})"
+                ));
+            }
+        }
+    }
+    for (k, &c) in columns.iter().enumerate() {
+        if (0..c).any(|j| !zero(&e.upper[k * n + j])) || zero(&e.upper[k * n + c]) {
+            return reason(format!(
+                "row {k} of upper is not 0 before its pivot column {c} and not 0 at it"
+            ));
+        }
+    }
+    for k in 0..r {
+        for (t, &c) in columns.iter().enumerate() {
+            let x = &e.reduced[k * n + c];
+            if !(if k == t { one(x) } else { zero(x) }) {
+                return reason(format!(
+                    "the reduced rows are not the identity on the pivot columns at ({k}, {c})"
+                ));
+            }
+        }
+    }
+    // (3) lower · upper is the pivot rows of a.
+    for (t, &i) in rows.iter().enumerate() {
+        for j in 0..n {
+            let sum = sum_of_products((0..r).map(|k| (&e.lower[t * r + k], &e.upper[k * n + j])))?;
+            if !sum_is(sum.as_ref(), &a.entries[i * n + j]) {
+                return reason(format!(
+                    "lower · upper is not the matrix's row {i} at column {j}"
+                ));
+            }
+        }
+    }
+    // (4) Every row of a is its entries in the pivot columns times the reduced rows.
+    for i in 0..m {
+        for j in 0..n {
+            let sum = sum_of_products(
+                columns
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &c)| (&a.entries[i * n + c], &e.reduced[k * n + j])),
+            )?;
+            if !sum_is(sum.as_ref(), &a.entries[i * n + j]) {
+                return reason(format!(
+                    "the matrix at ({i}, {j}) is not its pivot columns times the reduced rows"
+                ));
+            }
+        }
+    }
+    // (5) The determinant of a square matrix.
+    if let Some(d) = &e.determinant {
+        let holds = if r < n {
+            zero(d)
+        } else {
+            let mut product: Option<WideRational> = None;
+            for k in 0..n {
+                let x = e.upper[k * n + k].with_budget(MAX_LIMBS)?;
+                product = Some(match product {
+                    None => x,
+                    Some(p) => p.checked_mul(&x)?,
+                });
+            }
+            let inversions = (0..n)
+                .flat_map(|s| (s + 1..n).map(move |t| (s, t)))
+                .filter(|&(s, t)| rows[s] > rows[t])
+                .count();
+            match product {
+                None => one(d),
+                Some(p) if inversions % 2 == 1 => p.negated() == *d,
+                Some(p) => p == *d,
+            }
+        };
+        if !holds {
+            return reason("the determinant is not the one the factors prove".into());
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// The reasons `claimed` is not a solution of `A x = b` or a refutation of it, empty where it is
+/// one.
+///
+/// It is written apart from [`solve`] and calls nothing of it, using only the number types' own
+/// arithmetic and order on values restated at [`MAX_LIMBS`]. `b` not `rows` long is
+/// `OutsideDomain`, operation "a wide solution", as `solve` refuses it. A point must have one
+/// entry a column and `A x = b`, row by row; a combination one entry a row, `y A = 0`, column by
+/// column, and `y b ≠ 0`, which proves that no point exists (McConnell, Mehlhorn, Näher and
+/// Schweitzer 2011, §9.2). The first reason found ends the check. Where a quantity passes the
+/// ceiling, which only a forged value can need, the answer is `BudgetSpent { budget: 4096 }`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{verify_solution, Matrix, Solution, WideRational};
+///
+/// let w = |text: &str| WideRational::parse(text, 4);
+/// let a = Matrix::new(2, 2, ["2", "1", "1", "3"].map(w).into_iter().collect::<Result<_, _>>()?, 4)?;
+/// let b = [w("3")?, w("5")?];
+/// assert!(verify_solution(&a, &b, &Solution::solved(vec![w("4/5")?, w("7/5")?]))?.is_empty());
+/// assert_eq!(verify_solution(&a, &b, &Solution::solved(vec![w("1")?, w("1")?]))?.len(), 1);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn verify_solution(
+    a: &Matrix,
+    b: &[WideRational],
+    claimed: &Solution,
+) -> Result<Vec<String>, Error> {
+    let (m, n) = (a.rows(), a.columns());
+    if b.len() != m {
+        return Err(shape_refused(
+            "a wide solution",
+            format!(
+                "a matrix of {m} rows takes a right-hand side of {m}, and {} was given",
+                b.len()
+            ),
+        ));
+    }
+    let reason = |text: String| Ok(vec![text]);
+    let v = &claimed.vector;
+    if claimed.solved {
+        if v.len() != n {
+            return reason(format!("a point of {} entries for {n} columns", v.len()));
+        }
+        for (i, target) in b.iter().enumerate() {
+            let sum = sum_of_products((0..n).map(|j| (&a.entries[i * n + j], &v[j])))?;
+            if !sum_is(sum.as_ref(), target) {
+                return reason(format!("row {i} of A x is not b's entry"));
+            }
+        }
+    } else {
+        if v.len() != m {
+            return reason(format!("a combination of {} entries for {m} rows", v.len()));
+        }
+        for j in 0..n {
+            let sum = sum_of_products((0..m).map(|i| (&v[i], &a.entries[i * n + j])))?;
+            if sum.as_ref().is_some_and(|s| s.numerator().signum() != 0) {
+                return reason(format!("column {j} of y A is not 0"));
+            }
+        }
+        let sum = sum_of_products(v.iter().zip(b))?;
+        if sum.is_none_or(|s| s.numerator().signum() == 0) {
+            return reason("y b is 0".into());
+        }
+    }
+    Ok(Vec::new())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3806,7 +4926,7 @@ mod tests {
     }
 
     #[test]
-    fn a_check_past_the_ceiling_is_refused_never_passed() {
+    fn a_check_at_the_ceiling_answers_and_never_passes_what_is_false() {
         let ones = |limbs: usize, sign: char| {
             let mut bytes = head(format!("wide integer {sign} {limbs}")).into_bytes();
             bytes.resize(bytes.len() + 8 * limbs, 0xff);
@@ -3821,7 +4941,8 @@ mod tests {
         );
         assert_eq!(top.checked_mul(&top), Err(spent(4096)));
         assert_eq!(top.checked_sub(&top).unwrap().signum(), 0);
-        // A true division whose check needs a product of 4,097 limbs.
+        // A true division whose check forms a product of 4,097 limbs: answered, with no budget
+        // on the product, where 0.9.21 and before refused it with BudgetSpent { budget: 4096 }.
         let (n, two) = (
             ones(MAX_LIMBS as usize, '-'),
             WideInteger::new(2, MAX_LIMBS).unwrap(),
@@ -3831,14 +4952,40 @@ mod tests {
             (d.quotient.limbs(), d.remainder.to_string().as_str()),
             (4096, "1")
         );
-        assert_eq!(check_division(&n, &two, &d), Err(spent(4096)));
+        assert_eq!(check_division(&n, &two, &d), Ok(true));
+        let turned = Division::new(d.quotient.negated(), d.remainder.clone());
+        assert_eq!(n.div_rem(&two.negated()), Ok(turned.clone()));
+        assert_eq!(check_division(&n, &two.negated(), &turned), Ok(true));
+        let off = Division::new(d.quotient.checked_add(&m(1)).unwrap(), d.remainder.clone());
+        assert_eq!(check_division(&n, &two, &off), Ok(false));
         assert!(check_division(&top, &two, &top.div_rem(&two).unwrap()).unwrap());
-        // A fraction of two numbers of 4,096 limbs against one of three limbs a part.
+        // A fraction of two numbers of 4,096 limbs against one of three limbs a part: false,
+        // where the cross-products of 4,099 limbs were refused.
         let step = r("7/8");
         let power = (0..48).fold(r("1"), |x, _| x.checked_mul(&step).unwrap());
-        assert_eq!(check_fraction(&top, &top, &power), Err(spent(4096)));
+        assert_eq!(check_fraction(&top, &top, &power), Ok(false));
         assert!(check_fraction(&top, &top, &r("1")).unwrap());
         assert_eq!(WideRational::new(&top, &top).unwrap().to_string(), "1");
+        // (2^262,144 − 1) / (2^262,143 + 1) shares the factor 3: its true value checked by
+        // cross-products of 8,191 limbs, and its neighbour and other sign refused.
+        let below = self::power(262_143).checked_add(&m(1)).unwrap();
+        let v = WideRational::new(&top, &below).unwrap();
+        assert_eq!(
+            (v.numerator().limbs(), v.denominator().limbs()),
+            (4096, 4096)
+        );
+        assert_eq!(check_fraction(&top, &below, &v), Ok(true));
+        assert_eq!(
+            check_fraction(&top.negated(), &below, &v.negated()),
+            Ok(true)
+        );
+        assert_eq!(
+            check_fraction(&top, &below.negated(), &v.negated()),
+            Ok(true)
+        );
+        assert_eq!(check_fraction(&top, &below, &v.negated()), Ok(false));
+        let next = WideRational::new(&top, &below.checked_add(&m(1)).unwrap()).unwrap();
+        assert_eq!(check_fraction(&top, &below, &next), Ok(false));
         // A check does not go by an operand's own budget.
         let (small, big) = (
             WideInteger::new(6, 1).unwrap(),
@@ -6246,6 +7393,1331 @@ mod tests {
                 let budgeted = checker.matches("checked_mul(").count();
                 assert_eq!(budgeted, if i == 1 { 2 } else { 0 }, "{checker}");
                 assert_eq!(checker.contains("WideInteger::new("), i == 1, "{checker}");
+            }
+        }
+    }
+
+    // Matrices (WIDE-BAREISS).
+
+    const RULES: [Pivot; 2] = [Pivot::First, Pivot::FewestBits];
+
+    fn mat(rows: usize, columns: usize, entries: &[&str], budget: u32) -> Matrix {
+        Matrix::new(
+            rows,
+            columns,
+            entries.iter().map(|t| r(t)).collect(),
+            budget,
+        )
+        .unwrap()
+    }
+
+    fn texts(v: &[WideRational]) -> Vec<String> {
+        v.iter().map(ToString::to_string).collect()
+    }
+
+    fn vector(entries: &[&str]) -> Vec<WideRational> {
+        entries.iter().map(|t| r(t)).collect()
+    }
+
+    /// The identity of `rank` rows over `columns` columns, as text.
+    fn identity(rank: usize, columns: usize) -> Vec<String> {
+        (0..rank * columns)
+            .map(|k| u8::from(k / columns == k % columns).to_string())
+            .collect()
+    }
+
+    /// The determinant by expansion along the first row, in fractions at the largest budget,
+    /// apart from the elimination.
+    fn expanded(a: &[Vec<WideRational>]) -> WideRational {
+        let a: Vec<Vec<WideRational>> = a
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|x| x.with_budget(MAX_LIMBS).unwrap())
+                    .collect()
+            })
+            .collect();
+        let a = &a[..];
+        if a.is_empty() {
+            return r("1");
+        }
+        let mut sum = r("0");
+        for (j, x) in a[0].iter().enumerate() {
+            let minor: Vec<Vec<WideRational>> = a[1..]
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .enumerate()
+                        .filter(|&(k, _)| k != j)
+                        .map(|(_, y)| y.clone())
+                        .collect()
+                })
+                .collect();
+            let term = x.checked_mul(&expanded(&minor)).unwrap();
+            sum = if j % 2 == 0 {
+                sum.checked_add(&term)
+            } else {
+                sum.checked_sub(&term)
+            }
+            .unwrap();
+        }
+        sum
+    }
+
+    fn rows_of(a: &Matrix) -> Vec<Vec<WideRational>> {
+        (0..a.rows())
+            .map(|i| {
+                (0..a.columns())
+                    .map(|j| a.entry(i, j).unwrap().clone())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The rank, the pivot columns, the reduced rows, the null space and the determinant, as text.
+    type Invariants = (
+        usize,
+        Vec<usize>,
+        Vec<String>,
+        Vec<Vec<String>>,
+        Option<String>,
+    );
+
+    /// The five values that do not depend on the rule (P1), as text.
+    fn invariants(e: &Elimination) -> Invariants {
+        (
+            e.rank(),
+            e.pivot_columns().to_vec(),
+            texts(e.reduced()),
+            e.null_space().iter().map(|v| texts(v)).collect(),
+            e.determinant().map(ToString::to_string),
+        )
+    }
+
+    const P127: &str = "170141183460469231731687303715884105728";
+    const P127_1: &str = "170141183460469231731687303715884105727";
+    const P128_1: &str = "340282366920938463463374607431768211455";
+
+    #[test]
+    fn the_worked_matrices_come_out_with_their_bytes() {
+        let hilbert: Vec<String> = (0..16)
+            .map(|k| format!("1/{}", k / 4 + k % 4 + 1))
+            .collect();
+        let hilbert: Vec<&str> = hilbert.iter().map(String::as_str).collect();
+        let (min, max) = (format!("-{P127}"), P127_1.to_string());
+        let m13 = [max.as_str(), min.as_str(), min.as_str(), max.as_str()];
+        let lower13 = format!("-{P127}/{P127_1}");
+        let upper13 = format!("-{P128_1}/{P127_1}");
+        let (d13, d15) = (format!("-{P128_1}"), format!("-{P127}"));
+        let e63 = "9223372036854775808";
+        let m15 = [e63, e63, e63, &format!("-{e63}")].map(String::from);
+        let m15: Vec<&str> = m15.iter().map(String::as_str).collect();
+        // Name, shape, entries, budget; rank, R, C, determinant; lower, upper, reduced (None: the
+        // identity), null space; the bytes of the matrix and of the elimination.
+        type Row<'a> = (
+            &'a str,
+            (usize, usize),
+            Vec<&'a str>,
+            u32,
+            (usize, Vec<usize>, Vec<usize>, Option<&'a str>),
+            (
+                Vec<&'a str>,
+                Vec<&'a str>,
+                Option<Vec<&'a str>>,
+                Vec<Vec<&'a str>>,
+            ),
+            (usize, &'a str, usize, &'a str),
+        );
+        let table: Vec<Row> = vec![
+            (
+                "M1",
+                (3, 3),
+                vec!["2", "1", "1", "1", "3", "2", "1", "0", "0"],
+                64,
+                (3, vec![0, 1, 2], vec![0, 1, 2], Some("-1")),
+                (
+                    vec!["1", "0", "0", "1/2", "1", "0", "1/2", "-1/5", "1"],
+                    vec!["2", "1", "1", "0", "5/2", "3/2", "0", "0", "-1/5"],
+                    None,
+                    vec![],
+                ),
+                (
+                    360,
+                    "b4ac20c0cda4b695ac1eb01b120bd3ebf532eb978475c39842db01f3e50e59e8",
+                    1104,
+                    "9cb96b35f5e19ac89711d8c5ec55fdee1e2ff55dbf4dd750202422e5dba9075b",
+                ),
+            ),
+            (
+                "M2",
+                (2, 2),
+                vec!["0", "1", "1", "0"],
+                64,
+                (2, vec![1, 0], vec![0, 1], Some("-1")),
+                (
+                    vec!["1", "0", "0", "1"],
+                    vec!["1", "0", "0", "1"],
+                    None,
+                    vec![],
+                ),
+                (
+                    160,
+                    "8f6634b01f066f282017b59cb56fbfd36563dd56a7a169fe482ab410b0c0a389",
+                    536,
+                    "ef7c777797b07511bcf5ec01ea3bff09e71f2ac018317df841aa7dcd51070969",
+                ),
+            ),
+            (
+                "M3",
+                (3, 3),
+                vec!["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+                64,
+                (2, vec![0, 1], vec![0, 1], Some("0")),
+                (
+                    vec!["1", "0", "4", "1"],
+                    vec!["1", "2", "3", "0", "-3", "-6"],
+                    Some(vec!["1", "0", "-1", "0", "1", "2"]),
+                    vec![vec!["1", "-2", "1"]],
+                ),
+                (
+                    376,
+                    "1d404180c9374b103f40fb784332d75d93756c47cf1d47d6617c0643d9308207",
+                    704,
+                    "ab26f63f0cfa967363b199ce0030d96c5dc496f85bf4d234aea449617e20a89c",
+                ),
+            ),
+            (
+                "M4",
+                (2, 2),
+                vec!["1/2", "1/3", "1/4", "1/5"],
+                64,
+                (2, vec![0, 1], vec![0, 1], Some("1/60")),
+                (
+                    vec!["1", "0", "1/2", "1"],
+                    vec!["1/2", "1/3", "0", "1/30"],
+                    None,
+                    vec![],
+                ),
+                (
+                    176,
+                    "6f3cac651f02e1b1476b99830da7c51cf91952eb3644191f7d24881ee854fbbc",
+                    552,
+                    "9f0384872935e899e73eb886a616259f2654c6eb2363c1d6c560eb50676ddee9",
+                ),
+            ),
+            (
+                "M5",
+                (3, 3),
+                vec!["0", "1", "2", "0", "3", "4", "5", "6", "7"],
+                64,
+                (3, vec![2, 0, 1], vec![0, 1, 2], Some("-10")),
+                (
+                    vec!["1", "0", "0", "0", "1", "0", "0", "3", "1"],
+                    vec!["5", "6", "7", "0", "1", "2", "0", "0", "-2"],
+                    None,
+                    vec![],
+                ),
+                (
+                    360,
+                    "364c4df0cd30038863f1ed7a437db2b660796b80c91047d343a33693cabbe545",
+                    1088,
+                    "e79d22f77c8612dca83a724caf06a396e2492f97be2aad26788cf98eb7830ae5",
+                ),
+            ),
+            (
+                "M6",
+                (2, 4),
+                vec!["1", "2", "0", "3", "2", "4", "1", "7"],
+                64,
+                (2, vec![0, 1], vec![0, 2], None),
+                (
+                    vec!["1", "0", "2", "1"],
+                    vec!["1", "2", "0", "3", "0", "0", "1", "1"],
+                    Some(vec!["1", "2", "0", "3", "0", "0", "1", "1"]),
+                    vec![vec!["-2", "1", "0", "0"], vec!["-3", "0", "-1", "1"]],
+                ),
+                (
+                    328,
+                    "1b1fcd2a94e4f173c9e1471cae3c91f8c136264a307d3d0f55be0d4caa45f2cc",
+                    808,
+                    "a81644287bfb001f8b8e437d38ae6ddabdec1ac30a5c8f0ab66abcc6e54ac7e6",
+                ),
+            ),
+            (
+                "M7",
+                (4, 4),
+                hilbert,
+                64,
+                (4, vec![0, 1, 2, 3], vec![0, 1, 2, 3], Some("1/6048000")),
+                (
+                    vec![
+                        "1", "0", "0", "0", "1/2", "1", "0", "0", "1/3", "1", "1", "0", "1/4",
+                        "9/10", "3/2", "1",
+                    ],
+                    vec![
+                        "1", "1/2", "1/3", "1/4", "0", "1/12", "1/12", "3/40", "0", "0", "1/180",
+                        "1/120", "0", "0", "0", "1/2800",
+                    ],
+                    None,
+                    vec![],
+                ),
+                (
+                    656,
+                    "17bc711f57615be72c925ee16920c239d2228f364d51806eacfb283f593e9767",
+                    1864,
+                    "e51dfaa6f9efc1f72f6c3e9065595ecfe03d0b4a8135b0996af2b22e16aa6115",
+                ),
+            ),
+            (
+                "M8",
+                (0, 0),
+                vec![],
+                64,
+                (0, vec![], vec![], Some("1")),
+                (vec![], vec![], None, vec![]),
+                (
+                    16,
+                    "e4064c457bf88aaea3b85b3c14804c241eee15985c43ac01f7f8a700e68e9605",
+                    72,
+                    "7e3a677a12698e5ba177c6c294312a6ccb6c48be3b6c9fcd4ae0784c93e975b4",
+                ),
+            ),
+            (
+                "M9",
+                (0, 3),
+                vec![],
+                64,
+                (0, vec![], vec![], None),
+                (
+                    vec![],
+                    vec![],
+                    None,
+                    vec![
+                        vec!["1", "0", "0"],
+                        vec!["0", "1", "0"],
+                        vec!["0", "0", "1"],
+                    ],
+                ),
+                (
+                    16,
+                    "49c43dd7f98addf4ad1e75fd05c1b365686ddcf90697f41a50e6fbe2789c6b11",
+                    32,
+                    "b3897686142cef95fb4538338e45384b8e10a5548b89e1a8c2ebf26c38da2bcb",
+                ),
+            ),
+            (
+                "M10",
+                (3, 0),
+                vec![],
+                64,
+                (0, vec![], vec![], None),
+                (vec![], vec![], None, vec![]),
+                (
+                    16,
+                    "04cffd26999411acd0a64f4777b2148a5bb6f6fdbe970806ba161d8828d81437",
+                    32,
+                    "c940ff266b583804cb85e61ed1fa6c3b1d1371703c3c04182bec86ebe0f20912",
+                ),
+            ),
+            (
+                "M11",
+                (1, 1),
+                vec!["0"],
+                64,
+                (0, vec![], vec![], Some("0")),
+                (vec![], vec![], None, vec![vec!["1"]]),
+                (
+                    48,
+                    "d727c395643de3d434abab68e35b63c8d6e9b7475e13ea3a7ee78a1f05b63157",
+                    64,
+                    "2b8daf01fe04919f2fad1c05d96369dae3e650e8e6d73cf99cc26599c3352a16",
+                ),
+            ),
+            (
+                "M12",
+                (1, 1),
+                vec![min.as_str()],
+                64,
+                (1, vec![0], vec![0], Some(min.as_str())),
+                (vec!["1"], vec![min.as_str()], None, vec![]),
+                (
+                    64,
+                    "5307bbe9622dcec05ec39dad1568316c7eaa8da1196c92ed568021091f8772e6",
+                    224,
+                    "2b5a331f0acf07ed7cfb0ece7ba729f0a54ffdeea2b423cba26107583d8f199e",
+                ),
+            ),
+            (
+                "M13",
+                (2, 2),
+                m13.to_vec(),
+                2,
+                (2, vec![0, 1], vec![0, 1], Some(d13.as_str())),
+                (
+                    vec!["1", "0", lower13.as_str(), "1"],
+                    vec![P127_1, min.as_str(), "0", upper13.as_str()],
+                    None,
+                    vec![],
+                ),
+                (
+                    208,
+                    "9c3361bfdf460e4c05c6c6c73956323382f8e06463e30cc6deffc7df443ade9d",
+                    608,
+                    "7781751b1546a32cdde85210c843677a87acc086b2218829fe4488b9ddbaf0e2",
+                ),
+            ),
+            (
+                "M14",
+                (3, 2),
+                vec!["1", "1", "1", "-1", "2", "0"],
+                64,
+                (2, vec![0, 1], vec![0, 1], None),
+                (
+                    vec!["1", "0", "1", "1"],
+                    vec!["1", "1", "0", "-2"],
+                    None,
+                    vec![],
+                ),
+                (
+                    248,
+                    "a7fb4b87af63f4a0aff5f0ee274b19994b49bd54adcbb2a48340209e88b87989",
+                    512,
+                    "69ebc6d18af9203457bc0b8bd8674f640eaaf73aa6f79bcd885b0b9ec3620223",
+                ),
+            ),
+            (
+                "M15",
+                (2, 2),
+                m15,
+                2,
+                (2, vec![0, 1], vec![0, 1], Some(d15.as_str())),
+                (
+                    vec!["1", "0", "1", "1"],
+                    vec![e63, e63, "0", "-18446744073709551616"],
+                    None,
+                    vec![],
+                ),
+                (
+                    176,
+                    "1c97aa0590a1cab3155509959493dbbd97f8ce32c0adf5b21773befd90e7b66b",
+                    568,
+                    "780d29dbf41c8974c02b8e90884b0bc7c95d1853f357b700cf5433f55f62565b",
+                ),
+            ),
+        ];
+        for (
+            name,
+            (m, n),
+            entries,
+            budget,
+            (rank, rows, columns, det),
+            (lower, upper, reduced, null),
+            bytes,
+        ) in table
+        {
+            let a = mat(m, n, &entries, budget);
+            let e = eliminate(&a, Pivot::First).unwrap();
+            assert_eq!(
+                (e.rank(), e.pivot_rows(), e.pivot_columns()),
+                (rank, &rows[..], &columns[..]),
+                "{name}"
+            );
+            assert_eq!(
+                e.determinant().map(ToString::to_string).as_deref(),
+                det,
+                "{name}"
+            );
+            assert_eq!(
+                (texts(e.lower()), texts(e.upper())),
+                (
+                    lower.iter().map(|s| s.to_string()).collect(),
+                    upper.iter().map(|s| s.to_string()).collect()
+                ),
+                "{name}"
+            );
+            let reduced = reduced.map_or_else(
+                || identity(rank, n),
+                |v| v.iter().map(|s| s.to_string()).collect(),
+            );
+            assert_eq!(texts(e.reduced()), reduced, "{name}");
+            let space: Vec<Vec<String>> = e.null_space().iter().map(|v| texts(v)).collect();
+            let null: Vec<Vec<String>> = null
+                .iter()
+                .map(|v| v.iter().map(|s| s.to_string()).collect())
+                .collect();
+            assert_eq!(space, null, "{name}");
+            assert_eq!(
+                (a.bytes().len(), a.digest().as_str()),
+                (bytes.0, bytes.1),
+                "{name}"
+            );
+            assert_eq!(
+                (e.bytes().len(), e.digest().as_str()),
+                (bytes.2, bytes.3),
+                "{name}"
+            );
+            assert_eq!(verify_elimination(&a, &e), Ok(vec![]), "{name}");
+            if m == n {
+                assert_eq!(e.determinant(), Some(&expanded(&rows_of(&a))), "{name}");
+            }
+            // The same value rebuilt through the constructor is equal, and passes.
+            let rebuilt = Elimination::new(
+                m,
+                n,
+                e.pivot_rows().to_vec(),
+                e.pivot_columns().to_vec(),
+                e.lower().to_vec(),
+                e.upper().to_vec(),
+                e.reduced().to_vec(),
+                e.determinant().cloned(),
+                budget,
+            )
+            .unwrap();
+            assert_eq!(rebuilt, e, "{name}");
+            for rule in RULES {
+                assert_eq!(
+                    invariants(&eliminate(&a, rule).unwrap()),
+                    invariants(&e),
+                    "{name}"
+                );
+            }
+        }
+        // M15 at a budget of one limb: every entry fits, and the second pivot, −2^127, does not.
+        let m15 = Matrix::new(
+            2,
+            2,
+            mat(2, 2, &[e63, e63, e63, &format!("-{e63}")], 2).entries,
+            1,
+        )
+        .unwrap();
+        assert_eq!(eliminate(&m15, Pivot::First), Err(spent(1)));
+        assert_eq!(
+            solve(&m15, &vector(&["1", "0"]), Pivot::First),
+            Err(spent(1))
+        );
+        // M13 at one limb: i128::MIN needs two, and the matrix is refused.
+        assert_eq!(
+            Matrix::new(2, 2, vector(&m13), 1).map(|_| ()),
+            Err(spent(1))
+        );
+    }
+
+    #[test]
+    fn the_worked_systems_come_out_with_their_bytes() {
+        let m1 = ["2", "1", "1", "1", "3", "2", "1", "0", "0"];
+        let m3 = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
+        let m6 = ["1", "2", "0", "3", "2", "4", "1", "7"];
+        // Name, shape, entries, b; solved, the point or the combination; the bytes.
+        type System<'a> = (
+            &'a str,
+            (usize, usize),
+            Vec<&'a str>,
+            Vec<&'a str>,
+            bool,
+            Vec<&'a str>,
+            usize,
+            &'a str,
+        );
+        let table: Vec<System> = vec![
+            (
+                "S1",
+                (2, 2),
+                vec!["2", "1", "1", "3"],
+                vec!["3", "5"],
+                true,
+                vec!["4/5", "7/5"],
+                104,
+                "da971adb784091e48e9b3d9be0cc1fd4f613be3876aa0291d41e0ae709aa99be",
+            ),
+            (
+                "S2",
+                (2, 2),
+                vec!["1", "2", "2", "4"],
+                vec!["1", "3"],
+                false,
+                vec!["-2", "1"],
+                104,
+                "41c943fcd521743c6a5d2ffe1bd40f2b00c7de748d1b5b951ed217309f63feb8",
+            ),
+            (
+                "S3",
+                (2, 4),
+                m6.to_vec(),
+                vec!["1", "2"],
+                true,
+                vec!["1", "0", "0", "0"],
+                160,
+                "f236ba52e236a487516cb2bfec7de18b890b575f9dd39d6dd170605578074230",
+            ),
+            (
+                "S4",
+                (2, 2),
+                vec!["1/2", "1/3", "1/4", "1/5"],
+                vec!["1", "1"],
+                true,
+                vec!["-8", "15"],
+                104,
+                "4df255b7a2fcf7f9aed7f1708b2c477e87a92e55107dac40bf107f2d4f200717",
+            ),
+            (
+                "S5",
+                (0, 2),
+                vec![],
+                vec![],
+                true,
+                vec!["0", "0"],
+                88,
+                "44111eabb99ade402e151b2d81412c768cc384009a96f4a67cae0956991653e3",
+            ),
+            (
+                "S6",
+                (2, 0),
+                vec![],
+                vec!["0", "5"],
+                false,
+                vec!["0", "1/5"],
+                96,
+                "0deca1144419e247d8429392f7c7ab80fc6404f52e252fa9c2733867f4c32090",
+            ),
+            (
+                "S7",
+                (2, 0),
+                vec![],
+                vec!["0", "0"],
+                true,
+                vec![],
+                24,
+                "62e8927965d1c395690879fb8954b8a17923b4e580bebd891d8bdf224965ee02",
+            ),
+            (
+                "S8",
+                (2, 2),
+                vec!["0", "0", "0", "0"],
+                vec!["0", "3"],
+                false,
+                vec!["0", "1/3"],
+                96,
+                "4dd44d63f6942c0d76ce6d569b9cb2f1a1f3817de78836c00be75315dc6828a9",
+            ),
+            (
+                "S9",
+                (3, 3),
+                m1.to_vec(),
+                vec!["4", "6", "1"],
+                true,
+                vec!["1", "1", "1"],
+                144,
+                "733caf68efc872ca2c341c40a2dcb204f8eaa9cee2e4b427c858db0414c67c97",
+            ),
+            (
+                "S10",
+                (3, 3),
+                m3.to_vec(),
+                vec!["6", "15", "24"],
+                true,
+                vec!["0", "3", "0"],
+                128,
+                "52b5a75f07c055cca7988a1cd2a71589664658967bc78e11f8b9cf6fdf00b0ef",
+            ),
+            (
+                "S11",
+                (3, 3),
+                m3.to_vec(),
+                vec!["1", "1", "2"],
+                false,
+                vec!["1", "-2", "1"],
+                144,
+                "2d26ef35f5c0255544b409dd41040077383f071c5bcf7417ebc237fb31cabe5f",
+            ),
+            (
+                "S12",
+                (2, 3),
+                vec!["1"; 6],
+                vec!["5", "4"],
+                false,
+                vec!["1", "-1"],
+                104,
+                "1376ae669f9a00118b54747aa8e14034716aa9ba183c23f7d46774df7c206d2c",
+            ),
+            (
+                "S13",
+                (2, 3),
+                vec!["1", "-1", "1", "2", "1", "-1"],
+                vec!["2", "7"],
+                true,
+                vec!["3", "1", "0"],
+                136,
+                "54844784fc50ff259bd918e12e4c71edc309b991ab9812962c415520c2aa67b5",
+            ),
+        ];
+        for (name, (m, n), entries, b, solved, v, length, digest) in table {
+            let (a, b) = (mat(m, n, &entries, 64), vector(&b));
+            let got = solve(&a, &b, Pivot::First).unwrap();
+            let want = if solved {
+                Solution::solved(vector(&v))
+            } else {
+                Solution::refuted(vector(&v))
+            };
+            assert_eq!(got, want, "{name}");
+            assert_eq!(
+                (
+                    got.is_solved(),
+                    got.point().is_some(),
+                    got.combination().is_some()
+                ),
+                (solved, solved, !solved)
+            );
+            assert_eq!(
+                (got.bytes().len(), got.digest().as_str()),
+                (length, digest),
+                "{name}"
+            );
+            assert_eq!(verify_solution(&a, &b, &got), Ok(vec![]), "{name}");
+            let other = solve(&a, &b, Pivot::FewestBits).unwrap();
+            assert_eq!(other.is_solved(), solved, "{name}");
+            assert_eq!(verify_solution(&a, &b, &other), Ok(vec![]), "{name}");
+            if solved {
+                assert_eq!(other, got, "{name}");
+            }
+            // The other kind, and an entry moved by one, are refused.
+            let flipped = if solved {
+                Solution::refuted(vector(&v))
+            } else {
+                Solution::solved(vector(&v))
+            };
+            assert_eq!(
+                verify_solution(&a, &b, &flipped).unwrap().len(),
+                1,
+                "{name}"
+            );
+            for k in 0..v.len() {
+                let mut moved = vector(&v);
+                moved[k] = moved[k].checked_add(&r("1")).unwrap();
+                let moved = if solved {
+                    Solution::solved(moved)
+                } else {
+                    Solution::refuted(moved)
+                };
+                let reasons = verify_solution(&a, &b, &moved).unwrap();
+                // A combination moved by one may still refute: it is refused only where y A ≠ 0
+                // or y b = 0.
+                if solved && m > 0 {
+                    assert_eq!(reasons.len(), 1, "{name} {k}");
+                }
+            }
+        }
+        // The extremes: 3 × 0 with b = [0, 5, 0], with b = 0, and a b of the wrong length.
+        let empty = Matrix::new(3, 0, vec![], 64).unwrap();
+        let got = solve(&empty, &vector(&["0", "5", "0"]), Pivot::First).unwrap();
+        assert_eq!(got, Solution::refuted(vector(&["0", "1/5", "0"])));
+        assert_eq!(
+            (got.bytes().len(), got.digest().as_str()),
+            (
+                128,
+                "1e7e24d46c8d612e448e705743721539353417e5648054cdff9e121e6cd2b79d"
+            )
+        );
+        assert_eq!(
+            solve(&empty, &vector(&["0", "0", "0"]), Pivot::First),
+            Ok(Solution::solved(vec![]))
+        );
+        outside(
+            solve(&empty, &vector(&["0", "5"]), Pivot::First),
+            "a wide solution",
+        );
+        outside(
+            verify_solution(&empty, &vector(&["0", "5"]), &got),
+            "a wide solution",
+        );
+        // 0 × 0 and 0 × 3.
+        assert_eq!(
+            solve(&mat(0, 0, &[], 64), &[], Pivot::First),
+            Ok(Solution::solved(vec![]))
+        );
+        assert_eq!(
+            solve(&mat(0, 3, &[], 64), &[], Pivot::FewestBits),
+            Ok(Solution::solved(vector(&["0", "0", "0"])))
+        );
+        // A b entry past the matrix's budget: refusal 7, before any elimination.
+        let one = mat(1, 1, &["1"], 1);
+        assert_eq!(
+            solve(&one, &[WideRational::integer(&two_to(64))], Pivot::First),
+            Err(spent(1))
+        );
+        assert_eq!(Solution::solved(vec![]).budget(), MAX_LIMBS);
+        assert_eq!(
+            Solution::refuted(vec![WideRational::parse("1", 3).unwrap()]).budget(),
+            3
+        );
+    }
+
+    #[test]
+    fn a_matrix_and_an_elimination_refuse_what_is_out_of_shape() {
+        let refused = |result: Result<Matrix, Error>| outside(result, "a wide matrix");
+        refused(Matrix::new(1, 1, vector(&["1"]), 0));
+        refused(Matrix::new(1, 1, vector(&["1"]), MAX_MATRIX_LIMBS + 1));
+        refused(Matrix::new(65, 0, vec![], 1));
+        refused(Matrix::new(0, 65, vec![], 1));
+        refused(Matrix::new(2, 2, vector(&["1", "2", "3"]), 64));
+        refused(Matrix::new(23, 23, vec![r("0"); 529], 1024));
+        assert_eq!(23 * 47 * 1024, 1_106_944);
+        // The edges accepted: 64 × 64 at 64, 22 × 22 at 1,024, 64 × 64 at 1, budgets 1 and 1,024.
+        assert_eq!(64 * 129 * 64, 528_384);
+        for (m, n, budget) in [
+            (64, 64, 64),
+            (22, 22, 1024),
+            (64, 64, 1),
+            (1, 1, 1),
+            (1, 1, 1024),
+            (64, 0, 1),
+            (0, 64, 1),
+        ] {
+            let a = Matrix::new(m, n, vec![r("0"); m * n], budget).unwrap();
+            assert_eq!(eliminate(&a, Pivot::First).unwrap().rank(), 0);
+        }
+        assert_eq!(
+            Matrix::new(1, 1, vec![WideRational::integer(&two_to(64))], 1).map(|_| ()),
+            Err(spent(1))
+        );
+        // Equality ignores the budget; an entry outside is None.
+        let (a, b) = (mat(1, 2, &["1", "2"], 1), mat(1, 2, &["1", "2"], 64));
+        assert_eq!(a, b);
+        assert_ne!(a, mat(2, 1, &["1", "2"], 1));
+        assert_eq!((a.entry(0, 2), a.entry(1, 0)), (None, None));
+        // The elimination's constructor: each shape refused in turn, and an entry past the budget.
+        let e = eliminate(&mat(2, 2, &["1", "2", "3", "4"], 64), Pivot::First).unwrap();
+        let build = |rows: usize,
+                     columns: usize,
+                     pr: Vec<usize>,
+                     pc: Vec<usize>,
+                     lower: Vec<WideRational>,
+                     upper: Vec<WideRational>,
+                     reduced: Vec<WideRational>,
+                     det: Option<WideRational>,
+                     budget: u32| {
+            Elimination::new(rows, columns, pr, pc, lower, upper, reduced, det, budget)
+        };
+        let (l, u, d) = (e.lower().to_vec(), e.upper().to_vec(), e.reduced().to_vec());
+        let det = e.determinant().cloned();
+        let refused = |result: Result<Elimination, Error>| outside(result, "a wide elimination");
+        refused(build(
+            65,
+            2,
+            vec![0, 1],
+            vec![0, 1],
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            det.clone(),
+            64,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            det.clone(),
+            64,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0, 0],
+            vec![0, 1],
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            det.clone(),
+            64,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0, 2],
+            vec![0, 1],
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            det.clone(),
+            64,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0, 1],
+            vec![1, 0],
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            det.clone(),
+            64,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0, 1],
+            vec![0, 2],
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            det.clone(),
+            64,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0, 1],
+            vec![0, 1],
+            l[1..].to_vec(),
+            u.clone(),
+            d.clone(),
+            det.clone(),
+            64,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0, 1],
+            vec![0, 1],
+            l.clone(),
+            u[1..].to_vec(),
+            d.clone(),
+            det.clone(),
+            64,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0, 1],
+            vec![0, 1],
+            l.clone(),
+            u.clone(),
+            d[1..].to_vec(),
+            det.clone(),
+            64,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0, 1],
+            vec![0, 1],
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            None,
+            64,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0, 1],
+            vec![0, 1],
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            det.clone(),
+            0,
+        ));
+        refused(build(
+            2,
+            2,
+            vec![0, 1],
+            vec![0, 1],
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            det.clone(),
+            1025,
+        ));
+        let past = vec![r("1"), r("0"), r("3"), WideRational::integer(&two_to(64))];
+        assert_eq!(
+            build(
+                2,
+                2,
+                vec![0, 1],
+                vec![0, 1],
+                past,
+                u.clone(),
+                d.clone(),
+                det.clone(),
+                1
+            )
+            .map(|_| ()),
+            Err(spent(1))
+        );
+        let value = build(2, 2, vec![0, 1], vec![0, 1], l, u, d, det, 7).unwrap();
+        assert_eq!((value, e.budget()), (e.clone(), 64));
+        assert_eq!(e.rows() * e.columns(), 4);
+    }
+
+    #[test]
+    fn every_small_matrix_keeps_its_laws_under_both_rules() {
+        // Every matrix of at most 6 entries, 1 to 3 rows and columns, from {−1, 0, 1, 2}.
+        let values = ["-1", "0", "1", "2"];
+        let (mut matrices, mut differing) = (0, 0);
+        for (m, n) in (0..=3)
+            .flat_map(|m| (0..=3).map(move |n| (m, n)))
+            .filter(|&(m, n)| m * n <= 6)
+        {
+            for code in 0..4usize.pow((m * n) as u32) {
+                let entries: Vec<&str> = (0..m * n)
+                    .map(|k| values[code / 4usize.pow(k as u32) % 4])
+                    .collect();
+                let a = mat(m, n, &entries, 4);
+                let (first, fewest) = (
+                    eliminate(&a, Pivot::First).unwrap(),
+                    eliminate(&a, Pivot::FewestBits).unwrap(),
+                );
+                assert_eq!(invariants(&first), invariants(&fewest), "{entries:?}");
+                differing += usize::from(first.pivot_rows() != fewest.pivot_rows());
+                matrices += 1;
+                for e in [&first, &fewest] {
+                    assert_eq!(verify_elimination(&a, e), Ok(vec![]), "{entries:?}");
+                    assert_eq!(e.rank() + e.null_space().len(), n);
+                    if m == n {
+                        assert_eq!(e.determinant(), Some(&expanded(&rows_of(&a))));
+                    }
+                    for v in e.null_space() {
+                        let zero = Solution::solved(v);
+                        assert_eq!(verify_solution(&a, &vec![r("0"); m], &zero), Ok(vec![]));
+                    }
+                }
+                if cfg!(debug_assertions) && code % 7 != 0 {
+                    continue;
+                }
+                // Every b from {−1, 0, 1}: the same kind and the same point under both rules.
+                for code_b in 0..3usize.pow(m as u32) {
+                    let b: Vec<WideRational> = (0..m)
+                        .map(|k| r(["-1", "0", "1"][code_b / 3usize.pow(k as u32) % 3]))
+                        .collect();
+                    let (x, y) = (
+                        solve(&a, &b, Pivot::First).unwrap(),
+                        solve(&a, &b, Pivot::FewestBits).unwrap(),
+                    );
+                    assert_eq!(x.is_solved(), y.is_solved());
+                    if x.is_solved() {
+                        assert_eq!(x, y);
+                    }
+                    for s in [&x, &y] {
+                        assert_eq!(verify_solution(&a, &b, s), Ok(vec![]));
+                    }
+                    if let Some(c) = y.combination() {
+                        let sum = c.iter().zip(&b).fold(r("0"), |s, (u, v)| {
+                            s.checked_add(&u.checked_mul(v).unwrap()).unwrap()
+                        });
+                        assert_eq!(sum, r("1"));
+                    }
+                }
+            }
+        }
+        assert_eq!((matrices, differing), (8_619, 1_983));
+    }
+
+    #[test]
+    fn a_forged_elimination_is_refused_at_its_step() {
+        let a = mat(3, 3, &["2", "1", "1", "1", "3", "2", "1", "0", "0"], 64);
+        let e = eliminate(&a, Pivot::First).unwrap();
+        let build = |pr: Vec<usize>,
+                     pc: Vec<usize>,
+                     lower: Vec<WideRational>,
+                     upper: Vec<WideRational>,
+                     reduced: Vec<WideRational>,
+                     det: Option<WideRational>| {
+            Elimination::new(3, 3, pr, pc, lower, upper, reduced, det, 64).unwrap()
+        };
+        let parts = || {
+            (
+                e.pivot_rows().to_vec(),
+                e.pivot_columns().to_vec(),
+                e.lower().to_vec(),
+                e.upper().to_vec(),
+                e.reduced().to_vec(),
+                e.determinant().cloned(),
+            )
+        };
+        let one = r("1");
+        let refused = |forged: Elimination| {
+            assert_eq!(
+                verify_elimination(&a, &forged).unwrap().len(),
+                1,
+                "{forged:?}"
+            )
+        };
+        for field in 0..3 {
+            for k in 0..9 {
+                let (pr, pc, mut l, mut u, mut d, det) = parts();
+                let v = match field {
+                    0 => &mut l,
+                    1 => &mut u,
+                    _ => &mut d,
+                };
+                v[k] = v[k].checked_add(&one).unwrap();
+                refused(build(pr, pc, l, u, d, det));
+            }
+        }
+        let (pr, pc, l, u, d, det) = parts();
+        refused(build(
+            pr.clone(),
+            pc.clone(),
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            Some(det.clone().unwrap().checked_add(&one).unwrap()),
+        ));
+        refused(build(
+            pr.clone(),
+            pc.clone(),
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            Some(r("0")),
+        ));
+        refused(build(
+            vec![1, 0, 2],
+            pc.clone(),
+            l.clone(),
+            u.clone(),
+            d.clone(),
+            det.clone(),
+        ));
+        // Of another shape: a 2 × 2 elimination, or a rank short by one with its parts.
+        let small = eliminate(&mat(2, 2, &["1", "2", "3", "4"], 64), Pivot::First).unwrap();
+        assert_eq!(verify_elimination(&a, &small).unwrap().len(), 1);
+        let short = Elimination::new(
+            3,
+            3,
+            pr[..2].to_vec(),
+            pc[..2].to_vec(),
+            vec![l[0].clone(), l[1].clone(), l[3].clone(), l[4].clone()],
+            u[..6].to_vec(),
+            d[..6].to_vec(),
+            Some(r("0")),
+            64,
+        )
+        .unwrap();
+        assert_eq!(verify_elimination(&a, &short).unwrap().len(), 1);
+        // The controls: another valid choice of rows with its own factors, and a pivot row moved
+        // to an equal row, each pass.
+        let twice = mat(3, 2, &["1", "2", "1", "2", "0", "1"], 64);
+        let e2 = eliminate(&twice, Pivot::First).unwrap();
+        let moved = Elimination::new(
+            3,
+            2,
+            vec![1, e2.pivot_rows()[1]],
+            e2.pivot_columns().to_vec(),
+            e2.lower().to_vec(),
+            e2.upper().to_vec(),
+            e2.reduced().to_vec(),
+            None,
+            64,
+        )
+        .unwrap();
+        assert_eq!(verify_elimination(&twice, &moved), Ok(vec![]));
+        let swap = mat(2, 2, &["1", "1", "1", "2"], 64);
+        let other = Elimination::new(
+            2,
+            2,
+            vec![1, 0],
+            vec![0, 1],
+            vector(&["1", "0", "1", "1"]),
+            vector(&["1", "2", "0", "-1"]),
+            vector(&["1", "0", "0", "1"]),
+            Some(r("1")),
+            64,
+        )
+        .unwrap();
+        assert_eq!(verify_elimination(&swap, &other), Ok(vec![]));
+        let wrong = Elimination::new(
+            2,
+            2,
+            vec![1, 0],
+            vec![0, 1],
+            vector(&["1", "0", "1", "1"]),
+            vector(&["1", "2", "0", "-1"]),
+            vector(&["1", "0", "0", "1"]),
+            Some(r("-1")),
+            64,
+        )
+        .unwrap();
+        assert_eq!(verify_elimination(&swap, &wrong).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_rules_differ_where_the_design_says_and_nowhere_else() {
+        // P3: a refutation under each rule, each a proof.
+        let a = mat(4, 1, &["2", "-2", "0", "1"], 64);
+        let b = vector(&["1", "-3", "-2", "3"]);
+        assert_eq!(
+            solve(&a, &b, Pivot::First),
+            Ok(Solution::refuted(vector(&["-1/2", "-1/2", "0", "0"])))
+        );
+        assert_eq!(
+            solve(&a, &b, Pivot::FewestBits),
+            Ok(Solution::refuted(vector(&["0", "1/3", "0", "2/3"])))
+        );
+        // P4: the budget depends on the rule, each way.
+        let ahead = [
+            "1443914797",
+            "5597297493",
+            "-8246471015",
+            "-905785474",
+            "5",
+            "5",
+        ];
+        let behind = [
+            "9",
+            "1433162668",
+            "5850832888",
+            "-3307918989",
+            "4",
+            "-4968346840",
+        ];
+        for (entries, refused, answered, rows) in [
+            (ahead, Pivot::First, Pivot::FewestBits, [2, 0]),
+            (behind, Pivot::FewestBits, Pivot::First, [0, 1]),
+        ] {
+            let at = |budget: u32, rule: Pivot| eliminate(&mat(3, 2, &entries, budget), rule);
+            assert_eq!(at(1, refused), Err(spent(1)), "{entries:?}");
+            let e = at(1, answered).unwrap();
+            assert_eq!(
+                (e.rank(), e.pivot_columns(), e.pivot_rows()),
+                (2, &[0, 1][..], &rows[..])
+            );
+            assert_eq!(invariants(&at(2, refused).unwrap()), invariants(&e));
+        }
+    }
+
+    #[test]
+    fn seeded_matrices_of_fractions_keep_their_laws() {
+        let mut words = Words(0x5eed_0b4e_1550);
+        let rounds = if cfg!(debug_assertions) { 30 } else { 60 };
+        for round in 0..rounds {
+            let (m, n) = (1 + words.next() as usize % 8, 1 + words.next() as usize % 8);
+            let entries: Vec<WideRational> = (0..m * n)
+                .map(|_| {
+                    if words.next().is_multiple_of(5) {
+                        return r("0");
+                    }
+                    let numerator = words.wide(1 + round % 2);
+                    let denominator = words.wide(1).with_budget(MAX_LIMBS).unwrap();
+                    let denominator = if denominator.signum() == 0 {
+                        m_one()
+                    } else {
+                        denominator
+                    };
+                    WideRational::new(&numerator, &denominator).unwrap()
+                })
+                .collect();
+            let a = Matrix::new(m, n, entries, 64).unwrap();
+            let b: Vec<WideRational> = (0..m)
+                .map(|_| WideRational::integer(&words.wide(1)))
+                .collect();
+            let (first, fewest) = (
+                eliminate(&a, Pivot::First).unwrap(),
+                eliminate(&a, Pivot::FewestBits).unwrap(),
+            );
+            assert_eq!(invariants(&first), invariants(&fewest));
+            for e in [&first, &fewest] {
+                assert_eq!(verify_elimination(&a, e), Ok(vec![]));
+            }
+            let (x, y) = (
+                solve(&a, &b, Pivot::First).unwrap(),
+                solve(&a, &b, Pivot::FewestBits).unwrap(),
+            );
+            assert_eq!(x.is_solved(), y.is_solved());
+            if x.is_solved() {
+                assert_eq!(x, y);
+            }
+            for s in [&x, &y] {
+                assert_eq!(verify_solution(&a, &b, s), Ok(vec![]));
+            }
+        }
+    }
+
+    fn m_one() -> WideInteger {
+        WideInteger::new(1, MAX_LIMBS).unwrap()
+    }
+
+    #[test]
+    fn the_checkers_answer_every_value_at_the_largest_budget_and_refuse_a_forgery_past_it() {
+        // Entries of 500 limbs at the largest budget: a determinant of two of them fills it, and
+        // the checkers form quantities of up to twice that and one limb more.
+        let mut words = Words(0x0b4e_1550_1024);
+        let rounds = if cfg!(debug_assertions) { 1 } else { 2 };
+        for _ in 0..rounds {
+            let entries: Vec<WideRational> = (0..4)
+                .map(|_| WideRational::integer(&words.wide(500)))
+                .collect();
+            let a = Matrix::new(2, 2, entries, MAX_MATRIX_LIMBS).unwrap();
+            let b: Vec<WideRational> = (0..2)
+                .map(|_| WideRational::integer(&words.wide(300)))
+                .collect();
+            for rule in RULES {
+                if let Ok(e) = eliminate(&a, rule) {
+                    assert_eq!(verify_elimination(&a, &e), Ok(vec![]));
+                }
+                if let Ok(s) = solve(&a, &b, rule) {
+                    assert_eq!(verify_solution(&a, &b, &s), Ok(vec![]));
+                }
+            }
+        }
+        // Refusal 8: a forged point whose sum passes the ceiling at its fifth term.
+        let a = Matrix::new(1, 5, vec![r("1"); 5], MAX_MATRIX_LIMBS).unwrap();
+        let x: Vec<WideRational> = [65_521, 65_519, 65_497, 65_479, 65_449]
+            .map(|e| WideRational::new(&m_one(), &power(e).checked_sub(&m_one()).unwrap()).unwrap())
+            .to_vec();
+        assert_eq!(
+            verify_solution(&a, &[r("1")], &Solution::solved(x)),
+            Err(spent(MAX_LIMBS))
+        );
+    }
+
+    #[test]
+    fn the_matrix_checkers_call_nothing_of_the_methods() {
+        let source = include_str!("wide.rs");
+        for text in [
+            source.to_string(),
+            source.replace("\r\n", "\n").replace('\n', "\r\n"),
+        ] {
+            let close = if text.contains("\r\n") {
+                "\r\n}\r\n"
+            } else {
+                "\n}\n"
+            };
+            let body = |head: &str| {
+                let start = text.find(head).expect("the checker");
+                let end = start + text[start..].find(close).expect("its end");
+                text[start..end].to_string()
+            };
+            let checkers = [
+                body("pub fn verify_elimination("),
+                body("pub fn verify_solution("),
+                body("fn sum_of_products<"),
+                body("fn sum_is("),
+            ];
+            assert!(checkers[0].len() > 3_000);
+            for checker in &checkers {
+                for name in [
+                    "eliminate(",
+                    "solve(",
+                    "run_elimination",
+                    "cleared_rows",
+                    "fraction_of",
+                    "Run {",
+                    "lowest",
+                    "mag_",
+                    "long_division",
+                    "signed_add",
+                    "from_parts",
+                    "null_space",
+                    "checked_div",
+                    ".div_rem",
+                ] {
+                    assert!(!checker.contains(name), "a matrix checker names {name}");
+                }
             }
         }
     }

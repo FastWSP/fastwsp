@@ -4,12 +4,16 @@ Implemented: WIDE-INTEGER, as WideInteger, Division, check_division, DigitDivisi
 check_root; WIDE-RATIONAL, as WideRational, check_fraction and check_nearest; WIDE-FLOAT, as f64_of, nearest_f64_of,
 check_f64, check_f64_exact, check_nearest_exact and check_enclosure, with the methods to_f64, enclose_f64 and
 from_f64 of WideRational; WIDE-ROUND, as whole_of, round_of, check_whole, check_rounded and check_division_rounded,
-with the methods whole and round_to of WideRational and div_rem_rounded of WideInteger.
+with the methods whole and round_to of WideRational and div_rem_rounded of WideInteger; WIDE-BAREISS, as Matrix,
+Elimination, eliminate, verify_elimination, Solution, solve and verify_solution.
 """
 
 from fastwsp._fastwsp import wide_DigitDivision as DigitDivision
 from fastwsp._fastwsp import wide_Division as Division
+from fastwsp._fastwsp import wide_Elimination as Elimination
+from fastwsp._fastwsp import wide_Matrix as Matrix
 from fastwsp._fastwsp import wide_Root as Root
+from fastwsp._fastwsp import wide_Solution as Solution
 from fastwsp._fastwsp import wide_WideInteger as WideInteger
 from fastwsp._fastwsp import wide_WideRational as WideRational
 from fastwsp._fastwsp import wide_check_division as check_division
@@ -24,12 +28,17 @@ from fastwsp._fastwsp import wide_check_root as check_root
 from fastwsp._fastwsp import wide_check_rounded as check_rounded
 from fastwsp._fastwsp import wide_check_whole as check_whole
 from fastwsp._fastwsp import wide_divide_digits as divide_digits
+from fastwsp._fastwsp import wide_eliminate as eliminate
 from fastwsp._fastwsp import wide_f64_of as f64_of
 from fastwsp._fastwsp import wide_nearest_f64_of as nearest_f64_of
 from fastwsp._fastwsp import wide_round_of as round_of
+from fastwsp._fastwsp import wide_solve as solve
+from fastwsp._fastwsp import wide_verify_elimination as verify_elimination
+from fastwsp._fastwsp import wide_verify_solution as verify_solution
 from fastwsp._fastwsp import wide_whole_of as whole_of
 
-__all__ = ["DigitDivision", "Division", "Root", "WideInteger", "WideRational", "check_division",
-           "check_division_rounded", "check_enclosure", "check_f64", "check_f64_exact", "check_fraction", "check_nearest",
-           "check_nearest_exact", "check_root", "check_rounded", "check_whole", "divide_digits", "f64_of",
-           "nearest_f64_of", "round_of", "whole_of"]
+__all__ = ["DigitDivision", "Division", "Elimination", "Matrix", "Root", "Solution", "WideInteger", "WideRational",
+           "check_division", "check_division_rounded", "check_enclosure", "check_f64", "check_f64_exact",
+           "check_fraction", "check_nearest", "check_nearest_exact", "check_root", "check_rounded", "check_whole",
+           "divide_digits", "eliminate", "f64_of", "nearest_f64_of", "round_of", "solve", "verify_elimination",
+           "verify_solution", "whole_of"]

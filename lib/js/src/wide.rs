@@ -1,11 +1,11 @@
 //! The binding of `fastwsp::ground::wide`.
 
 use super::{
-    count, digits, exact, frozen, given, outside, overflow, refused, safe_integer, show, signed,
-    JsRational, Out, INEXACT,
+    count, digits, exact, frozen, given, list, n, outside, overflow, refused, safe_integer, show,
+    signed, JsRational, Out, INEXACT,
 };
 use fastwsp::ground::wide;
-use js_sys::BigInt;
+use js_sys::{Array, BigInt, Object};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -308,7 +308,7 @@ pub fn wide_divide_digits(
 /// denominator 1 and the budget 64 limbs when none is given. Arithmetic is exact; a result either
 /// part of which needs more limbs than the budget is refused.
 #[wasm_bindgen(js_name = WideRational)]
-pub struct JsWideRational(wide::WideRational);
+pub struct JsWideRational(pub(crate) wide::WideRational);
 
 #[wasm_bindgen(js_class = WideRational)]
 impl JsWideRational {
@@ -701,4 +701,381 @@ pub fn wide_check_division_rounded(
         rounding_needed(&rounding)?,
     )
     .map_err(refused)
+}
+
+/// A wide fraction at the ceiling, for a matrix or a vector: text, `p`, `p/q` or a decimal; a
+/// `BigInt`; a safe integer; or an object read by its text, as a `WideRational`, a `WideInteger` or
+/// a `Rational` is. Any other number is `InexactRefused`, and anything else `OutsideDomain`.
+fn wide_value(v: &JsValue) -> Out<wide::WideRational> {
+    if let Some(t) = v.as_string() {
+        return wide::WideRational::parse(&t, wide::MAX_LIMBS).map_err(refused);
+    }
+    if let Some(b) = v.dyn_ref::<BigInt>() {
+        return wide::WideRational::parse(&digits(b), wide::MAX_LIMBS).map_err(refused);
+    }
+    if let Some(x) = v.as_f64() {
+        let Some(i) = safe_integer(x) else {
+            return Err(refused(fastwsp::Error::InexactRefused {
+                operation: INEXACT,
+            }));
+        };
+        let i = wide::WideInteger::new(i, wide::MAX_LIMBS).map_err(refused)?;
+        return Ok(wide::WideRational::integer(&i));
+    }
+    if v.is_object() && !Array::is_array(v) {
+        let text: String = v.unchecked_ref::<Object>().to_string().into();
+        if let Ok(r) = wide::WideRational::parse(&text, wide::MAX_LIMBS) {
+            return Ok(r);
+        }
+    }
+    Err(outside(
+        "an exact number",
+        format!("{} is not a number, a BigInt or a text", show(v)),
+    ))
+}
+
+/// The wide fractions of an array, each read as `wide_value` reads one.
+fn wide_values(v: &JsValue) -> Out<Vec<wide::WideRational>> {
+    list(v, "a list of exact numbers")?
+        .iter()
+        .map(wide_value)
+        .collect()
+}
+
+/// Wide fractions as a frozen array of `WideRational`.
+fn wide_out(values: &[wide::WideRational]) -> JsValue {
+    frozen(
+        values
+            .iter()
+            .map(|x| JsValue::from(JsWideRational(x.clone()))),
+    )
+}
+
+/// Indexes as a frozen array of numbers.
+fn indexes_out(values: &[usize]) -> JsValue {
+    frozen(values.iter().map(|&i| n(i)))
+}
+
+/// The indexes of an array, each a count.
+fn indexes_in(v: &JsValue, what: &'static str) -> Out<Vec<usize>> {
+    list(v, what)?.iter().map(count::<usize>).collect()
+}
+
+/// A pivot rule from its word, `"first"` when none is given.
+fn pivot_in(v: &JsValue) -> Out<wide::Pivot> {
+    let Some(v) = given(v) else {
+        return Ok(wide::Pivot::First);
+    };
+    match v.as_string().as_deref() {
+        Some("first") => Ok(wide::Pivot::First),
+        Some("fewest_bits") => Ok(wide::Pivot::FewestBits),
+        _ => Err(outside(
+            "a pivot rule",
+            format!("{} is not \"first\" or \"fewest_bits\"", show(v)),
+        )),
+    }
+}
+
+/// A matrix of wide fractions, `rows × columns`: `new Matrix(rows, columns, entries, budget)`, the
+/// entries an array given row by row, the budget in 64-bit limbs (64 when none is given) for each
+/// entry and for every number its elimination holds. Refused with `OutsideDomain`: a budget outside
+/// 1 to 1,024; more than 64 rows or columns; `entries` not `rows · columns` long; or
+/// `rows · (columns + rows + 1) · budget` past 2²⁰. An entry past the budget is `BudgetSpent`.
+#[wasm_bindgen(js_name = wide_Matrix)]
+pub struct JsWideMatrix(pub(crate) wide::Matrix);
+
+#[wasm_bindgen(js_class = wide_Matrix)]
+impl JsWideMatrix {
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        rows: JsValue,
+        columns: JsValue,
+        entries: JsValue,
+        budget: JsValue,
+    ) -> Out<JsWideMatrix> {
+        let (rows, columns) = (count::<usize>(&rows)?, count::<usize>(&columns)?);
+        let budget = limbs(&budget)?;
+        wide::Matrix::new(rows, columns, wide_values(&entries)?, budget)
+            .map(JsWideMatrix)
+            .map_err(refused)
+    }
+
+    /// The number of rows.
+    #[wasm_bindgen(getter)]
+    pub fn rows(&self) -> usize {
+        self.0.rows()
+    }
+
+    /// The number of columns.
+    #[wasm_bindgen(getter)]
+    pub fn columns(&self) -> usize {
+        self.0.columns()
+    }
+
+    /// The budget in 64-bit limbs.
+    #[wasm_bindgen(getter)]
+    pub fn budget(&self) -> u32 {
+        self.0.budget()
+    }
+
+    /// The entry at `row` and `column`, counted from 0, or `undefined` outside the matrix.
+    pub fn entry(&self, row: JsValue, column: JsValue) -> Out<Option<JsWideRational>> {
+        let (row, column) = (count::<usize>(&row)?, count::<usize>(&column)?);
+        Ok(self.0.entry(row, column).cloned().map(JsWideRational))
+    }
+
+    /// The canonical bytes: the line `wide matrix <rows> <columns>`, filled to a multiple of 8
+    /// bytes, then the bytes of each entry, row by row. The budget is not in them.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// Whether the shapes and the entries are equal, whatever the budgets.
+    pub fn equals(&self, o: &JsWideMatrix) -> bool {
+        self.0 == o.0
+    }
+}
+
+/// What `eliminate` gives and `verifyElimination` checks: `new Elimination(rows, columns,
+/// pivotRows, pivotColumns, lower, upper, reduced, determinant, budget)`, the rank, the pivot rows
+/// in the order taken and the pivot columns, increasing; the factors of the pivot rows, `lower`
+/// (rank by rank, 1 on its diagonal and 0 above it) and `upper` (rank by columns, row `k` 0 before
+/// its pivot column and not 0 at it), with `lower · upper` the pivot rows of the matrix; the
+/// reduced rows (rank by columns, the identity on the pivot columns), of which every row of the
+/// matrix is a combination; and, for a square matrix, the determinant (`undefined` or `null` for
+/// any other). The constructor tests the shapes alone; whether the value belongs to a matrix is
+/// the checker's.
+#[wasm_bindgen(js_name = wide_Elimination)]
+pub struct JsWideElimination(wide::Elimination);
+
+#[wasm_bindgen(js_class = wide_Elimination)]
+impl JsWideElimination {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        rows: JsValue,
+        columns: JsValue,
+        pivot_rows: JsValue,
+        pivot_columns: JsValue,
+        lower: JsValue,
+        upper: JsValue,
+        reduced: JsValue,
+        determinant: JsValue,
+        budget: JsValue,
+    ) -> Out<JsWideElimination> {
+        let (rows, columns) = (count::<usize>(&rows)?, count::<usize>(&columns)?);
+        let pivot_rows = indexes_in(&pivot_rows, "the pivot rows")?;
+        let pivot_columns = indexes_in(&pivot_columns, "the pivot columns")?;
+        let (lower, upper) = (wide_values(&lower)?, wide_values(&upper)?);
+        let reduced = wide_values(&reduced)?;
+        let determinant = given(&determinant).map(wide_value).transpose()?;
+        wide::Elimination::new(
+            rows,
+            columns,
+            pivot_rows,
+            pivot_columns,
+            lower,
+            upper,
+            reduced,
+            determinant,
+            limbs(&budget)?,
+        )
+        .map(JsWideElimination)
+        .map_err(refused)
+    }
+
+    /// The number of rows of the matrix.
+    #[wasm_bindgen(getter)]
+    pub fn rows(&self) -> usize {
+        self.0.rows()
+    }
+
+    /// The number of columns of the matrix.
+    #[wasm_bindgen(getter)]
+    pub fn columns(&self) -> usize {
+        self.0.columns()
+    }
+
+    /// The budget in 64-bit limbs.
+    #[wasm_bindgen(getter)]
+    pub fn budget(&self) -> u32 {
+        self.0.budget()
+    }
+
+    /// The rank: the number of pivots.
+    #[wasm_bindgen(getter)]
+    pub fn rank(&self) -> usize {
+        self.0.rank()
+    }
+
+    /// The pivot rows, in the order taken, a frozen array.
+    #[wasm_bindgen(getter, js_name = pivotRows, unchecked_return_type = "readonly number[]")]
+    pub fn pivot_rows(&self) -> JsValue {
+        indexes_out(self.0.pivot_rows())
+    }
+
+    /// The pivot columns, increasing, a frozen array.
+    #[wasm_bindgen(getter, js_name = pivotColumns, unchecked_return_type = "readonly number[]")]
+    pub fn pivot_columns(&self) -> JsValue {
+        indexes_out(self.0.pivot_columns())
+    }
+
+    /// `lower`, rank by rank, row by row, a frozen array.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly WideRational[]")]
+    pub fn lower(&self) -> JsValue {
+        wide_out(self.0.lower())
+    }
+
+    /// `upper`, rank by columns, row by row, a frozen array.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly WideRational[]")]
+    pub fn upper(&self) -> JsValue {
+        wide_out(self.0.upper())
+    }
+
+    /// The reduced rows, rank by columns, row by row, a frozen array.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly WideRational[]")]
+    pub fn reduced(&self) -> JsValue {
+        wide_out(self.0.reduced())
+    }
+
+    /// The determinant of a square matrix, or `undefined`.
+    #[wasm_bindgen(getter)]
+    pub fn determinant(&self) -> Option<JsWideRational> {
+        self.0.determinant().cloned().map(JsWideRational)
+    }
+
+    /// A basis of the null space, read from the reduced rows: for each column `f` that is not a
+    /// pivot column, increasing, the vector that is 1 at `f`, 0 at every other column that is not a
+    /// pivot column, and minus the reduced row's entry at `f` at each pivot column; a frozen array
+    /// of frozen arrays.
+    #[wasm_bindgen(js_name = nullSpace, unchecked_return_type = "readonly (readonly WideRational[])[]")]
+    pub fn null_space(&self) -> JsValue {
+        frozen(self.0.null_space().iter().map(|v| wide_out(v)))
+    }
+
+    /// The canonical bytes: the line `wide elimination <rows> <columns> <rank> <d>`, `d` 1 where a
+    /// determinant follows and 0 where none does, filled to a multiple of 8 bytes; the pivot rows
+    /// and then the pivot columns as little-endian `u64`; then the bytes of `lower`, `upper`,
+    /// `reduced` and the determinant. The budget is not in them.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// Whether every part is equal, whatever the budgets.
+    pub fn equals(&self, o: &JsWideElimination) -> bool {
+        self.0 == o.0
+    }
+}
+
+/// What `solve` gives and `verifySolution` checks: `Solution.solved(x)`, a point `x` with
+/// `A x = b`, one entry a column, or `Solution.refuted(y)`, a combination `y` of the equations with
+/// `y A = 0` and `y b ≠ 0`, one entry a row, which proves that no point exists.
+#[wasm_bindgen(js_name = wide_Solution)]
+pub struct JsWideSolution(wide::Solution);
+
+#[wasm_bindgen(js_class = wide_Solution)]
+impl JsWideSolution {
+    /// A point claimed to solve the system.
+    pub fn solved(x: JsValue) -> Out<JsWideSolution> {
+        Ok(JsWideSolution(wide::Solution::solved(wide_values(&x)?)))
+    }
+
+    /// A combination of the equations claimed to prove that no point solves the system.
+    pub fn refuted(y: JsValue) -> Out<JsWideSolution> {
+        Ok(JsWideSolution(wide::Solution::refuted(wide_values(&y)?)))
+    }
+
+    /// Whether it is a point.
+    #[wasm_bindgen(getter, js_name = isSolved)]
+    pub fn is_solved(&self) -> bool {
+        self.0.is_solved()
+    }
+
+    /// The point, a frozen array, or `undefined` for a refutation.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly WideRational[] | undefined")]
+    pub fn point(&self) -> JsValue {
+        self.0.point().map_or(JsValue::UNDEFINED, wide_out)
+    }
+
+    /// The combination of the equations, a frozen array, or `undefined` for a point.
+    #[wasm_bindgen(getter, unchecked_return_type = "readonly WideRational[] | undefined")]
+    pub fn combination(&self) -> JsValue {
+        self.0.combination().map_or(JsValue::UNDEFINED, wide_out)
+    }
+
+    /// The smallest budget of its entries, 4,096 when it has none.
+    #[wasm_bindgen(getter)]
+    pub fn budget(&self) -> u32 {
+        self.0.budget()
+    }
+
+    /// The canonical bytes: the line `wide solution x <len>` or `wide solution y <len>`, filled to
+    /// a multiple of 8 bytes, then the bytes of each entry.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.0.bytes()
+    }
+
+    /// The SHA-256 of the bytes, in lowercase hex.
+    pub fn digest(&self) -> String {
+        self.0.digest()
+    }
+
+    /// Whether the kinds and the entries are equal, whatever the budgets.
+    pub fn equals(&self, o: &JsWideSolution) -> bool {
+        self.0 == o.0
+    }
+}
+
+/// The rank, the null space and the determinant of `a`, with the factors and the reduced rows that
+/// prove them, by elimination free of fractions, each division exact, under the pivot rule `pivot`
+/// (`"first"` when none is given): `"first"`, the first row not yet taken with an entry not zero in
+/// the pivot column, or `"fewest_bits"`, the one whose entry has the fewest bits, the first of
+/// those on a tie. The rank, the pivot columns, the reduced rows, the null space and the
+/// determinant do not depend on the rule. A number past the matrix's budget is `BudgetSpent`, and
+/// nothing partial is returned.
+#[wasm_bindgen]
+pub fn wide_eliminate(a: &JsWideMatrix, pivot: JsValue) -> Out<JsWideElimination> {
+    let pivot = pivot_in(&pivot)?;
+    wide::eliminate(&a.0, pivot)
+        .map(JsWideElimination)
+        .map_err(refused)
+}
+
+/// The reasons `claimed` is not the elimination of `a`, empty when it is: by products and sums
+/// alone, with no division and nothing of `eliminate`; it never refuses what `eliminate` gives.
+#[wasm_bindgen]
+pub fn wide_verify_elimination(a: &JsWideMatrix, claimed: &JsWideElimination) -> Out<Vec<String>> {
+    wide::verify_elimination(&a.0, &claimed.0).map_err(refused)
+}
+
+/// `A x = b` solved, or refuted with a combination of the equations, under the pivot rule `pivot`
+/// (`"first"` when none is given, or `"fewest_bits"`); `b` an array of one exact number for each
+/// row. A point is the same under either rule; a refutation may differ, and each holds.
+#[wasm_bindgen]
+pub fn wide_solve(a: &JsWideMatrix, b: JsValue, pivot: JsValue) -> Out<JsWideSolution> {
+    let pivot = pivot_in(&pivot)?;
+    wide::solve(&a.0, &wide_values(&b)?, pivot)
+        .map(JsWideSolution)
+        .map_err(refused)
+}
+
+/// The reasons `claimed` does not hold for `A x = b`, empty when it does: a point with `A x = b`,
+/// or a combination with `y A = 0` and `y b ≠ 0`.
+#[wasm_bindgen]
+pub fn wide_verify_solution(
+    a: &JsWideMatrix,
+    b: JsValue,
+    claimed: &JsWideSolution,
+) -> Out<Vec<String>> {
+    wide::verify_solution(&a.0, &wide_values(&b)?, &claimed.0).map_err(refused)
 }

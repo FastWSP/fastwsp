@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `vectors-int16`, `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association`, `meeting`, `seed-choice`, `pairing`, `cheapest`, `concept`, `align-runs`, `strong`, `score-pairs`, `wide-sqrt-4096` and `wide-nearest-4096`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association`, `meeting`, `seed-choice`, `pairing`, `cheapest`, `concept`, `align-runs`, `strong`, `score-pairs`, `wide-sqrt-4096`, `wide-nearest-4096`, `wide-matrix-64` and `wide-matrix-cap`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -41,7 +41,7 @@ CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "ta
          "claim-record", "in-force", "exposure",
          "many-coders", "block-test",
          "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong",
-         "score-pairs", "wide-sqrt-4096", "wide-nearest-4096"]
+         "score-pairs", "wide-sqrt-4096", "wide-nearest-4096", "wide-matrix-64", "wide-matrix-cap"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -785,6 +785,34 @@ def case(name):
             float_ = near.nearest_f64()
             if float_ != 1.0 or not check_nearest(near, float_):
                 raise SystemExit("memory: wide-nearest-4096 found another float")
+    elif name in ("wide-matrix-64", "wide-matrix-cap"):
+        try:
+            from fastwsp.ground.wide import Matrix, eliminate, solve, verify_elimination, verify_solution
+        except ImportError:
+            return None  # a release from before wide matrices: no line
+        state = [1]
+
+        def step():
+            state[0] = (state[0] * 6364136223846793005 + 1442695040888963407) % (1 << 64)
+            return state[0]
+
+        if name == "wide-matrix-64":
+            m, n, budget = 64, 64, 64
+            entries = [step() >> 44 for _ in range(m * n)]
+        else:
+            m, n, budget = 2, 4, 1024
+            entries = []
+            for _ in range(m * n):
+                limbs = [step() for _ in range(500)]
+                limbs[-1] |= 1 << 63
+                entries.append(sum(limb << (64 * k) for k, limb in enumerate(limbs)))
+        b = list(range(1, m + 1))
+        before = peak_rss()
+        a = Matrix(m, n, entries, budget)
+        e = eliminate(a)
+        x = solve(a, b)
+        if e.rank != m or not x.is_solved or verify_elimination(a, e) or verify_solution(a, b, x):
+            raise SystemExit(f"memory: {name} found another elimination")
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)

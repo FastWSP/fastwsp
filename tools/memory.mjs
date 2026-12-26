@@ -22,7 +22,7 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
   "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong",
-  "score-pairs", "wide-sqrt-4096", "wide-nearest-4096"];
+  "score-pairs", "wide-sqrt-4096", "wide-nearest-4096", "wide-matrix-64", "wide-matrix-cap"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -843,6 +843,31 @@ if (isMainThread) {
       }
     } else {
       line = false; // a release from before the square root and the nearest float
+    }
+  } else if (name === "wide-matrix-64" || name === "wide-matrix-cap") {
+    if (ground.wide?.eliminate) {
+      // The sequence s ← 6364136223846793005 s + 1442695040888963407 mod 2^64 from s = 1, as Rust and Python read it.
+      let s = 1n;
+      const step = () => (s = (s * 6364136223846793005n + 1442695040888963407n) % (1n << 64n));
+      const [m, n, budget] = name === "wide-matrix-64" ? [64, 64, 64] : [2, 4, 1024];
+      const entries = Array.from({ length: m * n }, () => {
+        if (name === "wide-matrix-64") return step() >> 44n;
+        let v = 0n;
+        for (let k = 0n; k < 500n; k++) v |= (k === 499n ? step() | (1n << 63n) : step()) << (64n * k);
+        return v;
+      });
+      const b = Array.from({ length: m }, (_, i) => BigInt(i + 1));
+      before = memory();
+      const a = new ground.wide.Matrix(m, n, entries, budget);
+      const e = ground.wide.eliminate(a);
+      const x = ground.wide.solve(a, b);
+      held = { sets: [a, e, x] };
+      if (e.rank !== m || !x.isSolved || ground.wide.verifyElimination(a, e).length !== 0
+          || ground.wide.verifySolution(a, b, x).length !== 0) {
+        throw new Error(`memory: ${name} found another elimination`);
+      }
+    } else {
+      line = false; // a release from before wide matrices
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

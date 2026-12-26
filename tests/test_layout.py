@@ -69,7 +69,9 @@ def js_classes(src=JS / "src"):
     for block in re.finditer(r"(?ms)^#\[wasm_bindgen\(js_class = (\w+)\)\]\nimpl (\w+) \{\n(.*?)^\}", source):
         name, rust, body = block.groups()
         entry = classes.setdefault(name, {"rust": rust, "members": set(), "settings": None})
-        for member in re.finditer(r"(?m)^(?:    #\[wasm_bindgen\(([^)]*)\)\]\n)?    pub fn (\w+)", body):
+        # The attribute runs to its closing parenthesis outside a quoted string: a TypeScript type such as
+        # "readonly (readonly WideRational[])[]" holds parentheses of its own.
+        for member in re.finditer(r'(?m)^(?:    #\[wasm_bindgen\(((?:[^)"]|"[^"]*")*)\)\]\n)?    pub fn (\w+)', body):
             attrs, fn = member.group(1) or "", member.group(2)
             named = re.search(r'\b(?:js_name|getter) = "?(\w+)', attrs)
             if "constructor" not in attrs:
