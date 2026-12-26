@@ -5,16 +5,20 @@
 //! - WIDE-INTEGER whole numbers of any size, under a stated budget of 64-bit limbs: [`WideInteger`], [`Division`], [`check_division`], [`DigitDivision`], [`divide_digits`], [`Root`], [`check_root`], [`DEFAULT_LIMBS`], [`MAX_LIMBS`], [`MAX_DIGITS`], implemented
 //! - WIDE-RATIONAL fractions of two wide whole numbers, in lowest terms, under the same budget: [`WideRational`], [`check_fraction`], [`check_nearest`], implemented
 //! - WIDE-FLOAT a wide fraction as a double in a chosen direction, a double as a wide fraction, each checked: [`Rounding`], [`Edge`], [`WideRational::to_f64`], [`WideRational::enclose_f64`], [`WideRational::from_f64`], [`f64_of`], [`nearest_f64_of`], [`check_f64`], [`check_f64_exact`], [`check_nearest_exact`], [`check_enclosure`], implemented
+//! - WIDE-ROUND an exact number to a whole number or a decimal place in a chosen direction, and a quotient by a chosen rounding, each checked: [`WideRational::whole`], [`WideRational::round_to`], [`WideInteger::div_rem_rounded`], [`whole_of`], [`round_of`], [`check_whole`], [`check_rounded`], [`check_division_rounded`], implemented
 //!
 //! A [`Rational`] holds two `i128` and refuses what passes them. A [`WideInteger`] holds as many
 //! 64-bit limbs as its value needs, up to the budget it was made with, and refuses a result that
 //! would need more with [`Error::BudgetSpent`]: nothing partial is returned and the operands are
 //! untouched. A result's budget is the smaller of its operands'. No value passes [`MAX_LIMBS`].
 //!
-//! Division is Euclidean: the remainder is never negative. Its one kernel, [`divide_digits`], takes
-//! the digit size as a parameter, so the code that runs on 64-bit limbs is the code tested on every
-//! dividend and divisor of a small base. A [`Division`] is checked by [`check_division`] and a
-//! fraction by [`check_fraction`], each by multiplication alone.
+//! [`WideInteger::div_rem`] is Euclidean: its remainder is never negative, and below the divisor's
+//! magnitude. [`WideInteger::div_rem_rounded`] gives the quotient a chosen [`Rounding`] gives, and
+//! its remainder takes the side that rounding gives, its magnitude below the divisor's. The one
+//! kernel, [`divide_digits`], takes the digit size as a parameter, so the code that runs on 64-bit
+//! limbs is the code tested on every dividend and divisor of a small base. A [`Division`] is
+//! checked by [`check_division`] and a fraction by [`check_fraction`], each by multiplication
+//! alone.
 //!
 //! [`WideInteger::sqrt_rem`] gives the floor of a square root with its remainder, checked by
 //! [`check_root`] with one product and one sum; [`WideRational::nearest_f64`] gives the nearest
@@ -27,6 +31,12 @@
 //! float's exact value. Each answer is checked by a checker written apart: [`check_f64`] for a
 //! float claimed by its bits, [`check_f64_exact`] for a float claimed by its exact value, and
 //! [`check_enclosure`] for the two ends.
+//!
+//! [`WideRational::whole`] gives the whole number a chosen [`Rounding`] gives of a fraction,
+//! [`WideRational::round_to`] the multiple of `10^−digits`, and [`whole_of`] and [`round_of`] the
+//! same for a [`Rational`]; each is checked by a checker written apart, [`check_whole`],
+//! [`check_rounded`] and [`check_division_rounded`], by the order of fractions and the side of the
+//! remainder.
 //!
 //! A [`WideRational`] is a fraction of two wide integers in lowest terms with a positive
 //! denominator, and it implements [`Scalar`], the one numeric trait.
@@ -668,7 +678,8 @@ impl fmt::Display for WideInteger {
     }
 }
 
-/// A quotient and a remainder: what [`WideInteger::div_rem`] returns and [`check_division`] checks.
+/// A quotient and a remainder: what [`WideInteger::div_rem`] returns and [`check_division`] checks,
+/// and what [`WideInteger::div_rem_rounded`] returns and [`check_division_rounded`] checks.
 ///
 /// # Example
 ///
@@ -686,7 +697,8 @@ impl fmt::Display for WideInteger {
 pub struct Division {
     /// The quotient.
     pub quotient: WideInteger,
-    /// The remainder: never negative, and below the divisor's magnitude.
+    /// The remainder, below the divisor's magnitude: never negative from `div_rem`, and from
+    /// `div_rem_rounded` on the side its rounding gives.
     pub remainder: WideInteger,
 }
 
@@ -1663,10 +1675,14 @@ pub fn check_nearest(value: &WideRational, claimed: f64) -> Result<bool, Error> 
     Ok(above && below)
 }
 
-/// A direction of rounding to a 64-bit float, as [`WideRational::to_f64`] takes it and the
-/// checkers [`check_f64`] and [`check_f64_exact`] hold it: the four rounding modes of IEEE 754 as
-/// Brent and Zimmermann (2010, §3.1.9) state them. The default is `NearestEven`, the rounding of
-/// [`WideRational::nearest_f64`].
+/// A direction of rounding: to a 64-bit float, as [`WideRational::to_f64`] takes it and the
+/// checkers [`check_f64`] and [`check_f64_exact`] hold it, the four rounding modes of IEEE 754 as
+/// Brent and Zimmermann (2010, §3.1.9) state them; and to a whole number, a decimal place or a
+/// quotient, as [`WideRational::whole`], [`WideRational::round_to`] and
+/// [`WideInteger::div_rem_rounded`] take it and [`check_whole`], [`check_rounded`] and
+/// [`check_division_rounded`] hold it, the floor, the ceiling, the truncation and the nearest
+/// whole number with a tie to the even one, as Boute (1992, p. 131) states the four. The default
+/// is `NearestEven`, the rounding of [`WideRational::nearest_f64`] and of `Rational::round`.
 ///
 /// # Example
 ///
@@ -1684,12 +1700,13 @@ pub fn check_nearest(value: &WideRational, claimed: f64) -> Result<bool, Error> 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Rounding {
-    /// The nearest float, and of two equally near the one whose last bit is 0.
+    /// The nearest, and of two equally near the even one: the float whose last bit is 0, or the
+    /// even whole number.
     #[default]
     NearestEven,
-    /// The largest float at or below the value: towards −∞.
+    /// The largest float, or whole number, at or below the value: towards −∞.
     Floor,
-    /// The smallest float at or above the value: towards +∞.
+    /// The smallest float, or whole number, at or above the value: towards +∞.
     Ceiling,
     /// Towards zero: `Floor` for a value at or above zero, `Ceiling` for one below it.
     TowardsZero,
@@ -2338,6 +2355,512 @@ pub fn check_enclosure(value: &WideRational, lo: f64, hi: f64, edge: Edge) -> Re
     }
     Ok(check_f64(value, lo, Rounding::Floor, edge)?
         && check_f64(value, hi, Rounding::Ceiling, edge)?)
+}
+
+/// The quotient `rounding` gives of `|n| / |d|`, for a quotient below zero where `negative`, by one
+/// long division of whole numbers rounded by its remainder: its magnitude, whether it was taken one
+/// above the truncated quotient, and the truncated division's remainder. `d` is not zero.
+fn rounded_quotient(
+    n: &[u64],
+    d: &[u64],
+    negative: bool,
+    rounding: Rounding,
+) -> (Vec<u64>, bool, Vec<u64>) {
+    let DigitDivision {
+        quotient,
+        remainder,
+        ..
+    } = long_division(n, d, 64);
+    // To nearest, up where the doubled remainder passes the divisor, and at a tie where the
+    // quotient is odd; truncated, never; lifted, wherever the remainder is not zero.
+    let up = match step_of(rounding, negative) {
+        Step::Nearest => match mag_cmp(&mag_add(&remainder, &remainder), d) {
+            Ordering::Greater => true,
+            Ordering::Equal => quotient.first().is_some_and(|&low| low % 2 == 1),
+            Ordering::Less => false,
+        },
+        Step::Truncate => false,
+        Step::Lift => !remainder.is_empty(),
+    };
+    let quotient = if up {
+        mag_add(&quotient, &[1])
+    } else {
+        quotient
+    };
+    (quotient, up, remainder)
+}
+
+/// `10^k` at `budget`, by squaring: `BudgetSpent` where it needs more limbs than the budget, from
+/// the exponent alone where `k` is at least `20·budget` (`10^20 > 2^64`), and otherwise by the
+/// checked product, the base squared only while a bit of `k` is left.
+fn ten_to(k: u32, budget: u32) -> Result<WideInteger, Error> {
+    if u64::from(k) >= 20 * u64::from(budget) {
+        return Err(Error::BudgetSpent { budget });
+    }
+    let (mut out, mut base, mut k) = (
+        WideInteger::small(1, budget),
+        WideInteger::small(10, budget),
+        k,
+    );
+    while k > 0 {
+        if k % 2 == 1 {
+            out = out.checked_mul(&base)?;
+        }
+        k /= 2;
+        if k > 0 {
+            base = base.checked_mul(&base)?;
+        }
+    }
+    Ok(out)
+}
+
+impl WideRational {
+    /// The whole number `rounding` gives of this fraction, at its budget: `Floor` the largest at
+    /// or below it, `Ceiling` the smallest at or above it, `TowardsZero` the one of the two nearer
+    /// zero, and `NearestEven` the nearest, of two equally near the even one.
+    ///
+    /// It is the quotient of the numerator by the denominator under that rounding, by one long
+    /// division of whole numbers rounded by its remainder. It never refuses: the result is no
+    /// larger in magnitude than the numerator.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::wide::{Rounding, WideRational};
+    ///
+    /// let v = WideRational::parse("-7/2", 64)?;
+    /// let whole = |r: Rounding| v.whole(r).to_i128();
+    /// assert_eq!(whole(Rounding::Floor)?, -4);
+    /// assert_eq!(whole(Rounding::Ceiling)?, -3);
+    /// assert_eq!(whole(Rounding::TowardsZero)?, -3);
+    /// // A tie goes to the even one.
+    /// assert_eq!(whole(Rounding::NearestEven)?, -4);
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn whole(&self, rounding: Rounding) -> WideInteger {
+        let negative = self.numerator.negative;
+        let (limbs, _, _) = rounded_quotient(
+            &self.numerator.limbs,
+            &self.denominator.limbs,
+            negative,
+            rounding,
+        );
+        // |p/q| rounded is at most ⌈|p|/q⌉ ≤ |p|, so it holds no more limbs than the numerator.
+        WideInteger {
+            negative: negative && !limbs.is_empty(),
+            limbs,
+            budget: self.numerator.budget,
+        }
+    }
+
+    /// The multiple of `10^−digits` that `rounding` gives of this fraction: the whole number of
+    /// `v·10^digits` over `10^digits`, a negative `digits` rounding to tens, hundreds and so on, as
+    /// `whole(v / 10^−digits)·10^−digits`. With `NearestEven` it is `Rational::round` for a wide
+    /// fraction.
+    ///
+    /// Refused with `BudgetSpent`, the value's budget, where `10^|digits|`, the scaled value in
+    /// lowest terms, or the result needs more limbs than that budget: the power from `|digits|`
+    /// alone where it is at least 20 times the budget, before anything is formed.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::wide::{Rounding, WideRational};
+    /// use fastwsp::Error;
+    ///
+    /// let w = |text: &str| WideRational::parse(text, 64);
+    /// assert_eq!(w("2/3")?.round_to(3, Rounding::Floor)?, w("333/500")?);
+    /// assert_eq!(w("2/3")?.round_to(3, Rounding::NearestEven)?, w("667/1000")?);
+    /// assert_eq!(w("1250")?.round_to(-2, Rounding::Ceiling)?, w("1300")?);
+    /// assert_eq!(w("1/3")?.round_to(1300, Rounding::Floor), Err(Error::BudgetSpent { budget: 64 }));
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn round_to(&self, digits: i32, rounding: Rounding) -> Result<WideRational, Error> {
+        let power = ten_to(digits.unsigned_abs(), self.budget())?;
+        let scale = WideRational::integer(&power);
+        let scaled = if digits >= 0 {
+            self.checked_mul(&scale)?
+        } else {
+            self.checked_div(&scale)?
+        };
+        let k = scaled.whole(rounding);
+        if digits >= 0 {
+            WideRational::new(&k, &power)
+        } else {
+            Ok(WideRational::integer(&k.checked_mul(&power)?))
+        }
+    }
+}
+
+impl WideInteger {
+    /// The quotient `rounding` gives of `self / divisor`, and the remainder
+    /// `self − divisor × quotient`, whose magnitude is below the divisor's: `Floor` takes the
+    /// remainder on the divisor's side, as Python's `divmod` does; `Ceiling` on the other side;
+    /// `TowardsZero` on the dividend's side, as Rust's `/` and `%` on integers and JavaScript's on
+    /// `BigInt` do; and `NearestEven` the remainder of least magnitude, of two equally small the
+    /// one whose quotient is even. [`WideInteger::div_rem`], the Euclidean division, is `Floor`
+    /// for a positive divisor and `Ceiling` for a negative one.
+    ///
+    /// A divisor of zero is `OutsideDomain`, operation "wide division"; a quotient or a remainder
+    /// of more limbs than the smaller budget is `BudgetSpent`, as `div_rem` refuses.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::wide::{Rounding, WideInteger};
+    ///
+    /// let (n, d) = (WideInteger::new(7, 64)?, WideInteger::new(-2, 64)?);
+    /// let pair = |r: Rounding| -> Result<(i128, i128), fastwsp::Error> {
+    ///     let q = n.div_rem_rounded(&d, r)?;
+    ///     Ok((q.quotient.to_i128()?, q.remainder.to_i128()?))
+    /// };
+    /// assert_eq!(pair(Rounding::Floor)?, (-4, -1));
+    /// assert_eq!(pair(Rounding::Ceiling)?, (-3, 1));
+    /// assert_eq!(pair(Rounding::TowardsZero)?, (7 / -2, 7 % -2));
+    /// assert_eq!(pair(Rounding::NearestEven)?, (-4, -1));
+    /// assert!(n.div_rem_rounded(&WideInteger::new(0, 64)?, Rounding::Floor).is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn div_rem_rounded(&self, divisor: &Self, rounding: Rounding) -> Result<Division, Error> {
+        if divisor.limbs.is_empty() {
+            return Err(Error::OutsideDomain {
+                operation: "wide division",
+                reason: "division by zero".into(),
+            });
+        }
+        let budget = self.budget.min(divisor.budget);
+        let negative = self.negative != divisor.negative;
+        let (quotient, up, remainder) =
+            rounded_quotient(&self.limbs, &divisor.limbs, negative, rounding);
+        // |n| = q·|d| + r with the truncated q; one above, the remainder is r − |d| on the side of
+        // the dividend, so |d| − r on the other side.
+        let (remainder_negative, remainder) = if up {
+            (!self.negative, mag_sub(&divisor.limbs, &remainder))
+        } else {
+            (self.negative, remainder)
+        };
+        Ok(Division {
+            quotient: Self::from_parts(negative, quotient, budget)?,
+            remainder: Self::from_parts(remainder_negative, remainder, budget)?,
+        })
+    }
+}
+
+/// The whole number `rounding` gives of `n / d` for a positive `d`: never past `i128`, since it is
+/// at most `⌈|n|/d⌉` in magnitude.
+fn whole_i128(n: i128, d: i128, rounding: Rounding) -> i128 {
+    let (floor, rest) = (n.div_euclid(d), n.rem_euclid(d));
+    let up = match rounding {
+        Rounding::Floor => false,
+        Rounding::Ceiling => rest != 0,
+        Rounding::TowardsZero => n < 0 && rest != 0,
+        Rounding::NearestEven => match rest.cmp(&(d - rest)) {
+            Ordering::Less => false,
+            Ordering::Greater => true,
+            Ordering::Equal => floor % 2 != 0,
+        },
+    };
+    // Where it rises the rest is not zero, so d ≥ 2 and floor < n/d ≤ i128::MAX / 2.
+    if up {
+        floor + 1
+    } else {
+        floor
+    }
+}
+
+/// The whole number `rounding` gives of a [`Rational`], as [`WideRational::whole`] gives it. It
+/// never refuses: the result is no larger in magnitude than the numerator, so it fits an `i128`,
+/// and it is `i128::MIN` only for `i128::MIN` itself. With `NearestEven` it is the numerator of
+/// `r.round(0)`.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::wide::{whole_of, Rounding};
+///
+/// let r = Rational::new(-1, 3)?;
+/// assert_eq!(whole_of(&r, Rounding::Floor), -1);
+/// assert_eq!(whole_of(&r, Rounding::Ceiling), 0);
+/// assert_eq!(whole_of(&Rational::new(5, 2)?, Rounding::NearestEven), 2);
+/// assert_eq!(whole_of(&Rational::integer(i128::MIN), Rounding::Floor), i128::MIN);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn whole_of(r: &Rational, rounding: Rounding) -> i128 {
+    whole_i128(r.numerator(), r.denominator(), rounding)
+}
+
+/// The multiple of `10^−digits` that `rounding` gives of a [`Rational`], a negative `digits`
+/// rounding to tens, hundreds and so on. With `NearestEven` it is `r.round(digits)`, and it
+/// refuses exactly where `Rational::round` refuses, in every direction, with its operation:
+/// `Overflow`, "rational rounding", where `10^|digits|` passes `i128`, and "rational
+/// multiplication" where the scaled value `r·10^digits` in lowest terms, or for a negative
+/// `digits` the result, passes it.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::Rational;
+/// use fastwsp::ground::wide::{round_of, Rounding};
+/// use fastwsp::Error;
+///
+/// let quarter = Rational::new(1, 4)?;
+/// assert_eq!(round_of(&quarter, 1, Rounding::Ceiling)?, Rational::new(3, 10)?);
+/// assert_eq!(round_of(&quarter, 1, Rounding::NearestEven)?, quarter.round(1)?);
+/// let big = Rational::integer(i128::MAX);
+/// assert_eq!(round_of(&big, -1, Rounding::Floor)?.numerator(), i128::MAX - 7);
+/// let refused = Err(Error::Overflow { operation: "rational multiplication" });
+/// assert_eq!(round_of(&big, -1, Rounding::Ceiling), refused);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn round_of(r: &Rational, digits: i32, rounding: Rounding) -> Result<Rational, Error> {
+    let scale = Rational::integer(10i128.checked_pow(digits.unsigned_abs()).ok_or(
+        Error::Overflow {
+            operation: "rational rounding",
+        },
+    )?);
+    let scaled = if digits >= 0 {
+        r.checked_mul(&scale)?
+    } else {
+        r.checked_div(&scale)?
+    };
+    let k = Rational::integer(whole_i128(
+        scaled.numerator(),
+        scaled.denominator(),
+        rounding,
+    ));
+    if digits >= 0 {
+        k.checked_div(&scale)
+    } else {
+        k.checked_mul(&scale)
+    }
+}
+
+/// The order of two signed magnitudes, a zero of either sign being zero: the checkers' own.
+fn signed_order(a: (bool, &[u64]), b: (bool, &[u64])) -> Ordering {
+    match (a.0 && !a.1.is_empty(), b.0 && !b.1.is_empty()) {
+        (false, true) => Ordering::Greater,
+        (true, false) => Ordering::Less,
+        (false, false) => mag_cmp(a.1, b.1),
+        (true, true) => mag_cmp(b.1, a.1),
+    }
+}
+
+/// Whether the whole number `c` is what `rounding` gives of `p / q`, for a positive `q`, by the
+/// order of fractions on products formed with no budget: `Floor` exactly when
+/// `c·q ≤ p < (c + 1)·q`, `Ceiling` when `(c − 1)·q < p ≤ c·q`, `TowardsZero` as `Floor` for
+/// `p ≥ 0` and `Ceiling` below, and `NearestEven` when `|2p − 2c·q| < q`, or `= q` with `c` even.
+/// Each condition is homogeneous in `(p, q)`, so the parts need not be in lowest terms.
+fn whole_holds(p: (bool, &[u64]), q: &[u64], c: (bool, &[u64]), rounding: Rounding) -> bool {
+    let cq = mag_mul(c.1, q);
+    // Floor's window: c·q ≤ p < (c + 1)·q.
+    let low = || {
+        let (negative, next) = signed_add(c.0, &cq, false, q);
+        signed_order((c.0, &cq), p) != Ordering::Greater
+            && signed_order(p, (negative, &next)) == Ordering::Less
+    };
+    // Ceiling's window: (c − 1)·q < p ≤ c·q.
+    let high = || {
+        let (negative, before) = signed_add(c.0, &cq, true, q);
+        signed_order((negative, &before), p) == Ordering::Less
+            && signed_order(p, (c.0, &cq)) != Ordering::Greater
+    };
+    match rounding {
+        Rounding::Floor => low(),
+        Rounding::Ceiling => high(),
+        Rounding::TowardsZero if p.0 && !p.1.is_empty() => high(),
+        Rounding::TowardsZero => low(),
+        Rounding::NearestEven => {
+            let (_, gap) = signed_add(p.0, p.1, !c.0, &cq);
+            match mag_cmp(&mag_add(&gap, &gap), q) {
+                Ordering::Less => true,
+                Ordering::Equal => c.1.first().is_none_or(|&low| low % 2 == 0),
+                Ordering::Greater => false,
+            }
+        }
+    }
+}
+
+/// Whether `claimed` is the whole number `rounding` gives of `value`, as [`WideRational::whole`]
+/// gives it.
+///
+/// It is written apart from the method and calls nothing of it: with `value = p/q`, it holds the
+/// claim `c` to the conditions of the direction by the order of fractions, `Floor` exactly when
+/// `c·q ≤ p < (c + 1)·q`, `Ceiling` when `(c − 1)·q < p ≤ c·q`, `TowardsZero` as `Floor` at or above
+/// zero and `Ceiling` below it, and `NearestEven` when `|2p − 2c·q| < q`, or `= q` with `c` even.
+/// The products are formed with no budget, at most `2·MAX_LIMBS + 1` limbs, so it never refuses.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_whole, Rounding, WideInteger, WideRational};
+///
+/// let v = WideRational::parse("5/2", 64)?;
+/// let w = |n: i128| WideInteger::new(n, 64);
+/// assert!(check_whole(&v, &w(2)?, Rounding::NearestEven)?);
+/// assert!(!check_whole(&v, &w(3)?, Rounding::NearestEven)?);
+/// assert!(check_whole(&v, &w(3)?, Rounding::Ceiling)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_whole(
+    value: &WideRational,
+    claimed: &WideInteger,
+    rounding: Rounding,
+) -> Result<bool, Error> {
+    let (p, q) = (value.numerator(), value.denominator());
+    Ok(whole_holds(
+        (p.negative, &p.limbs),
+        &q.limbs,
+        (claimed.negative, &claimed.limbs),
+        rounding,
+    ))
+}
+
+/// Whether `claimed` is the multiple of `10^−digits` that `rounding` gives of `value`, as
+/// [`WideRational::round_to`] gives it.
+///
+/// It is written apart from the method and calls nothing of it. First the claim `a/b` is held to
+/// the grid, from its own parts alone: for `digits ≥ 0`, `b` divides `10^digits`, and the claim at
+/// the grid's scale is `w = a·(10^digits / b)`; for a negative `digits`, `b` is 1 and `10^−digits`
+/// divides `a`, and `w = a / 10^−digits`; each division is [`WideInteger::div_rem`] at
+/// [`MAX_LIMBS`], the number type's own. A claim off the grid is false. Then `w` is held to
+/// `p·10^digits / q`, or `p / (q·10^−digits)`, as [`check_whole`] holds a claim, with every product
+/// formed with no budget, at most `3·MAX_LIMBS + 1` limbs.
+///
+/// `BudgetSpent { budget: 4096 }` where `10^|digits|` passes the ceiling, `|digits|` above 78,913,
+/// as `round_to` decides it at [`MAX_LIMBS`]; it refuses nothing else.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_rounded, Rounding, WideRational};
+///
+/// let w = |text: &str| WideRational::parse(text, 64);
+/// let third = w("1/3")?;
+/// assert!(check_rounded(&third, 1, &w("3/10")?, Rounding::Floor)?);
+/// assert!(!check_rounded(&third, 1, &w("2/5")?, Rounding::Floor)?);
+/// // A third is within the window, but it is not on the grid of tenths.
+/// assert!(!check_rounded(&third, 1, &third, Rounding::Floor)?);
+/// assert!(check_rounded(&third, i32::MAX, &third, Rounding::Floor).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_rounded(
+    value: &WideRational,
+    digits: i32,
+    claimed: &WideRational,
+    rounding: Rounding,
+) -> Result<bool, Error> {
+    // 10^|digits| at the ceiling by squaring, refused where it passes the ceiling: from the
+    // exponent alone at 20·MAX_LIMBS and above, otherwise by the checked product.
+    let mut left = digits.unsigned_abs();
+    if u64::from(left) >= 20 * u64::from(MAX_LIMBS) {
+        return Err(Error::BudgetSpent { budget: MAX_LIMBS });
+    }
+    let (mut power, mut base) = (
+        WideInteger::new(1, MAX_LIMBS)?,
+        WideInteger::new(10, MAX_LIMBS)?,
+    );
+    while left > 0 {
+        if left % 2 == 1 {
+            power = power.checked_mul(&base)?;
+        }
+        left /= 2;
+        if left > 0 {
+            base = base.checked_mul(&base)?;
+        }
+    }
+    // (1) The claim on the grid, read from its own parts.
+    let (a, b) = (claimed.numerator(), claimed.denominator());
+    let (w_negative, w) = if digits >= 0 {
+        let share = power.div_rem(&b.with_budget(MAX_LIMBS)?)?;
+        if share.remainder.signum() != 0 {
+            return Ok(false);
+        }
+        (a.negative, mag_mul(&a.limbs, &share.quotient.limbs))
+    } else {
+        if b.limbs != [1] {
+            return Ok(false);
+        }
+        let share = a.with_budget(MAX_LIMBS)?.div_rem(&power)?;
+        if share.remainder.signum() != 0 {
+            return Ok(false);
+        }
+        (share.quotient.negative, share.quotient.limbs)
+    };
+    // (2) The window, at the grid's scale.
+    let (p, q) = (value.numerator(), value.denominator());
+    Ok(if digits >= 0 {
+        let scaled = mag_mul(&p.limbs, &power.limbs);
+        whole_holds((p.negative, &scaled), &q.limbs, (w_negative, &w), rounding)
+    } else {
+        let scaled = mag_mul(&q.limbs, &power.limbs);
+        whole_holds((p.negative, &p.limbs), &scaled, (w_negative, &w), rounding)
+    })
+}
+
+/// Whether `claimed` is the quotient `rounding` gives of `dividend / divisor`, with its remainder,
+/// as [`WideInteger::div_rem_rounded`] gives it.
+///
+/// It is written apart from the method and calls nothing of it: the remainder `r` is below the
+/// divisor `d` in magnitude and on the side of the direction, `Floor` zero or of the sign of `d`,
+/// `Ceiling` zero or of the other sign, `TowardsZero` zero or of the sign of the dividend, and
+/// `NearestEven` with `2|r| < |d|`, or `2|r| = |d|` and the quotient even; then
+/// `dividend = d × quotient + r`, the product formed with no budget. A divisor of zero is
+/// `OutsideDomain`, operation "wide division"; it refuses nothing else.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_division_rounded, Division, Rounding, WideInteger};
+///
+/// let w = |n: i128| WideInteger::new(n, 64);
+/// let (n, d) = (w(7)?, w(2)?);
+/// assert!(check_division_rounded(&n, &d, &Division::new(w(4)?, w(-1)?), Rounding::Ceiling)?);
+/// // 7 = 2·4 − 1 holds as arithmetic, and is refused: a floor's remainder has the divisor's sign.
+/// assert!(!check_division_rounded(&n, &d, &Division::new(w(4)?, w(-1)?), Rounding::Floor)?);
+/// assert!(check_division_rounded(&n, &w(0)?, &Division::new(w(0)?, w(7)?), Rounding::Floor).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_division_rounded(
+    dividend: &WideInteger,
+    divisor: &WideInteger,
+    claimed: &Division,
+    rounding: Rounding,
+) -> Result<bool, Error> {
+    if divisor.signum() == 0 {
+        return Err(Error::OutsideDomain {
+            operation: "wide division",
+            reason: "division by zero".into(),
+        });
+    }
+    let (q, r) = (&claimed.quotient, &claimed.remainder);
+    // |r| < |d|, and r on the side the direction gives, before any product.
+    if mag_cmp(&r.limbs, &divisor.limbs) != Ordering::Less {
+        return Ok(false);
+    }
+    let side = r.signum() == 0
+        || match rounding {
+            Rounding::Floor => r.negative == divisor.negative,
+            Rounding::Ceiling => r.negative != divisor.negative,
+            Rounding::TowardsZero => r.negative == dividend.negative,
+            Rounding::NearestEven => match mag_cmp(&mag_add(&r.limbs, &r.limbs), &divisor.limbs) {
+                Ordering::Less => true,
+                Ordering::Equal => q.limbs.first().is_none_or(|&low| low % 2 == 0),
+                Ordering::Greater => false,
+            },
+        };
+    if !side {
+        return Ok(false);
+    }
+    // dividend = d·q + r, with no budget on the product.
+    let product = mag_mul(&divisor.limbs, &q.limbs);
+    let (negative, sum) = signed_add(
+        divisor.negative != q.negative,
+        &product,
+        r.negative,
+        &r.limbs,
+    );
+    Ok(signed_order((negative, &sum), (dividend.negative, &dividend.limbs)) == Ordering::Equal)
 }
 
 #[cfg(test)]
@@ -4867,5 +5390,863 @@ mod tests {
         assert_eq!(x, 0.7916666666666666);
         assert_eq!(check_nearest_exact(&share, &exact(x)), Ok(true));
         assert_eq!(check_nearest_exact(&share, &share), Ok(false));
+    }
+
+    /// The directions in the order of the worked figures: floor, ceiling, towards zero, nearest.
+    const FCTN: [Rounding; 4] = [
+        Rounding::Floor,
+        Rounding::Ceiling,
+        Rounding::TowardsZero,
+        Rounding::NearestEven,
+    ];
+
+    /// The worked whole numbers: the value, and its whole number in the four directions of `FCTN`.
+    fn worked_wholes() -> Vec<(WideRational, [WideInteger; 4])> {
+        let two_100 = power(100);
+        let two_99 = power(99);
+        let one = m(1);
+        let w11 = |last: &str| p(&format!("-567137278201564105772291012386280352{last}"));
+        let rows: Vec<(WideRational, [WideInteger; 4])> = vec![
+            (r("-7/2"), [m(-4), m(-3), m(-3), m(-4)]),
+            (r("5/2"), [m(2), m(3), m(2), m(2)]),
+            (r("7/2"), [m(3), m(4), m(3), m(4)]),
+            (r("-5/2"), [m(-3), m(-2), m(-2), m(-2)]),
+            (r("1/3"), [m(0), m(1), m(0), m(0)]),
+            (r("-1/3"), [m(-1), m(0), m(0), m(0)]),
+            (r("0"), [m(0), m(0), m(0), m(0)]),
+            {
+                let v = two_100.checked_add(&one).unwrap();
+                (
+                    WideRational::integer(&v),
+                    [v.clone(), v.clone(), v.clone(), v],
+                )
+            },
+            (
+                q(&two_100.checked_add(&one).unwrap(), &m(2)),
+                [
+                    two_99.clone(),
+                    two_99.checked_add(&one).unwrap(),
+                    two_99.clone(),
+                    two_99.clone(),
+                ],
+            ),
+            (
+                q(&m(i128::MAX), &m(2)),
+                [
+                    power(126).checked_sub(&one).unwrap(),
+                    power(126),
+                    power(126).checked_sub(&one).unwrap(),
+                    power(126),
+                ],
+            ),
+            (
+                q(&m(i128::MIN), &m(3)),
+                [w11("43"), w11("42"), w11("42"), w11("43")],
+            ),
+        ];
+        rows
+    }
+
+    /// The worked decimal places: the value, the places, and the four answers of `FCTN`.
+    fn worked_places() -> Vec<(WideRational, i32, [WideRational; 4])> {
+        [
+            ("1/4", 1, ["1/5", "3/10", "1/5", "1/5"]),
+            ("-1/4", 1, ["-3/10", "-1/5", "-1/5", "-1/5"]),
+            ("1250", -2, ["1200", "1300", "1200", "1200"]),
+            ("-1250", -2, ["-1300", "-1200", "-1200", "-1200"]),
+            ("2/3", 3, ["333/500", "667/1000", "333/500", "667/1000"]),
+            (
+                "-2/3",
+                3,
+                ["-667/1000", "-333/500", "-333/500", "-667/1000"],
+            ),
+            ("3/200", 2, ["1/100", "1/50", "1/100", "1/50"]),
+            ("1/40", 2, ["1/50", "3/100", "1/50", "1/50"]),
+        ]
+        .into_iter()
+        .map(|(v, d, answers)| (r(v), d, answers.map(r)))
+        .collect()
+    }
+
+    /// The worked quotients: dividend, divisor, the Euclidean pair, and the four pairs of `FCTN`.
+    #[allow(clippy::type_complexity)]
+    fn worked_quotients() -> Vec<(WideInteger, WideInteger, Division, [Division; 4])> {
+        let d = |q: WideInteger, r: i128| Division::new(q, m(r));
+        let small = |n: i128, dv: i128, e: (i128, i128), rows: [(i128, i128); 4]| {
+            (m(n), m(dv), d(m(e.0), e.1), rows.map(|(q, r)| d(m(q), r)))
+        };
+        let big = p("-422550200076076467165567735126");
+        let big_up = p("-422550200076076467165567735125");
+        vec![
+            small(-7, 2, (-4, 1), [(-4, 1), (-3, -1), (-3, -1), (-4, 1)]),
+            small(7, -2, (-3, 1), [(-4, -1), (-3, 1), (-3, 1), (-4, -1)]),
+            small(-7, -2, (4, 1), [(3, -1), (4, 1), (3, -1), (4, 1)]),
+            small(7, 2, (3, 1), [(3, 1), (4, -1), (3, 1), (4, -1)]),
+            small(-6, 4, (-2, 2), [(-2, 2), (-1, -2), (-1, -2), (-2, 2)]),
+            small(6, -4, (-1, 2), [(-2, -2), (-1, 2), (-1, 2), (-2, -2)]),
+            small(-5, 10, (-1, 5), [(-1, 5), (0, -5), (0, -5), (0, -5)]),
+            small(15, 10, (1, 5), [(1, 5), (2, -5), (1, 5), (2, -5)]),
+            (
+                power(100).checked_add(&m(1)).unwrap().negated(),
+                m(3),
+                d(big.clone(), 1),
+                [
+                    d(big.clone(), 1),
+                    d(big_up.clone(), -2),
+                    d(big_up, -2),
+                    d(big, 1),
+                ],
+            ),
+        ]
+    }
+
+    /// Ten to the `k` as a fraction, for a whole `k` of either sign.
+    fn tenth_power(k: i32) -> WideRational {
+        let ten_k = (0..k.unsigned_abs()).fold(m(1), |x, _| x.checked_mul(&m(10)).unwrap());
+        if k >= 0 {
+            WideRational::integer(&ten_k)
+        } else {
+            q(&m(1), &ten_k)
+        }
+    }
+
+    #[test]
+    fn the_rounding_checkers_pass_the_worked_figures_and_refuse_their_neighbours() {
+        for (v, answers) in worked_wholes() {
+            for (rounding, c) in FCTN.iter().zip(&answers) {
+                assert_eq!(check_whole(&v, c, *rounding), Ok(true), "{v} {rounding:?}");
+                for k in [-2, -1, 1, 2] {
+                    let other = c.checked_add(&m(k)).unwrap();
+                    assert_eq!(check_whole(&v, &other, *rounding), Ok(false), "{v} {other}");
+                }
+            }
+        }
+        for (v, d, answers) in worked_places() {
+            let step = tenth_power(-d);
+            let fine = tenth_power(-d - 1);
+            for (rounding, c) in FCTN.iter().zip(&answers) {
+                assert_eq!(
+                    check_rounded(&v, d, c, *rounding),
+                    Ok(true),
+                    "{v} {d} {rounding:?}"
+                );
+                for off in [step.clone(), step.negated(), fine.clone(), fine.negated()] {
+                    let other = c.checked_add(&off).unwrap();
+                    assert_eq!(
+                        check_rounded(&v, d, &other, *rounding),
+                        Ok(false),
+                        "{v} {other}"
+                    );
+                }
+            }
+        }
+        for (n, d, _, answers) in worked_quotients() {
+            for (rounding, c) in FCTN.iter().zip(&answers) {
+                assert_eq!(
+                    check_division_rounded(&n, &d, c, *rounding),
+                    Ok(true),
+                    "{n} {d}"
+                );
+                // The other directions' answers, where they differ, and a quotient a step away.
+                for o in &answers {
+                    if o != c {
+                        assert_eq!(check_division_rounded(&n, &d, o, *rounding), Ok(false));
+                    }
+                }
+                for k in [-1, 1] {
+                    let q2 = c.quotient.checked_add(&m(k)).unwrap();
+                    let r2 = c
+                        .remainder
+                        .checked_sub(&d.checked_mul(&m(k)).unwrap())
+                        .unwrap();
+                    let o = Division::new(q2, r2);
+                    assert_eq!(check_division_rounded(&n, &d, &o, *rounding), Ok(false));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_rounding_methods_give_the_worked_figures() {
+        for (v, answers) in worked_wholes() {
+            for (rounding, c) in FCTN.iter().zip(&answers) {
+                assert_eq!(&v.whole(*rounding), c, "{v} {rounding:?}");
+                assert_eq!(v.whole(*rounding).budget(), v.budget());
+                assert_eq!(
+                    &v.round_to(0, *rounding).unwrap(),
+                    &WideRational::integer(c)
+                );
+                if let Ok(exact) = v.to_rational() {
+                    assert_eq!(whole_of(&exact, *rounding), c.to_i128().unwrap());
+                }
+            }
+        }
+        for (v, d, answers) in worked_places() {
+            for (rounding, c) in FCTN.iter().zip(&answers) {
+                assert_eq!(
+                    &v.round_to(d, *rounding).unwrap(),
+                    c,
+                    "{v} {d} {rounding:?}"
+                );
+                let exact = v.to_rational().unwrap();
+                assert_eq!(
+                    round_of(&exact, d, *rounding).unwrap(),
+                    c.to_rational().unwrap()
+                );
+            }
+        }
+        for (n, d, euclidean, answers) in worked_quotients() {
+            assert_eq!(n.div_rem(&d).unwrap(), euclidean);
+            for (rounding, c) in FCTN.iter().zip(&answers) {
+                assert_eq!(
+                    &n.div_rem_rounded(&d, *rounding).unwrap(),
+                    c,
+                    "{n} {d} {rounding:?}"
+                );
+            }
+        }
+        // The default is the released tie to the even one.
+        assert_eq!(Rounding::default(), Rounding::NearestEven);
+    }
+
+    #[test]
+    fn the_rounding_checkers_decide_every_claim_near_the_answer() {
+        for num in -40i128..=40 {
+            for den in 1..=9 {
+                let v = q(&m(num), &m(den));
+                for rounding in FCTN {
+                    let answer = v.whole(rounding);
+                    for k in -3..=3 {
+                        let c = answer.checked_add(&m(k)).unwrap();
+                        assert_eq!(check_whole(&v, &c, rounding), Ok(k == 0), "{v} {c}");
+                    }
+                }
+            }
+        }
+        for num in -30i128..=30 {
+            for den in 1..=8 {
+                let v = q(&m(num), &m(den));
+                for d in -2..=2 {
+                    let fine = tenth_power(-d - 1);
+                    for rounding in FCTN {
+                        let answer = v.round_to(d, rounding).unwrap();
+                        // Claims a tenth of a step apart: on the grid every tenth one.
+                        for k in -19i128..=19 {
+                            let c = answer
+                                .checked_add(&fine.checked_mul(&q(&m(k), &m(1))).unwrap())
+                                .unwrap();
+                            assert_eq!(
+                                check_rounded(&v, d, &c, rounding),
+                                Ok(k == 0),
+                                "{v} {d} {c}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        for n in -30i128..=30 {
+            for d in -7i128..=7 {
+                if d == 0 {
+                    continue;
+                }
+                for rounding in FCTN {
+                    let answer = m(n).div_rem_rounded(&m(d), rounding).unwrap();
+                    let q0 = answer.quotient.to_i128().unwrap();
+                    for q1 in q0 - 3..=q0 + 3 {
+                        for shift in -1..=1 {
+                            let claim = Division::new(m(q1), m(n - d * q1 + shift));
+                            let truth = q1 == q0 && shift == 0;
+                            assert_eq!(
+                                check_division_rounded(&m(n), &m(d), &claim, rounding),
+                                Ok(truth),
+                                "{n} {d} {rounding:?} {q1} {shift}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The values the laws of rounding are held on: small fractions, the ends of `i128` over small
+    /// denominators, and seeded fractions of up to `limbs` limbs a part.
+    fn rounding_sample(rounds: usize, limbs: usize) -> Vec<WideRational> {
+        let mut out = Vec::new();
+        for num in -12i128..=12 {
+            for den in 1..=6 {
+                out.push(q(&m(num), &m(den)));
+            }
+        }
+        for e in EXTREMES {
+            for den in [1, 2, 3, 7] {
+                out.push(q(&m(e), &m(den)));
+            }
+        }
+        let mut words = Words(2_026_122_601);
+        for _ in 0..rounds {
+            let (a, b) = (words.wide(limbs), words.wide(limbs));
+            if b.signum() != 0 {
+                out.push(q(&a, &b));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn whole_numbers_keep_their_laws_of_order_sign_shift_and_places() {
+        let rounds = if cfg!(debug_assertions) { 200 } else { 2_000 };
+        let sample = rounding_sample(rounds, 8);
+        let half = q(&m(1), &m(2));
+        for v in &sample {
+            let [fl, ce, tz, ne] = FCTN.map(|rounding| v.whole(rounding));
+            let as_fraction = |x: &WideInteger| WideRational::integer(x);
+            // L3: order.
+            assert!(as_fraction(&fl) <= *v && *v <= as_fraction(&ce), "{v}");
+            let is_whole = v.denominator().limbs == [1];
+            let gap = ce.checked_sub(&fl).unwrap();
+            assert_eq!(gap, m(if is_whole { 0 } else { 1 }), "{v}");
+            assert_eq!(
+                tz,
+                if v.numerator().signum() >= 0 {
+                    fl.clone()
+                } else {
+                    ce.clone()
+                }
+            );
+            assert!(ne == fl || ne == ce);
+            let distance = v.checked_sub(&as_fraction(&ne)).unwrap();
+            let distance = if distance.numerator().signum() < 0 {
+                distance.negated()
+            } else {
+                distance
+            };
+            assert!(distance <= half, "{v}");
+            if distance == half {
+                assert_eq!(ne.limbs.first().copied().unwrap_or(0) % 2, 0, "{v}");
+            }
+            // L4: sign.
+            let minus = v.negated();
+            assert_eq!(minus.whole(Rounding::Floor), ce.negated());
+            assert_eq!(minus.whole(Rounding::Ceiling), fl.negated());
+            assert_eq!(minus.whole(Rounding::TowardsZero), tz.negated());
+            assert_eq!(minus.whole(Rounding::NearestEven), ne.negated());
+            // L5: whole shifts.
+            for k in [-3i128, -2, -1, 1, 2, 3] {
+                let shifted = v.checked_add(&WideRational::integer(&m(k))).unwrap();
+                for rounding in FCTN {
+                    let holds = match rounding {
+                        Rounding::NearestEven => k % 2 == 0 || distance != half,
+                        Rounding::TowardsZero => {
+                            (v.numerator().signum() >= 0 && shifted.numerator().signum() >= 0)
+                                || (v.numerator().signum() <= 0
+                                    && shifted.numerator().signum() <= 0)
+                        }
+                        _ => true,
+                    };
+                    if holds {
+                        assert_eq!(
+                            shifted.whole(rounding),
+                            v.whole(rounding).checked_add(&m(k)).unwrap(),
+                            "{v} {k} {rounding:?}"
+                        );
+                    }
+                }
+            }
+            // L7: decimal places are whole numbers at the scale of the grid.
+            for d in [-3, -1, 0, 1, 2, 5] {
+                let scale = tenth_power(d);
+                for rounding in FCTN {
+                    let Ok(placed) = v.round_to(d, rounding) else {
+                        continue;
+                    };
+                    let k = v.checked_mul(&scale).unwrap().whole(rounding);
+                    assert_eq!(
+                        placed,
+                        WideRational::integer(&k).checked_div(&scale).unwrap()
+                    );
+                }
+            }
+            assert_eq!(v.round_to(0, Rounding::Floor).unwrap(), as_fraction(&fl));
+        }
+        // L6: monotone, on the sample in order.
+        let mut sorted = sample.clone();
+        sorted.sort();
+        for pair in sorted.windows(2) {
+            for rounding in FCTN {
+                assert!(pair[0].whole(rounding) <= pair[1].whole(rounding));
+                for d in [-2, 0, 3] {
+                    if let (Ok(a), Ok(b)) =
+                        (pair[0].round_to(d, rounding), pair[1].round_to(d, rounding))
+                    {
+                        assert!(a <= b, "{} {} {d}", pair[0], pair[1]);
+                    }
+                }
+            }
+        }
+        // F4: two decimals enclose the value, a step apart unless equal.
+        for v in sample.iter().skip(150) {
+            for d in [-5, 0, 7, 30] {
+                let (Ok(lo), Ok(hi)) = (
+                    v.round_to(d, Rounding::Floor),
+                    v.round_to(d, Rounding::Ceiling),
+                ) else {
+                    continue;
+                };
+                assert!(lo <= *v && *v <= hi);
+                if lo != hi {
+                    assert_eq!(hi.checked_sub(&lo).unwrap(), tenth_power(-d));
+                }
+            }
+        }
+    }
+
+    /// The quotient each direction gives of two `i128`, by its definition written here: the floor
+    /// of `n/d` and the fraction above it, as a share of `|d|`, read from Euclid's division, then
+    /// the candidate the direction takes. Not for `i128::MIN` by −1.
+    fn defined_quotient(n: i128, d: i128, rounding: Rounding) -> (i128, i128) {
+        let (euclid, rest) = (n.div_euclid(d), n.rem_euclid(d));
+        // n/d = euclid + rest/d: for d < 0 a rest above zero puts the floor one lower.
+        let (floor, above) = if d > 0 || rest == 0 {
+            (euclid, rest.unsigned_abs())
+        } else {
+            (euclid - 1, d.unsigned_abs() - rest.unsigned_abs())
+        };
+        let ceiling = if above == 0 { floor } else { floor + 1 };
+        let q = match rounding {
+            Rounding::Floor => floor,
+            Rounding::Ceiling => ceiling,
+            Rounding::TowardsZero => {
+                if floor < 0 {
+                    ceiling
+                } else {
+                    floor
+                }
+            }
+            Rounding::NearestEven => match (2 * above).cmp(&d.unsigned_abs()) {
+                Ordering::Less => floor,
+                Ordering::Greater => ceiling,
+                Ordering::Equal => {
+                    if floor % 2 == 0 {
+                        floor
+                    } else {
+                        ceiling
+                    }
+                }
+            },
+        };
+        // The remainder fits i128 though d·q may not: the wrapping steps give it exactly.
+        (q, n.wrapping_sub(d.wrapping_mul(q)))
+    }
+
+    #[test]
+    fn quotients_keep_boutes_conditions_and_the_hosts_results() {
+        let pair = |x: &Division| {
+            (
+                x.quotient.to_i128().unwrap(),
+                x.remainder.to_i128().unwrap(),
+            )
+        };
+        // Every small dividend and divisor, against the definitions and the host's / and %.
+        for n in -60i128..=60 {
+            for d in -9i128..=9 {
+                if d == 0 {
+                    continue;
+                }
+                for rounding in FCTN {
+                    let got = m(n).div_rem_rounded(&m(d), rounding).unwrap();
+                    assert_eq!(
+                        pair(&got),
+                        defined_quotient(n, d, rounding),
+                        "{n} {d} {rounding:?}"
+                    );
+                    assert_eq!(got.quotient, q(&m(n), &m(d)).whole(rounding));
+                }
+                assert_eq!(
+                    pair(&m(n).div_rem_rounded(&m(d), Rounding::TowardsZero).unwrap()),
+                    (n / d, n % d)
+                );
+                let euclid = m(n).div_rem(&m(d)).unwrap();
+                let by_sign = if d > 0 {
+                    Rounding::Floor
+                } else {
+                    Rounding::Ceiling
+                };
+                assert_eq!(euclid, m(n).div_rem_rounded(&m(d), by_sign).unwrap());
+            }
+        }
+        // The ends of i128, by every small and extreme divisor.
+        for n in EXTREMES {
+            for d in EXTREMES.iter().copied().chain([2, -2, 3, -3, 10, -7]) {
+                if d == 0 {
+                    continue;
+                }
+                for rounding in FCTN {
+                    let got = m(n).div_rem_rounded(&m(d), rounding).unwrap();
+                    if n == i128::MIN && d == -1 {
+                        // Rust's / and % overflow here; the quotient is 2^127, past i128.
+                        assert_eq!(got.quotient, power(127));
+                        assert_eq!(got.remainder, m(0));
+                        continue;
+                    }
+                    assert_eq!(
+                        pair(&got),
+                        defined_quotient(n, d, rounding),
+                        "{n} {d} {rounding:?}"
+                    );
+                    if rounding == Rounding::TowardsZero {
+                        assert_eq!(pair(&got), (n / d, n % d));
+                    }
+                }
+            }
+        }
+        // Seeded wide numbers: Boute's three conditions, the quotient the whole number of n/d, the
+        // remainder's side, and div_rem as Floor or Ceiling by the divisor's sign.
+        let (rounds, limbs) = if cfg!(debug_assertions) {
+            (150, 16)
+        } else {
+            (1_500, 64)
+        };
+        let mut words = Words(2_026_122_602);
+        for _ in 0..rounds {
+            let (n, d) = (words.wide(limbs), words.wide(limbs));
+            if d.signum() == 0 {
+                continue;
+            }
+            let v = q(&n, &d);
+            for rounding in FCTN {
+                let got = n.div_rem_rounded(&d, rounding).unwrap();
+                assert_eq!(got.quotient, v.whole(rounding));
+                let back = d
+                    .checked_mul(&got.quotient)
+                    .unwrap()
+                    .checked_add(&got.remainder)
+                    .unwrap();
+                assert_eq!(back, n);
+                let (r, dm) = (&got.remainder.limbs, &d.limbs);
+                assert_eq!(mag_cmp(r, dm), Ordering::Less);
+                if got.remainder.signum() != 0 {
+                    match rounding {
+                        Rounding::Floor => assert_eq!(got.remainder.signum(), d.signum()),
+                        Rounding::Ceiling => assert_eq!(got.remainder.signum(), -d.signum()),
+                        Rounding::TowardsZero => assert_eq!(got.remainder.signum(), n.signum()),
+                        Rounding::NearestEven => {
+                            assert_ne!(mag_cmp(&mag_add(r, r), dm), Ordering::Greater)
+                        }
+                    }
+                }
+                assert_eq!(check_division_rounded(&n, &d, &got, rounding), Ok(true));
+            }
+            let by_sign = if d.signum() > 0 {
+                Rounding::Floor
+            } else {
+                Rounding::Ceiling
+            };
+            assert_eq!(
+                n.div_rem(&d).unwrap(),
+                n.div_rem_rounded(&d, by_sign).unwrap()
+            );
+        }
+        // Refused as div_rem refuses: a divisor of zero, and a quotient past the smaller budget.
+        for rounding in FCTN {
+            outside(m(7).div_rem_rounded(&m(0), rounding), "wide division");
+            let wide = power(200).with_budget(4).unwrap();
+            let narrow = WideInteger::new(3, 1).unwrap();
+            assert_eq!(wide.div_rem_rounded(&narrow, rounding), Err(spent(1)));
+            assert_eq!(wide.div_rem(&narrow), Err(spent(1)));
+            outside(
+                check_division_rounded(&m(7), &m(0), &Division::new(m(0), m(7)), rounding),
+                "wide division",
+            );
+        }
+    }
+
+    #[test]
+    fn a_rational_rounds_as_rational_round_and_as_a_wide_fraction() {
+        let mut values: Vec<Rational> = Vec::new();
+        for e in EXTREMES {
+            for den in [1, 2, 3, 7, 10, 1 << 64, i128::MAX] {
+                values.push(Rational::new(e, den).unwrap());
+            }
+        }
+        for num in -30i128..=30 {
+            for den in 1..=12 {
+                values.push(Rational::new(num, den).unwrap());
+            }
+        }
+        let mut words = Words(2_026_122_603);
+        let rounds = if cfg!(debug_assertions) { 300 } else { 3_000 };
+        for _ in 0..rounds {
+            let shift = words.next() % 127;
+            let a = (words.next() as i128 | (words.next() as i128) << 64) >> shift;
+            let b = (words.next() as i128 & i128::MAX) >> (words.next() % 127);
+            if b != 0 {
+                values.push(Rational::new(a, b).unwrap());
+            }
+        }
+        for r in &values {
+            let wide2 = WideRational::from_rational(r, 2).unwrap();
+            let wide64 = WideRational::from_rational(r, 64).unwrap();
+            // L1 for whole numbers, and L2.
+            assert_eq!(
+                whole_of(r, Rounding::NearestEven),
+                r.round(0).unwrap().numerator()
+            );
+            for rounding in FCTN {
+                assert_eq!(
+                    whole_of(r, rounding),
+                    wide2.whole(rounding).to_i128().unwrap(),
+                    "{r}"
+                );
+            }
+            for d in -40..=40 {
+                // L1: the default is Rational::round, refusing where it refuses, with its error.
+                assert_eq!(round_of(r, d, Rounding::NearestEven), r.round(d), "{r} {d}");
+                for rounding in FCTN {
+                    let one = round_of(r, d, rounding);
+                    let two = wide2.round_to(d, rounding);
+                    if let Ok(x) = &one {
+                        // L2: wherever round_of answers, two limbs answer with it.
+                        assert_eq!(
+                            two.as_ref().map(|y| y.to_rational().unwrap()),
+                            Ok(*x),
+                            "{r} {d}"
+                        );
+                        assert_eq!(
+                            wide64.round_to(d, rounding).unwrap().to_rational().unwrap(),
+                            *x
+                        );
+                    } else {
+                        assert!(matches!(one, Err(Error::Overflow { .. })), "{one:?}");
+                    }
+                }
+            }
+        }
+        // The refusals of Rational::round, by their operations, in every direction.
+        let big = Rational::integer(i128::MAX);
+        let third = Rational::new(1, 3).unwrap();
+        let multiplication = Err(Error::Overflow {
+            operation: "rational multiplication",
+        });
+        let rounding_op = Err(Error::Overflow {
+            operation: "rational rounding",
+        });
+        for rounding in FCTN {
+            assert_eq!(round_of(&big, 1, rounding), multiplication);
+            assert_eq!(round_of(&third, 39, rounding), rounding_op);
+            assert_eq!(round_of(&third, -39, rounding), rounding_op);
+            assert_eq!(round_of(&third, i32::MIN, rounding), rounding_op);
+            assert_eq!(round_of(&third, i32::MAX, rounding), rounding_op);
+            assert_eq!(round_of(&Rational::ZERO, 38, rounding), Ok(Rational::ZERO));
+            assert_eq!(whole_of(&Rational::integer(i128::MIN), rounding), i128::MIN);
+            assert_eq!(whole_of(&big, rounding), i128::MAX);
+        }
+        let floor = Rational::integer(i128::MAX - 7);
+        assert_eq!(round_of(&big, -1, Rounding::Floor), Ok(floor));
+        assert_eq!(round_of(&big, -1, Rounding::TowardsZero), Ok(floor));
+        assert_eq!(round_of(&big, -1, Rounding::Ceiling), multiplication);
+        assert_eq!(round_of(&big, -1, Rounding::NearestEven), multiplication);
+        assert_eq!(
+            round_of(&third, 38, Rounding::Floor).unwrap().denominator(),
+            10i128.pow(38)
+        );
+        // A value at the end of i128 to one place is refused, though as a wide fraction its
+        // answer is the value itself.
+        let wide_big = WideRational::from_rational(&big, 3).unwrap();
+        assert_eq!(
+            wide_big.round_to(1, Rounding::Floor).unwrap().to_rational(),
+            Ok(big)
+        );
+    }
+
+    #[test]
+    fn round_to_refuses_a_power_past_its_budget_before_it_is_formed() {
+        let third = |budget: u32| WideRational::parse("1/3", budget).unwrap();
+        for budget in [1u32, 2, 64] {
+            let edge = (20 * budget) as i32;
+            for rounding in FCTN {
+                for d in [edge, -edge, i32::MIN, i32::MAX] {
+                    assert_eq!(
+                        third(budget).round_to(d, rounding),
+                        Err(spent(budget)),
+                        "{budget} {d}"
+                    );
+                }
+            }
+        }
+        // One inside: the power formed by the checked product, refused exactly where it passes.
+        let zero = |budget: u32| WideRational::parse("0", budget).unwrap();
+        assert_eq!(
+            zero(1).round_to(19, Rounding::Floor).map(|x| x.to_string()),
+            Ok("0".into())
+        );
+        assert_eq!(zero(1).round_to(20, Rounding::Floor), Err(spent(1)));
+        assert_eq!(
+            zero(2)
+                .round_to(38, Rounding::Ceiling)
+                .map(|x| x.to_string()),
+            Ok("0".into())
+        );
+        assert_eq!(zero(2).round_to(39, Rounding::Ceiling), Err(spent(2)));
+        assert_eq!(
+            zero(2)
+                .round_to(-38, Rounding::Ceiling)
+                .map(|x| x.to_string()),
+            Ok("0".into())
+        );
+        assert_eq!(
+            zero(64)
+                .round_to(1_233, Rounding::Floor)
+                .map(|x| x.to_string()),
+            Ok("0".into())
+        );
+        assert_eq!(zero(64).round_to(1_234, Rounding::Floor), Err(spent(64)));
+        assert_eq!(zero(64).round_to(1_279, Rounding::Floor), Err(spent(64)));
+        // The scaled value in lowest terms must fit, and then the result: a third to 38 places
+        // fits two limbs, and to −1 place i128::MAX's ceiling passes one.
+        let t = third(2).round_to(38, Rounding::Ceiling).unwrap();
+        assert_eq!(t, r(&format!("{}4/1{}", "3".repeat(37), "0".repeat(38))));
+        let top_one =
+            WideRational::from_rational(&Rational::integer(i128::from(u64::MAX)), 1).unwrap();
+        assert_eq!(top_one.round_to(-1, Rounding::Ceiling), Err(spent(1)));
+        assert_eq!(
+            top_one.round_to(-1, Rounding::Floor).unwrap().to_string(),
+            "18446744073709551610"
+        );
+        assert_eq!(top_one.round_to(1, Rounding::Floor), Err(spent(1)));
+        // The checker refuses a power past the ceiling, and nothing below it.
+        for rounding in FCTN {
+            for d in [i32::MIN, i32::MAX, 81_920, -81_920] {
+                assert_eq!(
+                    check_rounded(&third(64), d, &third(64), rounding),
+                    Err(spent(MAX_LIMBS))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_ceiling_answers_are_checked_and_the_power_of_the_ceiling_decided() {
+        if cfg!(debug_assertions) {
+            return;
+        }
+        // 10^78913 fits the ceiling, and 10^78914 does not: decided at MAX_LIMBS by both.
+        let zero = WideRational::parse("0", MAX_LIMBS).unwrap();
+        for rounding in FCTN {
+            assert_eq!(zero.round_to(78_913, rounding), Ok(zero.clone()));
+            assert_eq!(zero.round_to(78_914, rounding), Err(spent(MAX_LIMBS)));
+            assert_eq!(zero.round_to(81_919, rounding), Err(spent(MAX_LIMBS)));
+            assert_eq!(check_rounded(&zero, 78_913, &zero, rounding), Ok(true));
+            assert_eq!(check_rounded(&zero, -78_913, &zero, rounding), Ok(true));
+            assert_eq!(
+                check_rounded(&zero, 78_914, &zero, rounding),
+                Err(spent(MAX_LIMBS))
+            );
+        }
+    }
+
+    #[test]
+    fn the_answers_at_the_ceiling_are_checked_and_never_refused() {
+        let two = m(2);
+        let v = q(&top(), &two);
+        for value in [v.clone(), v.negated()] {
+            for rounding in FCTN {
+                let c = value.whole(rounding);
+                assert_eq!(check_whole(&value, &c, rounding), Ok(true), "{rounding:?}");
+                assert_eq!(
+                    check_rounded(&value, 0, &WideRational::integer(&c), rounding),
+                    Ok(true)
+                );
+                assert_eq!(value.round_to(0, rounding), Ok(WideRational::integer(&c)));
+            }
+        }
+        assert_eq!(v.whole(Rounding::Ceiling), power(262_143));
+        assert_eq!(v.whole(Rounding::NearestEven), power(262_143));
+        for (n, d) in [
+            (top(), two.clone()),
+            (top().negated(), two.clone()),
+            (top(), two.negated()),
+            (top().negated(), two.negated()),
+        ] {
+            for rounding in FCTN {
+                let got = n.div_rem_rounded(&d, rounding).unwrap();
+                assert_eq!(
+                    check_division_rounded(&n, &d, &got, rounding),
+                    Ok(true),
+                    "{rounding:?}"
+                );
+            }
+        }
+        let up = top().div_rem_rounded(&two, Rounding::Ceiling).unwrap();
+        assert_eq!((up.quotient, up.remainder), (power(262_143), m(-1)));
+    }
+
+    #[test]
+    fn the_rounding_checkers_call_nothing_of_the_methods() {
+        let source = include_str!("wide.rs");
+        for text in [
+            source.to_string(),
+            source.replace("\r\n", "\n").replace('\n', "\r\n"),
+        ] {
+            let close = if text.contains("\r\n") {
+                "\r\n}\r\n"
+            } else {
+                "\n}\n"
+            };
+            let body = |head: &str| {
+                let start = text.find(head).expect("the checker");
+                let end = start + text[start..].find(close).expect("its end");
+                text[start..end].to_string()
+            };
+            let checkers = [
+                body("pub fn check_whole("),
+                body("pub fn check_rounded("),
+                body("pub fn check_division_rounded("),
+                body("fn whole_holds("),
+                body("fn signed_order("),
+            ];
+            assert!(checkers[1].len() > 1_000 && checkers[3].len() > 1_000);
+            for (i, checker) in checkers.iter().enumerate() {
+                for name in [
+                    ".whole(",
+                    "round_to",
+                    "div_rem_rounded",
+                    "whole_of",
+                    "round_of",
+                    "whole_i128",
+                    "rounded_quotient",
+                    "ten_to",
+                    "long_division",
+                    "short_division",
+                    "mag_gcd",
+                    "lowest",
+                    "step_of",
+                    "Step::",
+                    "checked_div",
+                    ".round(",
+                    "check_division(",
+                ] {
+                    assert!(!checker.contains(name), "a rounding checker names {name}");
+                }
+                // Only the grid test of check_rounded divides, by the number type's division.
+                assert_eq!(checker.contains("div_rem"), i == 1, "{checker}");
+                // No product, sum or value under a budget, so that no answer of a method is refused:
+                // only check_rounded forms a number under a budget, its power of ten at the
+                // ceiling, by two products.
+                for name in [
+                    "from_parts",
+                    "checked_add",
+                    "checked_sub",
+                    "WideRational::new",
+                    "WideRational::integer",
+                    "with_budget(self",
+                ] {
+                    assert!(!checker.contains(name), "a rounding checker names {name}");
+                }
+                let budgeted = checker.matches("checked_mul(").count();
+                assert_eq!(budgeted, if i == 1 { 2 } else { 0 }, "{checker}");
+                assert_eq!(checker.contains("WideInteger::new("), i == 1, "{checker}");
+            }
+        }
     }
 }

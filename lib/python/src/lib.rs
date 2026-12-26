@@ -400,6 +400,26 @@ impl PyRational {
         self.0.to_f64()
     }
 
+    /// `math.floor(r)`: the largest `int` at or below the value, exactly.
+    fn __floor__(&self) -> i128 {
+        fastwsp::ground::wide::whole_of(&self.0, fastwsp::ground::wide::Rounding::Floor)
+    }
+
+    /// `math.ceil(r)`: the smallest `int` at or above the value, exactly.
+    fn __ceil__(&self) -> i128 {
+        fastwsp::ground::wide::whole_of(&self.0, fastwsp::ground::wide::Rounding::Ceiling)
+    }
+
+    /// `math.trunc(r)`: the `int` towards zero, exactly.
+    fn __trunc__(&self) -> i128 {
+        fastwsp::ground::wide::whole_of(&self.0, fastwsp::ground::wide::Rounding::TowardsZero)
+    }
+
+    /// `int(r)`: the `int` towards zero, as `int` of a `Fraction` gives it.
+    fn __int__(&self) -> i128 {
+        fastwsp::ground::wide::whole_of(&self.0, fastwsp::ground::wide::Rounding::TowardsZero)
+    }
+
     fn __str__(&self) -> String {
         self.0.to_string()
     }

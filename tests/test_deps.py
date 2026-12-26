@@ -67,7 +67,7 @@ class TheCore(unittest.TestCase):
     def test_every_reach_is_declared_and_rests_on_has_no_loop(self):
         self.assertIsNotNone(self.g.declared, "the index declares what each capability rests on and carries")
         rests, carries = self.g.declared
-        self.assertEqual(sum(map(len, rests.values())), 400)
+        self.assertEqual(sum(map(len, rests.values())), 404)
         self.assertEqual(self.g.rederived(), [])
         # The one loop of the reach (NUM-FLOAT with the network) is carried one way, so rests-on has none.
         self.assertIn("NUM-FLOAT", carries["NET-VALUE"])

@@ -416,6 +416,20 @@ In order of publication. The notebook cites each one in the section that uses it
   Credited in `SEED-STREAMS` and `LEX-HASHING`.
 - Haber, S., & Stornetta, W. S. (1991). [How to time-stamp a digital document](https://doi.org/10.1007/BF00196791).
   Journal of Cryptology, 3(2), 99–111. Records linked by hashes. Credited in `LEDGER-HASH-CHAIN`.
+- Boute, R. T. (1992). The Euclidean definition of the functions div and mod. ACM Transactions on Programming
+  Languages and Systems, 14(2), 127–144. A quotient D div d and a remainder D mod d are to meet three conditions,
+  "D div d ∈ ℤ", "D = d · (D div d) + D mod d" and "|D mod d| < |d|" (p. 129). He summarises four definitions that
+  fix the quotient, each with "r = D − d · q": "q = ⌊D/d⌋ (F-definition)", "q = trunc (D/d) (T-definition)",
+  "q = ⌈D/d⌉", and "D/d rounded to nearest integer (if D/d is equally distant to two integers, the even one is
+  chosen)" (p. 131); and he proposes the Euclidean definition, from Euclid's theorem, "0 ≤ r < |d|" (pp. 132 and
+  133). Credited in `WIDE-ROUND`, extended: the four are the four directions of `WIDE-FLOAT`'s `Rounding`, the tie to
+  the even one the default; they are applied to a fraction p/q as the quotient of p by q, and to a decimal place as
+  the whole number of v·10^d over 10^d; the Euclidean division of `WIDE-INTEGER` stays the default division; every
+  value carries a budget of limbs; and a whole number, a decimal place and a quotient with its remainder are each
+  checked by checkers written apart, by the order of fractions and the side of the remainder. It is the record read,
+  not the origin: he gives the four as those that Common Lisp provides, citing Steele's Common LISP: The Language
+  (1984), and the F-definition as Knuth's, citing the first volume of The Art of Computer Programming, second
+  edition (1972) (pp. 131 and 144); neither has been read here.
 - Sussmann, H. J. (1992). [Uniqueness of the weights for minimal feedforward nets with a given input-output
   map](https://doi.org/10.1016/S0893-6080(05)80037-1). Neural Networks, 5(4), 589–593. Credited in `SYM-SIGN-FLIP`.
 - Chen, A. M., Lu, H., & Hecht-Nielsen, R. (1993). [On the geometry of feedforward neural network error

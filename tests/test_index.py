@@ -83,7 +83,7 @@ class Edges(unittest.TestCase):
         self.assertEqual((winnow.rests_on, winnow.carries, winnow.checked_by),
                          (("NUM-RATIONAL", "NET-VALUE", "EDIT-DIFF"), ("TABLE-AGREEMENT", "REPAIR-PERCEPTRON"), ()))
         self.assertEqual(caps["SYM-CANONICAL"].checked_by, ("SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"))
-        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 400)
+        self.assertEqual(sum(len(c.rests_on) for c in caps.values()), 404)
         # A batch draws itself on the stream it is given, and the host rests on the batch.
         batch, host = caps["ORACLE-BATCH"], caps["ORACLE-HOST"]
         self.assertEqual((batch.entry, batch.rests_on), (("oracle::Batch", "oracle::Batch::draw"), ("SEED-STREAMS",)))
@@ -149,7 +149,7 @@ class SecondScoring(unittest.TestCase):
         self.assertEqual([r["code"] for r in rows], [c.code for c in registry.capabilities()])
         ruled = [r["code"] for r in rows if any(r["settled_" + c] for c in "GKCS")]
         self.assertEqual(len(ruled), 80)
-        self.assertEqual(sum(r["exposed"] == "yes" for r in rows), 64)
+        self.assertEqual(sum(r["exposed"] == "yes" for r in rows), 65)
 
     def test_the_design_names_every_code_marked_exposed_beside_the_fourteen_of_0_5_0(self):
         """LLD §4.5, "What it could see besides": the fourteen re-scored by 0.5.0, and then every other code marked

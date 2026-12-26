@@ -1962,5 +1962,784 @@ class ForgedDirectedClaims(unittest.TestCase):
                     self.assertTrue(check_enclosure(x, *enc[1], e))
 
 
+
+# ---- WIDE-ROUND: whole numbers, decimal places and quotients in a chosen direction, and Python's protocols ----
+
+from fastwsp.ground.wide import (check_division_rounded, check_rounded, check_whole, round_of,  # noqa: E402
+                                 whole_of)
+
+FCTN = ("floor", "ceiling", "towards_zero", "nearest_even")  # the order of the worked figures
+
+
+def defined_whole(v, rounding):
+    """The whole number a direction gives of a Fraction, by its definition on Python's own int."""
+    floor = v.numerator // v.denominator
+    ceiling = -((-v.numerator) // v.denominator)
+    if rounding == "floor":
+        return floor
+    if rounding == "ceiling":
+        return ceiling
+    if rounding == "towards_zero":
+        return floor if v >= 0 else ceiling
+    gap = v - floor
+    return floor if gap < Fraction(1, 2) or (gap == Fraction(1, 2) and floor % 2 == 0) else ceiling
+
+
+def defined_quotient(n, d, rounding):
+    """The quotient and remainder a direction gives, written on int: the floor is divmod, the truncation the sign
+    times |n| // |d|."""
+    if rounding == "towards_zero":
+        q = (1 if (n >= 0) == (d > 0) else -1) * (abs(n) // abs(d))
+    else:
+        q = defined_whole(Fraction(n, d), rounding)
+    return q, n - d * q
+
+
+def _refusal(test, error, call):
+    with test.assertRaises(error) as e:
+        call()
+    return e.exception
+
+
+W_ROWS = [
+    (Fraction(-7, 2), (-4, -3, -3, -4)), (Fraction(5, 2), (2, 3, 2, 2)), (Fraction(7, 2), (3, 4, 3, 4)),
+    (Fraction(-5, 2), (-3, -2, -2, -2)), (Fraction(1, 3), (0, 1, 0, 0)), (Fraction(-1, 3), (-1, 0, 0, 0)),
+    (Fraction(0), (0, 0, 0, 0)), (Fraction(2**100 + 1), (2**100 + 1,) * 4),
+    (Fraction(2**100 + 1, 2), (2**99, 2**99 + 1, 2**99, 2**99)),
+    (Fraction(MAX, 2), (2**126 - 1, 2**126, 2**126 - 1, 2**126)),
+    (Fraction(MIN, 3), (-56713727820156410577229101238628035243, -56713727820156410577229101238628035242,
+                        -56713727820156410577229101238628035242, -56713727820156410577229101238628035243)),
+]
+R_ROWS = [
+    (Fraction(1, 4), 1, ("1/5", "3/10", "1/5", "1/5")), (Fraction(-1, 4), 1, ("-3/10", "-1/5", "-1/5", "-1/5")),
+    (Fraction(1250), -2, ("1200", "1300", "1200", "1200")), (Fraction(-1250), -2, ("-1300", "-1200", "-1200", "-1200")),
+    (Fraction(2, 3), 3, ("333/500", "667/1000", "333/500", "667/1000")),
+    (Fraction(-2, 3), 3, ("-667/1000", "-333/500", "-333/500", "-667/1000")),
+    (Fraction(3, 200), 2, ("1/100", "1/50", "1/100", "1/50")), (Fraction(1, 40), 2, ("1/50", "3/100", "1/50", "1/50")),
+]
+_B = 422550200076076467165567735126
+D_ROWS = [
+    (-7, 2, (-4, 1), ((-4, 1), (-3, -1), (-3, -1), (-4, 1))),
+    (7, -2, (-3, 1), ((-4, -1), (-3, 1), (-3, 1), (-4, -1))),
+    (-7, -2, (4, 1), ((3, -1), (4, 1), (3, -1), (4, 1))),
+    (7, 2, (3, 1), ((3, 1), (4, -1), (3, 1), (4, -1))),
+    (-6, 4, (-2, 2), ((-2, 2), (-1, -2), (-1, -2), (-2, 2))),
+    (6, -4, (-1, 2), ((-2, -2), (-1, 2), (-1, 2), (-2, -2))),
+    (-5, 10, (-1, 5), ((-1, 5), (0, -5), (0, -5), (0, -5))),
+    (15, 10, (1, 5), ((1, 5), (2, -5), (1, 5), (2, -5))),
+    (-(2**100 + 1), 3, (-_B, 1), ((-_B, 1), (-_B + 1, -2), (-_B + 1, -2), (-_B, 1))),
+]
+
+
+def _wq(n):
+    return WideInteger(n, 4096)
+
+
+def _pair(d):
+    return int(d.quotient), int(d.remainder)
+
+
+class WideRound(unittest.TestCase):
+    def test_the_checkers_pass_the_worked_figures_and_refuse_their_neighbours(self):
+        for v, answers in W_ROWS:
+            for rounding, c in zip(FCTN, answers):
+                self.assertTrue(check_whole(v, c, rounding), (v, rounding))
+                self.assertTrue(check_whole(WideRational(v.numerator, v.denominator), WideInteger(c, 4), rounding))
+                for k in (-1, 1):
+                    self.assertFalse(check_whole(v, c + k, rounding))
+        for v, d, answers in R_ROWS:
+            for rounding, c in zip(FCTN, map(Fraction, answers)):
+                self.assertTrue(check_rounded(v, d, c, rounding), (v, d, rounding))
+                for off in (Fraction(1, 10**d) if d >= 0 else 10**-d, Fraction(1, 10**(d + 1)) if d >= -1 else 10**(-d - 1)):
+                    self.assertFalse(check_rounded(v, d, c + off, rounding))
+                    self.assertFalse(check_rounded(v, d, c - off, rounding))
+        for n, d, _, answers in D_ROWS:
+            for rounding, (q, r) in zip(FCTN, answers):
+                self.assertTrue(check_division_rounded(n, d, Division(_wq(q), _wq(r)), rounding))
+                for q2, r2 in answers:
+                    if (q2, r2) != (q, r):
+                        self.assertFalse(check_division_rounded(n, d, Division(_wq(q2), _wq(r2)), rounding))
+                self.assertFalse(check_division_rounded(n, d, Division(_wq(q + 1), _wq(r - d)), rounding))
+
+    def test_the_methods_and_functions_give_the_worked_figures(self):
+        for v, answers in W_ROWS:
+            x = WideRational(v.numerator, v.denominator)
+            for rounding, c in zip(FCTN, answers):
+                got = x.whole(rounding)
+                self.assertIsInstance(got, WideInteger)
+                self.assertEqual((int(got), got.budget), (c, x.budget))
+                self.assertEqual(frac(x.round_to(0, rounding)), c)
+                if MIN <= v.numerator <= MAX:
+                    self.assertEqual(whole_of(v, rounding), c)
+                    self.assertEqual(whole_of(Rational(v.numerator, v.denominator), rounding=rounding), c)
+        for v, d, answers in R_ROWS:
+            x = WideRational(v.numerator, v.denominator)
+            for rounding, c in zip(FCTN, map(Fraction, answers)):
+                self.assertEqual(frac(x.round_to(d, rounding)), c)
+                got = round_of(v, d, rounding)
+                self.assertIsInstance(got, Rational)
+                self.assertEqual(Fraction(got.numerator, got.denominator), c)
+        for n, d, euclidean, answers in D_ROWS:
+            self.assertEqual(_pair(WideInteger(n).div_rem(WideInteger(d))), euclidean)
+            for rounding, pair in zip(FCTN, answers):
+                got = WideInteger(n).div_rem_rounded(d, rounding)
+                self.assertIsInstance(got, Division)
+                self.assertEqual(_pair(got), pair)
+        # The defaults are the released tie to the even one; div_rem_rounded and its checker take no default.
+        self.assertEqual(int(WideRational(5, 2).whole()), 2)
+        self.assertEqual(frac(WideRational(1, 4).round_to(1)), Fraction(1, 5))
+        self.assertEqual(whole_of(Fraction(7, 2)), 4)
+        self.assertEqual(round_of(Rational(1, 4), 1), Rational(1, 5))
+        self.assertTrue(check_whole(Fraction(5, 2), 2) and check_rounded(Fraction(1, 4), 1, Fraction(1, 5)))
+        with self.assertRaises(TypeError):
+            WideInteger(7).div_rem_rounded(2)  # noqa
+        with self.assertRaises(TypeError):
+            check_division_rounded(7, 2, Division(_wq(3), _wq(1)))  # noqa
+
+    def test_every_claim_near_the_answer_is_decided(self):
+        for p in range(-30, 31):
+            for q in range(1, 9):
+                v = Fraction(p, q)
+                for rounding in FCTN:
+                    c = defined_whole(v, rounding)
+                    self.assertEqual(int(WideRational(p, q).whole(rounding)), c)
+                    self.assertEqual([check_whole(v, c + k, rounding) for k in range(-2, 3)],
+                                     [False, False, True, False, False])
+                    for d in (-1, 0, 1, 2):
+                        answer = frac(WideRational(p, q).round_to(d, rounding))
+                        step = Fraction(1, 10**(d + 1))
+                        verdicts = [check_rounded(v, d, answer + k * step, rounding) for k in range(-11, 12)]
+                        self.assertEqual(verdicts, [k == 0 for k in range(-11, 12)], (v, d, rounding))
+        for n in range(-25, 26):
+            for d in [x for x in range(-6, 7) if x]:
+                for rounding in FCTN:
+                    q, r = defined_quotient(n, d, rounding)
+                    for q2 in range(q - 2, q + 3):
+                        for shift in (-1, 0, 1):
+                            claim = Division(_wq(q2), _wq(n - d * q2 + shift))
+                            self.assertEqual(check_division_rounded(n, d, claim, rounding), q2 == q and shift == 0)
+
+    def test_a_rational_rounds_as_round_and_as_a_wide_fraction(self):
+        rng = random.Random(2026122604)
+        values = [Fraction(e, den) for e in EXTREMES for den in (1, 2, 3, 7, 10, MAX)]
+        values += [Fraction(p, q) for p in range(-12, 13) for q in range(1, 7)]
+        values += [Fraction(rng.randrange(MIN, MAX + 1) >> rng.randrange(127), (rng.randrange(1, MAX) >> rng.randrange(126)) or 1)
+                   for _ in range(250)]
+        for v in values:
+            r = Rational(v.numerator, v.denominator)
+            two = WideRational.from_rational(r, 2)
+            self.assertEqual(whole_of(r), round(r))  # L1
+            for rounding in FCTN:
+                self.assertEqual(whole_of(r, rounding), int(two.whole(rounding)))  # L2
+                self.assertEqual(whole_of(r, rounding), defined_whole(v, rounding))
+            for d in range(-40, 41, 3):
+                try:
+                    released = round(r, d)
+                except fastwsp.Overflow as e:
+                    released = ("Overflow", e.operation)
+                try:
+                    got = round_of(r, d)
+                except fastwsp.Overflow as e:
+                    got = ("Overflow", e.operation)
+                self.assertEqual(got, released, (v, d))
+                for rounding in FCTN:
+                    try:
+                        one = round_of(r, d, rounding)
+                    except fastwsp.Overflow:
+                        continue
+                    self.assertEqual(frac(two.round_to(d, rounding)), Fraction(one.numerator, one.denominator))
+        # Refused exactly as round refuses a Rational, with its operation.
+        big = Rational(MAX)
+        for rounding in FCTN:
+            self.assertEqual(_refusal(self, fastwsp.Overflow, lambda: round_of(big, 1, rounding)).operation,
+                             "rational multiplication")
+            for d in (39, -39, 2**31 - 1, -2**31, 2**31, 2**100):
+                self.assertEqual(_refusal(self, fastwsp.Overflow, lambda: round_of(Rational(1, 3), d, rounding)).operation,
+                                 "rational rounding")
+            self.assertEqual(_refusal(self, fastwsp.OutsideDomain, lambda: round_of(Rational(1, 3), True, rounding)).operation,
+                             "an integer")
+            self.assertEqual(whole_of(MIN, rounding), MIN)
+        self.assertEqual(round_of(big, -1, "floor"), Rational(MAX - 7))
+        self.assertEqual(_refusal(self, fastwsp.Overflow, lambda: round_of(big, -1, "ceiling")).operation,
+                         "rational multiplication")
+        # r is read as f64_of reads it: within i128, a float refused.
+        _refusal(self, fastwsp.InexactRefused, lambda: whole_of(0.5))
+        _refusal(self, fastwsp.Overflow, lambda: whole_of(Fraction(2**127)))
+
+    def test_quotients_keep_boutes_conditions_and_pythons_floor(self):
+        rng = random.Random(2026122605)
+        pairs = [(n, d) for n in range(-40, 41) for d in range(-9, 10) if d]
+        pairs += [(n, d) for n in EXTREMES for d in EXTREMES + [2, -2, 3, -7] if d]
+        pairs += [(rng.getrandbits(rng.randint(1, 64 * 64)) * rng.choice((1, -1)),
+                   (rng.getrandbits(rng.randint(1, 64 * 64)) or 1) * rng.choice((1, -1))) for _ in range(300)]
+        for n, d in pairs:
+            wn = WideInteger(n, 4096)
+            for rounding in FCTN:
+                got = wn.div_rem_rounded(d, rounding)
+                self.assertEqual(_pair(got), defined_quotient(n, d, rounding), (n, d, rounding))
+                q, r = _pair(got)
+                self.assertTrue(n == d * q + r and abs(r) < abs(d))
+                self.assertTrue(check_division_rounded(n, d, got, rounding))
+            self.assertEqual(_pair(wn.div_rem_rounded(d, "floor")), divmod(n, d))
+            euclid_by_sign = "floor" if d > 0 else "ceiling"
+            self.assertEqual(_pair(wn.div_rem(WideInteger(d, 4096))), _pair(wn.div_rem_rounded(d, euclid_by_sign)))
+            # Python's floor operators, and the three with an int on the left.
+            self.assertEqual(int(wn // d), n // d)
+            self.assertEqual(int(wn % d), n % d)
+            dm = divmod(wn, d)
+            self.assertIsInstance(dm, tuple)
+            self.assertEqual(tuple(map(int, dm)), divmod(n, d))
+            if d.bit_length() <= 64 * 4096:
+                wd = WideInteger(d, 4096)
+                self.assertEqual(int(n // wd), n // d)
+                self.assertEqual(int(n % wd), n % d)
+                self.assertEqual(tuple(map(int, divmod(n, wd))), divmod(n, d))
+                self.assertIsInstance(divmod(n, wd)[0], WideInteger)
+        # A divisor of zero is OutsideDomain where int raises ZeroDivisionError; the smaller budget is kept.
+        for call in (lambda: WideInteger(7) // 0, lambda: WideInteger(7) % 0, lambda: divmod(WideInteger(7), 0),
+                     lambda: 7 // WideInteger(0), lambda: 7 % WideInteger(0), lambda: divmod(7, WideInteger(0)),
+                     lambda: WideInteger(7).div_rem_rounded(0, "floor"),
+                     lambda: check_division_rounded(7, 0, Division(_wq(0), _wq(7)), "floor")):
+            self.assertEqual(_refusal(self, fastwsp.OutsideDomain, call).operation, "wide division")
+        self.assertEqual(divmod(WideInteger(-7, 3), WideInteger(2, 1))[0].budget, 1)
+        self.assertEqual(_refusal(self, fastwsp.BudgetSpent, lambda: WideInteger(2**200, 4) // WideInteger(3, 1)).budget, 1)
+        # A fraction has no floor division here: Python is told so, as before.
+        with self.assertRaises(TypeError):
+            WideInteger(7) // WideRational(1, 2)
+        with self.assertRaises(TypeError):
+            WideRational(7, 2) // 2
+
+    def test_pythons_protocols_are_exact_at_every_size(self):
+        rng = random.Random(2026122606)
+        values = [Fraction(p, q) for p in range(-255, 256, 3) for q in range(1, 256, 5)]
+        values += [Fraction(e, den) for e in EXTREMES for den in (1, 2, 3, MAX)]
+        values += [Fraction(2**100 + 1), Fraction(-(2**100) - 1), Fraction(2**200 + 1, 3)]
+        values += [Fraction(rng.getrandbits(rng.randint(1, 64 * 64)) * rng.choice((1, -1)),
+                            rng.getrandbits(rng.randint(1, 64 * 64)) or 1) for _ in range(150)]
+        protocols = (math.floor, math.ceil, math.trunc, int, round)
+        # Every p/q with |p| and q below 2^8, on both classes.
+        for p in range(-255, 256):
+            for q in range(1, 256):
+                v = Fraction(p, q)
+                want = [f(v) for f in protocols]
+                for x in (WideRational(p, q), Rational(p, q)):
+                    self.assertEqual([f(x) for f in protocols], want, v)
+        for v in values:
+            classes = [WideRational(v.numerator, v.denominator, 4096)]
+            if MIN <= v.numerator <= MAX and v.denominator <= MAX:
+                classes.append(Rational(v.numerator, v.denominator))
+            for x in classes:
+                for f in protocols:
+                    got = f(x)
+                    self.assertIs(type(got), int)
+                    self.assertEqual(got, f(v), (v, f))
+                for n in (-3, -1, 0, 1, 2, 5):
+                    try:
+                        got = round(x, n)
+                    except (fastwsp.Overflow, fastwsp.BudgetSpent):
+                        continue
+                    self.assertIs(type(got), type(x))
+                    self.assertEqual(Fraction(int(got.numerator), int(got.denominator)), round(v, n))
+        # Past 2^53 a float would be wrong: the floor and the ceiling are not read through one.
+        self.assertEqual(math.floor(Rational(2**100 + 1)), 2**100 + 1)
+        self.assertEqual(math.floor(WideRational(2**200 + 1, 1)), 2**200 + 1)
+        self.assertEqual(math.ceil(Rational(-(2**100) - 1)), -(2**100) - 1)
+        self.assertEqual(math.floor(WideRational(TOP, 2, 4096)), (TOP - 1) // 2)
+        self.assertEqual(round(Rational(5, 2), 0), Rational(2, 1))
+        self.assertEqual(round(WideRational(5, 2), 0), WideRational(2))
+        # n is read as round reads it on a Rational: a bool refused, and outside i32 the power refused.
+        for x in (Rational(1, 3), WideRational(1, 3)):
+            self.assertEqual(_refusal(self, fastwsp.OutsideDomain, lambda: round(x, True)).operation, "an integer")
+        self.assertEqual(_refusal(self, fastwsp.Overflow, lambda: round(Rational(1, 3), 39)).operation, "rational rounding")
+        self.assertEqual(_refusal(self, fastwsp.BudgetSpent, lambda: round(WideRational(1, 3), 2**31)).budget, 64)
+        self.assertEqual(_refusal(self, fastwsp.BudgetSpent, lambda: round(WideRational(1, 3), 1280)).budget, 64)
+
+    def test_choices_and_digits_are_read_as_released(self):
+        x = WideRational(7, 2)
+        calls = [lambda w: x.whole(w), lambda w: x.round_to(1, w), lambda w: WideInteger(7).div_rem_rounded(2, w),
+                 lambda w: whole_of(Fraction(7, 2), w), lambda w: round_of(Fraction(7, 2), 1, w),
+                 lambda w: check_whole(x, 3, w), lambda w: check_rounded(x, 0, 3, w),
+                 lambda w: check_division_rounded(7, 2, Division(_wq(3), _wq(1)), w)]
+        for call in calls:
+            for word in ("nearest", "Floor", "up", ""):
+                e = _refusal(self, fastwsp.OutsideDomain, lambda: call(word))
+                self.assertEqual(e.operation, "a rounding")
+                self.assertIn(repr(word).replace("'", '"'), e.reason)
+            with self.assertRaises(TypeError):
+                call(1)
+        # digits: an int, not a bool; past a budget BudgetSpent at the value's budget, before any power is formed.
+        for budget in (1, 2, 64):
+            third = WideRational(1, 3, budget)
+            for d in (20 * budget, -20 * budget, 2**31 - 1, -2**31, 2**31, -2**40):
+                self.assertEqual(_refusal(self, fastwsp.BudgetSpent, lambda: third.round_to(d, "floor")).budget, budget)
+            self.assertEqual(_refusal(self, fastwsp.OutsideDomain, lambda: third.round_to(False)).operation, "an integer")
+        self.assertEqual(_refusal(self, fastwsp.Overflow, lambda: WideRational(1, 3).round_to(2**200)).operation, "an integer")
+        self.assertEqual(frac(WideRational(0, 1, 2).round_to(38, "ceiling")), 0)
+        self.assertEqual(_refusal(self, fastwsp.BudgetSpent, lambda: WideRational(0, 1, 2).round_to(39)).budget, 2)
+        self.assertEqual(_refusal(self, fastwsp.BudgetSpent, lambda: check_rounded(1, 2**31, 1)).budget, 4096)
+        self.assertEqual(_refusal(self, fastwsp.BudgetSpent, lambda: check_rounded(1, 81920, 1)).budget, 4096)
+        # The checkers read a value as any exact number and a whole claim as an int or a WideInteger.
+        _refusal(self, fastwsp.InexactRefused, lambda: check_whole(0.5, 0))
+        _refusal(self, fastwsp.InexactRefused, lambda: check_whole(Fraction(1, 2), 0.0))
+        self.assertEqual(_refusal(self, fastwsp.OutsideDomain, lambda: check_whole(1, "1")).operation, "an exact number")
+        self.assertEqual(_refusal(self, fastwsp.OutsideDomain, lambda: check_whole(1, True)).operation, "an integer")
+        self.assertEqual(_refusal(self, fastwsp.OutsideDomain, lambda: check_division_rounded("7", 2, Division(_wq(3), _wq(1)), "floor")).operation, "an exact number")
+        self.assertTrue(check_division_rounded(WideInteger(7), WideInteger(2), Division(_wq(3), _wq(1)), "floor"))
+
+    def test_the_answers_at_the_ceiling_are_checked_and_never_refused(self):
+        for v in (Fraction(TOP, 2), Fraction(-TOP, 2)):
+            x = WideRational(v.numerator, v.denominator, 4096)
+            for rounding in FCTN:
+                c = x.whole(rounding)
+                self.assertEqual(int(c), defined_whole(v, rounding))
+                self.assertTrue(check_whole(x, c, rounding))
+        for n, d in ((TOP, 2), (-TOP, 2), (TOP, -2), (-TOP, -2)):
+            for rounding in FCTN:
+                got = WideInteger(n, 4096).div_rem_rounded(d, rounding)
+                self.assertEqual(_pair(got), defined_quotient(n, d, rounding))
+                self.assertTrue(check_division_rounded(n, d, got, rounding))
+
+    def test_a_decimal_enclosure_holds_seeded_wide_fractions(self):
+        rng = random.Random(2026122607)
+        for _ in range(200):
+            v = Fraction(rng.getrandbits(rng.randint(1, 900)) * rng.choice((1, -1)), rng.getrandbits(rng.randint(1, 900)) or 1)
+            x = WideRational(v.numerator, v.denominator, 64)
+            for d in (-5, 0, 3, 40):
+                try:
+                    lo, hi = frac(x.round_to(d, "floor")), frac(x.round_to(d, "ceiling"))
+                except fastwsp.BudgetSpent:
+                    continue
+                self.assertTrue(lo <= v <= hi)
+                self.assertIn(hi - lo, (0, Fraction(1, 10**d) if d >= 0 else 10**-d))
+
+
+
+# ---- WIDE-ROUND and Python's protocols, against tests/reference/wide.py ----
+
+from fastwsp.ground.wide import (check_division_rounded as _rr_check_division, check_rounded as _rr_check_rounded,  # noqa: E402
+                                 check_whole as _rr_check_whole, round_of as _rr_round_of, whole_of as _rr_whole_of)
+
+RR_WAYS = ("floor", "ceiling", "towards_zero", "nearest_even")
+RR_I32 = (-(2**31), 2**31 - 1)
+
+
+def _rr_q(x):
+    """A WideRational or a Rational as a Fraction."""
+    return Fraction(int(x.numerator), int(x.denominator))
+
+
+def _rr_div(d):
+    return int(d.quotient), int(d.remainder)
+
+
+def _rr_small(bound):
+    """Every p/q with |p| <= bound and 1 <= q <= bound, in lowest terms or not (the reduced value is what counts)."""
+    return [Fraction(p, q) for p in range(-bound, bound + 1) for q in range(1, bound + 1)]
+
+
+def _rr_said(call):
+    return said(call)
+
+
+def _rr_built(call):
+    return built(call)
+
+
+def _rr_seeded(rng, limbs):
+    n = rng.getrandbits(64 * rng.randint(1, limbs))
+    return -n if rng.random() < 0.5 else n
+
+
+class ReferenceRounding(unittest.TestCase):
+    def test_the_reference_gives_the_worked_examples(self):
+        W = {
+            Fraction(-7, 2): (-4, -3, -3, -4), Fraction(5, 2): (2, 3, 2, 2), Fraction(7, 2): (3, 4, 3, 4),
+            Fraction(-5, 2): (-3, -2, -2, -2), Fraction(1, 3): (0, 1, 0, 0), Fraction(-1, 3): (-1, 0, 0, 0),
+            Fraction(0): (0, 0, 0, 0), Fraction(2**100 + 1): (2**100 + 1,) * 4,
+            Fraction(2**100 + 1, 2): (2**99, 2**99 + 1, 2**99, 2**99),
+            Fraction(2**127 - 1, 2): (2**126 - 1, 2**126, 2**126 - 1, 2**126),
+            Fraction(-(2**127), 3): (-56713727820156410577229101238628035243, -56713727820156410577229101238628035242,
+                                     -56713727820156410577229101238628035242, -56713727820156410577229101238628035243),
+        }
+        for v, want in W.items():
+            self.assertEqual(tuple(ref.whole(v, m) for m in RR_WAYS), want)
+            x = WideRational(v.numerator, v.denominator, 4)
+            self.assertEqual(tuple(int(x.whole(m)) for m in RR_WAYS), want, v)
+            if abs(v.numerator) <= MAX:
+                self.assertEqual(tuple(_rr_whole_of(Rational(v.numerator, v.denominator), m) for m in RR_WAYS), want)
+        F = Fraction
+        R = [(F(1, 4), 1, (F(1, 5), F(3, 10), F(1, 5), F(1, 5))), (F(-1, 4), 1, (F(-3, 10), F(-1, 5), F(-1, 5), F(-1, 5))),
+             (F(1250), -2, (1200, 1300, 1200, 1200)), (F(-1250), -2, (-1300, -1200, -1200, -1200)),
+             (F(2, 3), 3, (F(333, 500), F(667, 1000), F(333, 500), F(667, 1000))),
+             (F(-2, 3), 3, (F(-667, 1000), F(-333, 500), F(-333, 500), F(-667, 1000))),
+             (F(3, 200), 2, (F(1, 100), F(1, 50), F(1, 100), F(1, 50))), (F(1, 40), 2, (F(1, 50), F(3, 100), F(1, 50), F(1, 50)))]
+        for v, d, want in R:
+            want = tuple(Fraction(w) for w in want)
+            self.assertEqual(tuple(ref.round_to(v, d, m) for m in RR_WAYS), want)
+            x = WideRational(v.numerator, v.denominator)
+            self.assertEqual(tuple(_rr_q(x.round_to(d, m)) for m in RR_WAYS), want)
+            self.assertEqual(tuple(_rr_q(_rr_round_of(Rational(v.numerator, v.denominator), d, m)) for m in RR_WAYS), want)
+            for m, w in zip(RR_WAYS, want):
+                self.assertTrue(_rr_check_rounded(x, d, WideRational(w.numerator, w.denominator), m))
+        big = 422550200076076467165567735126
+        D = [((-7, 2), (-4, 1), ((-4, 1), (-3, -1), (-3, -1), (-4, 1))), ((7, -2), (-3, 1), ((-4, -1), (-3, 1), (-3, 1), (-4, -1))),
+             ((-7, -2), (4, 1), ((3, -1), (4, 1), (3, -1), (4, 1))), ((7, 2), (3, 1), ((3, 1), (4, -1), (3, 1), (4, -1))),
+             ((-6, 4), (-2, 2), ((-2, 2), (-1, -2), (-1, -2), (-2, 2))), ((6, -4), (-1, 2), ((-2, -2), (-1, 2), (-1, 2), (-2, -2))),
+             ((-5, 10), (-1, 5), ((-1, 5), (0, -5), (0, -5), (0, -5))), ((15, 10), (1, 5), ((1, 5), (2, -5), (1, 5), (2, -5))),
+             ((-(2**100 + 1), 3), (-big, 1), ((-big, 1), (-big + 1, -2), (-big + 1, -2), (-big, 1)))]
+        for (n, d), euclid_want, want in D:
+            self.assertEqual(ref.euclidean_div_rem(n, d), euclid_want)
+            self.assertEqual(ref.div_rem(n, d), euclid_want)
+            self.assertEqual(_rr_div(WideInteger(n).div_rem(d)), euclid_want)
+            self.assertEqual(tuple(ref.div_rem_rounded(n, d, m) for m in RR_WAYS), want)
+            self.assertEqual(tuple(_rr_div(WideInteger(n).div_rem_rounded(WideInteger(d), m)) for m in RR_WAYS), want)
+            for m, (q, r) in zip(RR_WAYS, want):
+                self.assertTrue(_rr_check_division(WideInteger(n), WideInteger(d), Division(WideInteger(q), WideInteger(r)), m))
+        self.assertEqual(ref.CEILING_DIGITS, max(k for k in (78912, 78913, 78914) if 10**k < 2**262144))
+        self.assertTrue(10**1233 < 2**4096 < 10**1234)
+
+    def test_every_small_fraction_in_every_direction_is_the_references(self):
+        for v in _rr_small(36):
+            x, r = WideRational(v.numerator, v.denominator, 1), Rational(v.numerator, v.denominator)
+            for m in RR_WAYS:
+                want = ref.whole(v, m)
+                got = x.whole(m)
+                self.assertEqual((int(got), got.budget), (want, 1), (v, m))
+                self.assertEqual(_rr_whole_of(r, m), want)
+                self.assertEqual(_rr_whole_of(v, m), want)
+                self.assertIs(type(_rr_whole_of(r, m)), int)
+        for v in (Fraction(MIN), Fraction(MAX), Fraction(MIN, 3), Fraction(MAX, 2), Fraction(1, MAX), Fraction(-1, MAX),
+                  Fraction(MIN + 1, MAX), Fraction(MAX, MAX - 1), Fraction(MIN, MAX)):
+            for m in RR_WAYS:
+                self.assertEqual(_rr_whole_of(Rational(v.numerator, v.denominator), m), ref.whole_of(v, m))
+                self.assertEqual(int(WideRational(v.numerator, v.denominator, 2).whole(m)), ref.whole(v, m))
+
+    def test_every_small_quotient_in_every_direction_is_the_references(self):
+        for n in range(-40, 41):
+            for d in range(-12, 13):
+                for m in RR_WAYS:
+                    want = _rr_said(lambda: ref.div_rem_rounded(n, d, m, 1))
+                    got = _rr_built(lambda: _rr_div(WideInteger(n, 1).div_rem_rounded(WideInteger(d, 1), m)))
+                    self.assertEqual(got, want, (n, d, m))
+                    if d:
+                        q, r = want[1]
+                        # Boute's three conditions, and the side the direction gives
+                        self.assertTrue(n == d * q + r and abs(r) < abs(d))
+                self.assertEqual(_rr_built(lambda: _rr_div(WideInteger(n).div_rem(d))), _rr_said(lambda: ref.euclidean_div_rem(n, d)))
+        for n in EXTREMES + [TOP, -TOP]:
+            for d in EXTREMES + [TOP, -TOP, 2, -2, 3, -3]:
+                for m in RR_WAYS:
+                    want = _rr_said(lambda: ref.div_rem_rounded(n, d, m))
+                    self.assertEqual(_rr_built(lambda: _rr_div(WideInteger(n, 4096).div_rem_rounded(WideInteger(d, 4096), m))), want)
+
+    def test_the_budget_of_a_quotient_is_the_smaller_and_refused_past_it(self):
+        for n, nb, d, db in ((2**64, 2, 1, 1), (-(2**64), 2, -1, 1), (2**64, 2, 3, 1), (2**128 - 1, 2, -1, 1), (5, 1, 2**64, 2),
+                             (-5, 1, 2**64 + 1, 2), (2**64 - 1, 1, -(2**70), 2)):
+            for m in RR_WAYS:
+                want = _rr_said(lambda: ref.div_rem_rounded(n, d, m, min(nb, db)))
+                got = _rr_built(lambda: _rr_div(WideInteger(n, nb).div_rem_rounded(WideInteger(d, db), m)))
+                self.assertEqual(got, want, (n, d, m))
+                if got[0] == "value":
+                    self.assertEqual(WideInteger(n, nb).div_rem_rounded(WideInteger(d, db), m).quotient.budget, min(nb, db))
+
+    def test_decimal_places_at_digits_from_minus_6_to_6_and_at_the_ends_of_i128_are_the_references(self):
+        grid = [Fraction(p, q) for p in range(-60, 61, 7) for q in (1, 2, 3, 4, 7, 8, 40, 125, 999)]
+        ends = [Fraction(a, b) for a in EXTREMES for b in (1, 3, 10, MAX, 2**64 + 1)]
+        for v in grid + ends:
+            r = Rational(v.numerator, v.denominator)
+            for d in range(-6, 7):
+                released = _rr_built(lambda: _rr_q(round(r, d)))
+                for m in RR_WAYS:
+                    want = _rr_said(lambda: ref.round_of(v, d, m))
+                    got = _rr_built(lambda: _rr_q(_rr_round_of(r, d, m)))
+                    self.assertEqual(got, want, (v, d, m))
+                    if m == "nearest_even":
+                        self.assertEqual(got, released)  # L1: the released round(r, d), refusals and all
+                    for b in (2, 64):
+                        want = _rr_said(lambda: ref.round_to(v, d, m, b))
+                        got = _rr_built(lambda: _rr_q(WideRational(v.numerator, v.denominator, b).round_to(d, m)))
+                        self.assertEqual(got, want, (v, d, m, b))
+        for v in ends:
+            r = Rational(v.numerator, v.denominator)
+            for d in (-39, -38, -37, -20, 20, 37, 38, 39, 40) + RR_I32:
+                for m in RR_WAYS:
+                    want = _rr_said(lambda: ref.round_of(v, d, m))
+                    self.assertEqual(_rr_built(lambda: _rr_q(_rr_round_of(r, d, m))), want, (v, d, m))
+                    if m == "nearest_even":
+                        self.assertEqual(_rr_built(lambda: _rr_q(round(r, d))), want)
+
+    def test_every_limit_of_digits_at_its_value_and_one_past(self):
+        for b in (1, 2, 64, 4096):
+            for v in (Fraction(0), Fraction(1), Fraction(-1, 3), Fraction(7, 2)):
+                x = WideRational(v.numerator, v.denominator, b)
+                for d in sorted({20 * b, 20 * b - 1, -20 * b, -20 * b + 1, 19, -19, 38, -38, 39} | set(RR_I32)):
+                    for m in RR_WAYS:
+                        want = _rr_said(lambda: ref.round_to(v, d, m, b))
+                        got = _rr_built(lambda: _rr_q(x.round_to(d, m)))
+                        self.assertEqual(got, want, (v, b, d, m))
+        # 10^38 at two limbs is formed, and 10^19 at one; the checker at its ceiling, and one past
+        self.assertEqual(_rr_q(WideRational(1, 3, 2).round_to(38, "ceiling")), Fraction(10**38 // 3 + 1, 10**38))
+        self.assertEqual(_rr_q(WideRational(1, 1, 1).round_to(19, "floor")), 1)
+        third = WideRational(1, 3, 4096)
+        for d in (78913, -78913):
+            for m in ("floor", "nearest_even"):
+                answer = ref._multiple(Fraction(1, 3), d, m)  # the checker's answer has no budget but the ceiling's
+                claim = WideRational(answer.numerator, answer.denominator, 4096)
+                self.assertTrue(_rr_check_rounded(third, d, claim, m))
+                self.assertEqual(_rr_check_rounded(third, d, claim, "ceiling"), ref.check_rounded(Fraction(1, 3), d, answer, "ceiling"))
+        for d in (78914, -78914) + RR_I32:
+            self.assertEqual(_rr_built(lambda: _rr_check_rounded(third, d, third, "floor")), ("BudgetSpent", 4096))
+            self.assertEqual(_rr_said(lambda: ref.check_rounded(Fraction(1, 3), d, Fraction(1, 3), "floor")), ("BudgetSpent", 4096))
+
+    def test_parts_that_fill_the_budget_and_the_answers_at_the_ceiling(self):
+        values = [Fraction(TOP, 2), Fraction(-TOP, 2), Fraction(TOP), Fraction(-TOP), Fraction(TOP, 3), Fraction(1, TOP),
+                  Fraction(-1, TOP), Fraction(TOP - 2, TOP), Fraction(2**262143 + 1, 2**262143)]
+        for v in values:
+            x = WideRational(v.numerator, v.denominator, 4096)
+            for m in RR_WAYS:
+                want = ref.whole(v, m)
+                got = x.whole(m)
+                self.assertEqual((int(got), got.budget), (want, 4096))
+                self.assertTrue(_rr_check_whole(x, got, m))
+                self.assertFalse(_rr_check_whole(x, WideInteger(want + 1, 4096) if abs(want + 1) <= TOP else WideInteger(want - 1, 4096), m))
+                for d in (0, 1, -1):
+                    want_r = _rr_said(lambda: ref.round_to(v, d, m, 4096))
+                    got_r = _rr_built(lambda: _rr_q(x.round_to(d, m)))
+                    self.assertEqual(got_r, want_r, (v, d, m))
+                    if got_r[0] == "value":
+                        c = WideRational(got_r[1].numerator, got_r[1].denominator, 4096)
+                        self.assertTrue(_rr_check_rounded(x, d, c, m))
+        for n, d in ((TOP, 2), (-TOP, 2), (TOP, -2), (-TOP, -2), (TOP, 3), (-TOP, TOP), (TOP, -(TOP - 1))):
+            for m in RR_WAYS:
+                q, r = ref.div_rem_rounded(n, d, m)
+                got = WideInteger(n, 4096).div_rem_rounded(WideInteger(d, 4096), m)
+                self.assertEqual(_rr_div(got), (q, r))
+                self.assertTrue(_rr_check_division(WideInteger(n, 4096), WideInteger(d, 4096), got, m))
+
+    def test_the_laws_hold_on_the_built_package(self):
+        vals = _rr_small(14)
+        for v in vals:
+            x = WideRational(v.numerator, v.denominator, 2)
+            w = {m: int(x.whole(m)) for m in RR_WAYS}
+            # L3, order
+            self.assertTrue(w["floor"] <= v <= w["ceiling"])
+            self.assertEqual(w["ceiling"] - w["floor"], 0 if v.denominator == 1 else 1)
+            self.assertEqual(w["towards_zero"], w["floor"] if v >= 0 else w["ceiling"])
+            self.assertIn(w["nearest_even"], (w["floor"], w["ceiling"]))
+            self.assertLessEqual(abs(v - w["nearest_even"]), Fraction(1, 2))
+            if abs(v - w["floor"]) == Fraction(1, 2):
+                self.assertEqual(w["nearest_even"] % 2, 0)
+            # L4, sign
+            nx = -x
+            self.assertEqual(int(nx.whole("floor")), -w["ceiling"])
+            self.assertEqual(int(nx.whole("towards_zero")), -w["towards_zero"])
+            self.assertEqual(int(nx.whole("nearest_even")), -w["nearest_even"])
+            # L5, whole shifts
+            for k in (-3, -2, -1, 1, 2, 3):
+                s = WideRational(v.numerator + k * v.denominator, v.denominator, 2)
+                for m in ("floor", "ceiling"):
+                    self.assertEqual(int(s.whole(m)), w[m] + k)
+                half = (2 * v).denominator == 1 and v.denominator == 2
+                if k % 2 == 0 or not half:
+                    self.assertEqual(int(s.whole("nearest_even")), w["nearest_even"] + k)
+                if (v >= 0 and v + k >= 0) or (v <= 0 and v + k <= 0):
+                    self.assertEqual(int(s.whole("towards_zero")), w["towards_zero"] + k)
+            # L7, decimal places
+            for d in (-2, -1, 0, 1, 2):
+                for m in RR_WAYS:
+                    got = _rr_q(x.round_to(d, m))
+                    if d >= 0:
+                        want = Fraction(int(WideRational(v.numerator * 10**d, v.denominator, 2).whole(m)), 10**d)
+                    else:
+                        want = int(WideRational(v.numerator, v.denominator * 10**-d, 2).whole(m)) * 10**-d
+                    self.assertEqual(got, want)
+        # L5's exceptions are real: an odd shift at a tie moves the even neighbour
+        self.assertEqual((int(WideRational(1, 2).whole()), int(WideRational(3, 2).whole())), (0, 2))
+        # L6, monotone
+        ordered = sorted(set(vals))
+        for a, b in zip(ordered, ordered[1:]):
+            xa, xb = WideRational(a.numerator, a.denominator), WideRational(b.numerator, b.denominator)
+            for m in RR_WAYS:
+                self.assertLessEqual(int(xa.whole(m)), int(xb.whole(m)))
+                for d in (-1, 0, 1):
+                    self.assertLessEqual(_rr_q(xa.round_to(d, m)), _rr_q(xb.round_to(d, m)))
+        # L8 and F2: the quotient against Python's int, and the Euclidean division by the divisor's sign
+        rng = random.Random(20261226)
+        pairs = [(rng.choice((rng.randint(-50, 50), _rr_seeded(rng, 64))), rng.choice((rng.randint(-9, 9), _rr_seeded(rng, 64))))
+                 for _ in range(300)] + [(a, b) for a in EXTREMES for b in EXTREMES]
+        for n, d in pairs:
+            if d == 0:
+                continue
+            got = {m: _rr_div(WideInteger(n, 64).div_rem_rounded(WideInteger(d, 64), m)) for m in RR_WAYS}
+            self.assertEqual(got["floor"], divmod(n, d))
+            t = (1 if (n >= 0) == (d > 0) else -1) * (abs(n) // abs(d))
+            self.assertEqual(got["towards_zero"], (t, n - d * t))
+            self.assertEqual(_rr_div(WideInteger(n, 64).div_rem(WideInteger(d, 64))), got["floor" if d > 0 else "ceiling"])
+            for m, (q, r) in got.items():
+                self.assertTrue(n == d * q + r and abs(r) < abs(d))
+                self.assertEqual(q, ref.whole(Fraction(n, d), m))
+        # L2 and F1: two paths agree, at the ends of i128, every direction, digits from -40 to 40
+        rs = [Fraction(a, b) for a in EXTREMES for b in (1, 2, 3, 7, 10, MAX)]
+        for _ in range(40):
+            rs.append(Fraction(rng.randint(MIN, MAX), rng.randint(1, MAX) >> rng.randint(0, 126) or 1))
+        for v in rs:
+            r = Rational(v.numerator, v.denominator)
+            for m in RR_WAYS:
+                self.assertEqual(_rr_whole_of(r, m), int(WideRational.from_rational(r, 2).whole(m)))
+            for d in range(-40, 41, 3):
+                for m in RR_WAYS:
+                    a = _rr_built(lambda: _rr_q(_rr_round_of(r, d, m)))
+                    b2 = _rr_built(lambda: _rr_q(WideRational.from_rational(r, 2).round_to(d, m)))
+                    b64 = _rr_built(lambda: _rr_q(WideRational.from_rational(r, 64).round_to(d, m)))
+                    if a[0] == "value":
+                        self.assertEqual(b2, a, (v, d, m))
+                    if b64[0] == "value" and a[0] == "value":
+                        self.assertEqual(a, b64)
+
+    def test_unknown_and_missing_choices_are_refused_alike(self):
+        x, n = WideRational(7, 2), WideInteger(7)
+        calls = [lambda w: x.whole(w), lambda w: x.round_to(1, w), lambda w: n.div_rem_rounded(2, w),
+                 lambda w: _rr_whole_of(Rational(7, 2), w), lambda w: _rr_round_of(Rational(7, 2), 1, w),
+                 lambda w: _rr_check_whole(x, WideInteger(4), w), lambda w: _rr_check_rounded(x, 1, x, w),
+                 lambda w: _rr_check_division(n, WideInteger(2), Division(WideInteger(3), WideInteger(1)), w)]
+        for call in calls:
+            for word in ("", "Floor", "nearest", "away_from_zero", "nearest_even "):
+                self.assertEqual(built(lambda: call(word)), ("OutsideDomain", "a rounding"), word)
+            for word in (None, 1, b"floor"):
+                with self.assertRaises(TypeError):
+                    call(word)
+        # the defaults: nearest_even where Python has one, none for the two divisions
+        self.assertEqual((int(x.whole()), _rr_q(x.round_to(0)), _rr_whole_of(Rational(5, 2)), _rr_q(_rr_round_of(Rational(5, 2), 0))),
+                         (4, 4, 2, 2))
+        self.assertTrue(_rr_check_whole(x, WideInteger(4)) and _rr_check_rounded(x, 0, WideRational(4)))
+        with self.assertRaises(TypeError):
+            n.div_rem_rounded(2)  # noqa
+        with self.assertRaises(TypeError):
+            _rr_check_division(n, WideInteger(2), Division(WideInteger(3), WideInteger(1)))  # noqa
+        # digits: an int, not a bool
+        for call in (lambda k: x.round_to(k), lambda k: _rr_round_of(Rational(7, 2), k), lambda k: round(Rational(7, 2), k),
+                     lambda k: round(x, k)):
+            for k in (True, False, 1.0, "1", Fraction(1)):
+                self.assertEqual(built(lambda: call(k)), ("OutsideDomain", "an integer"), k)
+
+    def test_pythons_protocols_are_the_definitions_and_fractions_at_every_size(self):
+        rng = random.Random(1992)
+        values = _rr_small(30) + [Fraction(a, b) for a in EXTREMES for b in (1, 2, 3, MAX)]
+        values += [Fraction(2**100 + 1), Fraction(-(2**100) - 1), Fraction(2**200 + 1, 1), Fraction(2**53 + 1, 2)]
+        values += [Fraction(_rr_seeded(rng, 64), abs(_rr_seeded(rng, 64)) or 1) for _ in range(60)]
+        for v in values:
+            xs = [WideRational(v.numerator, v.denominator, 64)]
+            if abs(v.numerator) <= MAX and v.denominator <= MAX:
+                xs.append(Rational(v.numerator, v.denominator))
+            for x in xs:
+                kind = type(x).__name__
+                for name, f in (("floor", math.floor), ("ceil", math.ceil), ("trunc", math.trunc), ("int", int), ("round", round)):
+                    got = f(x)
+                    self.assertIs(type(got), int)
+                    self.assertEqual(got, ref.protocol(name, v, kind=kind))
+                    self.assertEqual(got, f(v))
+                for n in (-3, -1, 0, 1, 2, 5):
+                    want = _rr_said(lambda: ref.protocol("round", v, n, kind, 64))
+                    got = built(lambda: round(x, n))
+                    if got[0] == "value":
+                        self.assertIs(type(got[1]), type(x))
+                        got = ("value", _rr_q(got[1]))
+                        self.assertEqual(got[1], round(v, n))
+                    self.assertEqual(got, want, (v, n, kind))
+        self.assertEqual(math.floor(Rational(2**100 + 1)), 2**100 + 1)
+        self.assertEqual(math.ceil(Rational(-(2**100) - 1)), -(2**100) - 1)
+        self.assertEqual(math.floor(WideRational(2**200 + 1, 1)), 2**200 + 1)
+        for n in RR_I32 + (RR_I32[0] - 1, RR_I32[1] + 1, 2**200):
+            for x, kind in ((Rational(1, 3), "Rational"), (WideRational(1, 3, 7), "WideRational")):
+                self.assertEqual(built(lambda: round(x, n)), _rr_said(lambda: ref.protocol("round", Fraction(1, 3), n, kind, 7)), (n, kind))
+        self.assertEqual(built(lambda: round(Rational(1, 3), 39)), ("Overflow", "rational rounding"))
+
+    def test_floor_division_of_wide_integers_is_ints(self):
+        rng = random.Random(7)
+        nums = list(range(-13, 14)) + EXTREMES + [_rr_seeded(rng, 8) for _ in range(30)]
+        for a in nums:
+            for b in nums[::3]:
+                x, y = WideInteger(a, 8), WideInteger(b, 8)
+                if b == 0:
+                    for call in (lambda: x // y, lambda: x % y, lambda: divmod(x, y), lambda: a // y, lambda: a % y,
+                                 lambda: divmod(a, y), lambda: x // 0, lambda: x % 0, lambda: divmod(x, 0)):
+                        self.assertEqual(built(call), ("OutsideDomain", "wide division"))
+                    continue
+                q, r = ref.floor_division(a, b)
+                for got_q, got_r in ((x // y, x % y), (a // y, a % y), (x // b, x % b), divmod(x, y), divmod(a, y), divmod(x, b)):
+                    self.assertIs(type(got_q), WideInteger)
+                    self.assertEqual((int(got_q), int(got_r)), (q, r))
+                    self.assertEqual((int(got_q), int(got_r)), divmod(a, b))
+                d = divmod(x, y)
+                self.assertIs(type(d), tuple)
+                self.assertEqual(len(d), 2)
+        # the smaller budget, and an int on the left read at the WideInteger's budget
+        self.assertEqual((divmod(WideInteger(5, 3), WideInteger(2, 2))[0].budget, (WideInteger(5, 1) // WideInteger(2, 4)).budget), (2, 1))
+        self.assertEqual(built(lambda: (2**64) // WideInteger(3, 1)), ("BudgetSpent", 1))
+        self.assertEqual(built(lambda: divmod(2**64, WideInteger(3, 1))), ("BudgetSpent", 1))
+        # a WideRational or a Rational has no //, % or divmod, a WideInteger on the right of it or a WideRational on its
+        # left: a TypeError, missing and not wrong
+        two = WideInteger(2)
+        for half in (WideRational(7, 2), Rational(7, 2)):
+            calls = [lambda: half // two, lambda: half % two, lambda: divmod(half, two)]
+            if isinstance(half, WideRational):
+                calls += [lambda: two // half, lambda: two % half, lambda: divmod(two, half)]
+            for call in calls:
+                with self.assertRaises(TypeError):
+                    call()
+
+
+class ForgedRoundedClaims(unittest.TestCase):
+    def test_forged_whole_numbers_are_refused_where_the_reference_refuses_them(self):
+        for v in _rr_small(20) + [Fraction(MAX, 2), Fraction(MIN, 3), Fraction(TOP, 2), Fraction(-TOP, 2)]:
+            x = WideRational(v.numerator, v.denominator, 4096)
+            for m in RR_WAYS:
+                w = ref.whole(v, m)
+                claims = {w, w + 1, w - 1, -w, w + 2, w - 2, ref.whole(v, "floor"), ref.whole(v, "ceiling")}
+                for c in claims:
+                    if abs(c) > TOP:
+                        continue
+                    self.assertEqual(_rr_check_whole(x, WideInteger(c, 4096), m), ref.check_whole(v, c, m), (v, m, c))
+                    self.assertEqual(ref.check_whole(v, c, m), c == w)
+
+    def test_forged_decimal_places_are_refused_where_the_reference_refuses_them(self):
+        grid = [Fraction(p, q) for p in range(-30, 31, 3) for q in (1, 2, 3, 4, 8, 40)]
+        for v in grid + [Fraction(MAX, 3), Fraction(MIN, 7)]:
+            x = WideRational(v.numerator, v.denominator, 8)
+            for d in (-2, -1, 0, 1, 2, 3):
+                step = ref._step(d)
+                for m in RR_WAYS:
+                    a = ref.round_to(v, d, m, 8)
+                    claims = {a, a + step, a - step, -a, a + step / 10, a - step / 10, ref.round_to(v, d + 1, m, 8),
+                              ref.round_to(v, d - 1, m, 8), ref.round_to(v, d, "floor", 8), ref.round_to(v, d, "ceiling", 8)}
+                    for c in claims:
+                        got = _rr_check_rounded(x, d, WideRational(c.numerator, c.denominator, 8), m)
+                        self.assertEqual(got, ref.check_rounded(v, d, c, m), (v, d, m, c))
+                        self.assertEqual(got, c == a)
+
+    def test_forged_quotients_are_refused_where_the_reference_refuses_them(self):
+        cases = [(n, d) for n in range(-25, 26) for d in range(-7, 8) if d]
+        cases += [(a, b) for a in (MIN, MAX, TOP, -TOP) for b in (2, -2, 3, -7, MAX) if b]
+        for n, d in cases:
+            for m in RR_WAYS:
+                q, r = ref.div_rem_rounded(n, d, m)
+                claims = {(q, r), (q + 1, r - d), (q - 1, r + d), (q, r + 1), (q, r - 1), (-q, r), (q, -r), (-q, -r)}
+                claims |= {ref.div_rem_rounded(n, d, o) for o in RR_WAYS}
+                claims |= {ref.euclidean_div_rem(n, d)}
+                for s in (1, -1):  # a remainder of magnitude |d|, its quotient made to fit
+                    rr = s * abs(d)
+                    if (n - rr) % d == 0:
+                        claims.add(((n - rr) // d, rr))
+                for cq, cr in claims:
+                    if abs(cq) > TOP or abs(cr) > TOP:
+                        continue
+                    got = _rr_check_division(WideInteger(n, 4096), WideInteger(d, 4096), Division(WideInteger(cq, 4096), WideInteger(cr, 4096)), m)
+                    self.assertEqual(got, ref.check_division_rounded(n, d, cq, cr, m), (n, d, m, cq, cr))
+                    self.assertEqual(got, (cq, cr) == (q, r))
+        for m in RR_WAYS:
+            self.assertEqual(built(lambda: _rr_check_division(WideInteger(5), WideInteger(0), Division(WideInteger(0), WideInteger(5)), m)),
+                             ("OutsideDomain", "wide division"))
+
+
 if __name__ == "__main__":
     unittest.main()

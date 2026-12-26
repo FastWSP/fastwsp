@@ -1148,9 +1148,11 @@ pub enum Outputs {
     Interval(Vec<Interval>),
 }
 
-/// The forward pass of an exact network in a mode: exactly; in `f64` on the nearest doubles of
-/// its weights and input; or in intervals that contain every exact output of the networks whose
-/// weights lie within the radius of these.
+/// The forward pass of an exact network in a mode: exactly; in `f64` on doubles of its weights and
+/// input, each by [`Rational::to_f64`], within three units in the last place of its exact value
+/// and the nearest where its numerator and denominator are below `2^53` (`f64_of` and
+/// `nearest_f64_of` of `ground::wide` give the nearest double); or in intervals that contain every
+/// exact output of the networks whose weights lie within the radius of these.
 pub fn evaluate(net: &Network<Rational>, x: &[Rational], mode: Mode) -> Result<Outputs, Error> {
     match mode {
         Mode::Exact => forward(net, x).map(Outputs::Exact),

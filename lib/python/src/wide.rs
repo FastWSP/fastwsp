@@ -1,6 +1,6 @@
 //! The binding of `fastwsp::ground::wide`.
 
-use super::{refused, Count, Exact, PyRational};
+use super::{refused, Count, Exact, PyRational, Signed};
 use fastwsp::ground::wide;
 use pyo3::basic::CompareOp;
 use pyo3::prelude::*;
@@ -113,6 +113,26 @@ fn whole_operator(
     Ok(Py::new(py, PyWideInteger(value))?.into_any())
 }
 
+/// What `//`, `%` or `divmod` with a whole number on the left answers: the floor of the left by
+/// this, read at this number's budget, and what `pick` takes of it, or `NotImplemented` where the
+/// left is a `WideRational` or a `Rational`, which have no floor division, so that Python raises
+/// `TypeError`, as it does for either of them on its own.
+fn reflected_floor(
+    this: &wide::WideInteger,
+    o: &Bound<'_, PyAny>,
+    pick: fn(Python<'_>, wide::Division) -> PyResult<Py<PyAny>>,
+) -> PyResult<Py<PyAny>> {
+    let py = o.py();
+    if o.is_instance_of::<PyWideRational>() || o.is_instance_of::<PyRational>() {
+        return Ok(py.NotImplemented());
+    }
+    let o = integer(o, this.budget())?;
+    let q = o
+        .div_rem_rounded(this, wide::Rounding::Floor)
+        .map_err(refused)?;
+    pick(py, q)
+}
+
 /// The answer of a comparison, as a Python `bool`.
 fn compared(py: Python<'_>, op: CompareOp, order: std::cmp::Ordering) -> PyResult<Py<PyAny>> {
     Ok(op
@@ -203,6 +223,16 @@ impl PyWideInteger {
             .map_err(refused)
     }
 
+    /// The quotient `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"` or
+    /// `"towards_zero"`, no default), and the remainder on the side that rounding gives.
+    fn div_rem_rounded(&self, divisor: &Bound<'_, PyAny>, rounding: &str) -> PyResult<PyDivision> {
+        let divisor = integer(divisor, self.0.budget())?;
+        self.0
+            .div_rem_rounded(&divisor, rounding_of(rounding)?)
+            .map(PyDivision)
+            .map_err(refused)
+    }
+
     /// The greatest common divisor, never negative.
     fn gcd(&self, o: &Bound<'_, PyAny>) -> PyResult<Self> {
         self.0
@@ -251,6 +281,60 @@ impl PyWideInteger {
         o.checked_mul(&self.0).map(Self).map_err(refused)
     }
 
+    /// `n // d`: the floor of the quotient, as `int` gives it.
+    fn __floordiv__(&self, o: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        whole_operator(&self.0, o, |n, d| {
+            n.div_rem_rounded(d, wide::Rounding::Floor)
+                .map(|q| q.quotient)
+        })
+    }
+
+    fn __rfloordiv__(&self, o: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        reflected_floor(&self.0, o, |py, q| {
+            Ok(Py::new(py, PyWideInteger(q.quotient))?.into_any())
+        })
+    }
+
+    /// `n % d`: the remainder of the floor, on the divisor's side, as `int` gives it.
+    fn __mod__(&self, o: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        whole_operator(&self.0, o, |n, d| {
+            n.div_rem_rounded(d, wide::Rounding::Floor)
+                .map(|q| q.remainder)
+        })
+    }
+
+    fn __rmod__(&self, o: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        reflected_floor(&self.0, o, |py, q| {
+            Ok(Py::new(py, PyWideInteger(q.remainder))?.into_any())
+        })
+    }
+
+    /// `divmod(n, d)`: the floor and its remainder, a tuple of two `WideInteger`s.
+    fn __divmod__(&self, o: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let py = o.py();
+        if o.is_instance_of::<PyWideRational>() {
+            return Ok(py.NotImplemented());
+        }
+        let o = integer(o, self.0.budget())?;
+        let q = self
+            .0
+            .div_rem_rounded(&o, wide::Rounding::Floor)
+            .map_err(refused)?;
+        Ok((Self(q.quotient), Self(q.remainder))
+            .into_pyobject(py)?
+            .into_any()
+            .unbind())
+    }
+
+    fn __rdivmod__(&self, o: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        reflected_floor(&self.0, o, |py, q| {
+            Ok((PyWideInteger(q.quotient), PyWideInteger(q.remainder))
+                .into_pyobject(py)?
+                .into_any()
+                .unbind())
+        })
+    }
+
     /// Compared with a `WideInteger` only: any other type is not compared.
     fn __richcmp__(&self, o: &Bound<'_, PyAny>, op: CompareOp) -> PyResult<Py<PyAny>> {
         let py = o.py();
@@ -274,7 +358,8 @@ impl PyWideInteger {
     }
 }
 
-/// A quotient and a remainder: what `WideInteger.div_rem` returns and `check_division` checks.
+/// A quotient and a remainder: what `WideInteger.div_rem` returns and `check_division` checks, and
+/// what `WideInteger.div_rem_rounded` returns and `check_division_rounded` checks.
 #[pyclass(frozen, module = "fastwsp.ground.wide", name = "Division")]
 struct PyDivision(wide::Division);
 
@@ -291,7 +376,8 @@ impl PyDivision {
         PyWideInteger(self.0.quotient.clone())
     }
 
-    /// The remainder: never negative, and below the divisor's magnitude.
+    /// The remainder, below the divisor's magnitude: never negative from `div_rem`, and from
+    /// `div_rem_rounded` on the side its rounding gives.
     #[getter]
     fn remainder(&self) -> PyWideInteger {
         PyWideInteger(self.0.remainder.clone())
@@ -529,9 +615,66 @@ impl PyWideRational {
         self.0.enclose_f64(edge_of(edge)?).map_err(refused)
     }
 
+    /// The whole number `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"` or
+    /// `"towards_zero"`), at the value's budget; it never refuses.
+    #[pyo3(signature = (rounding = "nearest_even"))]
+    fn whole(&self, rounding: &str) -> PyResult<PyWideInteger> {
+        Ok(PyWideInteger(self.0.whole(rounding_of(rounding)?)))
+    }
+
+    /// The multiple of `10**-digits` that `rounding` gives; a negative `digits` rounds to tens,
+    /// hundreds and so on. A power, a scaled value or a result past the budget is `BudgetSpent`.
+    #[pyo3(signature = (digits, rounding = "nearest_even"))]
+    fn round_to(&self, digits: Signed, rounding: &str) -> PyResult<Self> {
+        let digits = places(digits, self.0.budget())?;
+        self.0
+            .round_to(digits, rounding_of(rounding)?)
+            .map(Self)
+            .map_err(refused)
+    }
+
     /// `float(x)`: the nearest 64-bit float, as `nearest_f64`.
     fn __float__(&self) -> PyResult<f64> {
         self.0.nearest_f64().map_err(refused)
+    }
+
+    /// `math.floor(x)`: the largest `int` at or below the value, exactly.
+    fn __floor__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        int(py, &self.0.whole(wide::Rounding::Floor))
+    }
+
+    /// `math.ceil(x)`: the smallest `int` at or above the value, exactly.
+    fn __ceil__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        int(py, &self.0.whole(wide::Rounding::Ceiling))
+    }
+
+    /// `math.trunc(x)`: the `int` towards zero, exactly.
+    fn __trunc__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        int(py, &self.0.whole(wide::Rounding::TowardsZero))
+    }
+
+    /// `int(x)`: the `int` towards zero, as `int` of a `Fraction` gives it.
+    fn __int__<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        int(py, &self.0.whole(wide::Rounding::TowardsZero))
+    }
+
+    /// `round(x)` is the nearest `int`, a tie going to the even one. `round(x, n)` is a
+    /// `WideRational` with `n` decimal places, at the value's budget.
+    #[pyo3(signature = (ndigits = None))]
+    fn __round__<'py>(
+        &self,
+        py: Python<'py>,
+        ndigits: Option<Signed>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let Some(n) = ndigits else {
+            return int(py, &self.0.whole(wide::Rounding::NearestEven));
+        };
+        let digits = places(n, self.0.budget())?;
+        let r = self
+            .0
+            .round_to(digits, wide::Rounding::NearestEven)
+            .map_err(refused)?;
+        Ok(Bound::new(py, Self(r))?.into_any())
     }
 
     fn __neg__(&self) -> Self {
@@ -758,6 +901,93 @@ fn wide_check_enclosure(
     wide::check_enclosure(&value, lo, hi, edge_of(edge)?).map_err(refused)
 }
 
+/// A number of decimal places for a wide value: outside `i32` the power `10**|digits|` passes
+/// every budget, so it is refused as the value's budget refuses one.
+fn places(digits: Signed, budget: u32) -> PyResult<i32> {
+    i32::try_from(digits.0).map_err(|_| refused(fastwsp::Error::BudgetSpent { budget }))
+}
+
+/// A whole number of any size, at the ceiling: a `WideInteger` as it is, or an `int`. A `float` is
+/// `InexactRefused`, text `OutsideDomain` (parse it with `WideInteger.parse`), and a `bool`
+/// `OutsideDomain`.
+fn whole_value(ob: &Bound<'_, PyAny>) -> PyResult<wide::WideInteger> {
+    if ob.is_instance_of::<PyString>() {
+        return Err(refused(fastwsp::Error::OutsideDomain {
+            operation: "an exact number",
+            reason: "text is not read as a number here: parse it with WideInteger.parse".into(),
+        }));
+    }
+    integer(ob, wide::MAX_LIMBS)
+}
+
+/// The whole number `rounding` gives for a `Rational`, an `int` or a `Fraction` whose parts fit
+/// `i128`, as an `int`; it never refuses such a value.
+#[pyfunction]
+#[pyo3(signature = (r, rounding = "nearest_even"))]
+fn wide_whole_of(r: Exact, rounding: &str) -> PyResult<i128> {
+    Ok(wide::whole_of(&r.0, rounding_of(rounding)?))
+}
+
+/// The multiple of `10**-digits` that `rounding` gives for a `Rational`, an `int` or a `Fraction`
+/// whose parts fit `i128`, as a `Rational`; with `"nearest_even"`, `round(r, digits)`. Refused
+/// with `Overflow` exactly where `round` of a `Rational` refuses.
+#[pyfunction]
+#[pyo3(signature = (r, digits, rounding = "nearest_even"))]
+fn wide_round_of(r: Exact, digits: Signed, rounding: &str) -> PyResult<PyRational> {
+    let digits = i32::try_from(digits.0).map_err(|_| {
+        refused(fastwsp::Error::Overflow {
+            operation: "rational rounding",
+        })
+    })?;
+    wide::round_of(&r.0, digits, rounding_of(rounding)?)
+        .map(PyRational)
+        .map_err(refused)
+}
+
+/// Whether `claimed`, a whole number, is the whole number `rounding` gives for `value`, an exact
+/// number of any size; it never refuses.
+#[pyfunction]
+#[pyo3(signature = (value, claimed, rounding = "nearest_even"))]
+fn wide_check_whole(
+    value: &Bound<'_, PyAny>,
+    claimed: &Bound<'_, PyAny>,
+    rounding: &str,
+) -> PyResult<bool> {
+    let value = exact_value(value)?;
+    let claimed = whole_value(claimed)?;
+    wide::check_whole(&value, &claimed, rounding_of(rounding)?).map_err(refused)
+}
+
+/// Whether `claimed`, an exact number, is the multiple of `10**-digits` that `rounding` gives for
+/// `value`; `BudgetSpent` only where `10**|digits|` passes the ceiling.
+#[pyfunction]
+#[pyo3(signature = (value, digits, claimed, rounding = "nearest_even"))]
+fn wide_check_rounded(
+    value: &Bound<'_, PyAny>,
+    digits: Signed,
+    claimed: &Bound<'_, PyAny>,
+    rounding: &str,
+) -> PyResult<bool> {
+    let value = exact_value(value)?;
+    let digits = places(digits, wide::MAX_LIMBS)?;
+    let claimed = exact_value(claimed)?;
+    wide::check_rounded(&value, digits, &claimed, rounding_of(rounding)?).map_err(refused)
+}
+
+/// Whether `claimed`, a `Division`, is the quotient `rounding` gives (no default) for
+/// `dividend / divisor`, with its remainder; a divisor of zero is `OutsideDomain`.
+#[pyfunction]
+fn wide_check_division_rounded(
+    dividend: &Bound<'_, PyAny>,
+    divisor: &Bound<'_, PyAny>,
+    claimed: &PyDivision,
+    rounding: &str,
+) -> PyResult<bool> {
+    let (dividend, divisor) = (whole_value(dividend)?, whole_value(divisor)?);
+    wide::check_division_rounded(&dividend, &divisor, &claimed.0, rounding_of(rounding)?)
+        .map_err(refused)
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.add("wide_WideInteger", py.get_type::<PyWideInteger>())?;
@@ -776,5 +1006,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(wide_check_f64_exact, m)?)?;
     m.add_function(wrap_pyfunction!(wide_check_nearest_exact, m)?)?;
     m.add_function(wrap_pyfunction!(wide_check_enclosure, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_whole_of, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_round_of, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_whole, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_rounded, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_division_rounded, m)?)?;
     Ok(())
 }

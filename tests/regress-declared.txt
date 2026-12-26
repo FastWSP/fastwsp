@@ -1,4 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities WIDE-FLOAT is added after ASSIGN-COST: a wide fraction as a double in a chosen direction, to nearest with a tie to the even double, towards −∞, towards +∞ or towards zero, with an edge past the largest double, refused, extended with the two infinities or the largest double, and a double as its exact fraction, each checked by its bits or by its value, credited to Brent & Zimmermann 2010 and resting on NUM-RATIONAL, WIDE-INTEGER and WIDE-RATIONAL
-registry_records the registry holds 187 capabilities, with WIDE-FLOAT
+registry_capabilities WIDE-ROUND is added after WIDE-FLOAT: an exact number to a whole number or a decimal place in a chosen direction, the floor, the ceiling, towards zero or the nearest with a tie to the even one, and a quotient by a chosen rounding with its remainder on the side that rounding gives, each checked by the order of fractions or the side of the remainder, credited to Boute 1992 and resting on NUM-RATIONAL, WIDE-INTEGER, WIDE-RATIONAL and WIDE-FLOAT
+registry_records the registry holds 188 capabilities, with WIDE-ROUND

@@ -894,7 +894,10 @@ impl JsRational {
         Ok(self.0 == exact(&o)?)
     }
 
-    /// The nearest double.
+    /// A double near the value, by `Rational::to_f64`: within three units in the last place, and
+    /// the nearest double where the numerator and the denominator are both below 2^53.
+    /// `ground.wide.nearestF64Of` gives the nearest double, and `ground.wide.f64Of` the double of a
+    /// chosen direction.
     #[wasm_bindgen(js_name = toNumber)]
     pub fn to_number(&self) -> f64 {
         self.0.to_f64()

@@ -1186,6 +1186,62 @@ def wide_float_directions():
     return rows, of, exact, claims, refusals
 
 
+@case("ground.wide.check_division_rounded", "ground.wide.check_rounded", "ground.wide.check_whole",
+      "ground.wide.round_of", "ground.wide.whole_of",
+      needs=("ground.wide.WideRational.whole", "ground.wide.WideRational.round_to",
+             "ground.wide.WideInteger.div_rem_rounded", "ground.wide.WideInteger.__floordiv__",
+             "ground.num.Rational.__floor__"))
+def wide_rounding():
+    import math
+    from fastwsp.ground.num import Rational
+    from fastwsp.ground.wide import (Division, WideInteger, WideRational, check_division_rounded, check_rounded,
+                                     check_whole, round_of, whole_of)
+
+    def refused(call):
+        try:
+            return call()
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}: {e}"
+
+    directions = ("floor", "ceiling", "towards_zero", "nearest_even")
+    wholes = []
+    for n, d in ((-7, 2), (5, 2), (1, 3), (-1, 3), (0, 1), (2**100 + 1, 2), (2**127 - 1, 2), (-2**127, 3)):
+        x = WideRational(n, d, 64)
+        got = [x.whole(r) for r in directions]
+        wholes.append(([str(g) for g in got], [check_whole(x, g, r) for r, g in zip(directions, got)],
+                       [check_whole(x, g + 1, r) for r, g in zip(directions, got)],
+                       [whole_of(Rational(n, d), r) for r in directions if abs(n) < 2**127]))
+    places = []
+    for v, k in (("1/4", 1), ("-1/4", 1), ("1250", -2), ("2/3", 3), ("3/200", 2), ("1/3", 38)):
+        x = WideRational.parse(v, 64)
+        got = [x.round_to(k, r) for r in directions]
+        places.append(([str(g) for g in got], [check_rounded(x, k, g, r) for r, g in zip(directions, got)],
+                       [str(round_of(Rational.parse(v), k, r)) for r in directions]))
+    quotients = []
+    for n, d in ((-7, 2), (7, -2), (-7, -2), (-6, 4), (-5, 10), (-(2**100 + 1), 3)):
+        a, b = WideInteger(n), WideInteger(d)
+        got = [a.div_rem_rounded(b, r) for r in directions]
+        quotients.append(([(str(g.quotient), str(g.remainder)) for g in got],
+                          [check_division_rounded(a, b, g, r) for r, g in zip(directions, got)],
+                          check_division_rounded(a, b, Division(got[0].quotient, got[0].remainder), "ceiling"),
+                          (str(a // b), str(a % b), [str(x) for x in divmod(a, b)], str(n // b), str(n % b),
+                           [str(x) for x in divmod(n, b)])))
+    hosts = []
+    for v in (Rational(2**127 - 1, 3), Rational(-(2**64) - 1, 2), WideRational(2**200 + 1, 2)):
+        hosts.append((math.floor(v), math.ceil(v), math.trunc(v), int(v), str(round(v)), str(refused(lambda: round(v, 2)))))
+    refusals = [refused(lambda: WideInteger(7).div_rem_rounded(WideInteger(0), "floor")),
+                refused(lambda: WideRational(1, 3, 2).round_to(39)),
+                refused(lambda: WideRational(1, 3).whole("nearest")),
+                refused(lambda: round_of(Rational(2**127 - 1), 1)),
+                refused(lambda: round_of(Rational(1, 3), 39)),
+                refused(lambda: check_rounded(WideRational(1, 2), 81920, WideRational(1, 2))),
+                refused(lambda: check_division_rounded(WideInteger(7), WideInteger(0), Division(WideInteger(0),
+                                                                                                  WideInteger(7)),
+                                                       "floor")),
+                refused(lambda: check_whole(WideRational(1, 2), "0"))]
+    return wholes, places, quotients, hosts, refusals
+
+
 @case("ground.token.Tokens", "ground.token.words", "ground.token.sentences", "ground.token.check_words",
       "ground.token.check_sentences")
 def token_spans():

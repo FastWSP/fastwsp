@@ -964,3 +964,436 @@ test("ground.wide: the exact value of a double from its bits, numbers past 2^53,
     assert.throws(() => third.encloseF64(bad), refusal("OutsideDomain", { operation: "an edge" }));
   }
 });
+
+// ---- WIDE-ROUND: whole numbers, decimal places and quotients in a chosen direction ----
+
+const FCTN = ["floor", "ceiling", "towards_zero", "nearest_even"]; // the order of the worked figures
+// The quotient a direction gives of two BigInts, by its definition: BigInt's / truncates.
+const definedQuotient = (n, d, rounding) => {
+  const t = n / d, r = n % d;
+  const floor = r !== 0n && (r < 0n) !== (d < 0n) ? t - 1n : t;
+  const ceiling = r !== 0n && (r < 0n) === (d < 0n) ? t + 1n : t;
+  let q;
+  if (rounding === "floor") q = floor;
+  else if (rounding === "ceiling") q = ceiling;
+  else if (rounding === "towards_zero") q = t;
+  else {
+    const twice = 2n * abs(n - d * floor);
+    q = twice < abs(d) || (twice === abs(d) && floor % 2n === 0n) ? floor : ceiling;
+  }
+  return [q, n - d * q];
+};
+const pairOf = (x) => [x.quotient.toBigInt(), x.remainder.toBigInt()];
+const division = (q, r) => new Division(new WideInteger(q, 4096), new WideInteger(r, 4096));
+const { checkDivisionRounded, checkRounded, checkWhole, roundOf, wholeOf } = ground.wide;
+
+const W_ROWS = [
+  ["-7/2", [-4n, -3n, -3n, -4n]], ["5/2", [2n, 3n, 2n, 2n]], ["7/2", [3n, 4n, 3n, 4n]], ["-5/2", [-3n, -2n, -2n, -2n]],
+  ["1/3", [0n, 1n, 0n, 0n]], ["-1/3", [-1n, 0n, 0n, 0n]], ["0", [0n, 0n, 0n, 0n]],
+  [`${2n ** 100n + 1n}`, Array(4).fill(2n ** 100n + 1n)],
+  [`${2n ** 100n + 1n}/2`, [2n ** 99n, 2n ** 99n + 1n, 2n ** 99n, 2n ** 99n]],
+  [`${MAX}/2`, [2n ** 126n - 1n, 2n ** 126n, 2n ** 126n - 1n, 2n ** 126n]],
+  [`${MIN}/3`, [-56713727820156410577229101238628035243n, -56713727820156410577229101238628035242n,
+    -56713727820156410577229101238628035242n, -56713727820156410577229101238628035243n]],
+];
+const R_ROWS = [
+  ["1/4", 1, ["1/5", "3/10", "1/5", "1/5"]], ["-1/4", 1, ["-3/10", "-1/5", "-1/5", "-1/5"]],
+  ["1250", -2, ["1200", "1300", "1200", "1200"]], ["-1250", -2, ["-1300", "-1200", "-1200", "-1200"]],
+  ["2/3", 3, ["333/500", "667/1000", "333/500", "667/1000"]], ["-2/3", 3, ["-667/1000", "-333/500", "-333/500", "-667/1000"]],
+  ["3/200", 2, ["1/100", "1/50", "1/100", "1/50"]], ["1/40", 2, ["1/50", "3/100", "1/50", "1/50"]],
+];
+const B = 422550200076076467165567735126n;
+const D_ROWS = [
+  [-7n, 2n, [-4n, 1n], [[-4n, 1n], [-3n, -1n], [-3n, -1n], [-4n, 1n]]],
+  [7n, -2n, [-3n, 1n], [[-4n, -1n], [-3n, 1n], [-3n, 1n], [-4n, -1n]]],
+  [-7n, -2n, [4n, 1n], [[3n, -1n], [4n, 1n], [3n, -1n], [4n, 1n]]],
+  [7n, 2n, [3n, 1n], [[3n, 1n], [4n, -1n], [3n, 1n], [4n, -1n]]],
+  [-6n, 4n, [-2n, 2n], [[-2n, 2n], [-1n, -2n], [-1n, -2n], [-2n, 2n]]],
+  [6n, -4n, [-1n, 2n], [[-2n, -2n], [-1n, 2n], [-1n, 2n], [-2n, -2n]]],
+  [-5n, 10n, [-1n, 5n], [[-1n, 5n], [0n, -5n], [0n, -5n], [0n, -5n]]],
+  [15n, 10n, [1n, 5n], [[1n, 5n], [2n, -5n], [1n, 5n], [2n, -5n]]],
+  [-(2n ** 100n + 1n), 3n, [-B, 1n], [[-B, 1n], [-B + 1n, -2n], [-B + 1n, -2n], [-B, 1n]]],
+];
+
+test("ground.wide.checkWhole, checkRounded, checkDivisionRounded: the worked figures pass and their neighbours do not", () => {
+  for (const [v, answers] of W_ROWS) {
+    const x = WideRational.parse(v, 4096);
+    FCTN.forEach((rounding, i) => {
+      assert.equal(checkWhole(x, new WideInteger(answers[i], 4096), rounding), true, `${v} ${rounding}`);
+      for (const k of [-1n, 1n]) assert.equal(checkWhole(x, new WideInteger(answers[i] + k, 4096), rounding), false);
+      assert.equal(x.whole(rounding).toBigInt(), answers[i]);
+      assert.equal(x.whole(rounding).budget, 4096);
+      assert.equal(x.roundTo(0, rounding).toString(), `${answers[i]}`);
+      assert.equal(wholeOf(v, rounding), `${answers[i]}`);
+    });
+  }
+  for (const [v, d, answers] of R_ROWS) {
+    const x = WideRational.parse(v, 64);
+    FCTN.forEach((rounding, i) => {
+      const c = WideRational.parse(answers[i], 64);
+      assert.equal(x.roundTo(d, rounding).toString(), answers[i], `${v} ${d} ${rounding}`);
+      assert.equal(roundOf(v, d, rounding).toString(), answers[i]);
+      assert.equal(checkRounded(x, d, c, rounding), true);
+      const step = d >= 0 ? `1/${10n ** BigInt(d)}` : `${10n ** BigInt(-d)}`;
+      const fine = d + 1 >= 0 ? `1/${10n ** BigInt(d + 1)}` : `${10n ** BigInt(-d - 1)}`;
+      for (const off of [step, fine]) {
+        const o = WideRational.parse(off, 64);
+        assert.equal(checkRounded(x, d, c.add(o), rounding), false);
+        assert.equal(checkRounded(x, d, c.sub(o), rounding), false);
+      }
+    });
+  }
+  for (const [n, d, euclidean, answers] of D_ROWS) {
+    const [wn, wd] = [new WideInteger(n, 4096), new WideInteger(d, 4096)];
+    assert.deepEqual(pairOf(wn.divRem(wd)), euclidean);
+    FCTN.forEach((rounding, i) => {
+      const got = wn.divRemRounded(wd, rounding);
+      assert.deepEqual(pairOf(got), answers[i], `${n} ${d} ${rounding}`);
+      assert.equal(checkDivisionRounded(wn, wd, got, rounding), true);
+      for (const o of answers) {
+        if (o[0] !== answers[i][0]) assert.equal(checkDivisionRounded(wn, wd, division(...o), rounding), false);
+      }
+    });
+  }
+});
+
+test("ground.wide.WideInteger.divRemRounded: Boute's conditions, BigInt's / and %, and divRem by the divisor's sign", () => {
+  const pairs = [];
+  for (let n = -30n; n <= 30n; n++) for (let d = -7n; d <= 7n; d++) if (d) pairs.push([n, d]);
+  for (const n of EXTREMES) for (const d of [...EXTREMES, 2n, -2n, 3n, -7n]) if (d) pairs.push([n, d]);
+  let s = 2026122608n;
+  const next = (bits) => { s = (s * 6364136223846793005n + 1442695040888963407n) % (2n ** 64n); return s % (2n ** BigInt(bits)); };
+  for (let i = 0; i < 120; i++) {
+    let n = 0n, d = 0n;
+    const ln = 1 + Number(next(6)), ld = 1 + Number(next(6));
+    for (let k = 0; k < ln; k++) n = (n << 64n) | next(64);
+    for (let k = 0; k < ld; k++) d = (d << 64n) | next(64);
+    if (next(1)) n = -n;
+    if (next(1)) d = -d;
+    if (d) pairs.push([n, d]);
+  }
+  for (const [n, d] of pairs) {
+    const [wn, wd] = [new WideInteger(n, 4096), new WideInteger(d, 4096)];
+    for (const rounding of FCTN) {
+      const got = wn.divRemRounded(wd, rounding);
+      const [q, r] = pairOf(got);
+      assert.deepEqual([q, r], definedQuotient(n, d, rounding), `${n} ${d} ${rounding}`);
+      assert.ok(n === d * q + r && abs(r) < abs(d));
+      assert.equal(checkDivisionRounded(wn, wd, got, rounding), true);
+    }
+    assert.deepEqual(pairOf(wn.divRemRounded(wd, "towards_zero")), [n / d, n % d]);
+    assert.deepEqual(pairOf(wn.divRem(wd)), pairOf(wn.divRemRounded(wd, d > 0n ? "floor" : "ceiling")));
+  }
+  // The answers at the ceiling, each checked and never refused.
+  for (const [n, d] of [[TOP, 2n], [-TOP, 2n], [TOP, -2n], [-TOP, -2n]]) {
+    const [wn, wd] = [new WideInteger(n, 4096), new WideInteger(d, 4096)];
+    for (const rounding of FCTN) {
+      const got = wn.divRemRounded(wd, rounding);
+      assert.deepEqual(pairOf(got), definedQuotient(n, d, rounding));
+      assert.equal(checkDivisionRounded(wn, wd, got, rounding), true);
+      const half = new WideRational(n, d, 4096);
+      assert.equal(checkWhole(half, half.whole(rounding), rounding), true);
+    }
+  }
+  // Refused: a divisor of zero, and no rounding where none is a default.
+  const [seven, two, zero] = [new WideInteger(7), new WideInteger(2), new WideInteger(0)];
+  assert.throws(() => seven.divRemRounded(zero, "floor"), refusal("OutsideDomain", { operation: "wide division" }));
+  assert.throws(() => checkDivisionRounded(seven, zero, division(0n, 7n), "floor"),
+    refusal("OutsideDomain", { operation: "wide division" }));
+  for (const none of [undefined, null, 1]) {
+    assert.throws(() => seven.divRemRounded(two, none), refusal("OutsideDomain", { operation: "a rounding" }));
+    assert.throws(() => checkDivisionRounded(seven, two, division(3n, 1n), none),
+      refusal("OutsideDomain", { operation: "a rounding" }));
+  }
+  assert.throws(() => seven.divRemRounded(two), refusal("OutsideDomain", { operation: "a rounding" }));
+  const narrow = new WideInteger(3n, 1), wide4 = new WideInteger(2n ** 200n, 4);
+  assert.throws(() => wide4.divRemRounded(narrow, "floor"), refusal("BudgetSpent", { budget: 1 }));
+});
+
+test("ground.wide.wholeOf and roundOf: Rational.round is the default, two limbs answer wherever they do, and the refusals", () => {
+  const values = [];
+  for (const e of EXTREMES) for (const den of [1n, 2n, 3n, 7n, MAX]) values.push(`${e}/${den}`);
+  for (let p = -12; p <= 12; p++) for (let q = 1; q <= 6; q++) values.push(`${p}/${q}`);
+  for (const v of values) {
+    const two = WideRational.fromRational(v, 2);
+    assert.equal(wholeOf(v), ground.num.Rational.parse(v).round());
+    for (const rounding of FCTN) assert.equal(wholeOf(v, rounding), `${two.whole(rounding).toBigInt()}`);
+    for (let d = -40; d <= 40; d += 3) {
+      let released, got;
+      try { released = ground.num.Rational.parse(v).round(d).toString(); } catch (e) { released = `${e.name} ${e.operation}`; }
+      try { got = roundOf(v, d).toString(); } catch (e) { got = `${e.name} ${e.operation}`; }
+      assert.equal(got, released, `${v} ${d}`);
+      for (const rounding of FCTN) {
+        let one;
+        try { one = roundOf(v, d, rounding).toString(); } catch (e) { assert.equal(e.name, "Overflow"); continue; }
+        assert.equal(two.roundTo(d, rounding).toString(), one);
+      }
+    }
+  }
+  const big = `${MAX}`;
+  for (const rounding of FCTN) {
+    assert.throws(() => roundOf(big, 1, rounding), refusal("Overflow", { operation: "rational multiplication" }));
+    for (const d of [39, -39, 2 ** 31 - 1, -(2 ** 31), 2 ** 31, 2n ** 100n, 2n ** 200n]) {
+      assert.throws(() => roundOf("1/3", d, rounding), refusal("Overflow", { operation: d === 2n ** 200n ? "an integer" : "rational rounding" }));
+    }
+    assert.equal(wholeOf(`${MIN}`, rounding), `${MIN}`);
+  }
+  assert.equal(roundOf(big, -1, "floor").toString(), `${MAX - 7n}`);
+  assert.throws(() => roundOf(big, -1, "ceiling"), refusal("Overflow", { operation: "rational multiplication" }));
+  assert.throws(() => wholeOf(0.5), refusal("InexactRefused"));
+});
+
+test("ground.wide.WideRational.roundTo: the laws of order and places, the digits read as Rational.round reads them, and the words", () => {
+  for (let p = -20n; p <= 20n; p++) {
+    for (let q = 1n; q <= 6n; q++) {
+      const x = new WideRational(p, q, 64);
+      const [fl, ce, tz, ne] = FCTN.map((r) => x.whole(r).toBigInt());
+      assert.ok(fl * q <= p && p <= ce * q);
+      assert.equal(ce - fl, p % q === 0n ? 0n : 1n);
+      assert.equal(tz, p >= 0n ? fl : ce);
+      assert.ok(ne === fl || ne === ce);
+      assert.equal(x.neg().whole("floor").toBigInt(), -ce);
+      for (const d of [-1, 0, 1, 2]) {
+        const lo = x.roundTo(d, "floor"), hi = x.roundTo(d, "ceiling");
+        assert.ok(lo.compare(x) <= 0 && x.compare(hi) <= 0);
+        for (const rounding of FCTN) {
+          const c = x.roundTo(d, rounding);
+          assert.equal(checkRounded(x, d, c, rounding), true);
+          assert.equal(checkRounded(x, d, c.add(WideRational.parse(`1/${10n ** BigInt(d + 2)}`, 64)), rounding), false);
+        }
+      }
+    }
+  }
+  // The default is the released tie to the even one; undefined and null take it.
+  const half = WideRational.parse("5/2", 64);
+  for (const none of [undefined, null]) {
+    assert.equal(half.whole(none).toBigInt(), 2n);
+    assert.equal(half.roundTo(0, none).toString(), "2");
+    assert.equal(wholeOf("5/2", none), "2");
+    assert.equal(roundOf("1/4", 1, none).toString(), "1/5");
+    assert.equal(checkWhole(half, new WideInteger(2), none), true);
+    assert.equal(checkRounded(half, 0, WideRational.parse("2"), none), true);
+  }
+  assert.equal(half.whole().toBigInt(), 2n);
+  // digits: past the budget BudgetSpent at the value's budget, before any power is formed.
+  for (const budget of [1, 2, 64]) {
+    const third = WideRational.parse("1/3", budget);
+    for (const d of [20 * budget, -20 * budget, 2 ** 31 - 1, -(2 ** 31), 2 ** 31]) {
+      assert.throws(() => third.roundTo(d, "floor"), refusal("BudgetSpent", { budget }));
+    }
+  }
+  assert.throws(() => half.roundTo(true), refusal("OutsideDomain", { operation: "an integer" }));
+  assert.throws(() => half.roundTo(0.5), refusal("OutsideDomain", { operation: "an integer" }));
+  assert.throws(() => half.roundTo(2n ** 200n), refusal("Overflow", { operation: "an integer" }));
+  assert.equal(WideRational.parse("0", 2).roundTo(38, "ceiling").toString(), "0");
+  assert.throws(() => WideRational.parse("0", 2).roundTo(39), refusal("BudgetSpent", { budget: 2 }));
+  assert.throws(() => checkRounded(half, 81920, half), refusal("BudgetSpent", { budget: 4096 }));
+  assert.throws(() => checkRounded(half, 2 ** 31, half), refusal("BudgetSpent", { budget: 4096 }));
+  // An unknown word, or a choice that is not text, is refused by what it is.
+  const calls = [(w) => half.whole(w), (w) => half.roundTo(1, w), (w) => wholeOf("5/2", w), (w) => roundOf("5/2", 1, w),
+    (w) => checkWhole(half, new WideInteger(2), w), (w) => checkRounded(half, 0, half, w),
+    (w) => new WideInteger(7).divRemRounded(new WideInteger(2), w),
+    (w) => checkDivisionRounded(new WideInteger(7), new WideInteger(2), division(3n, 1n), w)];
+  for (const call of calls) {
+    for (const word of ["nearest", "Floor", ""]) {
+      assert.throws(() => call(word), (e) => e.name === "OutsideDomain" && e.operation === "a rounding" && e.reason.includes(JSON.stringify(word)));
+    }
+    assert.throws(() => call(1n), refusal("OutsideDomain", { operation: "a rounding" }));
+  }
+});
+
+// ---- WIDE-ROUND against a plain model on BigInt written in this test: each direction by its definition ----
+
+const RW = ground.wide, RR = ["floor", "ceiling", "towards_zero", "nearest_even"];
+const rrFloor = (p, q) => {  // the largest n with n·q <= p, q > 0, held to the definition
+  let t = p / q;
+  if (t * q > p) t -= 1n;
+  assert.ok(t * q <= p && p < (t + 1n) * q);
+  return t;
+};
+const rrWhole = (p, q, m) => {
+  if (q < 0n) [p, q] = [-p, -q];
+  const low = rrFloor(p, q), high = low * q === p ? low : low + 1n;
+  if (m === "floor") return low;
+  if (m === "ceiling") return high;
+  if (m === "towards_zero") return p >= 0n ? low : high;
+  const two = 2n * (p - low * q);
+  return two < q ? low : two > q ? high : (low % 2n === 0n ? low : high);
+};
+const rrGcd = (a, b) => { [a, b] = [abs(a), abs(b)]; while (b) [a, b] = [b, a % b]; return a; };
+const rrLowest = ([p, q]) => { if (q < 0n) [p, q] = [-p, -q]; const g = rrGcd(p, q) || 1n; return [p / g, q / g]; };
+const rrMultiple = ([p, q], d, m) => {  // the multiple of 10^-d the direction gives, in lowest terms
+  const k = BigInt(Math.abs(d)), u = 10n ** k;
+  return d >= 0 ? rrLowest([rrWhole(p * u, q, m), u]) : [rrWhole(p, q * u, m) * u, 1n];
+};
+const rrLimbs = (x) => Math.ceil(abs(x).toString(2).length * Number(x !== 0n) / 64);
+const rrFits = ([p, q]) => MIN <= p && p <= MAX && q <= MAX;
+const rrTried = (f) => { try { return ["value", f()]; } catch (e) { return [e.name, e.operation ?? e.budget]; } };
+const rrRoundOf = ([p, q], d, m) => {  // refused exactly where Rational::round refuses
+  if (Math.abs(d) >= 39) return ["Overflow", "rational rounding"];
+  const u = 10n ** BigInt(Math.abs(d)), scaled = rrLowest(d >= 0 ? [p * u, q] : [p, q * u]);
+  if (!rrFits(scaled)) return ["Overflow", "rational multiplication"];
+  const r = rrMultiple([p, q], d, m);
+  return rrFits(r) ? ["value", r] : ["Overflow", "rational multiplication"];
+};
+const rrRoundTo = ([p, q], d, m, b) => {
+  const k = Math.abs(d);
+  if (k >= 20 * b) return ["BudgetSpent", b];
+  const u = 10n ** BigInt(k), scaled = rrLowest(d >= 0 ? [p * u, q] : [p, q * u]), r = rrMultiple([p, q], d, m);
+  if ([u, ...scaled, ...r].some((x) => rrLimbs(x) > b)) return ["BudgetSpent", b];
+  return ["value", r];
+};
+const rrQuotient = (n, d, m) => { const q = rrWhole(n, d, m); return [q, n - d * q]; };
+const rrPair = (x) => [x.numerator.toBigInt(), x.denominator.toBigInt()];
+const rrRat = (r) => { const [p, q = "1"] = r.toString().split("/"); return [BigInt(p), BigInt(q)]; };
+const rrDiv = (x) => [x.quotient.toBigInt(), x.remainder.toBigInt()];
+const rrWI = (n, b = 4096) => new WideInteger(n, b);
+
+test("ground.wide: whole numbers and quotients in every direction are the model's, and every forged claim is refused", () => {
+  for (let p = -24n; p <= 24n; p++) {
+    for (let q = 1n; q <= 24n; q++) {
+      const x = new WideRational(p, q, 1);
+      for (const m of RR) {
+        const w = rrWhole(p, q, m), got = x.whole(m);
+        assert.deepEqual([got.toBigInt(), got.budget], [w, 1], `${p}/${q} ${m}`);
+        assert.equal(RW.wholeOf(`${p}/${q}`, m), w.toString());
+        assert.equal(RW.wholeOf(new ground.num.Rational(p, q), m), w.toString());
+        for (const c of new Set([w, w - 1n, w + 1n, -w, rrWhole(p, q, "floor"), rrWhole(p, q, "ceiling")])) {
+          assert.equal(RW.checkWhole(x, rrWI(c), m), c === w, `${p}/${q} ${m} ${c}`);
+        }
+      }
+    }
+  }
+  for (let n = -30n; n <= 30n; n++) {
+    for (let d = -9n; d <= 9n; d++) {
+      for (const m of RR) {
+        if (d === 0n) {
+          assert.throws(() => rrWI(n).divRemRounded(rrWI(d), m), refusal("OutsideDomain", { operation: "wide division" }));
+          assert.throws(() => RW.checkDivisionRounded(rrWI(n), rrWI(d), new Division(rrWI(0n), rrWI(n)), m),
+            refusal("OutsideDomain", { operation: "wide division" }));
+          continue;
+        }
+        const [q, r] = rrQuotient(n, d, m), got = rrDiv(rrWI(n, 1).divRemRounded(rrWI(d, 1), m));
+        assert.deepEqual(got, [q, r], `${n} ${d} ${m}`);
+        assert.ok(n === d * q + r && abs(r) < abs(d));
+        if (m === "towards_zero") assert.deepEqual(got, [n / d, n % d]);
+        const claims = [[q, r], [q + 1n, r - d], [q - 1n, r + d], [q, r + 1n], [q, -r], [-q, r], ...RR.map((o) => rrQuotient(n, d, o))];
+        for (const s of [1n, -1n]) { const rr = s * abs(d); if ((n - rr) % d === 0n) claims.push([(n - rr) / d, rr]); }
+        for (const [cq, cr] of claims) {
+          const ok = RW.checkDivisionRounded(rrWI(n), rrWI(d), new Division(rrWI(cq), rrWI(cr)), m);
+          assert.equal(ok, cq === q && cr === r, `${n} ${d} ${m} ${cq} ${cr}`);
+        }
+      }
+      if (d !== 0n) assert.deepEqual(rrDiv(rrWI(n).divRem(rrWI(d))), rrQuotient(n, d, d > 0n ? "floor" : "ceiling"));
+    }
+  }
+  // past 2^53, at the ends of i128 and at the ceiling of 4,096 limbs, each answer checked and never refused
+  for (const [p, q] of [[2n ** 53n + 1n, 2n], [-(2n ** 100n) - 1n, 3n], [MAX, 2n], [MIN, 3n], [TOP, 2n], [-TOP, 2n]]) {
+    const x = new WideRational(p, q, 4096);
+    for (const m of RR) {
+      const w = rrWhole(p, q, m);
+      assert.equal(x.whole(m).toBigInt(), w);
+      assert.equal(RW.checkWhole(x, x.whole(m), m), true);
+      if (abs(p) <= MAX) assert.equal(RW.wholeOf(`${p}/${q}`, m), w.toString());
+    }
+  }
+  for (const [n, d] of [[TOP, 2n], [-TOP, 2n], [TOP, -2n], [MIN, -1n], [MAX, MIN], [2n ** 53n + 1n, 2n]]) {
+    for (const m of RR) {
+      const got = rrWI(n).divRemRounded(rrWI(d), m);
+      assert.deepEqual(rrDiv(got), rrQuotient(n, d, m));
+      assert.equal(RW.checkDivisionRounded(rrWI(n), rrWI(d), got, m), true);
+    }
+  }
+});
+
+test("ground.wide: decimal places in every direction are the model's, refused where it refuses, and forged ones refused", () => {
+  const grid = [];
+  for (let p = -40n; p <= 40n; p += 9n) for (const q of [1n, 2n, 3n, 8n, 40n, 999n]) grid.push(rrLowest([p, q]));
+  const ends = [];
+  for (const a of EXTREMES) for (const b of [1n, 3n, 10n, MAX]) ends.push(rrLowest([a, b]));
+  for (const v of [...grid, ...ends]) {
+    const r = new ground.num.Rational(v[0], v[1]);
+    for (let d = -6; d <= 6; d++) {
+      for (const m of RR) {
+        const want = rrRoundOf(v, d, m), got = rrTried(() => rrRat(RW.roundOf(r, d, m)));
+        assert.deepEqual(got, want, `${v} ${d} ${m}`);
+        if (m === "nearest_even") assert.deepEqual(rrTried(() => rrRat(r.round(d))), want);
+        for (const b of [2, 64]) {
+          const x = new WideRational(v[0], v[1], b);
+          assert.deepEqual(rrTried(() => rrPair(x.roundTo(d, m))), rrRoundTo(v, d, m, b), `${v} ${d} ${m} ${b}`);
+        }
+      }
+    }
+  }
+  for (const v of grid) {
+    const x = new WideRational(v[0], v[1], 8);
+    for (const d of [-2, 0, 1, 3]) {
+      for (const m of RR) {
+        const a = rrMultiple(v, d, m), u = 10n ** BigInt(Math.abs(d));
+        const step = d >= 0 ? [1n, u] : [u, 1n], add = ([p, q], [s, t]) => rrLowest([p * t + s * q, q * t]);
+        const claims = [a, add(a, step), add(a, [-step[0], step[1]]), add(a, [step[0], step[1] * 10n]), [-a[0], a[1]],
+          rrMultiple(v, d + 1, m), rrMultiple(v, d - 1, m), ...RR.map((o) => rrMultiple(v, d, o))];
+        for (const c of claims) {
+          const ok = RW.checkRounded(x, d, new WideRational(c[0], c[1], 8), m);
+          assert.equal(ok, c[0] === a[0] && c[1] === a[1], `${v} ${d} ${m} ${c}`);
+        }
+      }
+    }
+  }
+  // every limit of digits: the ends of i32 and one past, 20 times the budget and one inside, the checker's ceiling
+  const third = new WideRational(1n, 3n, 4096);
+  for (const b of [1, 2, 64]) {
+    const x = new WideRational(1n, 3n, b);
+    for (const d of [20 * b, 20 * b - 1, -20 * b, -20 * b + 1, 19, 38, -38, 2147483647, -2147483648]) {
+      for (const m of RR) assert.deepEqual(rrTried(() => rrPair(x.roundTo(d, m))), rrRoundTo([1n, 3n], d, m, b), `${b} ${d} ${m}`);
+    }
+    for (const d of [2147483648, -2147483649, 2n ** 40n, 2n ** 200n]) {
+      assert.throws(() => x.roundTo(d, "floor"), (e) => e.name === "BudgetSpent" || (e.name === "Overflow" && e.operation === "an integer"));
+    }
+  }
+  for (const d of [2147483648, -2147483649]) {
+    assert.throws(() => RW.roundOf("1/3", d, "floor"), refusal("Overflow", { operation: "rational rounding" }));
+    assert.throws(() => new ground.num.Rational(1n, 3n).round(d), refusal("Overflow", { operation: "rational rounding" }));
+  }
+  for (const d of [78913, -78913]) {
+    const a = rrMultiple([1n, 3n], d, "floor");
+    assert.equal(RW.checkRounded(third, d, new WideRational(a[0], a[1], 4096), "floor"), true);
+  }
+  for (const d of [78914, -78914, 2147483647, -2147483648]) {
+    assert.throws(() => RW.checkRounded(third, d, third, "floor"), refusal("BudgetSpent", { budget: 4096 }));
+  }
+});
+
+test("ground.wide: the choices of WIDE-ROUND, their defaults, and what is refused, in JavaScript", () => {
+  const x = new WideRational(7n, 2n), n = rrWI(7n), two = rrWI(2n), claim = new Division(rrWI(3n), rrWI(1n));
+  for (const nothing of [undefined, null]) {
+    assert.equal(x.whole(nothing).toBigInt(), 4n);
+    assert.deepEqual(rrPair(x.roundTo(0, nothing)), [4n, 1n]);
+    assert.equal(RW.wholeOf("5/2", nothing), "2");
+    assert.deepEqual(rrRat(RW.roundOf("5/2", 0, nothing)), [2n, 1n]);
+    assert.equal(RW.checkWhole(x, rrWI(4n), nothing), true);
+    assert.equal(RW.checkRounded(x, 0, new WideRational(4n, 1n), nothing), true);
+    assert.throws(() => n.divRemRounded(two, nothing), refusal("OutsideDomain", { operation: "a rounding" }));
+    assert.throws(() => RW.checkDivisionRounded(n, two, claim, nothing), refusal("OutsideDomain", { operation: "a rounding" }));
+  }
+  assert.equal(x.whole().toBigInt(), 4n);
+  assert.throws(() => n.divRemRounded(two), refusal("OutsideDomain", { operation: "a rounding" }));
+  assert.throws(() => RW.checkDivisionRounded(n, two, claim), refusal("OutsideDomain", { operation: "a rounding" }));
+  const calls = [(w) => x.whole(w), (w) => x.roundTo(1, w), (w) => n.divRemRounded(two, w), (w) => RW.wholeOf("7/2", w),
+    (w) => RW.roundOf("7/2", 1, w), (w) => RW.checkWhole(x, rrWI(4n), w), (w) => RW.checkRounded(x, 1, x, w),
+    (w) => RW.checkDivisionRounded(n, two, claim, w)];
+  for (const call of calls) {
+    for (const w of ["", "Floor", "nearest", "away_from_zero", 1, true, {}]) {
+      assert.throws(() => call(w), refusal("OutsideDomain", { operation: "a rounding" }), String(w));
+    }
+  }
+  for (const call of [(k) => x.roundTo(k), (k) => RW.roundOf("7/2", k), (k) => new ground.num.Rational(7n, 2n).round(k)]) {
+    for (const k of [1.5, "1", true, NaN]) assert.throws(() => call(k), refusal("OutsideDomain", { operation: "an integer" }), String(k));
+    assert.deepEqual(rrRat(call(1n)), [7n, 2n]);
+  }
+  // numbers past 2^53 as text, BigInt and a Rational, and the whole number of a Rational as its decimal text
+  assert.equal(RW.wholeOf(9007199254740993n, "floor"), "9007199254740993");
+  assert.equal(RW.wholeOf("-9007199254740993/2", "towards_zero"), "-4503599627370496");
+  assert.equal(RW.wholeOf(new ground.num.Rational(MIN, 1n), "nearest_even"), MIN.toString());
+  assert.equal(typeof RW.wholeOf(MAX, "ceiling"), "string");
+});

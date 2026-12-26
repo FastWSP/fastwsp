@@ -670,3 +670,212 @@ def from_rational(x, budget=64):
     held(value.numerator, budget)
     held(value.denominator, budget)
     return value
+
+
+# ---- an exact number to a whole number or a decimal place in a chosen direction, and a quotient by a rounding ----
+
+I128_MIN, I128_MAX = -(2**127), 2**127 - 1
+assert 10**38 <= I128_MAX < 10**39  # so 10^|digits| fits i128 exactly for |digits| <= 38
+assert 10**20 > 2**64  # so 10^|digits| needs more than b limbs wherever |digits| >= 20·b
+CEILING_DIGITS = 78_913  # the largest k with 10^k below 2^262144, held by a test
+DIVISION = "wide division"
+
+
+def _floor_by_search(p, q):
+    """The largest whole n with n <= p/q (q > 0), by the order of fractions (n <= p/q exactly when n·q <= p). The
+    largest t with t·q <= |p| is searched bit by bit from the top, as a long division in base 2 does it: each bit is
+    the larger of 0 and 1 that keeps t·q at or below the same leading bits of |p|; for p below zero the floor is −t,
+    or −t − 1 where t·q is not |p|. The answer is then held to the definition."""
+    assert q > 0
+    a = abs(p)
+    bits = format(a, "b") if a else ""
+    lead = min(q.bit_length() - 1, len(bits))  # the leading bits of |p| below q give the quotient no bit
+    rest, chosen = int(bits[:lead] or "0", 2), []
+    for bit in bits[lead:]:
+        rest = 2 * rest + (bit == "1")
+        chosen.append("1" if rest >= q else "0")
+        if rest >= q:
+            rest -= q
+    t = int("".join(chosen) or "0", 2)
+    assert t * q <= a < (t + 1) * q
+    n = t if p >= 0 else (-t if t * q == a else -t - 1)
+    assert n * q <= p < (n + 1) * q
+    return n
+
+
+def _choose(p, q, rounding):
+    """The whole number a direction gives of p/q (q > 0) by its definition: floor the largest n <= p/q; ceiling the
+    smallest n >= p/q, stepped from the floor; towards zero the one of those two nearer zero; to nearest the nearer
+    of the two, at a distance of exactly a half the even one."""
+    _rounding(rounding)
+    low = _floor_by_search(p, q)
+    high = low if low * q == p else low + 1
+    assert high * q >= p and (high - 1) * q < p
+    if rounding == "floor":
+        return low
+    if rounding == "ceiling":
+        return high
+    if rounding == "towards_zero":
+        return low if abs(low) <= abs(high) else high  # the one nearer zero: low for p >= 0, high below
+    down, up = Fraction(p, q) - low, high - Fraction(p, q)
+    if down != up:
+        return low if down < up else high
+    return low if low % 2 == 0 else high
+
+
+def whole(v, rounding="nearest_even", budget=MAX_LIMBS):
+    """The whole number a direction gives of the Fraction v, at the value's budget; it never refuses a value whose
+    numerator holds (|result| <= |numerator|)."""
+    v = Fraction(v)
+    w = _choose(v.numerator, v.denominator, rounding)
+    assert abs(w) <= abs(v.numerator)
+    return held(w, budget)
+
+
+def _step(digits):
+    """The step 10^−digits as a Fraction."""
+    return Fraction(1, 10**digits) if digits >= 0 else Fraction(10 ** -digits)
+
+
+def _multiple(v, digits, rounding):
+    """The multiple of 10^−digits a direction gives of the Fraction v, by its definition: among the multiples k·u
+    either side of v (u the step), the largest at or below for floor, the smallest at or above for ceiling, the one
+    nearer zero for towards zero, the nearer for nearest with a tie to the even k. Each k is found by search: k·u <= v
+    exactly when k·(u's numerator)·q <= p·(u's denominator)."""
+    u, v = _step(digits), Fraction(v)
+    k = _choose(v.numerator * u.denominator, v.denominator * u.numerator, rounding)
+    return k * u
+
+
+def round_to(v, digits, rounding="nearest_even", budget=64):
+    """WideRational.round_to: the multiple of 10^−digits a direction gives of v under the value's budget. Refused with
+    BudgetSpent (the budget) where 10^|digits|, the scaled value (reduced) or the result (reduced) needs more limbs than
+    the budget; a |digits| of 20·budget or more without the power being formed."""
+    _rounding(rounding)
+    v, k = Fraction(v), abs(digits)
+    if k >= 20 * budget:
+        raise Refused("BudgetSpent", budget)
+    held(10**k, budget)
+    scaled = v * 10**digits if digits >= 0 else v / 10**k
+    held(scaled.numerator, budget)
+    held(scaled.denominator, budget)
+    result = _multiple(v, digits, rounding)
+    held(result.numerator, budget)
+    held(result.denominator, budget)
+    return result
+
+
+def _fits_i128(x):
+    return I128_MIN <= x.numerator <= I128_MAX and x.denominator <= I128_MAX
+
+
+def whole_of(r, rounding="nearest_even"):
+    """The whole number a direction gives of a Rational; it never refuses one."""
+    w = whole(r, rounding)
+    assert I128_MIN <= w <= I128_MAX
+    return w
+
+
+def round_of(r, digits, rounding="nearest_even"):
+    """The multiple of 10^−digits a direction gives of a Rational, refused exactly where Rational::round refuses: a
+    power 10^|digits| past i128 ("rational rounding"), then a reduced scaled value past i128, then (the result) a
+    product past i128 ("rational multiplication")."""
+    _rounding(rounding)
+    r, k = Fraction(r), abs(digits)
+    if k >= 39:
+        raise Refused("Overflow", "rational rounding")
+    scaled = r * 10**digits if digits >= 0 else r / 10**k
+    if not _fits_i128(scaled):
+        raise Refused("Overflow", "rational multiplication")
+    result = _multiple(r, digits, rounding)
+    if not _fits_i128(result):
+        raise Refused("Overflow", "rational multiplication")
+    return result
+
+
+def div_rem_rounded(n, d, rounding, budget=MAX_LIMBS):
+    """The quotient a direction gives of n/d and the remainder n − d·q, by Boute's statement, each held to his three
+    conditions (q whole, n = d·q + r, |r| < |d|); a zero divisor refused first, then a part past the budget."""
+    _rounding(rounding)
+    if d == 0:
+        raise Refused("OutsideDomain", DIVISION)
+    q = whole(Fraction(n, d), rounding)
+    r = n - d * q
+    assert isinstance(q, int) and n == d * q + r and abs(r) < abs(d)
+    return held(q, budget), held(r, budget)
+
+
+def check_whole(v, claimed, rounding="nearest_even"):
+    """True exactly where the claimed whole number is the direction's whole number of v; it never refuses."""
+    _rounding(rounding)
+    v = Fraction(v)
+    return claimed == _choose(v.numerator, v.denominator, rounding)
+
+
+def check_rounded(v, digits, claimed, rounding="nearest_even"):
+    """True exactly where the claimed fraction is the direction's multiple of 10^−digits of v, with no budget; refused
+    with BudgetSpent (4,096) only where 10^|digits| holds more than 4,096 limbs."""
+    _rounding(rounding)
+    if abs(digits) > CEILING_DIGITS:
+        raise Refused("BudgetSpent", MAX_LIMBS)
+    return Fraction(claimed) == _multiple(v, digits, rounding)
+
+
+def check_division_rounded(n, d, q, r, rounding):
+    """True exactly where (q, r) is the direction's quotient of n/d with its remainder, with no budget; a zero
+    divisor refused, and nothing else."""
+    _rounding(rounding)
+    if d == 0:
+        raise Refused("OutsideDomain", DIVISION)
+    return (q, r) == div_rem_rounded(n, d, rounding, budget=WORKING_LIMBS + 1)
+
+
+def euclidean_div_rem(n, d):
+    """Euclid's theorem as Boute gives it: the one q and r with n = d·q + r and 0 <= r < |d|, by search on q."""
+    if d == 0:
+        raise Refused("OutsideDomain", DIVISION)
+    for rounding in ("floor", "ceiling"):
+        q = whole(Fraction(n, d), rounding)
+        r = n - d * q
+        if 0 <= r < abs(d):
+            return q, r
+    raise AssertionError("no Euclidean quotient")
+
+
+# ---- Python's protocols on an exact number, by their definitions ----
+
+def digits_read(n, kind, budget=64):
+    """The n of round(x, n) as the released reader reads it: not an int, or a bool, OutsideDomain ("an integer");
+    past i128, Overflow ("an integer"); then outside i32, Overflow ("rational rounding") for a Rational and BudgetSpent
+    (the value's budget) for a WideRational."""
+    if isinstance(n, bool) or not isinstance(n, int):
+        raise Refused("OutsideDomain", "an integer")
+    if not I128_MIN <= n <= I128_MAX:
+        raise Refused("Overflow", "an integer")
+    if not -(2**31) <= n < 2**31:
+        if kind == "Rational":
+            raise Refused("Overflow", "rational rounding")
+        raise Refused("BudgetSpent", budget)
+    return n
+
+
+def protocol(name, v, n=None, kind="Rational", budget=64):
+    """math.floor, math.ceil, math.trunc, int, round(x) and round(x, n) of an exact value by the definitions above."""
+    v = Fraction(v)
+    if name == "floor":
+        return _choose(v.numerator, v.denominator, "floor")
+    if name == "ceil":
+        return _choose(v.numerator, v.denominator, "ceiling")
+    if name in ("trunc", "int"):
+        return _choose(v.numerator, v.denominator, "towards_zero")
+    if name == "round" and n is None:
+        return _choose(v.numerator, v.denominator, "nearest_even")
+    digits = digits_read(n, kind, budget)
+    if kind == "Rational":
+        return round_of(v, digits)
+    return round_to(v, digits, "nearest_even", budget)
+
+
+def floor_division(n, d, budget=MAX_LIMBS):
+    """WideInteger's //, % and divmod: the floor quotient and its remainder, a zero divisor OutsideDomain."""
+    return div_rem_rounded(n, d, "floor", budget)

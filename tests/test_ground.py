@@ -181,6 +181,19 @@ class Ground(unittest.TestCase):
         self.assertEqual(spot_check(self.ref, self.table.points), [])
         self.assertEqual(spot_check(self.ref, [((0, 2, 5), [1, 10, 0]), ((0, 2, 5), [1, 10, 1])]), [1])
 
+    def test_the_floor_ceiling_truncation_and_int_of_a_rational_are_exact(self):
+        # A float would put the floor of 2^100 + 1 one below; each is read from the exact value, as Fraction does.
+        lo, hi = -2**127, 2**127 - 1
+        values = [F(2**100 + 1), F(-(2**100) - 1), F(lo), F(hi), F(lo, 3), F(hi, 2), F(-7, 2), F(7, 2), F(0)]
+        values += [F(p, q) for p in range(-40, 41, 7) for q in range(1, 9)]
+        for v in values:
+            r = Rational(v.numerator, v.denominator)
+            for f in (math.floor, math.ceil, math.trunc, int, round):
+                self.assertIs(type(f(r)), int)
+                self.assertEqual(f(r), f(v), (v, f))
+        self.assertEqual(math.floor(Rational(2**100 + 1)), 2**100 + 1)
+        self.assertNotEqual(math.floor(float(Rational(2**100 + 1))), 2**100 + 1)
+
 
 if __name__ == "__main__":
     unittest.main()

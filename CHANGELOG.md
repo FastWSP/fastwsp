@@ -7,6 +7,70 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::wide::WideRational::whole` and `whole_of` (WIDE-ROUND): the whole number a `Rounding` gives of a wide
+  fraction, as a `WideInteger` at its budget, or of a `num::Rational`, as an `i128`: the floor (`Floor`), the ceiling
+  (`Ceiling`), the truncation (`TowardsZero`) or the nearest with a tie to the even one (`NearestEven`, the default).
+  Neither refuses.
+- `WideRational::round_to` and `round_of` (WIDE-ROUND): the multiple of `10^-digits` a `Rounding` gives, a negative
+  `digits` rounding to tens, hundreds and so on; `round_of` with `NearestEven` is `Rational::round`, refused exactly
+  where it is refused, and `round_to` is refused with `BudgetSpent` where the power of ten, the scaled value or the
+  result passes the value's budget, a power past it before it is formed.
+- `WideInteger::div_rem_rounded` (WIDE-ROUND): the quotient a `Rounding` gives of one wide whole number by another,
+  and the remainder `n − d·q`, below the divisor's magnitude and on the side its rounding gives: `Floor` is Python's
+  `//` and `%`, and `TowardsZero` is Rust's `/` and `%` and JavaScript's on `BigInt`. `div_rem` stays Euclidean and
+  unchanged.
+- `check_whole`, `check_rounded` and `check_division_rounded` (WIDE-ROUND): a claimed whole number, decimal place or
+  quotient with its remainder, decided by the order of fractions, the claim's place on the grid and the side of the
+  remainder, with no budget on their products, so that none refuses an answer the methods give. They call nothing of
+  the methods they check; `check_whole` refuses nothing, `check_division_rounded` only a divisor of zero, and
+  `check_rounded` only a power of ten past the ceiling of 4,096 limbs
+  ([§6.70 of the design](FASTWSP-SPEC-LLD.md#670-an-exact-number-to-a-whole-number-or-a-decimal-place-in-a-chosen-direction-and-a-quotient-by-a-chosen-rounding-wide-round)).
+- Python `fastwsp.ground.wide`: `WideRational.whole(rounding="nearest_even")`, `WideRational.round_to(digits,
+  rounding="nearest_even")`, `WideInteger.div_rem_rounded(divisor, rounding)`, `whole_of`, `round_of`, `check_whole`,
+  `check_rounded` and `check_division_rounded(dividend, divisor, claimed, rounding)`, a rounding one of the words
+  `"nearest_even"`, `"floor"`, `"ceiling"` and `"towards_zero"`; `WideInteger`'s `//`, `%` and `divmod`, the floor,
+  as `int` gives them, with an `int` on either side, `divmod` a tuple; and `round(x)` and `round(x, n)` of a
+  `WideRational`, a tie to the even one, as on a `Rational`. JavaScript `ground.wide`: `WideRational.whole`,
+  `roundTo`, `WideInteger.divRemRounded`, `wholeOf`, whose whole number is its decimal text, `roundOf`, `checkWhole`,
+  `checkRounded` and `checkDivisionRounded`, with the same words, a rounding left out, `undefined` or `null` taking
+  its default where Python has one and refused by `divRemRounded` and `checkDivisionRounded`.
+
+### Fixed
+
+- Python `math.floor` and `math.ceil` of a `Rational` or a `WideRational` were read through a float, and so were wrong
+  past 2⁵³: `math.floor(Rational(2**100 + 1))` was one below the value. Both now give the `int` of the exact value,
+  and `math.trunc` and `int`, which truncates, are defined, as on a `Fraction`, where they were a `TypeError`.
+- The documentation of JavaScript's `Rational.toNumber` and of `net::evaluate`'s float mode said they give the nearest
+  float; both use `Rational::to_f64`, within three units in the last place and the nearest where the numerator and
+  the denominator are below 2⁵³, and now say so, naming `f64_of` and `nearest_f64_of` for the nearest. No result
+  changes.
+
+### Tests
+
+- The worked figures in Rust, Python and JavaScript: −7/2, ±5/2, 7/2, ±1/3, 2¹⁰⁰ + 1, (2¹⁰⁰ + 1)/2 and the ends of
+  `i128` over 2 and 3 to whole numbers, eight fractions to decimal places, and nine quotients with their remainders,
+  in every direction, each checked and its neighbours refused; every claim near the answer for small fractions and
+  quotients; Boute's three conditions and the side of the remainder on small, extreme and seeded numbers of up to 64
+  limbs, against `i128`'s, Python's and `BigInt`'s own division; `whole_of` and `round_of` against `Rational::round`
+  and against `WideRational` at two limbs; the laws of order, sign, whole shifts, monotony and decimal places, with a
+  decimal enclosure; the answers at the ceiling of 4,096 limbs, each checked; every refusal by its operation; and in
+  Rust a test that reads the three checkers' sources and holds them apart from what they check. In Python, the floor,
+  the ceiling, the truncation, `int` and `round` of a `Rational` and a `WideRational` against `fractions.Fraction` on
+  every fraction of parts below 2⁸, at the ends of `i128`, past 2⁵³ and on seeded fractions of up to 64 limbs.
+  The built packages are held to a plain reference written apart, the part of `tests/reference/wide.py` for these
+  roundings (each direction's whole number from the largest whole number at or below the value, searched bit by bit
+  and held to its definition, each decimal place the multiple of 10^−d chosen the same way, each quotient held to
+  Boute's three conditions), in Python on every fraction p/q with |p| and q up to 36, every quotient of n from −40 to
+  40 by d from −12 to 12, digits from −6 to 6 on a grid and at the ends of `i128` and `i32`, parts that fill the budget
+  and the answers at the ceiling, and in JavaScript to a model written in the test on `BigInt`s; claims forged one way
+  at a time, a whole number one either way, the other neighbour, a decimal place a step or a tenth of a step either
+  way or at another place, a quotient one either way with its remainder made to fit, a remainder on the wrong side or
+  of the divisor's magnitude, are each refused where the reference refuses them.
+
 ## 0.9.20
 
 ### Added

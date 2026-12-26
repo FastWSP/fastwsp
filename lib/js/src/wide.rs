@@ -1,8 +1,8 @@
 //! The binding of `fastwsp::ground::wide`.
 
 use super::{
-    count, digits, exact, frozen, given, outside, refused, safe_integer, show, JsRational, Out,
-    INEXACT,
+    count, digits, exact, frozen, given, outside, overflow, refused, safe_integer, show, signed,
+    JsRational, Out, INEXACT,
 };
 use fastwsp::ground::wide;
 use js_sys::BigInt;
@@ -151,6 +151,20 @@ impl JsWideInteger {
             .map_err(refused)
     }
 
+    /// The quotient `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"` or
+    /// `"towards_zero"`, which must be given), and the remainder on the side that rounding gives.
+    #[wasm_bindgen(js_name = divRemRounded)]
+    pub fn div_rem_rounded(
+        &self,
+        divisor: &JsWideInteger,
+        rounding: JsValue,
+    ) -> Out<JsWideDivision> {
+        self.0
+            .div_rem_rounded(&divisor.0, rounding_needed(&rounding)?)
+            .map(JsWideDivision)
+            .map_err(refused)
+    }
+
     /// The greatest common divisor, never negative.
     pub fn gcd(&self, o: &JsWideInteger) -> Out<JsWideInteger> {
         self.0.gcd(&o.0).map(JsWideInteger).map_err(refused)
@@ -177,7 +191,8 @@ impl JsWideInteger {
     }
 }
 
-/// A quotient and a remainder: what `WideInteger.divRem` returns and `checkDivision` checks.
+/// A quotient and a remainder: what `WideInteger.divRem` returns and `checkDivision` checks, and
+/// what `WideInteger.divRemRounded` returns and `checkDivisionRounded` checks.
 #[wasm_bindgen(js_name = wide_Division)]
 pub struct JsWideDivision(wide::Division);
 
@@ -194,7 +209,8 @@ impl JsWideDivision {
         JsWideInteger(self.0.quotient.clone())
     }
 
-    /// The remainder: never negative, and below the divisor's magnitude.
+    /// The remainder, below the divisor's magnitude: never negative from `divRem`, and from
+    /// `divRemRounded` on the side its rounding gives.
     #[wasm_bindgen(getter)]
     pub fn remainder(&self) -> JsWideInteger {
         JsWideInteger(self.0.remainder.clone())
@@ -411,6 +427,24 @@ impl JsWideRational {
         Ok(frozen([JsValue::from_f64(lo), JsValue::from_f64(hi)]))
     }
 
+    /// The whole number `rounding` gives (`"nearest_even"` when none is given), at the value's
+    /// budget; it never refuses.
+    pub fn whole(&self, rounding: JsValue) -> Out<JsWideInteger> {
+        Ok(JsWideInteger(self.0.whole(rounding_in(&rounding)?)))
+    }
+
+    /// The multiple of `10^-digits` that `rounding` gives (`"nearest_even"` when none is given); a
+    /// negative `digits` rounds to tens, hundreds and so on. A power, a scaled value or a result
+    /// past the budget is `BudgetSpent`.
+    #[wasm_bindgen(js_name = roundTo)]
+    pub fn round_to(&self, digits: JsValue, rounding: JsValue) -> Out<JsWideRational> {
+        let digits = places(&digits, self.0.budget())?;
+        self.0
+            .round_to(digits, rounding_in(&rounding)?)
+            .map(JsWideRational)
+            .map_err(refused)
+    }
+
     /// The fraction with its sign turned.
     pub fn neg(&self) -> JsWideRational {
         JsWideRational(self.0.negated())
@@ -584,4 +618,87 @@ pub fn wide_check_enclosure(
 ) -> Out<bool> {
     let (lo, hi) = (claimed_number(&lo)?, claimed_number(&hi)?);
     wide::check_enclosure(&value.0, lo, hi, edge_in(&edge)?).map_err(refused)
+}
+
+/// A rounding from its word, which must be given: `undefined` and `null` are refused as any other
+/// value that is not one of the four words.
+fn rounding_needed(v: &JsValue) -> Out<wide::Rounding> {
+    if given(v).is_none() {
+        return Err(outside(
+            "a rounding",
+            format!(
+                "{} is not \"nearest_even\", \"floor\", \"ceiling\" or \"towards_zero\"",
+                show(v)
+            ),
+        ));
+    }
+    rounding_in(v)
+}
+
+/// A number of decimal places for a wide value, as `Rational.round` reads `ndigits`: outside
+/// `i32` the power `10^|digits|` passes every budget, so it is refused as the budget refuses one.
+fn places(digits: &JsValue, budget: u32) -> Out<i32> {
+    i32::try_from(signed(digits)?).map_err(|_| refused(fastwsp::Error::BudgetSpent { budget }))
+}
+
+/// The whole number `rounding` gives for an exact number within `i128`, as `Rational` reads one,
+/// as its decimal text, as `Rational.round()` gives a whole number; it never refuses such a value.
+#[wasm_bindgen]
+pub fn wide_whole_of(r: JsValue, rounding: JsValue) -> Out<String> {
+    let r = exact(&r)?;
+    Ok(wide::whole_of(&r, rounding_in(&rounding)?).to_string())
+}
+
+/// The multiple of `10^-digits` that `rounding` gives for an exact number within `i128`, as a
+/// `Rational`; with `"nearest_even"`, `Rational.round(digits)`. Refused with `Overflow` exactly
+/// where `Rational.round` refuses.
+#[wasm_bindgen]
+pub fn wide_round_of(r: JsValue, digits: JsValue, rounding: JsValue) -> Out<JsRational> {
+    let r = exact(&r)?;
+    let digits = i32::try_from(signed(&digits)?).map_err(|_| overflow("rational rounding"))?;
+    wide::round_of(&r, digits, rounding_in(&rounding)?)
+        .map(JsRational)
+        .map_err(refused)
+}
+
+/// Whether `claimed`, a `WideInteger`, is the whole number `rounding` gives for `value`; it never
+/// refuses.
+#[wasm_bindgen]
+pub fn wide_check_whole(
+    value: &JsWideRational,
+    claimed: &JsWideInteger,
+    rounding: JsValue,
+) -> Out<bool> {
+    wide::check_whole(&value.0, &claimed.0, rounding_in(&rounding)?).map_err(refused)
+}
+
+/// Whether `claimed`, a `WideRational`, is the multiple of `10^-digits` that `rounding` gives for
+/// `value`; `BudgetSpent` only where `10^|digits|` passes the ceiling.
+#[wasm_bindgen]
+pub fn wide_check_rounded(
+    value: &JsWideRational,
+    digits: JsValue,
+    claimed: &JsWideRational,
+    rounding: JsValue,
+) -> Out<bool> {
+    let digits = places(&digits, wide::MAX_LIMBS)?;
+    wide::check_rounded(&value.0, digits, &claimed.0, rounding_in(&rounding)?).map_err(refused)
+}
+
+/// Whether `claimed`, a `Division`, is the quotient `rounding` gives (which must be given) for
+/// `dividend / divisor`, with its remainder; a divisor of zero is `OutsideDomain`.
+#[wasm_bindgen]
+pub fn wide_check_division_rounded(
+    dividend: &JsWideInteger,
+    divisor: &JsWideInteger,
+    claimed: &JsWideDivision,
+    rounding: JsValue,
+) -> Out<bool> {
+    wide::check_division_rounded(
+        &dividend.0,
+        &divisor.0,
+        &claimed.0,
+        rounding_needed(&rounding)?,
+    )
+    .map_err(refused)
 }
