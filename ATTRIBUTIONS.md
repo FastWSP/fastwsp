@@ -685,38 +685,54 @@ In order of publication. The notebook cites each one in the section that uses it
   (with ties broken to even)", each of which, "If the sign of the result is known", "might be converted to either
   rounding to nearest, rounding towards zero, or rounding away from zero" (p. 87), a result rounded first "as if the
   exponent range was unbounded" and, outside the range, given as "±0 or ±∞ accordingly" (p. 88), and the round and
-  sticky bits of each mode (Table 3.1, p. 89). Credited in `WIDE-INTEGER`, `WIDE-RATIONAL` and `WIDE-FLOAT`, extended:
-  the digit size is a parameter of the one division kernel, so its rare steps are run on every dividend and divisor of a
-  few digits in a small base; the divisor is scaled by a multiplier where the book multiplies by a power of two; each
-  estimate is first lowered against the divisor's second digit, the closer estimate the book leaves as its Exercise 1.20
-  (p. 42), credited under Knuth (1998); that lowering and the add-back are each counted; every value carries a budget of
-  limbs and a result past it is refused; division is Euclidean; a fraction, which the chapter does not treat, is divided
-  once by the greatest common divisor of its two parts after every operation, so it is always in lowest terms; and a
-  quotient and a fraction are each checked by multiplication alone. The square root in `WIDE-INTEGER`, extended: it
-  starts from two to the power of half the bit length, rounded up, where the book starts from the number itself, gives
-  its remainder with it, takes the root of zero as zero, and is checked by one product and one sum. The nearest float in
-  `WIDE-RATIONAL`, extended: it is found by one division of whole numbers; below the normal range it rounds to the
-  subnormal numbers, where the book's three steps of p. 88 give ±0; a fraction whose nearest float would pass the
-  largest finite one is refused where the book says the standard gives an infinity; and a claimed float is checked
-  against the midpoints to its two neighbours. The directions of rounding in `WIDE-FLOAT`, extended: each of the four
-  modes is a choice of the caller, and the magnitude is rounded to nearest, towards zero or away from zero by the
-  value's sign, by the round and sticky bits of Table 3.1 read from one division of whole numbers; the subnormal numbers
-  are kept where the three steps give ±0; a zero result has the sign of the value, which the pages read do not state;
-  past the largest finite double the caller chooses the edge, a refusal, the directions read on the doubles with the two
-  infinities added, or the largest double with the value's sign, where step 3 returns "±0 or ±∞ accordingly" without
-  saying which a directed mode gives; a double is read as its exact fraction from its bits; and a claim is checked by
-  its bits or by its value, at its own scale. Its worked numbers are among the tests: the division of 766 970 544 842
-  443 844 by 862 664 913 (p. 16), two products (pp. 3 and 4), the first steps of Euclid's algorithm on 427 419 669 081
-  and 321 110 693 270 (p. 30), and the root of 123 456 789, 11 111 with the remainder 2 468, with the steps of SqrtInt
-  from it and from 12 000 (p. 26). It is the record read, not the origin: it sets the product, the division and Euclid's
-  algorithm under the headings "Naive multiplication", "Naive division" and "Naive GCD", and calls the division of its
-  §1.4.1 "a classical division algorithm" (p. 23); for the bound on the add-back it cites Theorem 4.3.1.B of Knuth,
-  D. E. (1998), The Art of Computer Programming, third edition, volume 2, Seminumerical Algorithms, Addison-Wesley, and
-  it calls the same book "a good reference" for the Euclidean algorithm (p. 45). Knuth's book has not yet been read
-  here. SqrtInt, it says, "is described in" Cohen, H. (1993), A Course in Computational Algebraic Number Theory (p. 45);
-  for floating-point arithmetic it names the IEEE 754 standard "the main reference" (p. 121), so the rounding rules are
-  credited to the book as it states them, not to the standard; and for the conversion of floats it names Steele and
-  White, Gay and Clinger (p. 123). None of these has been read here.
+  sticky bits of each mode (Table 3.1, p. 89). Chapter 4, the exponential: argument reduction by the doubling formula
+  exp(2x) = exp(x)² (§4.3, pp. 132–133, and §4.3.1, p. 134), applied k times; the Taylor series summed forward by the
+  recurrence t_j = x t_{j−1}/j until the terms are small enough, with its remainder (equation (4.21), p. 137); exp(x)
+  = 1/exp(−x) "to avoid cancellation" below zero (§4.3.2, p. 135); and about k guard bits for k squarings (§4.3.3, p.
+  135, and Exercise 4.7, p. 171). And in chapter 3, the method it calls "Ziv's algorithm" (§3.1.8, p. 86): approximate
+  with an error bound at a higher precision, and raise the precision while the bounds hold a rounding boundary, with
+  an "exact result" test first (§3.1.10, p. 91). Credited in `WIDE-INTEGER`, `WIDE-RATIONAL` and `WIDE-FLOAT`,
+  extended: the digit size is a parameter of the one division kernel, so its rare steps are run on every dividend and
+  divisor of a few digits in a small base; the divisor is scaled by a multiplier where the book multiplies by a power
+  of two; each estimate is first lowered against the divisor's second digit, the closer estimate the book leaves as
+  its Exercise 1.20 (p. 42), credited under Knuth (1998); that lowering and the add-back are each counted; every value
+  carries a budget of limbs and a result past it is refused; division is Euclidean; a fraction, which the chapter does
+  not treat, is divided once by the greatest common divisor of its two parts after every operation, so it is always in
+  lowest terms; and a quotient and a fraction are each checked by multiplication alone. The square root in
+  `WIDE-INTEGER`, extended: it starts from two to the power of half the bit length, rounded up, where the book starts
+  from the number itself, gives its remainder with it, takes the root of zero as zero, and is checked by one product
+  and one sum. The nearest float in `WIDE-RATIONAL`, extended: it is found by one division of whole numbers; below the
+  normal range it rounds to the subnormal numbers, where the book's three steps of p. 88 give ±0; a fraction whose
+  nearest float would pass the largest finite one is refused where the book says the standard gives an infinity; and a
+  claimed float is checked against the midpoints to its two neighbours. The directions of rounding in `WIDE-FLOAT`,
+  extended: each of the four modes is a choice of the caller, and the magnitude is rounded to nearest, towards zero or
+  away from zero by the value's sign, by the round and sticky bits of Table 3.1 read from one division of whole
+  numbers; the subnormal numbers are kept where the three steps give ±0; a zero result has the sign of the value,
+  which the pages read do not state; past the largest finite double the caller chooses the edge, a refusal, the
+  directions read on the doubles with the two infinities added, or the largest double with the value's sign, where
+  step 3 returns "±0 or ±∞ accordingly" without saying which a directed mode gives; a double is read as its exact
+  fraction from its bits; and a claim is checked by its bits or by its value, at its own scale. The exponential in
+  `NUM-EXP-FIXED`, extended: every step is a whole number rounded down for the lower end and up for the upper; the
+  remainder is bounded by two units of a geometric tail; the guard is fixed beforehand from the argument; the two ends
+  are at most two units apart at the places asked; and a comparison with a fraction is refined until it is decided or,
+  past a stated budget of evaluations, refused or, at the caller's choice, left undecided with the last enclosure,
+  with a checker that evaluates again. The one exact case, exp(0) = 1, is decided first; exp of any other fraction is
+  not a fraction, so the refinement ends given places enough, where the book's stop rests on an exact result being
+  found. Its worked numbers are among the tests: the division of 766 970 544 842 443 844 by 862 664 913 (p. 16), two
+  products (pp. 3 and 4), the first steps of Euclid's algorithm on 427 419 669 081 and 321 110 693 270 (p. 30), the
+  root of 123 456 789, 11 111 with the remainder 2 468, with the steps of SqrtInt from it and from 12 000 (p. 26), and
+  the first ten terms x^k/k! for x = −10 (p. 134). It is the record read, not the origin: it sets the product, the
+  division and Euclid's algorithm under the headings "Naive multiplication", "Naive division" and "Naive GCD", and
+  calls the division of its §1.4.1 "a classical division algorithm" (p. 23); for the bound on the add-back it cites
+  Theorem 4.3.1.B of Knuth, D. E. (1998), The Art of Computer Programming, third edition, volume 2, Seminumerical
+  Algorithms, Addison-Wesley, and it calls the same book "a good reference" for the Euclidean algorithm (p. 45).
+  Knuth's book has not yet been read here. SqrtInt, it says, "is described in" Cohen, H. (1993), A Course in
+  Computational Algebraic Number Theory (p. 45); for floating-point arithmetic it names the IEEE 754 standard "the
+  main reference" (p. 121), so the rounding rules are credited to the book as it states them, not to the standard; for
+  the conversion of floats it names Steele and White, Gay and Clinger (p. 123); for chapter 4 it names Brent's
+  "Unrestricted algorithms for elementary and special functions" (1980) and his MP package (1978, ACM Transactions on
+  Mathematical Software 4, 71–81) as its sources (§4.12, p. 179), and it calls argument reduction "a classical method"
+  (p. 132); and it gives no reference for Ziv's algorithm. None of these has been read here.
 - McConnell, R. M., Mehlhorn, K., Näher, S., & Schweitzer, P. (2011). [Certifying
   algorithms](https://doi.org/10.1016/j.cosrev.2010.09.009). Computer Science Review, 5(2), 119–161; read in its
   preprint of August 30, 2010. A certifying algorithm "produces, with each output, a certificate or witness

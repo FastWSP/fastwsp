@@ -72,6 +72,7 @@ rust wide-sqrt-4096 126976
 rust wide-nearest-4096 144384
 rust wide-matrix-64 2163712
 rust wide-matrix-cap 280576
+rust num-exp 102400
 js load 1376256
 js forward 655360
 js stream 327680
@@ -140,3 +141,4 @@ js wide-sqrt-4096 131072
 js wide-nearest-4096 65536
 js wide-matrix-64 2818048
 js wide-matrix-cap 458752
+js num-exp 196608

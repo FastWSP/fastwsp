@@ -22,7 +22,7 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
   "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong",
-  "score-pairs", "wide-sqrt-4096", "wide-nearest-4096", "wide-matrix-64", "wide-matrix-cap"];
+  "score-pairs", "wide-sqrt-4096", "wide-nearest-4096", "wide-matrix-64", "wide-matrix-cap", "num-exp"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -868,6 +868,20 @@ if (isMainThread) {
       }
     } else {
       line = false; // a release from before wide matrices
+    }
+  } else if (name === "num-exp") {
+    if (ground.num?.expFixed) {
+      const q = "154019550987823383580677224005633/154019547927729872281849439453184";
+      before = memory();
+      const e = ground.num.expFixed(4096, 65536);
+      const d = ground.num.expBelow("1/50331648", q, 11);
+      held = { sets: [e, d] };
+      if (e.terms !== 5916 || ground.num.verifyExpFixed(4096, e).length !== 0 || d.verdict !== "at_least"
+          || d.evaluations !== 3) {
+        throw new Error("memory: num-exp found another enclosure");
+      }
+    } else {
+      line = false; // a release from before the exponential
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

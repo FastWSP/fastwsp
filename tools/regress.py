@@ -1540,6 +1540,37 @@ def num_shown():
     return out
 
 
+@case("ground.num.ExpFixed", "ground.num.exp_fixed", "ground.num.verify_exp_fixed", "ground.num.ExpBelow",
+      "ground.num.exp_below", "ground.num.verify_exp_below")
+def num_exp():
+    """exp of fractions between two bounds, at both ends of the argument and of the places, decisions against
+    fractions either side and at the budget's end under both choices, and their checks."""
+    from fastwsp.ground.num import ExpBelow, ExpFixed, exp_below, exp_fixed, verify_exp_below, verify_exp_fixed
+    most = 2**127 - 1
+    out = []
+    for x, p in ((0, 8), (1, 0), (1, 64), (-1, 64), (F(1, 3), 32), (F(-7, 3), 32), (-10, 64), (100, 8), (F(1, most), 64),
+                 (F(1, 2**40 + 1), 40), (4096, 64), (-4096, 64), (F(most, 2**115), 64), (1, 65536)):
+        e = exp_fixed(x, p)
+        out.append((e.x, e.places, e.halvings, e.guard, e.terms, e.digest(), repr(e), verify_exp_fixed(x, e),
+                    len(verify_exp_fixed(x, ExpFixed(x, p, e.lo + 1, e.hi, e.halvings, e.guard, e.terms))),
+                    ExpFixed(x, p, e.lo, e.hi, e.halvings, e.guard, e.terms) == e))
+    hard = F(154019550987823383580677224005633, 154019547927729872281849439453184)
+    for x, q, budget, end in ((1, 3, 11, "refuse"), (1, F(679570457, 250000000), 11, "refuse"), (0, 1, 0, "refuse"),
+                              (0, F(3, 2), 0, "refuse"), (5, -7, 0, "refuse"), (88, most, 11, "refuse"),
+                              (89, most, 11, "refuse"), (-100, F(1, most), 11, "refuse"),
+                              (F(1, 3 << 24), hard, 11, "refuse"), (1, 3, 0, "undecided"),
+                              (F(1, 3 << 24), hard, 2, "undecided")):
+        d = exp_below(x, q, budget, end)
+        turned = ExpBelow(x, q, "at_least" if d.verdict == "below" else "below", d.evaluations, d.enclosure)
+        out.append((d.verdict, d.evaluations, d.digest(), repr(d), verify_exp_below(x, q, d),
+                    len(verify_exp_below(x, q, turned)), ExpBelow(x, q, d.verdict, d.evaluations, d.enclosure) == d))
+    out += [run(lambda: exp_fixed(1, 65537)), run(lambda: exp_fixed(4097, 0)), run(lambda: exp_fixed(F(8193, 2), 0)),
+            run(lambda: exp_below(1, 3, 0)), run(lambda: exp_below(1, 3, 12)), run(lambda: exp_below(1, 3, 1, "never")),
+            run(lambda: ExpFixed(1, 0, 3, 2, 1, 36, 11)), run(lambda: ExpFixed(1, 0, 2, 3, 17, 36, 11)),
+            run(lambda: ExpBelow(1, 3, "below", 1)), run(lambda: ExpBelow(1, 3, "maybe", 0))]
+    return out
+
+
 @case("ground.seed.round_onto", "ground.seed.verify_rounded", "ground.seed.Rounded", "ground.seed.choose",
       "ground.seed.verify_choice", "ground.seed.Choice")
 def seed_draw():

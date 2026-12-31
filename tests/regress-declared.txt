@@ -1,4 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities WIDE-BAREISS is added after WIDE-ROUND: the rank, the null space and the determinant of a matrix of wide fractions, by an elimination free of fractions under a chosen pivot rule, and a solution of A x = b or a combination of its rows that refutes it, each checked against the matrix alone
-registry_records the registry holds 189 capabilities, with WIDE-BAREISS
+registry_capabilities NUM-EXP-FIXED is added after NUM-SHOWN: exp of a fraction between two whole numbers at stated binary places, every step rounded outward, and exp(x) < q decided by an enclosure that clears q, refused or left undecided past a budget of evaluations, each checked by an evaluation of its own
+registry_records the registry holds 190 capabilities, with NUM-EXP-FIXED

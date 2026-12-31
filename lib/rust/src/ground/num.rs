@@ -8,6 +8,7 @@
 //! - NUM-LOG2-FIXED binary logarithm in fixed point, by squaring: [`log2_fixed`], [`LOG2_FRAC_BITS`], implemented
 //! - NUM-COS-FIXED cosine in fixed point, exact: [`cos_fixed`], [`COS_FRAC_BITS`], implemented
 //! - NUM-SHOWN a decimal as shown, read as every value that rounds to it: [`Shown`], [`Side`], [`verify_reading`], [`MAX_SHOWN_DIGITS`], implemented
+//! - NUM-EXP-FIXED exp of a fraction between two bounds in fixed point, and exp(x) < q decided or left undecided: [`ExpFixed`], [`exp_fixed`], [`verify_exp_fixed`], [`ExpBelow`], [`exp_below`], [`verify_exp_below`], [`ExpVerdict`], [`BudgetEnd`], [`MAX_EXP_ARGUMENT`], [`MAX_EXP_PLACES`], [`MAX_EXP_EVALUATIONS`], implemented
 //!
 //! [`Float`] is the number type of float mode: an `f64` whose tanh is computed in the crate, so
 //! that every platform gets the same bits. [`float_error`] bounds how far it lies from the exact
@@ -25,6 +26,7 @@
 use crate::error::amount;
 use crate::ground::net::{grid, to_float, Act, Network};
 use crate::ground::text::{hex, sha256};
+use crate::ground::wide::{WideInteger, MAX_LIMBS};
 use crate::Error;
 use std::cmp::Ordering;
 use std::fmt;
@@ -1604,6 +1606,860 @@ pub fn verify_reading(
     Ok(reasons)
 }
 
+/// The largest `|x|` an exponential in fixed point takes: `exp(4096)` has 5,910 bits before the
+/// point. Within it, and within [`MAX_EXP_PLACES`], no whole number of the work or of a checker
+/// passes [`MAX_LIMBS`] limbs.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_fixed, Rational, MAX_EXP_ARGUMENT};
+///
+/// assert_eq!(MAX_EXP_ARGUMENT, 4_096);
+/// assert_eq!(exp_fixed(&Rational::integer(-4_096), 64)?.hi().to_string(), "1");
+/// assert!(exp_fixed(&Rational::integer(4_097), 0).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub const MAX_EXP_ARGUMENT: i128 = 4_096;
+
+/// The most binary places of one enclosure of an exponential.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_fixed, Rational, MAX_EXP_PLACES};
+///
+/// assert_eq!(MAX_EXP_PLACES, 65_536);
+/// assert!(exp_fixed(&Rational::ONE, MAX_EXP_PLACES + 1).is_err());
+/// ```
+pub const MAX_EXP_PLACES: u32 = 65_536;
+
+/// The most evaluations of one decision: at 64, 128, …, 65,536 places.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_below, BudgetEnd, Rational, MAX_EXP_EVALUATIONS};
+///
+/// assert_eq!(MAX_EXP_EVALUATIONS, 11);
+/// let (x, q) = (Rational::ONE, Rational::integer(3));
+/// assert!(exp_below(&x, &q, MAX_EXP_EVALUATIONS + 1, BudgetEnd::Refuse).is_err());
+/// ```
+pub const MAX_EXP_EVALUATIONS: u32 = 11;
+
+const OP_EXP: &str = "an exponential in fixed point";
+const OP_BELOW: &str = "a decision on an exponential";
+
+/// The most halvings and the largest guard a value built by hand may state: they bound a
+/// checker's work.
+const MAX_HALVINGS: u32 = 16;
+
+/// What [`exp_below`] says of `exp(x) < q` (NUM-EXP-FIXED).
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_below, BudgetEnd, ExpVerdict, Rational};
+///
+/// let d = exp_below(&Rational::ONE, &Rational::integer(3), 11, BudgetEnd::Refuse)?;
+/// assert_eq!((d.verdict(), d.verdict().name()), (ExpVerdict::Below, "below"));
+/// assert_eq!(ExpVerdict::AtLeast.name(), "at_least");
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ExpVerdict {
+    /// `exp(x) < q`, proved.
+    Below,
+    /// `exp(x) >= q`, proved.
+    AtLeast,
+    /// The enclosure holds `q`, so neither is proved.
+    Undecided,
+}
+
+impl ExpVerdict {
+    /// Its name in lower case: `below`, `at_least` or `undecided`.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Below => "below",
+            Self::AtLeast => "at_least",
+            Self::Undecided => "undecided",
+        }
+    }
+}
+
+/// What [`exp_below`] does where no evaluation of its budget decides: refuse, the default, or
+/// answer [`ExpVerdict::Undecided`] with the last enclosure, which is still true.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_below, BudgetEnd, ExpVerdict, Rational};
+///
+/// let (x, q) = (Rational::ONE, Rational::integer(3));
+/// assert_eq!(BudgetEnd::default(), BudgetEnd::Refuse);
+/// assert!(exp_below(&x, &q, 0, BudgetEnd::Refuse).is_err());
+/// let d = exp_below(&x, &q, 0, BudgetEnd::Undecided)?;
+/// assert_eq!((d.verdict(), d.evaluations()), (ExpVerdict::Undecided, 0));
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BudgetEnd {
+    /// Past the budget, [`Error::BudgetSpent`].
+    #[default]
+    Refuse,
+    /// Past the budget, [`ExpVerdict::Undecided`] with the last enclosure.
+    Undecided,
+}
+
+/// Two whole numbers that hold `exp(x)` at `places` binary places, `lo / 2^places <= exp(x) <=
+/// hi / 2^places`, and how they were shown: the argument halved `halvings` times, the work done
+/// at `places + guard` places, and `terms` terms of the series summed before the remainder
+/// (NUM-EXP-FIXED). The ends are held at the budget of
+/// [`MAX_LIMBS`].
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_fixed, Rational};
+///
+/// let e = exp_fixed(&Rational::ONE, 8)?;
+/// // 2^8 e = 695.86…
+/// assert_eq!((e.lo().to_string(), e.hi().to_string()), ("695".into(), "696".into()));
+/// assert_eq!((e.halvings(), e.guard(), e.terms()), (1, 36, 13));
+/// assert_eq!(
+///     e.text(),
+///     "num-exp-fixed\nx 1\nplaces 8\nlo 695\nhi 696\nhalvings 1\nguard 36\nterms 13\n"
+/// );
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExpFixed {
+    x: Rational,
+    places: u32,
+    lo: WideInteger,
+    hi: WideInteger,
+    halvings: u32,
+    guard: u32,
+    terms: u32,
+}
+
+/// Whether `|x| <= MAX_EXP_ARGUMENT`, decided on fractions: `|i128::MIN|` is not an `i128`.
+fn exp_argument(x: &Rational, operation: &'static str) -> Result<(), Error> {
+    let most = Rational::integer(MAX_EXP_ARGUMENT);
+    let least = Rational::integer(-MAX_EXP_ARGUMENT);
+    if *x > most || *x < least {
+        return Err(Error::OutsideDomain {
+            operation,
+            reason: format!("|{x}| is above {MAX_EXP_ARGUMENT}"),
+        });
+    }
+    Ok(())
+}
+
+impl ExpFixed {
+    /// A claimed enclosure, as given; [`verify_exp_fixed`] says whether it is proved. `lo` and
+    /// `hi` are held at the budget of [`MAX_LIMBS`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`], in this order: `places` above [`MAX_EXP_PLACES`]; `|x|` above
+    /// [`MAX_EXP_ARGUMENT`]; `lo` below 0; `lo` above `hi`; `halvings` above 16 or `guard` above
+    /// `MAX_EXP_PLACES / 2`; for `x = 0`, any of `halvings`, `guard`, `terms` not 0; otherwise
+    /// `terms` 0 or above `places + guard + 2`.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::num::{ExpFixed, Rational};
+    /// use fastwsp::ground::wide::WideInteger;
+    ///
+    /// let w = |n: i128| WideInteger::new(n, 4);
+    /// let e = ExpFixed::new(Rational::ONE, 8, w(695)?, w(696)?, 1, 36, 13)?;
+    /// assert_eq!(e.lo().budget(), 4096);
+    /// assert!(ExpFixed::new(Rational::ONE, 8, w(697)?, w(696)?, 1, 36, 13).is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        x: Rational,
+        places: u32,
+        lo: WideInteger,
+        hi: WideInteger,
+        halvings: u32,
+        guard: u32,
+        terms: u32,
+    ) -> Result<Self, Error> {
+        let refuse = |reason: String| Error::OutsideDomain {
+            operation: OP_EXP,
+            reason,
+        };
+        if places > MAX_EXP_PLACES {
+            return Err(refuse(format!("{places} places; at most {MAX_EXP_PLACES}")));
+        }
+        exp_argument(&x, OP_EXP)?;
+        if lo.signum() < 0 {
+            return Err(refuse("the lower end is below 0".into()));
+        }
+        if lo > hi {
+            return Err(refuse("the lower end is above the upper end".into()));
+        }
+        let most_guard = MAX_EXP_PLACES / 2;
+        if halvings > MAX_HALVINGS || guard > most_guard {
+            return Err(refuse(format!(
+                "{halvings} halvings and a guard of {guard}; at most {MAX_HALVINGS} and {most_guard}"
+            )));
+        }
+        let most_terms = places + guard + 2;
+        if x == Rational::ZERO {
+            if halvings != 0 || guard != 0 || terms != 0 {
+                return Err(refuse(
+                    "exp(0) is shown with no halvings, guard or terms".into(),
+                ));
+            }
+        } else if terms == 0 || terms > most_terms {
+            return Err(refuse(format!(
+                "{}; between 1 and {most_terms}",
+                amount(terms, "term")
+            )));
+        }
+        Ok(Self {
+            x,
+            places,
+            lo: lo.with_budget(MAX_LIMBS)?,
+            hi: hi.with_budget(MAX_LIMBS)?,
+            halvings,
+            guard,
+            terms,
+        })
+    }
+
+    /// The argument.
+    pub fn x(&self) -> &Rational {
+        &self.x
+    }
+
+    /// The binary places of the ends.
+    pub fn places(&self) -> u32 {
+        self.places
+    }
+
+    /// The lower end, `lo / 2^places <= exp(x)`; never below 0.
+    pub fn lo(&self) -> &WideInteger {
+        &self.lo
+    }
+
+    /// The upper end, `exp(x) <= hi / 2^places`; never below `lo`.
+    pub fn hi(&self) -> &WideInteger {
+        &self.hi
+    }
+
+    /// `k`: the series is summed at `|x| / 2^k`.
+    pub fn halvings(&self) -> u32 {
+        self.halvings
+    }
+
+    /// `g`: the work is done at `places + g` binary places.
+    pub fn guard(&self) -> u32 {
+        self.guard
+    }
+
+    /// `d`: the terms summed before the remainder.
+    pub fn terms(&self) -> u32 {
+        self.terms
+    }
+
+    /// The lines after the first two, which a decision's text repeats.
+    fn lines(&self) -> String {
+        format!(
+            "places {}\nlo {}\nhi {}\nhalvings {}\nguard {}\nterms {}\n",
+            self.places, self.lo, self.hi, self.halvings, self.guard, self.terms
+        )
+    }
+
+    /// Its canonical text: the lines `num-exp-fixed`, `x`, `places`, `lo`, `hi`, `halvings`,
+    /// `guard` and `terms`, each value after one space and each line ended by a line feed.
+    pub fn text(&self) -> String {
+        format!("num-exp-fixed\nx {}\n{}", self.x, self.lines())
+    }
+
+    /// [`text`](Self::text) as UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.text().into_bytes()
+    }
+
+    /// The SHA-256 of [`bytes`](Self::bytes), in lower-case hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// A whole number at the budget of `MAX_LIMBS`.
+fn wide(n: i128) -> Result<WideInteger, Error> {
+    WideInteger::new(n, MAX_LIMBS)
+}
+
+/// `2^n`, by squaring.
+fn power_of_two(n: u32) -> Result<WideInteger, Error> {
+    let (mut out, mut base, mut n) = (wide(1)?, wide(2)?, n);
+    while n > 0 {
+        if n & 1 == 1 {
+            out = out.checked_mul(&base)?;
+        }
+        n >>= 1;
+        if n > 0 {
+            base = base.checked_mul(&base)?;
+        }
+    }
+    Ok(out)
+}
+
+/// `floor(n / d)` or `ceil(n / d)` for `d > 0`, by the Euclidean division.
+fn quotient(n: &WideInteger, d: &WideInteger, up: bool) -> Result<WideInteger, Error> {
+    let division = n.div_rem(d)?;
+    if up && division.remainder.signum() != 0 {
+        return division.quotient.checked_add(&wide(1)?);
+    }
+    Ok(division.quotient)
+}
+
+/// `|numerator|` and the denominator of `x` as whole numbers.
+fn parts(x: &Rational) -> Result<(WideInteger, WideInteger), Error> {
+    let a = wide(x.numerator())?;
+    let a = if a.signum() < 0 { a.negated() } else { a };
+    Ok((a, wide(x.denominator())?))
+}
+
+/// Two whole numbers that hold `2^places · exp(x)`, by halving the argument, summing its Taylor
+/// series forward with a bound on the remainder and squaring back, every step rounded outward
+/// (Brent and Zimmermann 2010, §4.3 and §4.4, equations (4.18) and (4.21)); `exp(x) =
+/// 1/exp(−x)` below zero (§4.3.2).
+///
+/// With `x = a/b`, `A = |a|` and `p = places`: `k`, the halvings, is the least with `2A <= b ·
+/// 2^k`, so that `y = A/B`, `B = b · 2^k`, lies in `(0, 1/2]`; the guard is `g = ceil(1443 A /
+/// (1000 b)) + 2k + 32` and the work is done at `w = p + g` places. From `l_0 = h_0 = 2^w`, `l_j =
+/// floor(l_(j−1) · A / (B · j))` and `h_j = ceil(h_(j−1) · A / (B · j))`; `d`, the terms, is the
+/// least `j >= 1` with `h_j <= 1`, and the sums are `L = l_0 + … + l_(d−1)` and `H = h_0 + … +
+/// h_(d−1) + 2`, the remainder bounded by a geometric tail of two units. Then `k` squarings,
+/// `L ← floor(L² / 2^w)` and `H ← ceil(H² / 2^w)`; and for `x > 0` the ends are `floor(L / 2^g)`
+/// and `ceil(H / 2^g)`, for `x < 0` `floor(2^(w+p) / H)` and `ceil(2^(w+p) / L)`. `x = 0` gives
+/// `2^p` twice. The ends are at most 2 apart, and at least 1 apart for `x != 0`, since exp of a
+/// fraction other than 0 is not a fraction. The bytes are the same on every platform.
+///
+/// # Errors
+///
+/// [`Error::OutsideDomain`]: `places` above [`MAX_EXP_PLACES`], then `|x|` above
+/// [`MAX_EXP_ARGUMENT`].
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_fixed, verify_exp_fixed, Rational};
+///
+/// let e = exp_fixed(&Rational::integer(-10), 64)?;
+/// // 2^64 exp(−10) = 837480885292947.4…
+/// assert_eq!(e.lo().to_string(), "837480885292947");
+/// assert_eq!(e.hi().to_string(), "837480885292948");
+/// assert!(verify_exp_fixed(&Rational::integer(-10), &e)?.is_empty());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn exp_fixed(x: &Rational, places: u32) -> Result<ExpFixed, Error> {
+    if places > MAX_EXP_PLACES {
+        return Err(Error::OutsideDomain {
+            operation: OP_EXP,
+            reason: format!("{places} places; at most {MAX_EXP_PLACES}"),
+        });
+    }
+    exp_argument(x, OP_EXP)?;
+    let fixed = |lo: WideInteger, hi: WideInteger, halvings, guard, terms| ExpFixed {
+        x: *x,
+        places,
+        lo,
+        hi,
+        halvings,
+        guard,
+        terms,
+    };
+    if *x == Rational::ZERO {
+        let one = power_of_two(places)?;
+        return Ok(fixed(one.clone(), one, 0, 0, 0));
+    }
+    let (a, b) = parts(x)?;
+    let two = wide(2)?;
+    let twice = a.checked_add(&a)?;
+    let (mut k, mut step) = (0u32, b.clone());
+    while twice > step {
+        step = step.checked_mul(&two)?;
+        k += 1;
+    }
+    let log = quotient(
+        &a.checked_mul(&wide(1443)?)?,
+        &b.checked_mul(&wide(1000)?)?,
+        true,
+    )?;
+    // |x| <= 4096, so the logarithm's bound is at most 5,911.
+    let guard = log.to_i128()? as u32 + 2 * k + 32;
+    let w = places + guard;
+    let unit = power_of_two(w)?;
+    let one = wide(1)?;
+    let (mut l, mut h) = (unit.clone(), unit.clone());
+    let (mut low, mut high) = (unit.clone(), unit.clone());
+    let mut j = 1u32;
+    let terms = loop {
+        let divisor = step.checked_mul(&wide(j.into())?)?;
+        l = quotient(&l.checked_mul(&a)?, &divisor, false)?;
+        h = quotient(&h.checked_mul(&a)?, &divisor, true)?;
+        if h <= one {
+            break j;
+        }
+        low = low.checked_add(&l)?;
+        high = high.checked_add(&h)?;
+        j += 1;
+    };
+    high = high.checked_add(&two)?;
+    for _ in 0..k {
+        low = quotient(&low.checked_mul(&low)?, &unit, false)?;
+        high = quotient(&high.checked_mul(&high)?, &unit, true)?;
+    }
+    let (lo, hi) = if x.numerator() > 0 {
+        let shift = power_of_two(guard)?;
+        (
+            quotient(&low, &shift, false)?,
+            quotient(&high, &shift, true)?,
+        )
+    } else {
+        let top = power_of_two(w + places)?;
+        (quotient(&top, &high, false)?, quotient(&top, &low, true)?)
+    };
+    Ok(fixed(lo, hi, k, guard, terms))
+}
+
+/// `2^n` for a checker, by squaring: its own, apart from the method's.
+fn proof_power(n: u32) -> Result<WideInteger, Error> {
+    let mut out = WideInteger::new(1, MAX_LIMBS)?;
+    let mut base = WideInteger::new(2, MAX_LIMBS)?;
+    for bit in 0..u32::BITS - n.leading_zeros() {
+        if (n >> bit) & 1 == 1 {
+            out = out.checked_mul(&base)?;
+        }
+        if bit + 1 < u32::BITS - n.leading_zeros() {
+            base = base.checked_mul(&base)?;
+        }
+    }
+    Ok(out)
+}
+
+/// `floor(n / d)` and `ceil(n / d)` for `d > 0`, for a checker.
+fn proof_bounds(n: &WideInteger, d: &WideInteger) -> Result<(WideInteger, WideInteger), Error> {
+    let division = n.div_rem(d)?;
+    let up = match division.remainder.signum() {
+        0 => division.quotient.clone(),
+        _ => division
+            .quotient
+            .checked_add(&WideInteger::new(1, MAX_LIMBS)?)?,
+    };
+    Ok((division.quotient, up))
+}
+
+/// The reasons `enclosure` is not a proved enclosure of `exp(x)`, empty when it is. Written
+/// apart from [`exp_fixed`], with code of its own: it evaluates again from the value's
+/// `halvings`, `guard` and `terms`, each a witness and not a claim, the remainder after the
+/// last term bounded by `ceil(4 h_d / 3)` units, which holds for any `d` once the argument is
+/// at most one half; and it confirms the claimed ends where they lie outside its own. A value
+/// with other parameters whose ends it still proves is accepted, and its ends are true. It
+/// does no arithmetic on a claimed end, and refuses no value [`ExpFixed::new`] accepts.
+///
+/// # Errors
+///
+/// None within the constructor's bounds: [`Error::BudgetSpent`] from `ground::wide` is never
+/// reached.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_fixed, verify_exp_fixed, ExpFixed, Rational};
+/// use fastwsp::ground::wide::WideInteger;
+///
+/// let x = Rational::new(1, 2)?;
+/// let e = exp_fixed(&x, 16)?;
+/// assert!(verify_exp_fixed(&x, &e)?.is_empty());
+/// let up = e.lo().checked_add(&WideInteger::new(1, 4)?)?;
+/// let forged = ExpFixed::new(x, 16, up, e.hi().clone(), 0, 33, 14)?;
+/// assert_eq!(verify_exp_fixed(&x, &forged)?.len(), 1);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn verify_exp_fixed(x: &Rational, enclosure: &ExpFixed) -> Result<Vec<String>, Error> {
+    let e = enclosure;
+    if e.x != *x {
+        return Ok(vec![format!(
+            "the enclosure is of exp({}), not exp({x})",
+            e.x
+        )]);
+    }
+    let p = e.places;
+    if x.numerator() == 0 {
+        let exact = proof_power(p)?;
+        if e.lo <= exact && exact <= e.hi {
+            return Ok(Vec::new());
+        }
+        return Ok(vec![format!(
+            "the ends do not hold exp(0) = 1 at {p} places"
+        )]);
+    }
+    let magnitude = WideInteger::new(x.numerator(), MAX_LIMBS)?;
+    let a = if x.numerator() < 0 {
+        magnitude.negated()
+    } else {
+        magnitude
+    };
+    let b = WideInteger::new(x.denominator(), MAX_LIMBS)?;
+    let (k, w) = (e.halvings, p + e.guard);
+    let big_b = b.checked_mul(&proof_power(k)?)?;
+    if a.checked_add(&a)? > big_b {
+        return Ok(vec![format!("{x} halved {k} times is above one half")]);
+    }
+    let unit = proof_power(w)?;
+    let (mut l, mut h) = (unit.clone(), unit.clone());
+    let mut low = WideInteger::new(0, MAX_LIMBS)?;
+    let mut high = low.clone();
+    for j in 1..=e.terms {
+        low = low.checked_add(&l)?;
+        high = high.checked_add(&h)?;
+        let divisor = big_b.checked_mul(&WideInteger::new(j.into(), MAX_LIMBS)?)?;
+        l = proof_bounds(&l.checked_mul(&a)?, &divisor)?.0;
+        h = proof_bounds(&h.checked_mul(&a)?, &divisor)?.1;
+    }
+    // The terms from d on are at most h_d / (1 − y/(d + 1)) <= (4/3) h_d units.
+    let four = WideInteger::new(4, MAX_LIMBS)?;
+    let tail = proof_bounds(&h.checked_mul(&four)?, &WideInteger::new(3, MAX_LIMBS)?)?.1;
+    high = high.checked_add(&tail)?;
+    for _ in 0..k {
+        low = proof_bounds(&low.checked_mul(&low)?, &unit)?.0;
+        high = proof_bounds(&high.checked_mul(&high)?, &unit)?.1;
+    }
+    let (lo, hi) = if x.numerator() > 0 {
+        let shift = proof_power(e.guard)?;
+        (
+            proof_bounds(&low, &shift)?.0,
+            proof_bounds(&high, &shift)?.1,
+        )
+    } else {
+        let top = proof_power(w + p)?;
+        (proof_bounds(&top, &high)?.0, proof_bounds(&top, &low)?.1)
+    };
+    let mut reasons = Vec::new();
+    if e.lo > lo {
+        reasons.push(format!("the lower end is not proved at {p} places"));
+    }
+    if e.hi < hi {
+        reasons.push(format!("the upper end is not proved at {p} places"));
+    }
+    Ok(reasons)
+}
+
+/// Whether `exp(x) < q`, and the enclosure that shows it (NUM-EXP-FIXED): the verdict, the
+/// evaluations made, and the enclosure of the last, none where the answer is exact.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_below, BudgetEnd, ExpVerdict, Rational};
+///
+/// let d = exp_below(&Rational::integer(0), &Rational::new(3, 2)?, 0, BudgetEnd::Refuse)?;
+/// assert_eq!((d.verdict(), d.evaluations(), d.enclosure()), (ExpVerdict::Below, 0, None));
+/// assert_eq!(d.text(), "num-exp-below\nx 0\nq 3/2\nverdict below\nevaluations 0\n");
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ExpBelow {
+    x: Rational,
+    q: Rational,
+    verdict: ExpVerdict,
+    evaluations: u32,
+    enclosure: Option<ExpFixed>,
+}
+
+impl ExpBelow {
+    /// A claimed decision, as given; [`verify_exp_below`] says whether it is proved.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutsideDomain`], in this order: `evaluations` above [`MAX_EXP_EVALUATIONS`];
+    /// `|x|` above [`MAX_EXP_ARGUMENT`]; no enclosure with `evaluations >= 1`, or one with
+    /// `evaluations` 0; an enclosure whose `x` is not `x` or whose places are not `64 ·
+    /// 2^(evaluations − 1)`. The same for every verdict.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use fastwsp::ground::num::{exp_fixed, ExpBelow, ExpVerdict, Rational};
+    ///
+    /// let (x, q) = (Rational::ONE, Rational::integer(3));
+    /// let e = exp_fixed(&x, 64)?;
+    /// assert!(ExpBelow::new(x, q, ExpVerdict::Below, 1, Some(e.clone())).is_ok());
+    /// assert!(ExpBelow::new(x, q, ExpVerdict::Below, 2, Some(e)).is_err());
+    /// assert!(ExpBelow::new(x, q, ExpVerdict::Below, 1, None).is_err());
+    /// # Ok::<(), fastwsp::Error>(())
+    /// ```
+    pub fn new(
+        x: Rational,
+        q: Rational,
+        verdict: ExpVerdict,
+        evaluations: u32,
+        enclosure: Option<ExpFixed>,
+    ) -> Result<Self, Error> {
+        let refuse = |reason: String| Error::OutsideDomain {
+            operation: OP_BELOW,
+            reason,
+        };
+        if evaluations > MAX_EXP_EVALUATIONS {
+            return Err(refuse(format!(
+                "{}; at most {MAX_EXP_EVALUATIONS}",
+                amount(evaluations, "evaluation")
+            )));
+        }
+        exp_argument(&x, OP_BELOW)?;
+        match (&enclosure, evaluations) {
+            (None, 1..) => {
+                return Err(refuse(format!(
+                    "{} and no enclosure",
+                    amount(evaluations, "evaluation")
+                )));
+            }
+            (Some(_), 0) => return Err(refuse("an enclosure with no evaluation".into())),
+            (Some(e), n) if e.x != x || e.places != 64 << (n - 1) => {
+                return Err(refuse(format!(
+                    "the enclosure is of exp({}) at {} places, and evaluation {n} is of exp({x}) at {}",
+                    e.x,
+                    e.places,
+                    64u32 << (n - 1)
+                )));
+            }
+            _ => {}
+        }
+        Ok(Self {
+            x,
+            q,
+            verdict,
+            evaluations,
+            enclosure,
+        })
+    }
+
+    /// The argument.
+    pub fn x(&self) -> &Rational {
+        &self.x
+    }
+
+    /// The bound.
+    pub fn q(&self) -> &Rational {
+        &self.q
+    }
+
+    /// What is shown of `exp(x) < q`.
+    pub fn verdict(&self) -> ExpVerdict {
+        self.verdict
+    }
+
+    /// The evaluations made: 0 where the answer is exact (or undecided at a budget of 0), and
+    /// then there is no enclosure.
+    pub fn evaluations(&self) -> u32 {
+        self.evaluations
+    }
+
+    /// The enclosure of the last evaluation.
+    pub fn enclosure(&self) -> Option<&ExpFixed> {
+        self.enclosure.as_ref()
+    }
+
+    /// Its canonical text: the lines `num-exp-below`, `x`, `q`, `verdict` (its name) and
+    /// `evaluations`, then, where there is an enclosure, the enclosure's lines after its first
+    /// two.
+    pub fn text(&self) -> String {
+        let lines = self.enclosure.as_ref().map(ExpFixed::lines);
+        format!(
+            "num-exp-below\nx {}\nq {}\nverdict {}\nevaluations {}\n{}",
+            self.x,
+            self.q,
+            self.verdict.name(),
+            self.evaluations,
+            lines.unwrap_or_default()
+        )
+    }
+
+    /// [`text`](Self::text) as UTF-8.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.text().into_bytes()
+    }
+
+    /// The SHA-256 of [`bytes`](Self::bytes), in lower-case hex.
+    pub fn digest(&self) -> String {
+        hex(&sha256(&self.bytes()))
+    }
+}
+
+/// `ceil(num(q) · 2^places / den(q))`, the least whole number not below `q · 2^places`.
+fn level(q: &Rational, places: u32) -> Result<WideInteger, Error> {
+    let scaled = wide(q.numerator())?.checked_mul(&power_of_two(places)?)?;
+    quotient(&scaled, &wide(q.denominator())?, true)
+}
+
+/// Whether `exp(x) < q`, decided by an enclosure that clears `q` (NUM-EXP-FIXED). `q <= 0` is
+/// [`ExpVerdict::AtLeast`] and `x = 0` is decided by `1 < q`, exactly, with no evaluation.
+/// Otherwise evaluation `i`, from 1 to `budget`, is [`exp_fixed`] at `p = 64 · 2^(i − 1)`
+/// places, and the first whose enclosure clears `c = ceil(num(q) · 2^p / den(q))` decides:
+/// [`ExpVerdict::Below`] where `hi < c`, [`ExpVerdict::AtLeast`] where `lo >= c`, each true by
+/// the enclosure alone. The refinement is the one Brent and Zimmermann (2010, §3.1.8) name after
+/// Ziv, with `q` the one boundary. It ends given places enough, since exp of a fraction other
+/// than 0 is not a fraction; where none of the budget's evaluations decides, `end` chooses:
+/// [`BudgetEnd::Refuse`] refuses and [`BudgetEnd::Undecided`] answers
+/// [`ExpVerdict::Undecided`] with the last enclosure, or with none at a budget of 0. Where an
+/// evaluation decides, both give the same answer.
+///
+/// # Errors
+///
+/// [`Error::OutsideDomain`]: `budget` above [`MAX_EXP_EVALUATIONS`], then `|x|` above
+/// [`MAX_EXP_ARGUMENT`]; then, under [`BudgetEnd::Refuse`] only, [`Error::BudgetSpent`] where
+/// no evaluation of the budget decides.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_below, BudgetEnd, ExpVerdict, Rational};
+///
+/// // e = 2.71828182845…
+/// let e = |q: Rational| exp_below(&Rational::ONE, &q, 11, BudgetEnd::Refuse);
+/// assert_eq!(e(Rational::new(2_718_281_829, 1_000_000_000)?)?.verdict(), ExpVerdict::Below);
+/// assert_eq!(e(Rational::new(2_718_281_828, 1_000_000_000)?)?.verdict(), ExpVerdict::AtLeast);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn exp_below(
+    x: &Rational,
+    q: &Rational,
+    budget: u32,
+    end: BudgetEnd,
+) -> Result<ExpBelow, Error> {
+    if budget > MAX_EXP_EVALUATIONS {
+        return Err(Error::OutsideDomain {
+            operation: OP_BELOW,
+            reason: format!(
+                "a budget of {}; at most {MAX_EXP_EVALUATIONS}",
+                amount(budget, "evaluation")
+            ),
+        });
+    }
+    exp_argument(x, OP_BELOW)?;
+    let answer = |verdict, evaluations, enclosure| ExpBelow {
+        x: *x,
+        q: *q,
+        verdict,
+        evaluations,
+        enclosure,
+    };
+    if *q <= Rational::ZERO {
+        return Ok(answer(ExpVerdict::AtLeast, 0, None));
+    }
+    if *x == Rational::ZERO {
+        let verdict = if Rational::ONE < *q {
+            ExpVerdict::Below
+        } else {
+            ExpVerdict::AtLeast
+        };
+        return Ok(answer(verdict, 0, None));
+    }
+    let mut last = None;
+    for i in 1..=budget {
+        let places = 64 << (i - 1);
+        let e = exp_fixed(x, places)?;
+        let c = level(q, places)?;
+        if e.hi < c {
+            return Ok(answer(ExpVerdict::Below, i, Some(e)));
+        }
+        if e.lo >= c {
+            return Ok(answer(ExpVerdict::AtLeast, i, Some(e)));
+        }
+        last = Some(e);
+    }
+    match end {
+        BudgetEnd::Refuse => Err(Error::BudgetSpent { budget }),
+        BudgetEnd::Undecided => Ok(answer(ExpVerdict::Undecided, budget, last)),
+    }
+}
+
+/// The reasons `decision` is not a proved answer to `exp(x) < q`, empty when it is. Written
+/// apart from [`exp_below`]: with no evaluation it accepts [`ExpVerdict::AtLeast`] where `q <=
+/// 0`, the answer of `1 < q` where `x = 0`, and [`ExpVerdict::Undecided`] exactly where neither
+/// applies, since it claims nothing; with an enclosure it passes on every reason of
+/// [`verify_exp_fixed`] and, with its own `c = ceil(num(q) · 2^places / den(q))`, holds
+/// `Below` to `hi < c`, `AtLeast` to `lo >= c` and `Undecided` to `lo < c <= hi`. It does not
+/// ask that no earlier evaluation would have decided, and refuses no value
+/// [`ExpBelow::new`] accepts.
+///
+/// # Errors
+///
+/// None within the constructors' bounds.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::num::{exp_below, verify_exp_below, BudgetEnd, ExpBelow, ExpVerdict, Rational};
+///
+/// let (x, q) = (Rational::ONE, Rational::integer(3));
+/// let d = exp_below(&x, &q, 11, BudgetEnd::Refuse)?;
+/// assert!(verify_exp_below(&x, &q, &d)?.is_empty());
+/// let turned = ExpBelow::new(x, q, ExpVerdict::AtLeast, 1, d.enclosure().cloned())?;
+/// assert_eq!(verify_exp_below(&x, &q, &turned)?.len(), 1);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn verify_exp_below(
+    x: &Rational,
+    q: &Rational,
+    decision: &ExpBelow,
+) -> Result<Vec<String>, Error> {
+    let d = decision;
+    if d.x != *x || d.q != *q {
+        let why = format!(
+            "the decision is of exp({}) against {}, not of exp({x}) against {q}",
+            d.x, d.q
+        );
+        return Ok(vec![why]);
+    }
+    let name = d.verdict.name();
+    let Some(e) = &d.enclosure else {
+        let zero = Rational::ZERO;
+        let shown = match d.verdict {
+            ExpVerdict::AtLeast => *q <= zero || (*x == zero && *q <= Rational::ONE),
+            ExpVerdict::Below => *x == zero && Rational::ONE < *q,
+            ExpVerdict::Undecided => *q > zero && *x != zero,
+        };
+        if shown {
+            return Ok(Vec::new());
+        }
+        return Ok(vec![format!(
+            "with no evaluation, {name} is not shown of exp({x}) against {q}"
+        )]);
+    };
+    let mut reasons = verify_exp_fixed(x, e)?;
+    let scaled =
+        WideInteger::new(q.numerator(), MAX_LIMBS)?.checked_mul(&proof_power(e.places)?)?;
+    let c = proof_bounds(&scaled, &WideInteger::new(q.denominator(), MAX_LIMBS)?)?.1;
+    let shown = match d.verdict {
+        ExpVerdict::Below => e.hi < c,
+        ExpVerdict::AtLeast => e.lo >= c,
+        ExpVerdict::Undecided => e.lo < c && c <= e.hi,
+    };
+    if !shown {
+        reasons.push(format!(
+            "the enclosure at {} places does not show {name} against {q}",
+            e.places
+        ));
+    }
+    Ok(reasons)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3133,6 +3989,555 @@ mod shown_tests {
                 "Shown", "against(", "around(", ".parse", "OP_SHOWN", ".round(",
             ] {
                 assert!(!body.contains(name), "the checker names {name}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod exp_tests {
+    use super::*;
+    use crate::ground::wide::{Edge, Rounding, WideRational};
+
+    fn r(n: i128, d: i128) -> Rational {
+        Rational::new(n, d).unwrap()
+    }
+
+    fn w(n: i128) -> WideInteger {
+        WideInteger::new(n, MAX_LIMBS).unwrap()
+    }
+
+    fn refused_by(e: Error, by: &str) -> bool {
+        matches!(e, Error::OutsideDomain { operation, .. } if operation == by)
+    }
+
+    // The worked vectors of the design: `x`, places, halvings, guard, terms, the ends where they
+    // are short, and the bytes and digest of the text.
+    /// `x`, places, halvings, guard, terms, the ends where they are short, and the bytes and the
+    /// digest of the text.
+    type Enclosure = (
+        (i128, i128),
+        u32,
+        u32,
+        u32,
+        u32,
+        &'static str,
+        &'static str,
+        usize,
+        &'static str,
+    );
+
+    /// A name, `x`, `q`, the budget, the verdict, the evaluations, and the bytes and the digest.
+    type Decision = (
+        &'static str,
+        (i128, i128),
+        (i128, i128),
+        u32,
+        ExpVerdict,
+        u32,
+        usize,
+        &'static str,
+    );
+
+    #[rustfmt::skip]
+    const FIXED: [Enclosure; 25] = [
+        ((0, 1), 0, 0, 0, 0, "1", "1", 64, "081e4ef26c69ad0d6bcfa62514f5d0f596018739341407ecad0cf5c201e55fe5"),
+        ((0, 1), 8, 0, 0, 0, "256", "256", 68, "70057a1784d3b8092bfc21021e02d561e92b69b3bba76be84fc71f4aa6e88352"),
+        ((1, 1), 0, 1, 36, 11, "2", "3", 66, "b8899fffa86af2dcf8114387f2f90db8c1502efb151c8bf40165fc8ff8f9886f"),
+        ((1, 1), 8, 1, 36, 13, "695", "696", 70, "76f974067cb5bdefc02b13e818e983c85682aada198569fd41c1740571aea9d0"),
+        ((1, 1), 64, 1, 36, 24, "50143449209799256682", "50143449209799256683", 105, "3d8472c703a3c64db86f01f14e41e52cbfe6714a5316a1bed2daff6300434a09"),
+        ((-1, 1), 16, 1, 36, 15, "24109", "24110", 76, "04b73d4a5991fc18cd1c551c97df8d96dc28760a8340de94e0735dd164605b58"),
+        ((-1, 1), 64, 1, 36, 24, "6786177901268885274", "6786177901268885275", 104, "c836341e8ed08df7bee4e30cb8aebf717004d72cc1bf5b6431a02e3580e959b5"),
+        ((1, 2), 16, 0, 33, 14, "108050", "108051", 79, "dc946fc01f0d474bc1de8b710d155983694db7786a2ce165d2c6f50f7ca5dcf0"),
+        ((-1, 2), 16, 0, 33, 14, "39749", "39750", 78, "a62e08750bd2a34c55188d9a464e19618e0eed0f00bf12f7c6ab0dfd36327efe"),
+        ((2, 1), 16, 2, 39, 15, "484249", "484250", 77, "b982335ba4348af25f6e051856d274053bf9545d4681590dd4e6fd6c15ad5183"),
+        ((10, 1), 16, 5, 57, 17, "1443526462", "1443526463", 86, "6637dead2acd8d721a9cda8075cd4c2e2e59fe11e6f0eca528f205ff6995c13e"),
+        ((-10, 1), 64, 5, 57, 25, "837480885292947", "837480885292948", 97, "eca2d8e52bdb4ee4870a8309736ef51ad4cc946c2583ca62c50a0fbedf5d834f"),
+        ((1, 3), 32, 0, 33, 16, "5994109723", "5994109724", 87, "f8d35e5c7b7b451e2208d9404a1b806a3cfbdb29b22070e8cb8271f9d425f966"),
+        ((-7, 3), 32, 3, 42, 17, "416491430", "416491431", 86, "9efa85fbb64e294905bad4beb40dcc5df5f6a432e97032f29bc30fe2749335f8"),
+        ((100, 1), 8, 8, 193, 39, "", "", 159, "4a21357065d26c06131c121ec4d24e1b094a93114e2307c3e17f52baa5f93723"),
+        ((-100, 1), 160, 8, 193, 60, "54368", "54369", 80, "9b23a3bdd68327e38dcc2e4a9eb46550937a9c34b2a87b08532b693043c606ba"),
+        ((1, 170141183460469231731687303715884105727), 64, 0, 33, 1, "18446744073709551616", "18446744073709551617", 144, "8a7b7ee29f2c0aae492a9be50ce088df180c26ca73f91a4e752f795987030d8a"),
+        ((-1, 170141183460469231731687303715884105727), 64, 0, 33, 1, "18446744073709551615", "18446744073709551616", 145, "ecd592eecea1108a32d677c707acb7ed5b9355560ecbfdfbb0b0fe52d097afef"),
+        ((1, 1099511627777), 40, 0, 33, 2, "1099511627776", "1099511627778", 104, "1d64af36488139037ffcf5fefb6388cab6342f498697a457ff3bccb7eae05265"),
+        ((-1, 1099511627777), 40, 0, 33, 2, "1099511627774", "1099511627776", 105, "5877905684d12c370120252aefbef98f34eab7817d8a284ce7cf0597cef1c2e4"),
+        ((4096, 1), 0, 13, 5969, 668, "", "", 3629, "c45a9a7977d6dcd950bec668ba76d65b3d73f0aa0adb7aacff3cf695b30d1c96"),
+        ((-4096, 1), 64, 13, 5969, 674, "0", "1", 75, "ce65fad534f38171e66b3376bb3f6c526cfc1353c45122629a014337b6e74c18"),
+        ((4096, 1), 64, 13, 5969, 674, "", "", 3670, "1ba1c8f8614c7391543114f5ff5b988a15f36586a02af97ba2434ff1035f5e22"),
+        ((170141183460469231731687303715884105727, 41538374868278621028243970633760768), 64, 13, 5969, 674, "", "", 3741, "00b97e13dbb871d709b9e559473688ce14522df599530f94a5a3124e45214f9f"),
+        ((-170141183460469231731687303715884105727, 41538374868278621028243970633760768), 64, 13, 5969, 674, "0", "1", 146, "5ca178046b19f9bd2d8d3611daccdb48d37fe28fd47b188a9ae02622b58db7d3"),
+    ];
+
+    #[rustfmt::skip]
+    const DECISIONS: [Decision; 21] = [
+        ("D1", (1, 1), (3, 1), 11, ExpVerdict::Below, 1, 137, "ee2db78df776307718053a22e4bdde355ae8e1760f465bf81f6a76a2f67675a9"),
+        ("D2", (1, 1), (679570457, 250000000), 11, ExpVerdict::AtLeast, 1, 158, "f51ba6bf648cdbfbccac6d3391e0328f107fa6c5393a97c59a518c67f57b9d82"),
+        ("D3", (1, 1), (2718281829, 1000000000), 11, ExpVerdict::Below, 1, 157, "01042d2486e1483a7e640615830f487f989ad79cacac8451417d1dff51ea96a7"),
+        ("D4", (0, 1), (1, 1), 0, ExpVerdict::AtLeast, 0, 53, "5eb560ed86ea1eea77464bea36298a97c23fc399f0eea154e383cafcbfa7fc9c"),
+        ("D5", (0, 1), (3, 2), 0, ExpVerdict::Below, 0, 52, "877367eaecf7fb0ec94355a1420a21e87d1ff23e22d8c1bb9f1275f3ece1aec5"),
+        ("D6", (5, 1), (0, 1), 0, ExpVerdict::AtLeast, 0, 53, "f9bf9e71e8f6caf84e84ab85fa041c78dbc2259c965ec2a97edc41c72059bef1"),
+        ("D7", (5, 1), (-7, 1), 0, ExpVerdict::AtLeast, 0, 54, "3209a44984450461436bd727a78e1f937f62f88b2202ca1dfd46767e3e4f362c"),
+        ("D8", (1, 85070591730234615865843651857942052864), (85070591730234615865843651857942052865, 85070591730234615865843651857942052864), 11, ExpVerdict::AtLeast, 2, 293, "840ab836cdd7f6c3f7d3246811b095b25acf0c25d90051de09bcd1df1f0abd60"),
+        ("D9", (1, 4611686018427387904), (42535295865117307942145197965825802241, 42535295865117307932921825928971026432), 11, ExpVerdict::AtLeast, 2, 274, "7c8aa32e53c71f0bd51cdd656a0061c7bad9e81962603ed6d3d390d5009148dc"),
+        ("D10", (-100, 1), (1, 170141183460469231731687303715884105727), 11, ExpVerdict::Below, 2, 144, "84944fbd284ae7b43992f1bb1206c79f53a2160a4b994baad50f94f5790b6419"),
+        ("D11", (88, 1), (170141183460469231731687303715884105727, 1), 11, ExpVerdict::Below, 1, 253, "b19725f6329f362719c227eaa8b45d0c57f5944c0292cad258b0e0ecfde1bdd4"),
+        ("D12", (89, 1), (170141183460469231731687303715884105727, 1), 11, ExpVerdict::AtLeast, 1, 256, "02dcb5f5314e3345b294c1b647bea368239f6c29327c267a63683f360c37a99c"),
+        ("D13", (-1, 1), (36787944117, 100000000000), 11, ExpVerdict::AtLeast, 1, 162, "f3066c79312d635f07367c9d0559ab5889ca22e7c3e2afdcf944bd1e5173b9a8"),
+        ("D14", (-1, 1), (18393972059, 50000000000), 11, ExpVerdict::Below, 1, 158, "09d6d0358b0dbf4317fa7c54e29486361a61fe1c63d975dc10598dc38828d913"),
+        ("D15", (4096, 1), (170141183460469231731687303715884105727, 1), 11, ExpVerdict::AtLeast, 1, 3743, "6ff1708d270e6294358808cee051acef98cd2f2db36c6eb6cc7b55e2ba0ba86c"),
+        ("D16", (-4096, 1), (1, 170141183460469231731687303715884105727), 11, ExpVerdict::Below, 2, 148, "d02266ab9ae47a046a548bc35d8ea0c2a548442c9c100a444cebb745ed136ecc"),
+        ("D17", (1, 50331648), (154019550987823383580677224005633, 154019547927729872281849439453184), 11, ExpVerdict::AtLeast, 3, 332, "9fd3e189200da1a378354ed693e2feaadbda65846d2ad5476e3916786a33a7be"),
+        ("U1", (1, 1), (3, 1), 0, ExpVerdict::Undecided, 0, 54, "fd532a3fca449e64bf11e9d1a6cf8bd7a4a04bf06ddc1914c0193dae25f85812"),
+        ("U2", (1, 85070591730234615865843651857942052864), (85070591730234615865843651857942052865, 85070591730234615865843651857942052864), 1, ExpVerdict::Undecided, 1, 255, "ec3d9ee6629ffd9d59e3a4420a0782dc9b39c02fd1dd7da20bcc9ffd108fb24c"),
+        ("U3", (1, 50331648), (154019550987823383580677224005633, 154019547927729872281849439453184), 1, ExpVerdict::Undecided, 1, 215, "f8097118bc945d6d56bb1b994a7355742e02e6dadf50c927243b65f9498f2d5f"),
+        ("U4", (1, 50331648), (154019550987823383580677224005633, 154019547927729872281849439453184), 2, ExpVerdict::Undecided, 2, 254, "41205752857452b60d869b15b4a18ae08eda7ad9a0633654e079240c13dd6acc"),
+    ];
+
+    fn small_fractions() -> Vec<Rational> {
+        let mut xs: Vec<Rational> = (-6..=6)
+            .flat_map(|a| (1..=4).map(move |b| r(a, b)))
+            .collect();
+        xs.sort();
+        xs.dedup();
+        xs
+    }
+
+    fn holds_enclosure(row: &Enclosure) {
+        let &((n, d), p, k, g, t, lo, hi, bytes, digest) = row;
+        let x = r(n, d);
+        let e = exp_fixed(&x, p).unwrap();
+        let shown = (e.x(), e.places(), e.halvings(), e.guard(), e.terms());
+        assert_eq!(shown, (&x, p, k, g, t), "{x} at {p}");
+        if !lo.is_empty() {
+            assert_eq!(
+                (e.lo().to_string(), e.hi().to_string()),
+                (lo.into(), hi.into())
+            );
+        }
+        assert_eq!(
+            (e.bytes().len(), e.digest()),
+            (bytes, digest.into()),
+            "{x} at {p}"
+        );
+        let width = e.hi().checked_sub(e.lo()).unwrap();
+        if x == Rational::ZERO {
+            assert_eq!(width, w(0));
+        } else {
+            assert!(w(1) <= width && width <= w(2), "{x} at {p}");
+        }
+        assert_eq!((e.lo().budget(), e.hi().budget()), (MAX_LIMBS, MAX_LIMBS));
+        assert!(verify_exp_fixed(&x, &e).unwrap().is_empty(), "{x} at {p}");
+    }
+
+    #[test]
+    fn the_worked_enclosures_hold_to_the_byte() {
+        FIXED.iter().for_each(holds_enclosure);
+        let text = |n, p| exp_fixed(&r(n, 1), p).unwrap().text();
+        let one = "num-exp-fixed\nx 0\nplaces 0\nlo 1\nhi 1\nhalvings 0\nguard 0\nterms 0\n";
+        assert_eq!(text(0, 0), one);
+        let small =
+            "num-exp-fixed\nx -4096\nplaces 64\nlo 0\nhi 1\nhalvings 13\nguard 5969\nterms 674\n";
+        assert_eq!(text(-4096, 64), small);
+        let bits = |n, p| exp_fixed(&r(n, 1), p).unwrap().lo().bits();
+        assert_eq!((bits(4096, 0), bits(4096, 64)), (5910, 5974));
+        // Two units wide: the true value is 2^40 + 0.99999999999954…
+        let e = exp_fixed(&r(1, (1 << 40) + 1), 40).unwrap();
+        assert_eq!(e.hi().checked_sub(e.lo()).unwrap(), w(2));
+        // Brent and Zimmermann, p. 134: the terms x^k/k! for x = −10, by t_j = x t_(j−1) / j.
+        let mut terms = vec![Rational::ONE];
+        for j in 1..10 {
+            let next = terms[j - 1].checked_mul(&r(-10, j as i128)).unwrap();
+            terms.push(next);
+        }
+        let shown: Vec<String> = terms.iter().map(ToString::to_string).collect();
+        let book = [
+            "1",
+            "-10",
+            "50",
+            "-500/3",
+            "1250/3",
+            "-2500/3",
+            "12500/9",
+            "-125000/63",
+            "156250/63",
+            "-1562500/567",
+        ];
+        assert_eq!(shown, book);
+        // The laws on small fractions.
+        let xs = small_fractions();
+        for p in [0u32, 1, 7, 24] {
+            let ends: Vec<ExpFixed> = xs.iter().map(|x| exp_fixed(x, p).unwrap()).collect();
+            let finer: Vec<ExpFixed> = xs.iter().map(|x| exp_fixed(x, p + 1).unwrap()).collect();
+            let unit = power_of_two(2 * p).unwrap();
+            for (i, (e, f)) in ends.iter().zip(&finer).enumerate() {
+                // X4: refining keeps the value.
+                assert!(e.lo().checked_add(e.lo()).unwrap() <= *f.hi());
+                assert!(*f.lo() <= e.hi().checked_add(e.hi()).unwrap());
+                // X5: exp(x) exp(−x) = 1, and the order of x.
+                let j = xs
+                    .iter()
+                    .position(|y| *y == xs[i].checked_neg().unwrap())
+                    .unwrap();
+                assert!(e.lo().checked_mul(ends[j].lo()).unwrap() <= unit);
+                assert!(unit <= e.hi().checked_mul(ends[j].hi()).unwrap());
+                if let Some(next) = ends.get(i + 1) {
+                    assert!(e.lo() <= next.hi());
+                }
+            }
+        }
+        // The ends as doubles: a caller's composition with the doubles of `ground::wide`,
+        // outward, and not a method of the crate.
+        let doubles = |x: Rational, p: u32| {
+            let e = exp_fixed(&x, p).unwrap();
+            let two_p = power_of_two(p).unwrap();
+            let lo = WideRational::new(e.lo(), &two_p).unwrap();
+            let hi = WideRational::new(e.hi(), &two_p).unwrap();
+            (
+                lo.to_f64(Rounding::Floor, Edge::Refuse).unwrap(),
+                hi.to_f64(Rounding::Ceiling, Edge::Refuse).unwrap(),
+            )
+        };
+        let (lo, hi) = doubles(Rational::ONE, 64);
+        assert!(lo <= std::f64::consts::E && std::f64::consts::E <= hi && lo < hi);
+        let (lo, hi) = doubles(r(-1, 1), 128);
+        let inverse = 1.0 / std::f64::consts::E;
+        assert!(lo <= hi && (hi - lo) <= f64::EPSILON * inverse && (lo - inverse).abs() < 1e-15);
+    }
+
+    #[test]
+    fn the_worked_decisions_hold_to_the_byte() {
+        for &(tag, (xn, xd), (qn, qd), budget, verdict, n, bytes, digest) in &DECISIONS {
+            let (x, q) = (r(xn, xd), r(qn, qd));
+            let end = match tag.starts_with('U') {
+                true => BudgetEnd::Undecided,
+                false => BudgetEnd::Refuse,
+            };
+            let d = exp_below(&x, &q, budget, end).unwrap();
+            assert_eq!(
+                (d.x(), d.q(), d.verdict(), d.evaluations()),
+                (&x, &q, verdict, n),
+                "{tag}"
+            );
+            assert_eq!(
+                (d.bytes().len(), d.digest()),
+                (bytes, digest.into()),
+                "{tag}"
+            );
+            assert!(verify_exp_below(&x, &q, &d).unwrap().is_empty(), "{tag}");
+            if end == BudgetEnd::Refuse {
+                let other = exp_below(&x, &q, budget, BudgetEnd::Undecided).unwrap();
+                assert_eq!(other, d, "{tag}");
+            }
+            if let Some(e) = d.enclosure() {
+                assert_eq!(*e, exp_fixed(&x, 64 << (n - 1)).unwrap(), "{tag}");
+                if verdict == ExpVerdict::Undecided {
+                    let c = level(&q, e.places()).unwrap();
+                    assert!(*e.lo() < c && c <= *e.hi(), "{tag}");
+                }
+            } else {
+                assert_eq!(n, 0, "{tag}");
+            }
+        }
+        let text = |x, q, b, end| exp_below(&x, &q, b, end).unwrap().text();
+        let refuse = BudgetEnd::Refuse;
+        let d1 = "num-exp-below\nx 1\nq 3\nverdict below\nevaluations 1\nplaces 64\n\
+                  lo 50143449209799256682\nhi 50143449209799256683\nhalvings 1\nguard 36\nterms 24\n";
+        assert_eq!(text(r(1, 1), r(3, 1), 11, refuse), d1);
+        let d4 = "num-exp-below\nx 0\nq 1\nverdict at_least\nevaluations 0\n";
+        assert_eq!(text(r(0, 1), r(1, 1), 0, refuse), d4);
+        let d5 = "num-exp-below\nx 0\nq 3/2\nverdict below\nevaluations 0\n";
+        assert_eq!(text(r(0, 1), r(3, 2), 0, refuse), d5);
+        let u1 = "num-exp-below\nx 1\nq 3\nverdict undecided\nevaluations 0\n";
+        assert_eq!(text(r(1, 1), r(3, 1), 0, BudgetEnd::Undecided), u1);
+        let names = [
+            ExpVerdict::Below,
+            ExpVerdict::AtLeast,
+            ExpVerdict::Undecided,
+        ]
+        .map(|v| v.name());
+        assert_eq!(names, ["below", "at_least", "undecided"]);
+        assert_eq!(BudgetEnd::default(), BudgetEnd::Refuse);
+        // A spent budget is refused or left undecided, at each budget below the one that decides.
+        let d8 = (r(1, 1 << 126), r((1 << 126) + 1, 1 << 126));
+        let d9 = (r(1, 1 << 62), r((1 << 125) + (1 << 63) + 1, 1 << 125));
+        let d17 = (
+            r(1, 3 << 24),
+            r(
+                154019550987823383580677224005633,
+                154019547927729872281849439453184,
+            ),
+        );
+        let cases = [
+            ((r(1, 1), r(3, 1)), 0..=0),
+            (d8, 0..=1),
+            (d9, 0..=1),
+            (d17, 0..=2),
+        ];
+        for ((x, q), budgets) in cases {
+            for b in budgets {
+                let spent = exp_below(&x, &q, b, BudgetEnd::Refuse).unwrap_err();
+                assert_eq!(spent, Error::BudgetSpent { budget: b });
+                let d = exp_below(&x, &q, b, BudgetEnd::Undecided).unwrap();
+                assert_eq!((d.verdict(), d.evaluations()), (ExpVerdict::Undecided, b));
+                assert_eq!(
+                    d.enclosure().map(ExpFixed::places),
+                    (b > 0).then(|| 64 << (b - 1))
+                );
+                assert!(verify_exp_below(&x, &q, &d).unwrap().is_empty());
+            }
+            let full = exp_below(&x, &q, MAX_EXP_EVALUATIONS, BudgetEnd::Refuse).unwrap();
+            assert_ne!(full.verdict(), ExpVerdict::Undecided);
+        }
+        let xs = small_fractions();
+        // Both ends of the budget agree wherever the refusing one answers.
+        let qs = [
+            r(1, 2),
+            r(1, 1),
+            r(2, 1),
+            r(5, 2),
+            r(3, 1),
+            r(1, 3),
+            r(-1, 2),
+        ];
+        for x in &xs {
+            for q in &qs {
+                for b in 0..=2 {
+                    let open = exp_below(x, q, b, BudgetEnd::Undecided).unwrap();
+                    assert!(verify_exp_below(x, q, &open).unwrap().is_empty());
+                    match exp_below(x, q, b, BudgetEnd::Refuse) {
+                        Ok(d) => assert_eq!(d, open),
+                        Err(e) => {
+                            assert_eq!(e, Error::BudgetSpent { budget: b });
+                            assert_eq!(open.verdict(), ExpVerdict::Undecided);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_refusal_by_its_variant_and_operation() {
+        let (one, big) = (Rational::ONE, r(4097, 1));
+        for p in [MAX_EXP_PLACES + 1, u32::MAX] {
+            assert!(refused_by(exp_fixed(&one, p).unwrap_err(), OP_EXP));
+        }
+        let e = exp_fixed(&big, MAX_EXP_PLACES + 1).unwrap_err().to_string();
+        assert!(e.contains("places"), "{e}");
+        for x in [big, r(8193, 2), r(i128::MAX, 1), r(i128::MIN, 1)] {
+            assert!(refused_by(exp_fixed(&x, 0).unwrap_err(), OP_EXP), "{x}");
+        }
+        // Accepted: the ends of the argument, and a numerator of i128::MIN within them.
+        for x in [
+            r(4096, 1),
+            r(-4096, 1),
+            r(i128::MIN + 1, i128::MAX),
+            r(i128::MIN, i128::MAX),
+        ] {
+            let e = exp_fixed(&x, 64).unwrap();
+            assert!(verify_exp_fixed(&x, &e).unwrap().is_empty(), "{x}");
+        }
+        assert_eq!(r(i128::MIN + 1, i128::MAX), r(-1, 1));
+        let new = |x, p, lo, hi, k, g, d| ExpFixed::new(x, p, w(lo), w(hi), k, g, d);
+        let bad = [
+            new(one, MAX_EXP_PLACES + 1, 0, 1, 0, 33, 1),
+            new(big, 0, 0, 1, 0, 33, 1),
+            new(one, 0, -1, 1, 1, 36, 11),
+            new(one, 0, 3, 2, 1, 36, 11),
+            new(one, 0, 2, 3, 17, 36, 11),
+            new(one, 0, 2, 3, 1, MAX_EXP_PLACES / 2 + 1, 11),
+            new(Rational::ZERO, 0, 1, 1, 0, 0, 1),
+            new(one, 0, 2, 3, 1, 0, 0),
+            new(one, 0, 2, 3, 1, 0, 3),
+        ];
+        for e in bad {
+            assert!(refused_by(e.unwrap_err(), OP_EXP));
+        }
+        assert!(new(one, 0, 2, 3, 1, 0, 2).is_ok());
+        let q = r(3, 1);
+        for (b, x) in [
+            (MAX_EXP_EVALUATIONS + 1, one),
+            (u32::MAX, one),
+            (0, big),
+            (12, big),
+        ] {
+            let e = exp_below(&x, &Rational::ZERO, b, BudgetEnd::Undecided).unwrap_err();
+            assert!(refused_by(e.clone(), OP_BELOW), "{b} {x}");
+            assert_eq!(e.to_string().contains("budget"), b > MAX_EXP_EVALUATIONS);
+        }
+        let at_64 = exp_fixed(&one, 64).unwrap();
+        let below = |x, n, e: Option<ExpFixed>| ExpBelow::new(x, q, ExpVerdict::Below, n, e);
+        let bad = [
+            below(one, MAX_EXP_EVALUATIONS + 1, None),
+            below(big, 0, None),
+            below(one, 1, None),
+            below(one, 0, Some(at_64.clone())),
+            below(r(2, 1), 1, Some(at_64.clone())),
+            below(one, 2, Some(at_64.clone())),
+        ];
+        for d in bad {
+            assert!(refused_by(d.unwrap_err(), OP_BELOW));
+        }
+        // Not refusals: no places; q not above 0; x = 0; a budget of 0 where the answer is exact.
+        assert!(exp_fixed(&r(-7, 3), 0).is_ok());
+        for (x, q) in [
+            (one, Rational::ZERO),
+            (one, r(-7, 1)),
+            (Rational::ZERO, r(1, 2)),
+        ] {
+            assert_eq!(
+                exp_below(&x, &q, 0, BudgetEnd::Refuse)
+                    .unwrap()
+                    .evaluations(),
+                0
+            );
+        }
+        let q_min = exp_below(
+            &big.checked_sub(&one).unwrap(),
+            &r(i128::MIN, 1),
+            0,
+            BudgetEnd::Refuse,
+        );
+        assert_eq!(q_min.unwrap().verdict(), ExpVerdict::AtLeast);
+    }
+
+    #[test]
+    fn forged_values_are_refused_and_loosened_ones_pass() {
+        let xs = [
+            r(1, 1),
+            r(-1, 1),
+            r(1, 3),
+            r(-7, 3),
+            r(10, 1),
+            r(-10, 1),
+            r(1, (1 << 40) + 1),
+        ];
+        for x in xs {
+            for p in [0, 1, 16, 64] {
+                let e = exp_fixed(&x, p).unwrap();
+                let (k, g, d) = (e.halvings(), e.guard(), e.terms());
+                let made = |lo: &WideInteger, hi: &WideInteger, k, p| {
+                    ExpFixed::new(x, p, lo.clone(), hi.clone(), k, g, d).unwrap()
+                };
+                let (lo, hi) = (e.lo().clone(), e.hi().clone());
+                let check = |v: &ExpFixed| verify_exp_fixed(&x, v).unwrap();
+                assert_eq!(
+                    check(&made(&lo.checked_add(&w(1)).unwrap(), &hi, k, p)).len(),
+                    1
+                );
+                assert_eq!(
+                    check(&made(&lo, &hi.checked_sub(&w(1)).unwrap(), k, p)).len(),
+                    1
+                );
+                let looser = lo.checked_sub(&w(1)).unwrap().max(w(0));
+                assert!(check(&made(&looser, &hi.checked_add(&w(1)).unwrap(), k, p)).is_empty());
+                let other = x.checked_add(&Rational::ONE).unwrap();
+                assert_eq!(verify_exp_fixed(&other, &e).unwrap().len(), 1);
+                if k >= 1 {
+                    assert_eq!(check(&made(&lo, &hi, k - 1, p)).len(), 1, "{x} {p}");
+                }
+                if lo >= w(1) {
+                    assert!(!check(&made(&lo, &hi, k, p + 1)).is_empty(), "{x} {p}");
+                }
+            }
+        }
+        // exp(0) at 0 places is exactly 1: ends that do not hold it are refused.
+        let zero = ExpFixed::new(Rational::ZERO, 0, w(2), w(2), 0, 0, 0).unwrap();
+        assert_eq!(verify_exp_fixed(&Rational::ZERO, &zero).unwrap().len(), 1);
+        // −12 at 0 places is [0, 1], and so at 1 place: the kept ends are true and pass.
+        let x = r(-12, 1);
+        let e = exp_fixed(&x, 0).unwrap();
+        let kept = ExpFixed::new(x, 1, w(0), w(1), e.halvings(), e.guard(), e.terms()).unwrap();
+        assert!(verify_exp_fixed(&x, &kept).unwrap().is_empty());
+        // Decisions turned, each through the constructor.
+        let check = |x: Rational, q: Rational, v, d: &ExpBelow| {
+            let turned = ExpBelow::new(x, q, v, d.evaluations(), d.enclosure().cloned()).unwrap();
+            verify_exp_below(&x, &q, &turned).unwrap().len()
+        };
+        let (one, three) = (Rational::ONE, r(3, 1));
+        let d1 = exp_below(&one, &three, 11, BudgetEnd::Refuse).unwrap();
+        assert_eq!(check(one, three, ExpVerdict::AtLeast, &d1), 1);
+        assert_eq!(check(one, three, ExpVerdict::Undecided, &d1), 1);
+        let (x8, q8) = (r(1, 1 << 126), r((1 << 126) + 1, 1 << 126));
+        let u2 = exp_below(&x8, &q8, 1, BudgetEnd::Undecided).unwrap();
+        assert_eq!(check(x8, q8, ExpVerdict::Below, &u2), 1);
+        assert_eq!(check(x8, q8, ExpVerdict::AtLeast, &u2), 1);
+        let d4 = exp_below(&Rational::ZERO, &one, 0, BudgetEnd::Refuse).unwrap();
+        assert_eq!(check(Rational::ZERO, one, ExpVerdict::Below, &d4), 1);
+        assert_eq!(check(Rational::ZERO, one, ExpVerdict::Undecided, &d4), 1);
+        let u1 = exp_below(&one, &three, 0, BudgetEnd::Undecided).unwrap();
+        assert_eq!(check(one, three, ExpVerdict::AtLeast, &u1), 1);
+        assert_eq!(verify_exp_below(&r(2, 1), &three, &d1).unwrap().len(), 1);
+        assert_eq!(verify_exp_below(&one, &r(4, 1), &d1).unwrap().len(), 1);
+        // A decision whose ends carry the least budget that holds them is still checked.
+        let e = u2.enclosure().unwrap();
+        let narrow = |v: &WideInteger| v.with_budget(2).unwrap();
+        let rebuilt = ExpFixed::new(
+            x8,
+            64,
+            narrow(e.lo()),
+            narrow(e.hi()),
+            0,
+            e.guard(),
+            e.terms(),
+        );
+        let again =
+            ExpBelow::new(x8, q8, ExpVerdict::Undecided, 1, Some(rebuilt.unwrap())).unwrap();
+        assert!(verify_exp_below(&x8, &q8, &again).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_checkers_share_nothing_with_the_methods() {
+        // The source as it is checked out, and with a carriage return before every line feed.
+        let source = include_str!("num.rs");
+        let calls = |body: &str, name: &str| {
+            body.match_indices(name).any(|(i, _)| {
+                let before = body[..i].chars().next_back();
+                !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+            })
+        };
+        for text in [source.to_string(), source.replace('\n', "\r\n")] {
+            let body = |start: &str| {
+                let at = text.find(start).expect(start);
+                text[at..at + text[at..].find("\n}").expect("its end") + 2].to_string()
+            };
+            for (checker, most) in [
+                ("pub fn verify_exp_fixed", 80),
+                ("pub fn verify_exp_below", 45),
+                ("fn proof_power", 20),
+                ("fn proof_bounds", 20),
+            ] {
+                let b = body(checker);
+                assert!(
+                    b.lines().count() <= most,
+                    "{checker}: {}",
+                    b.lines().count()
+                );
+                for name in [
+                    "exp_fixed(",
+                    "exp_below(",
+                    "power_of_two(",
+                    "quotient(",
+                    "parts(",
+                    "level(",
+                    "wide(",
+                    "exp_argument(",
+                ] {
+                    assert!(!calls(&b, name), "{checker} calls {name}");
+                }
+            }
+            for method in [
+                "pub fn exp_fixed",
+                "pub fn exp_below",
+                "fn power_of_two",
+                "fn quotient",
+                "fn parts",
+                "fn level",
+            ] {
+                let b = body(method);
+                for name in ["proof_", "verify_exp"] {
+                    assert!(!b.contains(name), "{method} names {name}");
+                }
             }
         }
     }

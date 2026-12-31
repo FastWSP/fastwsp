@@ -163,6 +163,10 @@ export declare namespace ground {
     const scaled: typeof m.net_scaled;
   }
   namespace num {
+    const ExpBelow: typeof m.num_ExpBelow;
+    type ExpBelow = m.num_ExpBelow;
+    const ExpFixed: typeof m.num_ExpFixed;
+    type ExpFixed = m.num_ExpFixed;
     const Interval: typeof m.Interval;
     type Interval = m.Interval;
     const Rational: typeof m.Rational;
@@ -170,8 +174,12 @@ export declare namespace ground {
     const Shown: typeof m.num_Shown;
     type Shown = m.num_Shown;
     const cosFixed: typeof m.num_cos_fixed;
+    const expBelow: typeof m.num_exp_below;
+    const expFixed: typeof m.num_exp_fixed;
     const floatError: typeof m.num_float_error;
     const log2Fixed: typeof m.num_log2_fixed;
+    const verifyExpBelow: typeof m.num_verify_exp_below;
+    const verifyExpFixed: typeof m.num_verify_exp_fixed;
     const verifyReading: typeof m.num_verify_reading;
   }
   namespace pattern {

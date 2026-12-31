@@ -18,7 +18,7 @@ fn limbs(budget: &JsValue) -> Out<u32> {
 }
 
 /// A whole number read at `budget`: a `BigInt` or decimal text of any size, or a safe integer.
-fn integer(v: &JsValue, budget: u32) -> Out<wide::WideInteger> {
+pub(crate) fn integer(v: &JsValue, budget: u32) -> Out<wide::WideInteger> {
     if let Some(b) = v.dyn_ref::<BigInt>() {
         return wide::WideInteger::parse(&digits(b), budget).map_err(refused);
     }
@@ -37,6 +37,20 @@ fn integer(v: &JsValue, budget: u32) -> Out<wide::WideInteger> {
         }));
     };
     wide::WideInteger::new(i, budget).map_err(refused)
+}
+
+/// A whole number as a `BigInt`, whatever its size: its limbs cross as hexadecimal text.
+pub(crate) fn big_int(x: &wide::WideInteger) -> Out<BigInt> {
+    let mut hex = String::from("0x0");
+    for byte in x.bytes()[24..].iter().rev() {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    let magnitude = BigInt::new(&JsValue::from_str(&hex)).map_err(JsValue::from)?;
+    Ok(if x.signum() < 0 {
+        -magnitude
+    } else {
+        magnitude
+    })
 }
 
 /// A whole number of any size, under a budget of 64-bit limbs: `new WideInteger(value, budget)`
@@ -113,16 +127,7 @@ impl JsWideInteger {
     /// The number as a `BigInt`, whatever its size: its limbs cross as hexadecimal text.
     #[wasm_bindgen(js_name = toBigInt)]
     pub fn to_big_int(&self) -> Out<BigInt> {
-        let mut hex = String::from("0x0");
-        for byte in self.0.bytes()[24..].iter().rev() {
-            hex.push_str(&format!("{byte:02x}"));
-        }
-        let magnitude = BigInt::new(&JsValue::from_str(&hex)).map_err(JsValue::from)?;
-        Ok(if self.0.signum() < 0 {
-            -magnitude
-        } else {
-            magnitude
-        })
+        big_int(&self.0)
     }
 
     /// The number with its sign turned.

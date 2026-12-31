@@ -2,7 +2,7 @@
 
 # The capability index
 
-The crate's 189 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
+The crate's 190 capabilities, stratum by stratum. Each code links to its entry item, whose documentation carries a runnable example. The class is what the result promises, and CDS is the Core Determinism Score; [`registry`] says what both mean, and holds every capability as data.
 
 ## [`ground`]
 
@@ -16,6 +16,7 @@ What is a number, a network, a text and an edit, and is a given value admissible
 | [`NUM-LOG2-FIXED`](crate::ground::num::log2_fixed) | binary logarithm in fixed point, by squaring | bounded | 79 |
 | [`NUM-COS-FIXED`](crate::ground::num::cos_fixed) | cosine in fixed point, exact | exact | 95 |
 | [`NUM-SHOWN`](crate::ground::num::Shown) | a decimal as shown, read as every value that rounds to it | exact | 95 |
+| [`NUM-EXP-FIXED`](crate::ground::num::ExpFixed) | exp of a fraction between two bounds in fixed point, and exp(x) < q decided or left undecided | certified | 82 |
 | [`SEED-STREAMS`](crate::ground::seed::Seed::stream) | one seed, named substreams | exact | 100 |
 | [`SEED-ROUND`](crate::ground::seed::round_onto) | a fraction rounded onto a grid, up with the chance of its remainder | seeded | 57 |
 | [`SEED-CHOICE`](crate::ground::seed::choose) | one option drawn in proportion to its weight, or to exp of it, with no float | seeded | 57 |

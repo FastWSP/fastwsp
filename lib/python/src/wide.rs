@@ -15,7 +15,7 @@ fn inexact() -> PyErr {
 
 /// A whole number from Python: a `WideInteger` as it is, decimal text, or an `int` of any size,
 /// read at `budget`. The `int` goes through the value's canonical bytes, which the core reads.
-fn integer(ob: &Bound<'_, PyAny>, budget: u32) -> PyResult<wide::WideInteger> {
+pub(crate) fn integer(ob: &Bound<'_, PyAny>, budget: u32) -> PyResult<wide::WideInteger> {
     if let Ok(x) = ob.cast::<PyWideInteger>() {
         return Ok(x.get().0.clone());
     }
@@ -54,7 +54,7 @@ fn integer(ob: &Bound<'_, PyAny>, budget: u32) -> PyResult<wide::WideInteger> {
 }
 
 /// A wide whole number as a Python `int`, through its bytes, so no size is refused.
-fn int<'py>(py: Python<'py>, x: &wide::WideInteger) -> PyResult<Bound<'py, PyAny>> {
+pub(crate) fn int<'py>(py: Python<'py>, x: &wide::WideInteger) -> PyResult<Bound<'py, PyAny>> {
     let magnitude = py
         .get_type::<PyInt>()
         .call_method1("from_bytes", (PyBytes::new(py, &x.bytes()[24..]), "little"))?;

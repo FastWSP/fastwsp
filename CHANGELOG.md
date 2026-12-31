@@ -7,6 +7,35 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::num::exp_fixed` and `ExpFixed` (NUM-EXP-FIXED): two whole numbers `lo` and `hi`, `WideInteger`s, with
+  `lo / 2^places <= exp(x) <= hi / 2^places`, for a fraction `x` of magnitude at most `MAX_EXP_ARGUMENT` = 4,096 at
+  most `MAX_EXP_PLACES` = 65,536 places, the same on every platform: the argument halved to at most one half, its
+  Taylor series summed forward with a bound on the remainder and squared back, with `exp(x) = 1/exp(-x)` below zero,
+  every step a whole number rounded down for the lower end and up for the upper (Brent & Zimmermann 2010, §4.3 and
+  §4.4). The ends are equal only at `x = 0`, and otherwise one or two units apart; the value carries its `halvings`,
+  `guard` and `terms`, with `text`, `bytes` and `digest`.
+- `exp_below`, `ExpBelow`, `ExpVerdict` and `BudgetEnd` (NUM-EXP-FIXED): whether `exp(x) < q`, decided by the first
+  enclosure that clears `q`, at 64, 128 and more places up to a budget of at most `MAX_EXP_EVALUATIONS` = 11
+  evaluations, and exactly, with no evaluation, where `x` is 0 or `q` is not above 0: `ExpVerdict::Below`, `AtLeast`
+  or `Undecided`, with the evaluations made and the last enclosure. Past the budget, `BudgetEnd::Refuse`, the
+  default, refuses with `BudgetSpent`, and `BudgetEnd::Undecided` answers `Undecided` with the last enclosure, which
+  is still true. Every decision ends given places enough, since `exp` of a fraction other than 0 is not a fraction.
+- `verify_exp_fixed` and `verify_exp_below` (NUM-EXP-FIXED): the reasons a claimed enclosure or decision is not
+  proved, empty where it is; the first evaluates again from the value's halvings, guard and terms, and the second
+  compares the ends with a bound of its own, multiplying no claimed end. They call nothing of the methods, and never
+  refuse a value the constructors take
+  ([§6.72 of the design](FASTWSP-SPEC-LLD.md#672-the-exponential-of-a-fraction-between-two-bounds-in-fixed-point-and-expx--q-decided-or-left-undecided-num-exp-fixed)).
+- Python `fastwsp.ground.num`: `exp_fixed(x, places)`, `exp_below(x, q, budget, end="refuse")`, the words
+  `"refuse"` and `"undecided"`, `ExpFixed(x, places, lo, hi, halvings, guard, terms)`, each end an `int` of any size,
+  decimal text or a `WideInteger`, `ExpBelow(x, q, verdict, evaluations, enclosure=None)`, the verdicts `"below"`,
+  `"at_least"` and `"undecided"`, `verify_exp_fixed` and `verify_exp_below`. JavaScript `ground.num`: `expFixed`,
+  `expBelow(x, q, budget, end)`, `undefined` and `null` the default end, `ExpFixed`, its ends `BigInt`s, `ExpBelow`,
+  whose enclosure is read by a copy so the caller keeps it, `verifyExpFixed` and `verifyExpBelow`.
+
 ## 0.9.22
 
 ### Added

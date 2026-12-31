@@ -150,7 +150,9 @@
 //! 1,001 limbs. Both matrices' entries are read from the sequence
 //! s ← 6364136223846793005 s + 1442695040888963407 mod 2^64 from s = 1: in the first each the
 //! top 20 bits of the next value, in the second each 500 values, least significant first, the
-//! last with its high bit set.
+//! last with its high bit set; and `num-exp`, exp(4,096) between two bounds at 65,536 places, the
+//! heaviest enclosure, then its check, and exp(1/(3 · 2^24)) set against the sum of the first
+//! five terms of its series, decided at the third evaluation, with a budget of 11.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -180,7 +182,10 @@ use fastwsp::ground::lex::{
 use fastwsp::ground::logic::{self, Claims, Clauses, Formula};
 use fastwsp::ground::lp::{feasible, verify_feasible, Feasible, Row};
 use fastwsp::ground::net::{evaluate, scaled, Mode};
-use fastwsp::ground::num::Rational;
+use fastwsp::ground::num::{
+    exp_below, exp_fixed, verify_exp_fixed, BudgetEnd, ExpVerdict, Rational, MAX_EXP_ARGUMENT,
+    MAX_EXP_EVALUATIONS, MAX_EXP_PLACES,
+};
 use fastwsp::ground::pattern::{Automaton, Pattern, MAX_STATES};
 use fastwsp::ground::pick::{apportion, decide, Method, Rule};
 use fastwsp::ground::scan::{Matcher, Names, MAX_NODES};
@@ -1711,6 +1716,31 @@ fn main() {
         assert!(check.max(checking) <= checker, "{name} {check} {checking}");
         print(name, (peak.max(solving).max(check).max(checking), held));
     }
+
+    // The design's bound for one evaluation, with w = places + guard and v = w + ceil(1443 |x| /
+    // 1000) + 2 the bits of the largest bound held: at most 96 (ceil(2 v / 64) + 1) + 4,096 bytes,
+    // 236,512 at the heaviest; its check the same, and a decision one evaluation at a time.
+    let x = Rational::integer(MAX_EXP_ARGUMENT);
+    let (peak, held, e) = measure(|| exp_fixed(&x, MAX_EXP_PLACES).expect("the enclosure"));
+    assert_eq!((e.halvings(), e.guard(), e.terms()), (13, 5969, 5916));
+    let (check, _, reasons) = measure(|| verify_exp_fixed(&x, &e).expect("the check"));
+    assert!(reasons.is_empty(), "{reasons:?}");
+    let v = MAX_EXP_PLACES as usize + 5969 + 5911 + 2;
+    let bound = 96 * ((2 * v).div_ceil(64) + 1) + 4096;
+    let y = Rational::new(1, 3 << 24).expect("x");
+    let q = Rational::new(
+        154_019_550_987_823_383_580_677_224_005_633,
+        154_019_547_927_729_872_281_849_439_453_184,
+    )
+    .expect("q");
+    let end = BudgetEnd::Refuse;
+    let (deciding, _, d) = measure(|| exp_below(&y, &q, MAX_EXP_EVALUATIONS, end).expect("d"));
+    assert_eq!((d.verdict(), d.evaluations()), (ExpVerdict::AtLeast, 3));
+    assert!(
+        peak.max(check).max(deciding) <= bound,
+        "{peak} {check} {deciding} {bound}"
+    );
+    print("num-exp", (peak.max(check).max(deciding), held));
 }
 
 /// The next of the sequence s ← 6364136223846793005 s + 1442695040888963407 mod 2^64 that both

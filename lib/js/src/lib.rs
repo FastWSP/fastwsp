@@ -27,6 +27,7 @@ mod ledger_exposure;
 mod ledger_supersede;
 mod logic;
 mod lp_strict;
+mod num_exp;
 mod num_shown;
 mod pattern;
 mod pick;
