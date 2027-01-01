@@ -308,6 +308,8 @@ export declare namespace ground {
     const checkEnclosure: typeof m.wide_check_enclosure;
     const checkF64: typeof m.wide_check_f64;
     const checkF64Exact: typeof m.wide_check_f64_exact;
+    const checkFloatError: typeof m.wide_check_float_error;
+    const checkFloatSteps: typeof m.wide_check_float_steps;
     const checkFraction: typeof m.wide_check_fraction;
     const checkNearest: typeof m.wide_check_nearest;
     const checkNearestExact: typeof m.wide_check_nearest_exact;
@@ -317,6 +319,8 @@ export declare namespace ground {
     const divideDigits: typeof m.wide_divide_digits;
     const eliminate: typeof m.wide_eliminate;
     const f64Of: typeof m.wide_f64_of;
+    const floatError: typeof m.wide_float_error;
+    const floatSteps: typeof m.wide_float_steps;
     const nearestF64Of: typeof m.wide_nearest_f64_of;
     const roundOf: typeof m.wide_round_of;
     const solve: typeof m.wide_solve;

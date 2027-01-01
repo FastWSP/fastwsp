@@ -8,6 +8,8 @@ module exports, so a type checker reads the package as Python runs it.
 import ast
 import importlib
 import importlib.util
+import inspect
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -103,6 +105,94 @@ class Stubs(unittest.TestCase):
                 (src / "twice.rs").write_text(again, encoding="utf-8")
                 with self.subTest(again=again), self.assertRaises(ValueError):
                     tool.Binding(src)
+
+
+    def test_every_choice_is_typed_by_the_words_of_its_core_type(self):
+        # The binding reads a choice by choice::<T>(p) where it has a default, which None gives, and by chosen::<T>(p)
+        # where it must be given; the stub types it as a Literal of the words of T's impl Choice in the core.
+        tool = load_tool()
+        binding = tool.Binding(tool.BINDING)
+        read = {}
+        for fn in [*binding.functions.values(), *(f for m in binding.methods.values() for f in m.values())]:
+            for path, defaulted in fn.choices.values():
+                read.setdefault(path, []).append(defaulted)
+        self.assertEqual({p: (d.count(True), d.count(False)) for p, d in read.items()}, {
+            "wide::Rounding": (10, 2), "wide::Edge": (5, 0), "wide::Pivot": (2, 0), "wide::Zeros": (2, 0),
+            "wide::ErrorUnit": (2, 0), "num::BudgetEnd": (1, 0),
+            "pick::Method": (0, 2), "seed::Scale": (0, 2), "vec::Family": (0, 1), "vec::Coding": (0, 1),
+            "span::Unit": (0, 6), "stat::Tail": (0, 2), "stat::PairOrder": (0, 1), "text::Layout": (2, 0),
+            "count::Layout": (3, 0), "repair::Winnow": (0, 1)})
+        six = ["nearest_even", "floor", "ceiling", "towards_zero", "away_from_zero", "nearest_away"]
+        rounding = "Literal[" + ", ".join(f'"{w}"' for w in six) + "]"
+        self.assertEqual(tool.choice_words("wide::Rounding"), six)
+        stub = (PACKAGE / "ground" / "wide.pyi").read_text(encoding="utf-8")
+        self.assertEqual(stub.count(f"rounding: {rounding} | None = None"), 10)
+        self.assertEqual(stub.count(f"rounding: {rounding})"), 2)
+        # The words are read in one form only: any other is refused, never guessed at.
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "thing.rs").write_text(
+                'impl crate::Choice for Kind {\n    const WORDS: &[&str] = &["a", "b"];\n}\n', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                tool.choice_words("thing::Kind", Path(tmp))
+
+    def test_no_parameter_defaults_to_a_word(self):
+        # A choice with a default takes None for it; a word as a default is left only where it is data, a stream.
+        tool = load_tool()
+        words = []
+        for name in tool.modules():
+            module = importlib.import_module(name)
+            for member in getattr(module, "__all__", []):
+                obj = getattr(module, member)
+                for f in [obj, *vars(obj).values()] if isinstance(obj, type) else [obj]:
+                    try:
+                        params = inspect.signature(f).parameters.values()
+                    except (TypeError, ValueError):
+                        continue
+                    words += [(name, member, p.name) for p in params
+                              if isinstance(p.default, str) and p.name != "streams"]
+        self.assertEqual(words, [])
+
+    def test_each_javascript_choice_is_typed_by_the_words_of_its_core_type(self):
+        # The JavaScript binding reads a choice by choice_in::<T>(&p) or choice::<T>(p) where it has a default, which
+        # undefined and null give, and by chosen_in::<T>(&p) or chosen::<T>(p) where it must be given; each such
+        # parameter carries unchecked_param_type, the union of T's words, with undefined and null where it has a default.
+        tool = load_tool()
+        src = ROOT / "lib" / "js" / "src"
+        found = {}
+        for path in sorted(src.glob("*.rs")):
+            text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+            blanked = tool.blank(text)
+            for m in re.finditer(r"\bfn (\w+)", blanked):
+                k = m.end()
+                if blanked[k] == "<":
+                    k = tool.closing(blanked, k)
+                if blanked[k] != "(":
+                    continue
+                p_end = tool.closing(blanked, k)
+                body = blanked.find("{", p_end)
+                if body < 0 or ";" in blanked[p_end:body]:
+                    continue
+                calls = re.findall(r"\b(choice_in|chosen_in|chosen|choice)::<([\w:]+)>\(&?(\w+)\)",
+                                   blanked[body:tool.closing(blanked, body)])
+                if not calls:
+                    continue
+                params = {}
+                for part in tool.split_top(text[k + 1:p_end - 1]):
+                    typed = re.search(r'unchecked_param_type = "((?:[^"\\]|\\.)*)"', part)
+                    name = re.sub(r"#\[[^\]]*\]", "", part).split(":")[0].strip()
+                    params[name] = typed.group(1).replace('\\"', '"') if typed else None
+                for how, ty, param in calls:
+                    with self.subTest(fn=m.group(1), param=param):
+                        words = " | ".join(f'"{w}"' for w in tool.choice_words(ty))
+                        defaulted = how in ("choice_in", "choice")
+                        self.assertEqual(params[param], words + (" | undefined | null" if defaulted else ""))
+                    found.setdefault(ty, []).append(defaulted)
+        self.assertEqual({p: (d.count(True), d.count(False)) for p, d in found.items()}, {
+            "wide::Rounding": (10, 2), "wide::Edge": (5, 0), "wide::Pivot": (2, 0), "wide::Zeros": (2, 0),
+            "wide::ErrorUnit": (2, 0), "num::BudgetEnd": (1, 0),
+            "pick::Method": (0, 2), "seed::Scale": (0, 2), "vec::Family": (0, 1), "vec::Coding": (0, 1),
+            "span::Unit": (0, 6), "stat::Tail": (0, 2), "stat::PairOrder": (0, 1), "text::Layout": (2, 0),
+            "count::Layout": (3, 0), "repair::Winnow": (0, 1)})
 
 
 if __name__ == "__main__":

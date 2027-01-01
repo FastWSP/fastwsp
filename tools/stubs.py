@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "lib" / "python" / "fastwsp"
 BINDING = ROOT / "lib" / "python" / "src"
 ERRORS = ROOT / "lib" / "rust" / "src" / "error.rs"
+CORE = ROOT / "lib" / "rust" / "src"
 STRATA = ["ground", "law", "make", "know", "search", "measure", "host"]
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -153,10 +154,10 @@ BUILT = {
     "fastwsp.ground.net.Scaled.input_scale ->": FRACTION,
     "fastwsp.ground.net.Scaled.forward ->": "list[Fraction]",
     "fastwsp.ground.net.forward ->": [
-        ({"mode": 'Literal["exact"] = "exact"'}, "list[Fraction]"),
+        ({"mode": 'Literal["exact"] | None = None'}, "list[Fraction]"),
         ({"mode": 'Literal["float"]'}, "list[float]"),
         ({"mode": 'Literal["interval"]'}, "list[{PyInterval}]"),
-        ({"mode": "str = \"exact\""}, "list[Any]"),
+        ({"mode": "str | None = None"}, "list[Any]"),
     ],
     "fastwsp.ground.num.Rational.__round__ ->": [
         ({"ndigits": "None = None"}, "int"),
@@ -236,6 +237,15 @@ BUILT = {
     "fastwsp.ground.wide.check_whole(claimed)": "{PyWideInteger} | int",
     "fastwsp.ground.wide.check_rounded(value)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction",
     "fastwsp.ground.wide.check_rounded(claimed)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction",
+    "fastwsp.ground.wide.float_steps(from_)": "float",
+    "fastwsp.ground.wide.float_steps(to)": "float",
+    "fastwsp.ground.wide.check_float_steps(from_)": "float",
+    "fastwsp.ground.wide.check_float_steps(to)": "float",
+    "fastwsp.ground.wide.float_error(value)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction",
+    "fastwsp.ground.wide.float_error(claimed)": "float",
+    "fastwsp.ground.wide.check_float_error(value)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction",
+    "fastwsp.ground.wide.check_float_error(claimed)": "float",
+    "fastwsp.ground.wide.check_float_error(error)": "{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction",
     "fastwsp.ground.wide.check_division_rounded(dividend)": "{PyWideInteger} | int",
     "fastwsp.ground.wide.check_division_rounded(divisor)": "{PyWideInteger} | int",
     "fastwsp.ground.wide.Matrix.__new__(entries)": "Sequence[{PyWideRational} | {PyWideInteger} | {PyRational} | int | Fraction]",
@@ -528,10 +538,12 @@ def attributes(src, start, end):
 
 
 class Fn:
-    """A Rust function of the binding: its name, attributes, parameters as (name, type), and return type."""
+    """A Rust function of the binding: its name, attributes, parameters as (name, type), return type, and the choices
+    its body reads, each parameter as (the core type's path, whether None gives its default)."""
 
-    def __init__(self, name, attrs, params, ret):
+    def __init__(self, name, attrs, params, ret, choices=None):
         self.name, self.attrs, self.params, self.ret = name, attrs, params, ret
+        self.choices = choices or {}
 
     def attr(self, head):
         return next((a for a in self.attrs if a == head or a.startswith(head + "(")), None)
@@ -612,7 +624,10 @@ class Binding:
             body = text.index("{", p_end)
             ret = re.sub(r"\s+", " ", src[p_end:body]).strip()
             ret = re.sub(r"\bwhere\b.*", "", ret).strip().removeprefix("->").strip() or "()"
-            fn = Fn(m.group(2), attrs, params, ret)
+            # A choice is read by choice::<T>(p), None its default, or by chosen::<T>(p), which must be given.
+            choices = {p: (ty, how == "choice") for how, ty, p in
+                       re.findall(r"\b(choice|chosen)::<([\w:]+)>\((\w+)\)", text[body:closing(text, body)])}
+            fn = Fn(m.group(2), attrs, params, ret, choices)
             if owner is None:
                 if fn.python_name() in self.functions:
                     raise ValueError(
@@ -644,6 +659,25 @@ class Binding:
                     fields.append((name.strip(), re.sub(r"\s+", " ", ty).strip()))
             variants[m.group(1)] = fields
         return variants
+
+
+def choice_words(path, core=CORE):
+    """The words of a choice of the core, as its impl Choice lists them: path is the binding's "module::Type", read from
+    the core's file <module>.rs, whose WORDS must be written in one form, const WORDS: &'static [&'static str] = &[...];
+    any other is refused."""
+    module, ty = path.split("::")[-2:]
+    files = sorted(Path(core).rglob(f"{module}.rs"))
+    if len(files) != 1:
+        raise ValueError(f"{path}: the core has {len(files)} files {module}.rs")
+    src = files[0].read_text(encoding="utf-8").replace("\r\n", "\n")
+    m = re.search(rf"^impl crate::Choice for {ty} \{{\n", src, re.M)
+    if m is None:
+        raise ValueError(f"{path}: no impl crate::Choice for {ty} in {files[0].name}")
+    block = src[m.end():src.index("\n}\n", m.end())]
+    w = re.search(r"const WORDS: &'static \[&'static str\] = &\[([^\]]*)\];", block)
+    if w is None:
+        raise ValueError(f"{path}: its WORDS are not written as const WORDS: &'static [&'static str] = &[...];")
+    return re.findall(r'"([^"\\]*)"', w.group(1))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -778,7 +812,14 @@ class Stub:
             if p.name in given:
                 out.append(f"{p.name}: {self.types.fill(given[p.name])}")
                 continue
-            t = self.typed(f"{key}({name})", rust[name], False, owner)
+            if name in fn.choices:
+                words = "Literal[" + ", ".join(f'"{w}"' for w in choice_words(fn.choices[name][0])) + "]"
+                if parse(rust[name]) != ((("Option", [("str", [])])) if fn.choices[name][1] else ("str", [])):
+                    raise ValueError(f"{key}({name}): choice::<T> reads an Option<&str>, chosen::<T> a &str,"
+                                     f" not {rust[name]}")
+                t = words + (" | None" if fn.choices[name][1] else "")
+            else:
+                t = self.typed(f"{key}({name})", rust[name], False, owner)
             text = {p.VAR_POSITIONAL: "*", p.VAR_KEYWORD: "**"}.get(p.kind, "") + f"{p.name}: {t}"
             if p.default is not p.empty:
                 d = p.default

@@ -8,8 +8,8 @@
 
 An item is owned by the capabilities that name it: in the registry's entry (the index CSV's `entry` column) or in its
 module's capability line, `//! - CODE what: [`item`], ...`. A method is owned with its type unless a line names it.
-An item named by two capabilities is shared, and counts for both. The `registry` and `error` modules are outside the
-capabilities: the index itself, and the refusal every capability carries.
+An item named by two capabilities is shared, and counts for both. The `registry`, `error` and `choice` modules are
+outside the capabilities: the index itself, the refusal every capability carries, and the protocol every choice keeps.
 
 Capability A reaches B when code A owns calls a function B owns, or names a type, variant or constant B owns, directly or
 through functions no capability owns (private helpers). A call is resolved by the module's imports and paths; a method
@@ -37,7 +37,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "lib" / "rust" / "src"
 INDEX = ROOT / "CAPABILITIES.csv"
-OUTSIDE = {"registry", "error"}
+OUTSIDE = {"registry", "error", "choice"}
 LINE = re.compile(r"^//! - ([A-Z0-9]+(?:-[A-Z0-9]+)+) .*?: (.*)$")
 
 

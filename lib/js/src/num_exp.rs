@@ -1,7 +1,7 @@
 //! The binding of `fastwsp::ground::num`'s exponential in fixed point (NUM-EXP-FIXED).
 
 use super::wide::{big_int, integer};
-use super::{count, exact, frozen, given, outside, refused, s, show, Out};
+use super::{choice_in, count, exact, frozen, given, outside, refused, s, show, Out};
 use fastwsp::ground::num;
 use fastwsp::ground::wide::MAX_LIMBS;
 use js_sys::{BigInt, Reflect};
@@ -147,21 +147,6 @@ fn verdict_in(v: &JsValue) -> Out<num::ExpVerdict> {
     }
 }
 
-/// What a decision does past its budget, from its word, `"refuse"` when none is given.
-fn end_in(v: &JsValue) -> Out<num::BudgetEnd> {
-    let Some(v) = given(v) else {
-        return Ok(num::BudgetEnd::Refuse);
-    };
-    match v.as_string().as_deref() {
-        Some("refuse") => Ok(num::BudgetEnd::Refuse),
-        Some("undecided") => Ok(num::BudgetEnd::Undecided),
-        _ => Err(outside(
-            "the end of a budget",
-            format!("{} is not \"refuse\" or \"undecided\"", show(v)),
-        )),
-    }
-}
-
 #[wasm_bindgen(js_class = num_ExpBelow)]
 impl JsExpBelow {
     #[wasm_bindgen(constructor)]
@@ -252,9 +237,15 @@ pub fn num_verify_exp_fixed(x: JsValue, enclosure: &JsExpFixed) -> Out<JsValue> 
 /// `budget` evaluations; past the budget `end` is `"refuse"` (the default, also for `undefined`
 /// and `null`) or `"undecided"`.
 #[wasm_bindgen]
-pub fn num_exp_below(x: JsValue, q: JsValue, budget: JsValue, end: JsValue) -> Out<JsExpBelow> {
+pub fn num_exp_below(
+    x: JsValue,
+    q: JsValue,
+    budget: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "\"refuse\" | \"undecided\" | undefined | null")]
+    end: JsValue,
+) -> Out<JsExpBelow> {
     let (x, q, budget) = (exact(&x)?, exact(&q)?, count(&budget)?);
-    num::exp_below(&x, &q, budget, end_in(&end)?)
+    num::exp_below(&x, &q, budget, choice_in::<num::BudgetEnd>(&end)?)
         .map(JsExpBelow)
         .map_err(refused)
 }

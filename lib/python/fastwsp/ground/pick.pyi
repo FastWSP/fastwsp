@@ -3,7 +3,7 @@
 import builtins
 from collections.abc import Sequence
 from fractions import Fraction
-from typing import ClassVar, Self, final
+from typing import ClassVar, Literal, Self, final
 from fastwsp.ground.num import Rational
 
 __all__ = ["Decision", "Rule", "Shares", "apportion", "decide", "verify_decision", "verify_shares"]
@@ -55,7 +55,7 @@ class Rule:
 
 @final
 class Shares:
-    def __new__(cls, method: str, seats: int, sure: Sequence[int], tied: Sequence[int], open: int) -> Self: ...
+    def __new__(cls, method: Literal["hamilton", "jefferson", "webster"], seats: int, sure: Sequence[int], tied: Sequence[int], open: int) -> Self: ...
     @property
     def method(self) -> str: ...
     @property
@@ -79,7 +79,7 @@ class Shares:
     __hash__: ClassVar[None]  # type: ignore[assignment]
 
 
-def apportion(claims: Sequence[Rational | int | Fraction], seats: int, method: str) -> Shares: ...
+def apportion(claims: Sequence[Rational | int | Fraction], seats: int, method: Literal["hamilton", "jefferson", "webster"]) -> Shares: ...
 def decide(scores: Sequence[Rational | int | Fraction], rule: Rule) -> Decision: ...
 def verify_decision(scores: Sequence[Rational | int | Fraction], decision: Decision) -> list[str]: ...
 def verify_shares(claims: Sequence[Rational | int | Fraction], shares: Shares) -> list[str]: ...

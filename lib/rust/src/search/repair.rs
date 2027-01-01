@@ -710,6 +710,23 @@ pub enum Winnow {
     Demote,
 }
 
+impl crate::Choice for Winnow {
+    const OPERATION: &'static str = "Winnow";
+    const ALL: &'static [Self] = &[Self::Eliminate, Self::Demote];
+    const WORDS: &'static [&'static str] = &["eliminate", "demote"];
+
+    fn read(word: &str) -> Result<Self, crate::Error> {
+        match word {
+            "eliminate" => Ok(Self::Eliminate),
+            "demote" => Ok(Self::Demote),
+            _ => Err(crate::Error::OutsideDomain {
+                operation: "Winnow",
+                reason: format!("{word:?} is not a variant: eliminate or demote"),
+            }),
+        }
+    }
+}
+
 /// Winnow (REPAIR-WINNOW), as Littlestone (1988, Algorithms 3 and 4) gives it, WINNOW1 and WINNOW2,
 /// over `points` whose values are 0 or 1 and whose class is 0 or 1.
 ///

@@ -115,12 +115,23 @@ pub fn edit_share(changed: u128, total: u128) -> Result<Rational, Error> {
 }
 
 /// How a compiled rule list ends (NB §3.4).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Layout {
     /// Priority weights `2^(r−i+1)` straight into the outputs.
+    #[default]
     Weighted,
     /// A priority layer of `r` units, then outputs with weights in {−1, 0, 1}.
     Layered,
+}
+
+impl crate::Choice for Layout {
+    const OPERATION: &'static str = "a layout";
+    const ALL: &'static [Self] = &[Self::Weighted, Self::Layered];
+    const WORDS: &'static [&'static str] = &["weighted", "layered"];
+
+    fn read(word: &str) -> Result<Self, crate::Error> {
+        word.parse()
+    }
 }
 
 impl std::str::FromStr for Layout {

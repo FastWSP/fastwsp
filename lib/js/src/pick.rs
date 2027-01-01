@@ -1,6 +1,6 @@
 //! The binding of `fastwsp::ground::pick`.
 
-use super::{count, exact, frozen, given, list, n, outside, refused, show, Out, Rational};
+use super::{chosen, count, exact, frozen, given, list, n, outside, refused, show, Out, Rational};
 use fastwsp::ground::pick;
 use js_sys::Array;
 use wasm_bindgen::prelude::*;
@@ -193,13 +193,13 @@ pub struct JsPickShares(pick::Shares);
 impl JsPickShares {
     #[wasm_bindgen(constructor)]
     pub fn new(
-        method: &str,
+        #[wasm_bindgen(unchecked_param_type = "\"hamilton\" | \"jefferson\" | \"webster\"")] method: &str,
         seats: JsValue,
         #[wasm_bindgen(unchecked_param_type = "readonly number[]")] sure: JsValue,
         #[wasm_bindgen(unchecked_param_type = "readonly number[]")] tied: JsValue,
         open: JsValue,
     ) -> Out<JsPickShares> {
-        let method = pick::Method::read(method).map_err(refused)?;
+        let method = chosen::<pick::Method>(method)?;
         let sure = counts(&sure, "the sure seats")?;
         let tied = counts(&tied, "the tied claims")?;
         pick::Shares::new(method, count(&seats)?, sure, tied, count(&open)?)
@@ -311,8 +311,13 @@ pub fn pick_verify_decision(scores: JsValue, decision: &JsPickDecision) -> Out<V
 /// is no method, or seats to share and no claim above 0; and with `Overflow` where the claims'
 /// least common denominator or their scaled sum passes 2¹⁰⁰.
 #[wasm_bindgen]
-pub fn pick_apportion(claims: JsValue, seats: JsValue, method: &str) -> Out<JsPickShares> {
-    let method = pick::Method::read(method).map_err(refused)?;
+pub fn pick_apportion(
+    claims: JsValue,
+    seats: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "\"hamilton\" | \"jefferson\" | \"webster\"")]
+    method: &str,
+) -> Out<JsPickShares> {
+    let method = chosen::<pick::Method>(method)?;
     let claims = fractions(&claims, "claims", pick::MAX_CLAIMS)?;
     pick::apportion(&claims, count(&seats)?, method)
         .map(JsPickShares)

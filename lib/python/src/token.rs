@@ -1,15 +1,10 @@
 //! The binding of `fastwsp::ground::token`.
 
 use super::span::{PySpan, PyUnitIndex};
-use super::{refused, Count, PySplitter};
+use super::{chosen, refused, Count, PySplitter};
 use fastwsp::ground::{span, token};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
-
-/// A unit of offsets by its name: `"byte"`, `"scalar"` or `"utf16"`.
-fn token_unit(name: &str) -> PyResult<span::Unit> {
-    span::Unit::named(name).map_err(refused)
-}
 
 /// The crate's intervals as a list of `Span`.
 fn token_spans(spans: Vec<span::Span>) -> Vec<PySpan> {
@@ -34,7 +29,7 @@ impl PyTokens {
     #[new]
     fn new(unit: &str, length: Count<usize>, pieces: Vec<PyRef<'_, PySpan>>) -> PyResult<Self> {
         let pieces: Vec<span::Span> = pieces.iter().map(|piece| piece.0).collect();
-        token::Tokens::new(token_unit(unit)?, length.0, &pieces)
+        token::Tokens::new(chosen::<span::Unit>(unit)?, length.0, &pieces)
             .map(Self)
             .map_err(refused)
     }
@@ -82,7 +77,7 @@ impl PyTokens {
     /// the text, an end inside a character, and that also where `target` is the value's own unit.
     fn convert(&self, text: &str, index: &PyUnitIndex, target: &str) -> PyResult<Self> {
         self.0
-            .convert(text, &index.0, token_unit(target)?)
+            .convert(text, &index.0, chosen::<span::Unit>(target)?)
             .map(Self)
             .map_err(refused)
     }

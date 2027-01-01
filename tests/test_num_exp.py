@@ -121,7 +121,7 @@ class Worked(unittest.TestCase):
             d = exp_below(x, q, b, end="undecided")
             self.assertEqual((d.verdict, d.evaluations), ("undecided", b))
             self.assertEqual(verify_exp_below(x, q, d), [])
-        self.assertEqual(exp_below(x, q, 3, end="refuse"), exp_below(x, q, 3))
+        self.assertEqual(exp_below(x, q, 3, end="refuse"), exp_below(x, q, 3, end=None))
 
 
 class Carriers(unittest.TestCase):

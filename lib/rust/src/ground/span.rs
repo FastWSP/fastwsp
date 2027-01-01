@@ -158,6 +158,16 @@ pub enum Unit {
     Utf16,
 }
 
+impl crate::Choice for Unit {
+    const OPERATION: &'static str = OP_UNIT;
+    const ALL: &'static [Self] = Self::ALL;
+    const WORDS: &'static [&'static str] = &["byte", "scalar", "utf16"];
+
+    fn read(word: &str) -> Result<Self, crate::Error> {
+        Unit::named(word)
+    }
+}
+
 impl Unit {
     /// The units, in the order a boundary lists them: that order is fixed.
     pub const ALL: &[Unit] = &[Unit::Byte, Unit::Scalar, Unit::Utf16];

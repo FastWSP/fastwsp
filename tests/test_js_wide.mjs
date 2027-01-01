@@ -536,20 +536,23 @@ const below = (x) => { const [n, d] = above(-x); return [-n, d]; };
 // Whether a direction passes the largest double for p/q, by the thresholds of the definitions.
 const passes = ([p, q], d) => {
   const a = [p < 0n ? -p : p, q], negative = p < 0n;
-  const lift = (d === "floor" && negative) || (d === "ceiling" && !negative);
-  if (d === "nearest_even") return order(a, [TWO_1024 - 2n ** 970n, 1n]) >= 0;
+  const lift = (d === "floor" && negative) || (d === "ceiling" && !negative) || d === "away_from_zero";
+  if (d === "nearest_even" || d === "nearest_away") return order(a, [TWO_1024 - 2n ** 970n, 1n]) >= 0;
   return lift ? order(a, [LARGEST, 1n]) > 0 : order(a, [TWO_1024, 1n]) >= 0;
 };
 // Whether x is the double a direction gives for p/q inside the range, by the definition: its sign, then the value
-// against its neighbours, the midpoints for the nearest, a tie to the even one.
+// against its neighbours, the midpoints for the nearest, a tie to the even one or, for nearest_away, the one farther
+// from zero.
 const isResult = (v, x, d) => {
   if (!Number.isFinite(x) || same(x, -0) !== (v[0] < 0n && x === 0) || (x !== 0 && (x < 0) !== (v[0] < 0n))) return false;
   const c = valueOf(x);
   if (d === "towards_zero") d = v[0] < 0n ? "ceiling" : "floor";
+  if (d === "away_from_zero") d = v[0] < 0n ? "floor" : "ceiling";
   if (d === "floor") return order(c, v) <= 0 && order(v, above(x)) < 0;
   if (d === "ceiling") return order(below(x), v) < 0 && order(v, c) <= 0;
   const even = (bitsOf(x) & 1n) === 0n, lo = order(half(below(x), c), v), hi = order(v, half(c, above(x)));
-  return (lo < 0 || (lo === 0 && even)) && (hi < 0 || (hi === 0 && even));
+  const [tieLo, tieHi] = d === "nearest_away" ? [v[0] > 0n, v[0] < 0n] : [even, even];
+  return (lo < 0 || (lo === 0 && tieLo)) && (hi < 0 || (hi === 0 && tieHi));
 };
 const hair = (p, q, s) => [p * (2n ** 1100n + s), q * 2n ** 1100n];
 const AT_THE_EDGES = [[0n, 1n], [1n, 2n ** 1100n], [-1n, 2n ** 1100n], [2n ** 1100n, 1n], [-(2n ** 1100n), 1n]];
@@ -653,7 +656,7 @@ test("ground.wide.WideRational.toF64: the worked figures, the defaults, and an u
   for (const [call, word] of [[() => third.toF64("down"), '"down"'], [() => third.toF64("Floor"), '"Floor"'],
     [() => f64Of(1, "nearest"), '"nearest"'], [() => checkF64(third, 0.5, 1), "1"], [() => checkF64Exact(third, third, 1n), "1n"]]) {
     assert.throws(call, (e) => e.name === "OutsideDomain" && e.operation === "a rounding"
-      && e.message.includes(`${word} is not "nearest_even", "floor", "ceiling" or "towards_zero"`));
+      && e.message.includes(`${word} is not "nearest_even", "floor", "ceiling", "towards_zero", "away_from_zero" or "nearest_away"`));
   }
   for (const call of [() => third.toF64("floor", "saturate"), () => third.encloseF64("saturate"),
     () => checkF64(third, 0.5, "floor", "saturate"), () => checkEnclosure(third, 0.25, 0.5, "saturate")]) {
@@ -960,7 +963,7 @@ test("ground.wide: the exact value of a double from its bits, numbers past 2^53,
   for (const word of ["down", "Nearest_even", "", "toward_zero"]) {
     for (const f of [() => third.toF64(word), () => f64Of(1n, word), () => checkF64(third, 0.5, word), () => checkF64Exact(third, third, word)]) {
       assert.throws(f, (e) => e.name === "OutsideDomain" && e.operation === "a rounding"
-        && e.message.includes(`"${word}" is not "nearest_even", "floor", "ceiling" or "towards_zero"`), word);
+        && e.message.includes(`"${word}" is not "nearest_even", "floor", "ceiling", "towards_zero", "away_from_zero" or "nearest_away"`), word);
     }
   }
   for (const word of ["saturate", "Refuse", ""]) {
@@ -1228,8 +1231,9 @@ const rrWhole = (p, q, m) => {
   if (m === "floor") return low;
   if (m === "ceiling") return high;
   if (m === "towards_zero") return p >= 0n ? low : high;
+  if (m === "away_from_zero") return p >= 0n ? high : low;
   const two = 2n * (p - low * q);
-  return two < q ? low : two > q ? high : (low % 2n === 0n ? low : high);
+  return two < q ? low : two > q ? high : m === "nearest_away" ? (p > 0n ? high : low) : (low % 2n === 0n ? low : high);
 };
 const rrGcd = (a, b) => { [a, b] = [abs(a), abs(b)]; while (b) [a, b] = [b, a % b]; return a; };
 const rrLowest = ([p, q]) => { if (q < 0n) [p, q] = [-p, -q]; const g = rrGcd(p, q) || 1n; return [p / g, q / g]; };
@@ -1259,6 +1263,48 @@ const rrPair = (x) => [x.numerator.toBigInt(), x.denominator.toBigInt()];
 const rrRat = (r) => { const [p, q = "1"] = r.toString().split("/"); return [BigInt(p), BigInt(q)]; };
 const rrDiv = (x) => [x.quotient.toBigInt(), x.remainder.toBigInt()];
 const rrWI = (n, b = 4096) => new WideInteger(n, b);
+
+test("ground.wide: away_from_zero and nearest_away are their definitions, in doubles, wholes, places and quotients", () => {
+  // the edges, the ties 2^53 + 1 and 2^-1075 among them, under every edge; the checkers pass the result
+  for (const v of [...AT_THE_EDGES, [2n ** 53n + 1n, 1n], [-(2n ** 53n) - 1n, 1n]]) {
+    const w = new WideRational(v[0], v[1], 4096);
+    for (const d of ["away_from_zero", "nearest_away"]) {
+      for (const edge of SIDES) {
+        if (passes(v, d) && edge === "refuse") {
+          assert.throws(() => w.toF64(d, edge), refusal("Overflow", { operation: "the nearest float" }));
+          continue;
+        }
+        const x = w.toF64(d, edge), m = edge === "largest" ? TOP_DOUBLE : Infinity;
+        assert.ok(passes(v, d) ? same(x, v[0] < 0n ? -m : m) : isResult(v, x, d), `${v} ${d} ${edge} ${x}`);
+        assert.equal(checkF64(w, x, d, edge), true);
+      }
+    }
+  }
+  const tie = new WideRational(1n, 2n ** 1075n, 4096);
+  assert.deepEqual([tie.toF64("nearest_away"), tie.toF64()], [5e-324, 0]);
+  for (let p = -12n; p <= 12n; p++) {
+    for (let k = 1n; k <= 8n; k++) {
+      const x = new WideRational(p, k, 1);
+      for (const m of ["away_from_zero", "nearest_away"]) {
+        const c = rrWhole(p, k, m);
+        assert.equal(x.whole(m).toBigInt(), c, `${p}/${k} ${m}`);
+        assert.equal(RW.checkWhole(x, rrWI(c), m), true);
+        assert.equal(RW.wholeOf(`${p}/${k}`, m), c.toString());
+        assert.deepEqual(rrPair(x.roundTo(1, m)), rrMultiple([p, k], 1, m));
+      }
+    }
+  }
+  for (let n = -9n; n <= 9n; n++) {
+    for (const d of [-4n, -3n, -2n, 2n, 3n, 4n]) {
+      for (const m of ["away_from_zero", "nearest_away"]) {
+        const got = rrWI(n).divRemRounded(rrWI(d), m);
+        assert.deepEqual(rrDiv(got), rrQuotient(n, d, m), `${n} ${d} ${m}`);
+        assert.equal(RW.checkDivisionRounded(rrWI(n), rrWI(d), got, m), true);
+      }
+    }
+  }
+  assert.deepEqual([new WideRational(5n, 2n).whole("nearest_away").toBigInt(), new WideRational(5n, 2n).whole().toBigInt()], [3n, 2n]);
+});
 
 test("ground.wide: whole numbers and quotients in every direction are the model's, and every forged claim is refused", () => {
   for (let p = -24n; p <= 24n; p++) {
@@ -1394,7 +1440,7 @@ test("ground.wide: the choices of WIDE-ROUND, their defaults, and what is refuse
     (w) => RW.roundOf("7/2", 1, w), (w) => RW.checkWhole(x, rrWI(4n), w), (w) => RW.checkRounded(x, 1, x, w),
     (w) => RW.checkDivisionRounded(n, two, claim, w)];
   for (const call of calls) {
-    for (const w of ["", "Floor", "nearest", "away_from_zero", 1, true, {}]) {
+    for (const w of ["", "Floor", "nearest", "away", 1, true, {}]) {
       assert.throws(() => call(w), refusal("OutsideDomain", { operation: "a rounding" }), String(w));
     }
   }
@@ -1407,4 +1453,102 @@ test("ground.wide: the choices of WIDE-ROUND, their defaults, and what is refuse
   assert.equal(RW.wholeOf("-9007199254740993/2", "towards_zero"), "-4503599627370496");
   assert.equal(RW.wholeOf(new ground.num.Rational(MIN, 1n), "nearest_even"), MIN.toString());
   assert.equal(typeof RW.wholeOf(MAX, "ceiling"), "string");
+});
+
+// ---- WIDE-ULPS: the doubles between two doubles, and a double's error against a value ----
+
+const { floatSteps, checkFloatSteps, floatError, checkFloatError } = ground.wide;
+// A double's place by its definition: its bits with the sign bit cleared, negated below zero, -0 one below +0 apart.
+const placeOf = (x, zeros) => { const b = bitsOf(x), m = b & ~(1n << 63n); return b >> 63n ? (zeros === "same" ? -m : -m - 1n) : m; };
+// A count as it crosses: a number while it is a safe integer, a BigInt past it.
+const crossed = (n) => (n < 0n ? -n : n) < 2n ** 53n ? (n === 0n ? 0 : Number(n)) : n;
+
+test("ground.wide.floatSteps: the doubles between two doubles, their places apart, each checked", () => {
+  const rows = [[0, -0, 0n, -1n], [-0, 0, 0n, 1n], [0, 5e-324, 1n, 1n], [-5e-324, 5e-324, 2n, 3n], [1, 1.0000000000000002, 1n, 1n],
+    [1, 2, 2n ** 52n, 2n ** 52n], [0.1, 0.2, 2n ** 52n, 2n ** 52n], [-1, 1, 9214364837600034816n, 9214364837600034817n],
+    [TOP_DOUBLE, Infinity, 1n, 1n], [-Infinity, Infinity, 18437736874454810624n, 18437736874454810625n],
+    [fromBits(0x0010000000000000n), fromBits(0x000fffffffffffffn), -1n, -1n],
+    [fromBits(0x40fec3655a9483fbn), fromBits(0x40fec3655a9483fdn), 2n, 2n]];
+  for (const [a, b, same, apart] of rows) {
+    for (const [zeros, want] of [["same", same], ["apart", apart]]) {
+      assert.equal(want, placeOf(b, zeros) - placeOf(a, zeros));
+      assert.equal(floatSteps(a, b, zeros), crossed(want));
+      assert.equal(floatSteps(b, a, zeros), crossed(-want));
+      assert.equal(checkFloatSteps(a, b, crossed(want), zeros), true);
+      assert.equal(checkFloatSteps(a, b, want, zeros), true);
+      for (const forged of [want + 1n, want - 1n, -want - 1n]) assert.equal(checkFloatSteps(a, b, forged, zeros), false);
+    }
+    assert.equal(floatSteps(a, b), floatSteps(a, b, null));
+    assert.equal(floatSteps(a, b), crossed(same));
+  }
+  // Seeded doubles: the places, the order, one step to the next double up, the checker.
+  let seed = 20270101n;
+  const next = () => (seed = (seed * 6364136223846793005n + 1442695040888963407n) & (2n ** 64n - 1n));
+  const xs = [0, -0, 5e-324, -5e-324, Infinity, -Infinity];
+  while (xs.length < 2000) { const x = fromBits(next()); if (!Number.isNaN(x)) xs.push(x); }
+  for (let i = 0; i + 1 < xs.length; i++) {
+    const [a, b] = [xs[i], xs[i + 1]];
+    for (const zeros of ["same", "apart"]) {
+      const s = BigInt(floatSteps(a, b, zeros));
+      assert.equal(s, placeOf(b, zeros) - placeOf(a, zeros));
+      assert.equal(s > 0n, a < b);
+      assert.equal(checkFloatSteps(a, b, s, zeros), true);
+      assert.equal(checkFloatSteps(a, b, s + 1n, zeros), false);
+    }
+  }
+  // A NaN at either end is refused by both; an end that is not a number, a wrong word or a claim that is no
+  // whole number is refused.
+  for (const call of [() => floatSteps(NaN, 1), () => floatSteps(1, NaN, "apart"), () => checkFloatSteps(NaN, 1, 0),
+    () => checkFloatSteps(1, NaN, 0n, "apart")]) {
+    assert.throws(call, refusal("OutsideDomain", { operation: "the doubles between", reason: "NaN has no place among the doubles" }));
+  }
+  for (const call of [() => floatSteps("1", 2), () => floatSteps(1, 2n), () => checkFloatSteps(1, null, 0)]) {
+    assert.throws(call, refusal("OutsideDomain", { operation: "a claimed float" }));
+  }
+  for (const [call, word] of [[() => floatSteps(1, 2, "both"), '"both"'], [() => checkFloatSteps(1, 2, 0, "Same"), '"Same"'],
+    [() => floatSteps(1, 2, 1), "1"]]) {
+    assert.throws(call, (e) => e.name === "OutsideDomain" && e.operation === "the zeros"
+      && e.message.includes(`${word} is not "same" or "apart"`));
+  }
+  assert.throws(() => checkFloatSteps(1, 2, 0.5), refusal("OutsideDomain", { operation: "an integer" }));
+});
+
+test("ground.wide.floatError: a double's exact value less the value, in its unit, each checked", () => {
+  const w = (t, b = 4096) => WideRational.parse(t, b);
+  const example = "1252281126245216946637/9938239455012149";
+  const rows = [
+    [example, fromBits(0x40fec3655a9483fbn), "1864503952677367/682950615025504691802865664", "1864503952677367/9938239455012149", "1864503952677367/9938239455012149"],
+    [example, fromBits(0x40fec3655a9483fdn), "21740982862701665/682950615025504691802865664", "21740982862701665/9938239455012149", "21740982862701665/9938239455012149"],
+    ["1/10", 0.1, "1/180143985094819840", "2/5", "2/5"],
+    ["9007199254740991/9007199254740992", 1, "1/9007199254740992", "1/2", "1"],
+    ["54043195528445951/54043195528445952", 1, "1/54043195528445952", "1/12", "1/6"],
+    [`1/${2n ** 1075n}`, 0, `-1/${2n ** 1075n}`, "-1/2", "-1/2"],
+  ];
+  for (const [v, c, ...wants] of rows) {
+    for (const [i, unit] of ["exact", "claim_ulp", "value_ulp"].entries()) {
+      const want = w(wants[i]);
+      const got = floatError(w(v), c, unit);
+      assert.equal(got.toString(), want.toString(), `${v} ${c} ${unit}`);
+      assert.equal(got.budget, 4096);
+      assert.equal(floatError(w(v).neg(), -c, unit).toString(), want.neg().toString());
+      assert.equal(checkFloatError(w(v), c, want, unit), true);
+      assert.equal(checkFloatError(w(v), c, want.neg(), unit), want.toString() === "0");
+    }
+    assert.equal(floatError(w(v), c).toString(), floatError(w(v), c, undefined).toString());
+    assert.equal(floatError(w(v), c, null).toString(), wants[0]);
+  }
+  // The result is at the value's budget; a claim past it, a claim that is no finite number, and a wrong word are
+  // refused, and the checker answers at any budget.
+  assert.equal(floatError(w("1/3", 17), 5e-324).budget, 17);
+  assert.throws(() => floatError(w("1/3", 16), 5e-324, "claim_ulp"), refusal("BudgetSpent", { budget: 16 }));
+  assert.equal(checkFloatError(w("1/3", 16), 5e-324, floatError(w("1/3", 17), 5e-324)), true);
+  for (const c of [NaN, Infinity, -Infinity]) {
+    assert.throws(() => floatError(w("1"), c), refusal("OutsideDomain", { operation: "an exact float" }));
+    assert.throws(() => checkFloatError(w("1"), c, w("0"), "value_ulp"), refusal("OutsideDomain", { operation: "an exact float" }));
+  }
+  for (const [call, word] of [[() => floatError(w("1"), 1, "ulp"), '"ulp"'], [() => checkFloatError(w("1"), 1, w("0"), "Exact"), '"Exact"']]) {
+    assert.throws(call, (e) => e.name === "OutsideDomain" && e.operation === "an error unit"
+      && e.message.includes(`${word} is not "exact", "claim_ulp" or "value_ulp"`));
+  }
+  assert.throws(() => floatError(w("1"), "1"), refusal("OutsideDomain", { operation: "a claimed float" }));
 });

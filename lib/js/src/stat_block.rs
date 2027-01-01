@@ -1,16 +1,12 @@
 //! The binding of `fastwsp::measure::stat`'s block test (STAT-PERMUTATION-BLOCK).
 
-use super::{count, exact, exacts, frozen, list, n, refused, s, Out};
+use super::{chosen, count, exact, exacts, frozen, list, n, refused, s, Out};
 use fastwsp::ground::seed;
 use fastwsp::measure::stat;
 use wasm_bindgen::prelude::*;
 
 fn blocks_of(v: &JsValue) -> Out<Vec<usize>> {
     list(v, "the blocks")?.iter().map(count).collect()
-}
-
-fn tail_of(word: &str) -> Out<stat::Tail> {
-    word.parse().map_err(refused)
 }
 
 /// A block test's answer, and its own certificate (STAT-PERMUTATION-BLOCK): its key (`blocks` a
@@ -29,7 +25,7 @@ impl JsBlockTest {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         blocks: JsValue,
-        tail: &str,
+        #[wasm_bindgen(unchecked_param_type = "\"upper\" | \"lower\" | \"both\"")] tail: &str,
         draws: JsValue,
         seed: JsValue,
         name: &str,
@@ -42,7 +38,7 @@ impl JsBlockTest {
     ) -> Out<JsBlockTest> {
         stat::BlockTest::new(
             blocks_of(&blocks)?,
-            tail_of(tail)?,
+            chosen::<stat::Tail>(tail)?,
             count(&draws)?,
             seed::Seed(count(&seed)?),
             name,
@@ -141,13 +137,13 @@ pub fn stat_block_test(
     values: JsValue,
     weights: JsValue,
     blocks: JsValue,
-    tail: &str,
+    #[wasm_bindgen(unchecked_param_type = "\"upper\" | \"lower\" | \"both\"")] tail: &str,
     draws: JsValue,
     seed: JsValue,
     name: &str,
 ) -> Out<JsBlockTest> {
     let (values, weights) = (exacts(&values)?, exacts(&weights)?);
-    let (blocks, tail) = (blocks_of(&blocks)?, tail_of(tail)?);
+    let (blocks, tail) = (blocks_of(&blocks)?, chosen::<stat::Tail>(tail)?);
     let (draws, seed) = (count(&draws)?, seed::Seed(count(&seed)?));
     stat::block_test(&values, &weights, &blocks, tail, draws, seed, name)
         .map(JsBlockTest)

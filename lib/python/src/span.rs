@@ -1,15 +1,10 @@
 //! The binding of `fastwsp::ground::span`.
 
-use super::{refused, Count};
+use super::{chosen, refused, Count};
 use fastwsp::ground::span;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
 use std::sync::Arc;
-
-/// A unit by its name: `"byte"`, `"scalar"` or `"utf16"`.
-fn unit_of(name: &str) -> PyResult<span::Unit> {
-    span::Unit::named(name).map_err(refused)
-}
 
 /// A list of `Span` as the crate's intervals.
 fn spans_of(spans: &[PyRef<'_, PySpan>]) -> Vec<span::Span> {
@@ -54,7 +49,7 @@ impl PyUnitIndex {
     /// has no UTF-8, and Python refuses it with its own `UnicodeEncodeError` before the crate reads
     /// a byte, in every call that takes a text.
     fn length(&self, unit: &str) -> PyResult<usize> {
-        Ok(self.0.len(unit_of(unit)?))
+        Ok(self.0.len(chosen::<span::Unit>(unit)?))
     }
 
     /// The offset counted in `source`, as counted in `target`. Refused with `OutsideDomain`: an
@@ -70,7 +65,12 @@ impl PyUnitIndex {
         target: &str,
     ) -> PyResult<usize> {
         self.0
-            .convert(text, offset.0, unit_of(source)?, unit_of(target)?)
+            .convert(
+                text,
+                offset.0,
+                chosen::<span::Unit>(source)?,
+                chosen::<span::Unit>(target)?,
+            )
             .map_err(refused)
     }
 
@@ -79,7 +79,7 @@ impl PyUnitIndex {
     /// offset inside a character is answered.
     fn neighbours(&self, text: &str, offset: Count<usize>, unit: &str) -> PyResult<(usize, usize)> {
         self.0
-            .neighbours(text, offset.0, unit_of(unit)?)
+            .neighbours(text, offset.0, chosen::<span::Unit>(unit)?)
             .map_err(refused)
     }
 

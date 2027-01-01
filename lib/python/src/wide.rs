@@ -1,6 +1,6 @@
 //! The binding of `fastwsp::ground::wide`.
 
-use super::{refused, Count, Exact, PyRational, Signed};
+use super::{choice, chosen, refused, Count, Exact, PyRational, Signed};
 use fastwsp::ground::wide;
 use pyo3::basic::CompareOp;
 use pyo3::prelude::*;
@@ -223,12 +223,13 @@ impl PyWideInteger {
             .map_err(refused)
     }
 
-    /// The quotient `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"` or
-    /// `"towards_zero"`, no default), and the remainder on the side that rounding gives.
+    /// The quotient `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"`, `"towards_zero"`,
+    /// `"away_from_zero"` or `"nearest_away"`, no default), and the remainder on the side that
+    /// rounding gives.
     fn div_rem_rounded(&self, divisor: &Bound<'_, PyAny>, rounding: &str) -> PyResult<PyDivision> {
         let divisor = integer(divisor, self.0.budget())?;
         self.0
-            .div_rem_rounded(&divisor, rounding_of(rounding)?)
+            .div_rem_rounded(&divisor, chosen::<wide::Rounding>(rounding)?)
             .map(PyDivision)
             .map_err(refused)
     }
@@ -599,36 +600,45 @@ impl PyWideRational {
         self.0.nearest_f64().map_err(refused)
     }
 
-    /// The float `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"` or `"towards_zero"`),
-    /// with `edge` past the largest finite float (`"refuse"`, `"extended"` or `"largest"`).
-    #[pyo3(signature = (rounding = "nearest_even", edge = "refuse"))]
-    fn to_f64(&self, rounding: &str, edge: &str) -> PyResult<f64> {
+    /// The float `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"`, `"towards_zero"`,
+    /// `"away_from_zero"` or `"nearest_away"`), with `edge` past the largest finite float (`"refuse"`, `"extended"` or `"largest"`).
+    #[pyo3(signature = (rounding = None, edge = None))]
+    fn to_f64(&self, rounding: Option<&str>, edge: Option<&str>) -> PyResult<f64> {
         self.0
-            .to_f64(rounding_of(rounding)?, edge_of(edge)?)
+            .to_f64(
+                choice::<wide::Rounding>(rounding)?,
+                choice::<wide::Edge>(edge)?,
+            )
             .map_err(refused)
     }
 
     /// The largest float at or below the value and the smallest at or above it, `(lo, hi)`;
-    /// `edge="largest"` is refused for every value.
-    #[pyo3(signature = (edge = "refuse"))]
-    fn enclose_f64(&self, edge: &str) -> PyResult<(f64, f64)> {
-        self.0.enclose_f64(edge_of(edge)?).map_err(refused)
+    /// `edge="largest"` is refused for every value. `edge` is `"refuse"` when none is given.
+    #[pyo3(signature = (edge = None))]
+    fn enclose_f64(&self, edge: Option<&str>) -> PyResult<(f64, f64)> {
+        self.0
+            .enclose_f64(choice::<wide::Edge>(edge)?)
+            .map_err(refused)
     }
 
-    /// The whole number `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"` or
-    /// `"towards_zero"`), at the value's budget; it never refuses.
-    #[pyo3(signature = (rounding = "nearest_even"))]
-    fn whole(&self, rounding: &str) -> PyResult<PyWideInteger> {
-        Ok(PyWideInteger(self.0.whole(rounding_of(rounding)?)))
+    /// The whole number `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"`,
+    /// `"towards_zero"`, `"away_from_zero"` or `"nearest_away"`), at the value's budget; it never
+    /// refuses.
+    #[pyo3(signature = (rounding = None))]
+    fn whole(&self, rounding: Option<&str>) -> PyResult<PyWideInteger> {
+        Ok(PyWideInteger(
+            self.0.whole(choice::<wide::Rounding>(rounding)?),
+        ))
     }
 
     /// The multiple of `10**-digits` that `rounding` gives; a negative `digits` rounds to tens,
     /// hundreds and so on. A power, a scaled value or a result past the budget is `BudgetSpent`.
-    #[pyo3(signature = (digits, rounding = "nearest_even"))]
-    fn round_to(&self, digits: Signed, rounding: &str) -> PyResult<Self> {
+    /// `rounding` is `"nearest_even"` when none is given.
+    #[pyo3(signature = (digits, rounding = None))]
+    fn round_to(&self, digits: Signed, rounding: Option<&str>) -> PyResult<Self> {
         let digits = places(digits, self.0.budget())?;
         self.0
-            .round_to(digits, rounding_of(rounding)?)
+            .round_to(digits, choice::<wide::Rounding>(rounding)?)
             .map(Self)
             .map_err(refused)
     }
@@ -801,41 +811,13 @@ fn exact_value(ob: &Bound<'_, PyAny>) -> PyResult<wide::WideRational> {
     rational(ob, wide::MAX_LIMBS)
 }
 
-/// A rounding from its word.
-fn rounding_of(word: &str) -> PyResult<wide::Rounding> {
-    match word {
-        "nearest_even" => Ok(wide::Rounding::NearestEven),
-        "floor" => Ok(wide::Rounding::Floor),
-        "ceiling" => Ok(wide::Rounding::Ceiling),
-        "towards_zero" => Ok(wide::Rounding::TowardsZero),
-        _ => Err(refused(fastwsp::Error::OutsideDomain {
-            operation: "a rounding",
-            reason: format!(
-                "{word:?} is not \"nearest_even\", \"floor\", \"ceiling\" or \"towards_zero\""
-            ),
-        })),
-    }
-}
-
-/// An edge from its word.
-fn edge_of(word: &str) -> PyResult<wide::Edge> {
-    match word {
-        "refuse" => Ok(wide::Edge::Refuse),
-        "extended" => Ok(wide::Edge::Extended),
-        "largest" => Ok(wide::Edge::Largest),
-        _ => Err(refused(fastwsp::Error::OutsideDomain {
-            operation: "an edge",
-            reason: format!("{word:?} is not \"refuse\", \"extended\" or \"largest\""),
-        })),
-    }
-}
-
 /// The float `rounding` gives for a `Rational`, an `int` or a `Fraction` whose parts fit `i128`;
 /// it never refuses such a value. A wider value goes through `WideRational.from_rational`.
+/// `rounding` is `"nearest_even"` when none is given.
 #[pyfunction]
-#[pyo3(signature = (x, rounding = "nearest_even"))]
-fn wide_f64_of(x: Exact, rounding: &str) -> PyResult<f64> {
-    Ok(wide::f64_of(&x.0, rounding_of(rounding)?))
+#[pyo3(signature = (x, rounding = None))]
+fn wide_f64_of(x: Exact, rounding: Option<&str>) -> PyResult<f64> {
+    Ok(wide::f64_of(&x.0, choice::<wide::Rounding>(rounding)?))
 }
 
 /// The nearest float to a `Rational`, an `int` or a `Fraction` whose parts fit `i128`, a tie to
@@ -847,32 +829,46 @@ fn wide_nearest_f64_of(x: Exact) -> f64 {
 
 /// Whether `claimed`, a `float` taken by its bits, is the float `rounding` gives for `value` with
 /// `edge`; `value` is an exact number of any size.
+/// `rounding` and `edge` are `"nearest_even"` and `"refuse"` when none is given.
 #[pyfunction]
-#[pyo3(signature = (value, claimed, rounding = "nearest_even", edge = "refuse"))]
+#[pyo3(signature = (value, claimed, rounding = None, edge = None))]
 fn wide_check_f64(
     value: &Bound<'_, PyAny>,
     claimed: &Bound<'_, PyAny>,
-    rounding: &str,
-    edge: &str,
+    rounding: Option<&str>,
+    edge: Option<&str>,
 ) -> PyResult<bool> {
     let value = exact_value(value)?;
     let claimed = claimed_float(claimed)?;
-    wide::check_f64(&value, claimed, rounding_of(rounding)?, edge_of(edge)?).map_err(refused)
+    wide::check_f64(
+        &value,
+        claimed,
+        choice::<wide::Rounding>(rounding)?,
+        choice::<wide::Edge>(edge)?,
+    )
+    .map_err(refused)
 }
 
 /// Whether `claimed`, an exact number taken by its value, is the value of the float `rounding`
 /// gives for `value` with `edge`; a zero claim matches either zero.
+/// `rounding` and `edge` are `"nearest_even"` and `"refuse"` when none is given.
 #[pyfunction]
-#[pyo3(signature = (value, claimed, rounding = "nearest_even", edge = "refuse"))]
+#[pyo3(signature = (value, claimed, rounding = None, edge = None))]
 fn wide_check_f64_exact(
     value: &Bound<'_, PyAny>,
     claimed: &Bound<'_, PyAny>,
-    rounding: &str,
-    edge: &str,
+    rounding: Option<&str>,
+    edge: Option<&str>,
 ) -> PyResult<bool> {
     let value = exact_value(value)?;
     let claimed = exact_value(claimed)?;
-    wide::check_f64_exact(&value, &claimed, rounding_of(rounding)?, edge_of(edge)?).map_err(refused)
+    wide::check_f64_exact(
+        &value,
+        &claimed,
+        choice::<wide::Rounding>(rounding)?,
+        choice::<wide::Edge>(edge)?,
+    )
+    .map_err(refused)
 }
 
 /// Whether `claimed`, an exact number taken by its value, is the value of the float nearest to
@@ -888,17 +884,18 @@ fn wide_check_nearest_exact(
 }
 
 /// Whether `(lo, hi)`, two `float`s taken by their bits, is `value.enclose_f64(edge)`.
+/// `edge` is `"refuse"` when none is given.
 #[pyfunction]
-#[pyo3(signature = (value, lo, hi, edge = "refuse"))]
+#[pyo3(signature = (value, lo, hi, edge = None))]
 fn wide_check_enclosure(
     value: &Bound<'_, PyAny>,
     lo: &Bound<'_, PyAny>,
     hi: &Bound<'_, PyAny>,
-    edge: &str,
+    edge: Option<&str>,
 ) -> PyResult<bool> {
     let value = exact_value(value)?;
     let (lo, hi) = (claimed_float(lo)?, claimed_float(hi)?);
-    wide::check_enclosure(&value, lo, hi, edge_of(edge)?).map_err(refused)
+    wide::check_enclosure(&value, lo, hi, choice::<wide::Edge>(edge)?).map_err(refused)
 }
 
 /// A number of decimal places for a wide value: outside `i32` the power `10**|digits|` passes
@@ -922,56 +919,64 @@ fn whole_value(ob: &Bound<'_, PyAny>) -> PyResult<wide::WideInteger> {
 
 /// The whole number `rounding` gives for a `Rational`, an `int` or a `Fraction` whose parts fit
 /// `i128`, as an `int`; it never refuses such a value.
+/// `rounding` is `"nearest_even"` when none is given.
 #[pyfunction]
-#[pyo3(signature = (r, rounding = "nearest_even"))]
-fn wide_whole_of(r: Exact, rounding: &str) -> PyResult<i128> {
-    Ok(wide::whole_of(&r.0, rounding_of(rounding)?))
+#[pyo3(signature = (r, rounding = None))]
+fn wide_whole_of(r: Exact, rounding: Option<&str>) -> PyResult<i128> {
+    Ok(wide::whole_of(&r.0, choice::<wide::Rounding>(rounding)?))
 }
 
 /// The multiple of `10**-digits` that `rounding` gives for a `Rational`, an `int` or a `Fraction`
 /// whose parts fit `i128`, as a `Rational`; with `"nearest_even"`, `round(r, digits)`. Refused
 /// with `Overflow` exactly where `round` of a `Rational` refuses.
 #[pyfunction]
-#[pyo3(signature = (r, digits, rounding = "nearest_even"))]
-fn wide_round_of(r: Exact, digits: Signed, rounding: &str) -> PyResult<PyRational> {
+#[pyo3(signature = (r, digits, rounding = None))]
+fn wide_round_of(r: Exact, digits: Signed, rounding: Option<&str>) -> PyResult<PyRational> {
     let digits = i32::try_from(digits.0).map_err(|_| {
         refused(fastwsp::Error::Overflow {
             operation: "rational rounding",
         })
     })?;
-    wide::round_of(&r.0, digits, rounding_of(rounding)?)
+    wide::round_of(&r.0, digits, choice::<wide::Rounding>(rounding)?)
         .map(PyRational)
         .map_err(refused)
 }
 
 /// Whether `claimed`, a whole number, is the whole number `rounding` gives for `value`, an exact
-/// number of any size; it never refuses.
+/// number of any size; it never refuses. `rounding` is `"nearest_even"` when none is given.
 #[pyfunction]
-#[pyo3(signature = (value, claimed, rounding = "nearest_even"))]
+#[pyo3(signature = (value, claimed, rounding = None))]
 fn wide_check_whole(
     value: &Bound<'_, PyAny>,
     claimed: &Bound<'_, PyAny>,
-    rounding: &str,
+    rounding: Option<&str>,
 ) -> PyResult<bool> {
     let value = exact_value(value)?;
     let claimed = whole_value(claimed)?;
-    wide::check_whole(&value, &claimed, rounding_of(rounding)?).map_err(refused)
+    wide::check_whole(&value, &claimed, choice::<wide::Rounding>(rounding)?).map_err(refused)
 }
 
 /// Whether `claimed`, an exact number, is the multiple of `10**-digits` that `rounding` gives for
 /// `value`; `BudgetSpent` only where `10**|digits|` passes the ceiling.
+/// `rounding` is `"nearest_even"` when none is given.
 #[pyfunction]
-#[pyo3(signature = (value, digits, claimed, rounding = "nearest_even"))]
+#[pyo3(signature = (value, digits, claimed, rounding = None))]
 fn wide_check_rounded(
     value: &Bound<'_, PyAny>,
     digits: Signed,
     claimed: &Bound<'_, PyAny>,
-    rounding: &str,
+    rounding: Option<&str>,
 ) -> PyResult<bool> {
     let value = exact_value(value)?;
     let digits = places(digits, wide::MAX_LIMBS)?;
     let claimed = exact_value(claimed)?;
-    wide::check_rounded(&value, digits, &claimed, rounding_of(rounding)?).map_err(refused)
+    wide::check_rounded(
+        &value,
+        digits,
+        &claimed,
+        choice::<wide::Rounding>(rounding)?,
+    )
+    .map_err(refused)
 }
 
 /// Whether `claimed`, a `Division`, is the quotient `rounding` gives (no default) for
@@ -984,7 +989,76 @@ fn wide_check_division_rounded(
     rounding: &str,
 ) -> PyResult<bool> {
     let (dividend, divisor) = (whole_value(dividend)?, whole_value(divisor)?);
-    wide::check_division_rounded(&dividend, &divisor, &claimed.0, rounding_of(rounding)?)
+    wide::check_division_rounded(
+        &dividend,
+        &divisor,
+        &claimed.0,
+        chosen::<wide::Rounding>(rounding)?,
+    )
+    .map_err(refused)
+}
+
+/// The signed number of doubles from `from_` to `to`, each a `float` taken by its bits: above
+/// zero where `to` lies above `from_`, the two infinities one place past the largest float, and
+/// the two zeros one place (`"same"`) or two (`"apart"`). A NaN at either end is
+/// `OutsideDomain`. `zeros` is `"same"` when none is given.
+#[pyfunction]
+#[pyo3(signature = (from_, to, zeros = None))]
+fn wide_float_steps(
+    from_: &Bound<'_, PyAny>,
+    to: &Bound<'_, PyAny>,
+    zeros: Option<&str>,
+) -> PyResult<i128> {
+    let (from_, to) = (claimed_float(from_)?, claimed_float(to)?);
+    wide::float_steps(from_, to, choice::<wide::Zeros>(zeros)?).map_err(refused)
+}
+
+/// Whether `claimed`, an `int` of at most 128 bits, is `float_steps(from_, to, zeros)`, counted
+/// by a checker written apart. `zeros` is `"same"` when none is given.
+#[pyfunction]
+#[pyo3(signature = (from_, to, claimed, zeros = None))]
+fn wide_check_float_steps(
+    from_: &Bound<'_, PyAny>,
+    to: &Bound<'_, PyAny>,
+    claimed: i128,
+    zeros: Option<&str>,
+) -> PyResult<bool> {
+    let (from_, to) = (claimed_float(from_)?, claimed_float(to)?);
+    wide::check_float_steps(from_, to, claimed, choice::<wide::Zeros>(zeros)?).map_err(refused)
+}
+
+/// The error of `claimed`, a `float` taken by its bits, against `value`, an exact number of any
+/// size: the claim's exact value less the value, a `WideRational` at the value's budget, as it is
+/// (`"exact"`) or in units in the last place of the claim (`"claim_ulp"`) or of the binade that
+/// holds the value (`"value_ulp"`). A NaN or infinite claim is `OutsideDomain`, a part past the
+/// value's budget `BudgetSpent`. `unit` is `"exact"` when none is given.
+#[pyfunction]
+#[pyo3(signature = (value, claimed, unit = None))]
+fn wide_float_error(
+    value: &Bound<'_, PyAny>,
+    claimed: &Bound<'_, PyAny>,
+    unit: Option<&str>,
+) -> PyResult<PyWideRational> {
+    let value = exact_value(value)?;
+    let claimed = claimed_float(claimed)?;
+    wide::float_error(&value, claimed, choice::<wide::ErrorUnit>(unit)?)
+        .map(PyWideRational)
+        .map_err(refused)
+}
+
+/// Whether `error`, an exact number, is `float_error(value, claimed, unit)`, held by a checker
+/// written apart, with no budget on its products. `unit` is `"exact"` when none is given.
+#[pyfunction]
+#[pyo3(signature = (value, claimed, error, unit = None))]
+fn wide_check_float_error(
+    value: &Bound<'_, PyAny>,
+    claimed: &Bound<'_, PyAny>,
+    error: &Bound<'_, PyAny>,
+    unit: Option<&str>,
+) -> PyResult<bool> {
+    let (value, error) = (exact_value(value)?, exact_value(error)?);
+    let claimed = claimed_float(claimed)?;
+    wide::check_float_error(&value, claimed, &error, choice::<wide::ErrorUnit>(unit)?)
         .map_err(refused)
 }
 
@@ -1012,18 +1086,6 @@ fn wide_tuple<'py>(
     values: &[wide::WideRational],
 ) -> PyResult<Bound<'py, PyTuple>> {
     PyTuple::new(py, values.iter().map(|x| PyWideRational(x.clone())))
-}
-
-/// A pivot rule from its word.
-fn pivot_of(word: &str) -> PyResult<wide::Pivot> {
-    match word {
-        "first" => Ok(wide::Pivot::First),
-        "fewest_bits" => Ok(wide::Pivot::FewestBits),
-        _ => Err(refused(fastwsp::Error::OutsideDomain {
-            operation: "a pivot rule",
-            reason: format!("{word:?} is not \"first\" or \"fewest_bits\""),
-        })),
-    }
 }
 
 /// A matrix of wide fractions, `rows × columns`, its entries given row by row, under a budget of
@@ -1337,9 +1399,9 @@ impl PySolution {
 /// the pivot columns, the reduced rows, the null space and the determinant do not depend on the
 /// rule. A number past the matrix's budget is `BudgetSpent`, and nothing partial is returned.
 #[pyfunction]
-#[pyo3(signature = (a, pivot = "first"))]
-fn wide_eliminate(a: &PyMatrix, pivot: &str) -> PyResult<PyElimination> {
-    let pivot = pivot_of(pivot)?;
+#[pyo3(signature = (a, pivot = None))]
+fn wide_eliminate(a: &PyMatrix, pivot: Option<&str>) -> PyResult<PyElimination> {
+    let pivot = choice::<wide::Pivot>(pivot)?;
     wide::eliminate(&a.0, pivot)
         .map(PyElimination)
         .map_err(refused)
@@ -1356,9 +1418,9 @@ fn wide_verify_elimination(a: &PyMatrix, claimed: &PyElimination) -> PyResult<Ve
 /// (`"first"` or `"fewest_bits"`); `b` has one exact number for each row. A point is the same
 /// under either rule; a refutation may differ, and each holds.
 #[pyfunction]
-#[pyo3(signature = (a, b, pivot = "first"))]
-fn wide_solve(a: &PyMatrix, b: &Bound<'_, PyAny>, pivot: &str) -> PyResult<PySolution> {
-    let pivot = pivot_of(pivot)?;
+#[pyo3(signature = (a, b, pivot = None))]
+fn wide_solve(a: &PyMatrix, b: &Bound<'_, PyAny>, pivot: Option<&str>) -> PyResult<PySolution> {
+    let pivot = choice::<wide::Pivot>(pivot)?;
     wide::solve(&a.0, &values(b)?, pivot)
         .map(PySolution)
         .map_err(refused)
@@ -1401,6 +1463,10 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(wide_check_whole, m)?)?;
     m.add_function(wrap_pyfunction!(wide_check_rounded, m)?)?;
     m.add_function(wrap_pyfunction!(wide_check_division_rounded, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_float_steps, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_float_steps, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_float_error, m)?)?;
+    m.add_function(wrap_pyfunction!(wide_check_float_error, m)?)?;
     m.add_function(wrap_pyfunction!(wide_eliminate, m)?)?;
     m.add_function(wrap_pyfunction!(wide_verify_elimination, m)?)?;
     m.add_function(wrap_pyfunction!(wide_solve, m)?)?;

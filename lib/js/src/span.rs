@@ -1,15 +1,12 @@
 //! The binding of `fastwsp::ground::span`.
 
-use super::{count, frozen, indices_out, list, n, outside, record, refused, show, tuple, Out};
+use super::{
+    chosen, count, frozen, indices_out, list, n, outside, record, refused, show, tuple, Out,
+};
 use fastwsp::ground::span;
 use js_sys::Reflect;
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
-
-/// A unit by its name: `"byte"`, `"scalar"` or `"utf16"`.
-fn unit_of(name: &str) -> Out<span::Unit> {
-    span::Unit::named(name).map_err(refused)
-}
 
 /// An array of `Span`s, or of records with `start`, `end` and `label`, as the crate's intervals.
 fn spans_of(v: &JsValue) -> Out<Vec<span::Span>> {
@@ -69,7 +66,7 @@ impl JsUnitIndex {
         &self,
         #[wasm_bindgen(unchecked_param_type = "\"byte\" | \"scalar\" | \"utf16\"")] unit: &str,
     ) -> Out<usize> {
-        Ok(self.0.len(unit_of(unit)?))
+        Ok(self.0.len(chosen::<span::Unit>(unit)?))
     }
 
     /// The offset counted in `source`, as counted in `target`. Refused with `OutsideDomain`: an
@@ -85,7 +82,12 @@ impl JsUnitIndex {
         #[wasm_bindgen(unchecked_param_type = "\"byte\" | \"scalar\" | \"utf16\"")] target: &str,
     ) -> Out<usize> {
         self.0
-            .convert(text, count(&offset)?, unit_of(source)?, unit_of(target)?)
+            .convert(
+                text,
+                count(&offset)?,
+                chosen::<span::Unit>(source)?,
+                chosen::<span::Unit>(target)?,
+            )
             .map_err(refused)
     }
 
@@ -100,7 +102,7 @@ impl JsUnitIndex {
         #[wasm_bindgen(unchecked_param_type = "\"byte\" | \"scalar\" | \"utf16\"")] unit: &str,
     ) -> Out<JsValue> {
         self.0
-            .neighbours(text, count(&offset)?, unit_of(unit)?)
+            .neighbours(text, count(&offset)?, chosen::<span::Unit>(unit)?)
             .map(|(lo, hi)| tuple(&[n(lo), n(hi)]))
             .map_err(refused)
     }

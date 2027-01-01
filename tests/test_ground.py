@@ -130,7 +130,7 @@ class Ground(unittest.TestCase):
                 Rational.parse(text)
         net = Network.random([2, 3, 2], SEED, [least, most, -1, 1], [1, 3, most])
         self.assertIn(str(least), render(net))
-        for layout in ("dense", "sparse"):
+        for layout in ("dense", "sparse", None):
             self.assertEqual(parse(render(net, layout)), net)
         zero = Network.zeros_like(net)
         e = diff(zero, net)

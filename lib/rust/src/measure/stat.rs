@@ -1372,6 +1372,16 @@ pub enum PairOrder {
     RightOrNot,
 }
 
+impl crate::Choice for PairOrder {
+    const OPERATION: &'static str = "a pair order";
+    const ALL: &'static [Self] = &[Self::RightAskedWrong, Self::RightOrNot];
+    const WORDS: &'static [&'static str] = &["right-asked-wrong", "right-or-not"];
+
+    fn read(word: &str) -> Result<Self, crate::Error> {
+        word.parse()
+    }
+}
+
 impl PairOrder {
     /// `right-asked-wrong` or `right-or-not`.
     pub const fn name(&self) -> &'static str {
@@ -4482,6 +4492,16 @@ pub enum Tail {
     Lower,
     /// `both`: `|T| ≥ |t|`.
     Both,
+}
+
+impl crate::Choice for Tail {
+    const OPERATION: &'static str = BLOCK_TEST;
+    const ALL: &'static [Self] = &Self::ALL;
+    const WORDS: &'static [&'static str] = &["upper", "lower", "both"];
+
+    fn read(word: &str) -> Result<Self, crate::Error> {
+        word.parse()
+    }
 }
 
 impl Tail {

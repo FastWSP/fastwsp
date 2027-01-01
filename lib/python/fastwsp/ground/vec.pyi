@@ -3,7 +3,7 @@
 import builtins
 from collections.abc import Sequence
 from fractions import Fraction
-from typing import Any, Self, final
+from typing import Any, Literal, Self, final
 from typing_extensions import Buffer
 
 __all__ = ["Int16Vectors", "Int8Vectors", "Meeting", "Space", "meet", "verify_meeting"]
@@ -95,7 +95,7 @@ class Meeting:
 
 @final
 class Space:
-    def __new__(cls, width: int, coding: str, family: str, splitter: str | None = None, rules: str | None = None) -> Self: ...
+    def __new__(cls, width: int, coding: Literal["counts", "int8", "int16"], family: Literal["none", "fnv1a64", "fnv1a64-signed"], splitter: str | None = None, rules: str | None = None) -> Self: ...
     @property
     def splitter(self) -> str | None: ...
     @property

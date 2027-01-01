@@ -426,6 +426,19 @@ In order of publication. The notebook cites each one in the section that uses it
   Glenn Fowler and Phong Vo sent the idea as reviewer comments to the IEEE POSIX P1003.2 committee in 1991, and
   Landon Curt Noll improved it. FNV-1a names a stream, and hashes a token to its slot and sign.
   Credited in `SEED-STREAMS` and `LEX-HASHING`.
+- Goldberg, D. (1991). [What every computer scientist should know about floating-point
+  arithmetic](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html). Published "in the March, 1991 issue of
+  Computing Surveys", as the note of its edited reprint says; read in that reprint, appendix D of Oracle's Numerical
+  Computation Guide, "reprinted by permission". The error of a floating-point number in units in the last place: "if
+  the floating-point number d.d...d × β^e is used to represent z, then it is in error by |d.d...d − (z/β^e)| β^(p−1)
+  units in the last place", ulps being his shorthand for them (the section "Relative Error and Ulps"); and, of two
+  schools of rounding a halfway case, the one that rounds the digits 5 to 9 up, "how rounding works on Digital
+  Equipment Corporation's VAX computers" (the section "Exactly Rounded Operations"). Credited in `WIDE-ULPS`,
+  extended: the error of a double is signed, the claim less the value, an exact fraction, given as it is or in units
+  of the claim's own last place or of the last place of the value's binade, and checked by a checker of its own.
+  Credited also in `WIDE-FLOAT` and `WIDE-ROUND` for the tie rounded away from zero, in either sign, a choice of the
+  caller beside the tie to the even one, which stays the default. For his own use of round to even he gives the reason
+  of Reiser and Knuth (1975), which has not been read here.
 - Haber, S., & Stornetta, W. S. (1991). [How to time-stamp a digital document](https://doi.org/10.1007/BF00196791).
   Journal of Cryptology, 3(2), 99–111. Records linked by hashes. Credited in `LEDGER-HASH-CHAIN`.
 - Boute, R. T. (1992). The Euclidean definition of the functions div and mod. ACM Transactions on Programming
@@ -681,9 +694,13 @@ In order of publication. The notebook cites each one in the section that uses it
   SqrtInt, p. 27, its proof that of Theorem 1.7, pp. 27–28); and in chapter 3 the double format's integer significand
   in [2^52, 2^53) with "emin = −1074, emax = 971" (p. 82), its two zeros and two infinities (p. 82), its subnormal
   numbers down to 2^−1074 (p. 83), its encoding in a sign bit, a biased exponent of 11 bits and 52 stored bits of the
-  significand (p. 83), the four rounding modes the IEEE 754 standard defines, "towards zero, +∞, −∞ and to nearest
+  significand (p. 83), its unit in the last place, ulp(x) = β^e for "an integer significand β^(n−1) ≤ m < β^n"
+  (§3.1, p. 80), the order of its encoding, "Adding 1 to this 64-bit integer yields the next double-precision number
+  to x, away from zero" (§3.1.5, p. 84), the four rounding modes the IEEE 754 standard defines, "towards zero, +∞, −∞ and to nearest
   (with ties broken to even)", each of which, "If the sign of the result is known", "might be converted to either
-  rounding to nearest, rounding towards zero, or rounding away from zero" (p. 87), a result rounded first "as if the
+  rounding to nearest, rounding towards zero, or rounding away from zero" (p. 87), the mode it calls "rounding away
+  from zero", in which "a positive number is rounded towards +∞, and a negative number towards −∞" (p. 87), the bound
+  of its Theorem 3.2 on the rounding to nearest u of x, "|u − x| ≤ ½ ulp(u)" (p. 87), a result rounded first "as if the
   exponent range was unbounded" and, outside the range, given as "±0 or ±∞ accordingly" (p. 88), and the round and
   sticky bits of each mode (Table 3.1, p. 89). Chapter 4, the exponential: argument reduction by the doubling formula
   exp(2x) = exp(x)² (§4.3, pp. 132–133, and §4.3.1, p. 134), applied k times; the Taylor series summed forward by the
@@ -711,7 +728,13 @@ In order of publication. The notebook cites each one in the section that uses it
   which the pages read do not state; past the largest finite double the caller chooses the edge, a refusal, the
   directions read on the doubles with the two infinities added, or the largest double with the value's sign, where
   step 3 returns "±0 or ±∞ accordingly" without saying which a directed mode gives; a double is read as its exact
-  fraction from its bits; and a claim is checked by its bits or by its value, at its own scale. The exponential in
+  fraction from its bits; and a claim is checked by its bits or by its value, at its own scale. The mode away from
+  zero in `WIDE-FLOAT` and `WIDE-ROUND`, extended: it is a fifth choice of the caller, beside a sixth, the tie rounded
+  away from zero, credited under Goldberg (1991), each also applied to whole numbers, decimal places and quotients.
+  The steps and the errors in `WIDE-ULPS`, extended: the count runs over the doubles with the two infinities one
+  place past the largest and the two zeros one place or, at the caller's choice, two, a NaN refused; the value's unit
+  is that of its binade, with the exponent unbounded above and floored at the subnormals' 2^−1074 below; and each is
+  checked by a checker of its own. The exponential in
   `NUM-EXP-FIXED`, extended: every step is a whole number rounded down for the lower end and up for the upper; the
   remainder is bounded by two units of a geometric tail; the guard is fixed beforehand from the argument; the two ends
   are at most two units apart at the places asked; and a comparison with a fraction is refined until it is decided or,

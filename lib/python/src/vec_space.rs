@@ -2,7 +2,7 @@
 //! one space share.
 
 use super::vec_int16::PyInt16Vectors;
-use super::{refused, Count, PyInt8Vectors, Signed};
+use super::{chosen, refused, Count, PyInt8Vectors, Signed};
 use fastwsp::ground::vec;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -48,8 +48,8 @@ impl PySpace {
         splitter: Option<&str>,
         rules: Option<&str>,
     ) -> PyResult<Self> {
-        let coding = vec::Coding::read(coding).map_err(refused)?;
-        let family = vec::Family::read(family).map_err(refused)?;
+        let coding = chosen::<vec::Coding>(coding)?;
+        let family = chosen::<vec::Family>(family)?;
         vec::Space::new(splitter, rules, family, width.0, coding)
             .map(space_of)
             .map_err(refused)

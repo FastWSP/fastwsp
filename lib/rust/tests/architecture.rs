@@ -57,13 +57,13 @@ fn the_crate_depends_on_nothing() {
 
 #[test]
 fn src_holds_the_root_files_and_one_folder_per_stratum() {
-    let mut want: BTreeSet<String> = ["lib.rs", "error.rs", "registry.rs"]
+    let mut want: BTreeSet<String> = ["lib.rs", "error.rs", "choice.rs", "registry.rs"]
         .map(String::from)
         .into();
     want.extend(Stratum::ALL.iter().map(|s| s.name().to_owned()));
     assert_eq!(names_in(&root().join("src")), want);
 
-    let mut declared: BTreeSet<String> = ["error", "registry"].map(String::from).into();
+    let mut declared: BTreeSet<String> = ["error", "choice", "registry"].map(String::from).into();
     declared.extend(Stratum::ALL.iter().map(|s| s.name().to_owned()));
     assert_eq!(
         declared_modules(&read(&root().join("src/lib.rs"))),

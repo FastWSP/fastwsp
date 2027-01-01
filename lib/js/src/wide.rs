@@ -1,8 +1,8 @@
 //! The binding of `fastwsp::ground::wide`.
 
 use super::{
-    count, digits, exact, frozen, given, list, n, outside, overflow, refused, safe_integer, show,
-    signed, JsRational, Out, INEXACT,
+    choice_in, chosen_in, count, digits, exact, frozen, given, list, n, outside, overflow, refused,
+    safe_integer, show, signed, JsRational, Out, INEXACT,
 };
 use fastwsp::ground::wide;
 use js_sys::{Array, BigInt, Object};
@@ -156,16 +156,20 @@ impl JsWideInteger {
             .map_err(refused)
     }
 
-    /// The quotient `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"` or
-    /// `"towards_zero"`, which must be given), and the remainder on the side that rounding gives.
+    /// The quotient `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"`, `"towards_zero"`,
+    /// `"away_from_zero"` or `"nearest_away"`, which must be given), and the remainder on the side
+    /// that rounding gives.
     #[wasm_bindgen(js_name = divRemRounded)]
     pub fn div_rem_rounded(
         &self,
         divisor: &JsWideInteger,
+        #[wasm_bindgen(
+            unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\""
+        )]
         rounding: JsValue,
     ) -> Out<JsWideDivision> {
         self.0
-            .div_rem_rounded(&divisor.0, rounding_needed(&rounding)?)
+            .div_rem_rounded(&divisor.0, chosen_in::<wide::Rounding>(&rounding)?)
             .map(JsWideDivision)
             .map_err(refused)
     }
@@ -414,38 +418,75 @@ impl JsWideRational {
         self.0.nearest_f64().map_err(refused)
     }
 
-    /// The float `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"` or `"towards_zero"`,
-    /// `"nearest_even"` when none is given), with `edge` past the largest finite float
+    /// The float `rounding` gives (`"nearest_even"`, `"floor"`, `"ceiling"`, `"towards_zero"`,
+    /// `"away_from_zero"` or `"nearest_away"`, `"nearest_even"` when none is given), with `edge` past the largest finite float
     /// (`"refuse"`, `"extended"` or `"largest"`, `"refuse"` when none is given).
     #[wasm_bindgen(js_name = toF64)]
-    pub fn to_f64(&self, rounding: JsValue, edge: JsValue) -> Out<f64> {
+    pub fn to_f64(
+        &self,
+        #[wasm_bindgen(
+            unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\" | undefined | null"
+        )]
+        rounding: JsValue,
+        #[wasm_bindgen(
+            unchecked_param_type = "\"refuse\" | \"extended\" | \"largest\" | undefined | null"
+        )]
+        edge: JsValue,
+    ) -> Out<f64> {
         self.0
-            .to_f64(rounding_in(&rounding)?, edge_in(&edge)?)
+            .to_f64(
+                choice_in::<wide::Rounding>(&rounding)?,
+                choice_in::<wide::Edge>(&edge)?,
+            )
             .map_err(refused)
     }
 
     /// The largest float at or below the value and the smallest at or above it, a frozen
     /// `[lo, hi]`; `"largest"` is refused for every value.
     #[wasm_bindgen(js_name = encloseF64, unchecked_return_type = "readonly [number, number]")]
-    pub fn enclose_f64(&self, edge: JsValue) -> Out<JsValue> {
-        let (lo, hi) = self.0.enclose_f64(edge_in(&edge)?).map_err(refused)?;
+    pub fn enclose_f64(
+        &self,
+        #[wasm_bindgen(
+            unchecked_param_type = "\"refuse\" | \"extended\" | \"largest\" | undefined | null"
+        )]
+        edge: JsValue,
+    ) -> Out<JsValue> {
+        let (lo, hi) = self
+            .0
+            .enclose_f64(choice_in::<wide::Edge>(&edge)?)
+            .map_err(refused)?;
         Ok(frozen([JsValue::from_f64(lo), JsValue::from_f64(hi)]))
     }
 
     /// The whole number `rounding` gives (`"nearest_even"` when none is given), at the value's
     /// budget; it never refuses.
-    pub fn whole(&self, rounding: JsValue) -> Out<JsWideInteger> {
-        Ok(JsWideInteger(self.0.whole(rounding_in(&rounding)?)))
+    pub fn whole(
+        &self,
+        #[wasm_bindgen(
+            unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\" | undefined | null"
+        )]
+        rounding: JsValue,
+    ) -> Out<JsWideInteger> {
+        Ok(JsWideInteger(
+            self.0.whole(choice_in::<wide::Rounding>(&rounding)?),
+        ))
     }
 
     /// The multiple of `10^-digits` that `rounding` gives (`"nearest_even"` when none is given); a
     /// negative `digits` rounds to tens, hundreds and so on. A power, a scaled value or a result
     /// past the budget is `BudgetSpent`.
     #[wasm_bindgen(js_name = roundTo)]
-    pub fn round_to(&self, digits: JsValue, rounding: JsValue) -> Out<JsWideRational> {
+    pub fn round_to(
+        &self,
+        digits: JsValue,
+        #[wasm_bindgen(
+            unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\" | undefined | null"
+        )]
+        rounding: JsValue,
+    ) -> Out<JsWideRational> {
         let digits = places(&digits, self.0.budget())?;
         self.0
-            .round_to(digits, rounding_in(&rounding)?)
+            .round_to(digits, choice_in::<wide::Rounding>(&rounding)?)
             .map(JsWideRational)
             .map_err(refused)
     }
@@ -525,48 +566,18 @@ fn claimed_number(claimed: &JsValue) -> Out<f64> {
     })
 }
 
-/// A rounding from its word, `"nearest_even"` when none is given.
-fn rounding_in(v: &JsValue) -> Out<wide::Rounding> {
-    let Some(v) = given(v) else {
-        return Ok(wide::Rounding::NearestEven);
-    };
-    match v.as_string().as_deref() {
-        Some("nearest_even") => Ok(wide::Rounding::NearestEven),
-        Some("floor") => Ok(wide::Rounding::Floor),
-        Some("ceiling") => Ok(wide::Rounding::Ceiling),
-        Some("towards_zero") => Ok(wide::Rounding::TowardsZero),
-        _ => Err(outside(
-            "a rounding",
-            format!(
-                "{} is not \"nearest_even\", \"floor\", \"ceiling\" or \"towards_zero\"",
-                show(v)
-            ),
-        )),
-    }
-}
-
-/// An edge from its word, `"refuse"` when none is given.
-fn edge_in(v: &JsValue) -> Out<wide::Edge> {
-    let Some(v) = given(v) else {
-        return Ok(wide::Edge::Refuse);
-    };
-    match v.as_string().as_deref() {
-        Some("refuse") => Ok(wide::Edge::Refuse),
-        Some("extended") => Ok(wide::Edge::Extended),
-        Some("largest") => Ok(wide::Edge::Largest),
-        _ => Err(outside(
-            "an edge",
-            format!("{} is not \"refuse\", \"extended\" or \"largest\"", show(v)),
-        )),
-    }
-}
-
 /// The float `rounding` gives for an exact number within `i128`, as `Rational` reads one; it never
 /// refuses such a value. A wider value goes through `WideRational` and its `toF64`.
 #[wasm_bindgen]
-pub fn wide_f64_of(x: JsValue, rounding: JsValue) -> Out<f64> {
+pub fn wide_f64_of(
+    x: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\" | undefined | null"
+    )]
+    rounding: JsValue,
+) -> Out<f64> {
     let x = exact(&x)?;
-    Ok(wide::f64_of(&x, rounding_in(&rounding)?))
+    Ok(wide::f64_of(&x, choice_in::<wide::Rounding>(&rounding)?))
 }
 
 /// The nearest float to an exact number within `i128`, a tie to the even one.
@@ -581,11 +592,23 @@ pub fn wide_nearest_f64_of(x: JsValue) -> Out<f64> {
 pub fn wide_check_f64(
     value: &JsWideRational,
     claimed: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\" | undefined | null"
+    )]
     rounding: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"refuse\" | \"extended\" | \"largest\" | undefined | null"
+    )]
     edge: JsValue,
 ) -> Out<bool> {
     let claimed = claimed_number(&claimed)?;
-    wide::check_f64(&value.0, claimed, rounding_in(&rounding)?, edge_in(&edge)?).map_err(refused)
+    wide::check_f64(
+        &value.0,
+        claimed,
+        choice_in::<wide::Rounding>(&rounding)?,
+        choice_in::<wide::Edge>(&edge)?,
+    )
+    .map_err(refused)
 }
 
 /// Whether `claimed`, a `WideRational` taken by its value, is the value of the float `rounding`
@@ -594,14 +617,20 @@ pub fn wide_check_f64(
 pub fn wide_check_f64_exact(
     value: &JsWideRational,
     claimed: &JsWideRational,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\" | undefined | null"
+    )]
     rounding: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"refuse\" | \"extended\" | \"largest\" | undefined | null"
+    )]
     edge: JsValue,
 ) -> Out<bool> {
     wide::check_f64_exact(
         &value.0,
         &claimed.0,
-        rounding_in(&rounding)?,
-        edge_in(&edge)?,
+        choice_in::<wide::Rounding>(&rounding)?,
+        choice_in::<wide::Edge>(&edge)?,
     )
     .map_err(refused)
 }
@@ -619,25 +648,13 @@ pub fn wide_check_enclosure(
     value: &JsWideRational,
     lo: JsValue,
     hi: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"refuse\" | \"extended\" | \"largest\" | undefined | null"
+    )]
     edge: JsValue,
 ) -> Out<bool> {
     let (lo, hi) = (claimed_number(&lo)?, claimed_number(&hi)?);
-    wide::check_enclosure(&value.0, lo, hi, edge_in(&edge)?).map_err(refused)
-}
-
-/// A rounding from its word, which must be given: `undefined` and `null` are refused as any other
-/// value that is not one of the four words.
-fn rounding_needed(v: &JsValue) -> Out<wide::Rounding> {
-    if given(v).is_none() {
-        return Err(outside(
-            "a rounding",
-            format!(
-                "{} is not \"nearest_even\", \"floor\", \"ceiling\" or \"towards_zero\"",
-                show(v)
-            ),
-        ));
-    }
-    rounding_in(v)
+    wide::check_enclosure(&value.0, lo, hi, choice_in::<wide::Edge>(&edge)?).map_err(refused)
 }
 
 /// A number of decimal places for a wide value, as `Rational.round` reads `ndigits`: outside
@@ -649,19 +666,32 @@ fn places(digits: &JsValue, budget: u32) -> Out<i32> {
 /// The whole number `rounding` gives for an exact number within `i128`, as `Rational` reads one,
 /// as its decimal text, as `Rational.round()` gives a whole number; it never refuses such a value.
 #[wasm_bindgen]
-pub fn wide_whole_of(r: JsValue, rounding: JsValue) -> Out<String> {
+pub fn wide_whole_of(
+    r: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\" | undefined | null"
+    )]
+    rounding: JsValue,
+) -> Out<String> {
     let r = exact(&r)?;
-    Ok(wide::whole_of(&r, rounding_in(&rounding)?).to_string())
+    Ok(wide::whole_of(&r, choice_in::<wide::Rounding>(&rounding)?).to_string())
 }
 
 /// The multiple of `10^-digits` that `rounding` gives for an exact number within `i128`, as a
 /// `Rational`; with `"nearest_even"`, `Rational.round(digits)`. Refused with `Overflow` exactly
 /// where `Rational.round` refuses.
 #[wasm_bindgen]
-pub fn wide_round_of(r: JsValue, digits: JsValue, rounding: JsValue) -> Out<JsRational> {
+pub fn wide_round_of(
+    r: JsValue,
+    digits: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\" | undefined | null"
+    )]
+    rounding: JsValue,
+) -> Out<JsRational> {
     let r = exact(&r)?;
     let digits = i32::try_from(signed(&digits)?).map_err(|_| overflow("rational rounding"))?;
-    wide::round_of(&r, digits, rounding_in(&rounding)?)
+    wide::round_of(&r, digits, choice_in::<wide::Rounding>(&rounding)?)
         .map(JsRational)
         .map_err(refused)
 }
@@ -672,9 +702,17 @@ pub fn wide_round_of(r: JsValue, digits: JsValue, rounding: JsValue) -> Out<JsRa
 pub fn wide_check_whole(
     value: &JsWideRational,
     claimed: &JsWideInteger,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\" | undefined | null"
+    )]
     rounding: JsValue,
 ) -> Out<bool> {
-    wide::check_whole(&value.0, &claimed.0, rounding_in(&rounding)?).map_err(refused)
+    wide::check_whole(
+        &value.0,
+        &claimed.0,
+        choice_in::<wide::Rounding>(&rounding)?,
+    )
+    .map_err(refused)
 }
 
 /// Whether `claimed`, a `WideRational`, is the multiple of `10^-digits` that `rounding` gives for
@@ -684,10 +722,19 @@ pub fn wide_check_rounded(
     value: &JsWideRational,
     digits: JsValue,
     claimed: &JsWideRational,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\" | undefined | null"
+    )]
     rounding: JsValue,
 ) -> Out<bool> {
     let digits = places(&digits, wide::MAX_LIMBS)?;
-    wide::check_rounded(&value.0, digits, &claimed.0, rounding_in(&rounding)?).map_err(refused)
+    wide::check_rounded(
+        &value.0,
+        digits,
+        &claimed.0,
+        choice_in::<wide::Rounding>(&rounding)?,
+    )
+    .map_err(refused)
 }
 
 /// Whether `claimed`, a `Division`, is the quotient `rounding` gives (which must be given) for
@@ -697,13 +744,99 @@ pub fn wide_check_division_rounded(
     dividend: &JsWideInteger,
     divisor: &JsWideInteger,
     claimed: &JsWideDivision,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"nearest_even\" | \"floor\" | \"ceiling\" | \"towards_zero\" | \"away_from_zero\" | \"nearest_away\""
+    )]
     rounding: JsValue,
 ) -> Out<bool> {
     wide::check_division_rounded(
         &dividend.0,
         &divisor.0,
         &claimed.0,
-        rounding_needed(&rounding)?,
+        chosen_in::<wide::Rounding>(&rounding)?,
+    )
+    .map_err(refused)
+}
+
+/// A count of doubles going out: a number while it is a safe integer, a `BigInt` past 2⁵³ − 1.
+fn steps_out(n: i128) -> JsValue {
+    if n.unsigned_abs() < 1 << 53 {
+        JsValue::from_f64(n as f64)
+    } else {
+        BigInt::from(n).into()
+    }
+}
+
+/// The signed number of doubles from `from` to `to`, each a `number` taken by its bits: above
+/// zero where `to` lies above `from`, the two infinities one place past the largest float, and
+/// the two zeros one place (`"same"`, when none is given) or two (`"apart"`). A count is a
+/// number, or a `BigInt` past 2⁵³ − 1. A NaN at either end is `OutsideDomain`.
+#[wasm_bindgen(unchecked_return_type = "number | bigint")]
+pub fn wide_float_steps(
+    from: JsValue,
+    to: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "\"same\" | \"apart\" | undefined | null")]
+    zeros: JsValue,
+) -> Out<JsValue> {
+    let (from, to) = (claimed_number(&from)?, claimed_number(&to)?);
+    wide::float_steps(from, to, choice_in::<wide::Zeros>(&zeros)?)
+        .map(steps_out)
+        .map_err(refused)
+}
+
+/// Whether `claimed`, a safe integer or a `BigInt`, is `floatSteps(from, to, zeros)`, counted by
+/// a checker written apart.
+#[wasm_bindgen]
+pub fn wide_check_float_steps(
+    from: JsValue,
+    to: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "number | bigint")] claimed: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "\"same\" | \"apart\" | undefined | null")]
+    zeros: JsValue,
+) -> Out<bool> {
+    let (from, to) = (claimed_number(&from)?, claimed_number(&to)?);
+    let claimed = signed(&claimed)?;
+    wide::check_float_steps(from, to, claimed, choice_in::<wide::Zeros>(&zeros)?).map_err(refused)
+}
+
+/// The error of `claimed`, a `number` taken by its bits, against `value`: the claim's exact value
+/// less the value, a `WideRational` at the value's budget, as it is (`"exact"`, when none is
+/// given) or in units in the last place of the claim (`"claim_ulp"`) or of the binade that holds
+/// the value (`"value_ulp"`). A NaN or infinite claim is `OutsideDomain`, a part past the value's
+/// budget `BudgetSpent`.
+#[wasm_bindgen]
+pub fn wide_float_error(
+    value: &JsWideRational,
+    claimed: JsValue,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"exact\" | \"claim_ulp\" | \"value_ulp\" | undefined | null"
+    )]
+    unit: JsValue,
+) -> Out<JsWideRational> {
+    let claimed = claimed_number(&claimed)?;
+    wide::float_error(&value.0, claimed, choice_in::<wide::ErrorUnit>(&unit)?)
+        .map(JsWideRational)
+        .map_err(refused)
+}
+
+/// Whether `error` is `floatError(value, claimed, unit)`, held by a checker written apart, with
+/// no budget on its products.
+#[wasm_bindgen]
+pub fn wide_check_float_error(
+    value: &JsWideRational,
+    claimed: JsValue,
+    error: &JsWideRational,
+    #[wasm_bindgen(
+        unchecked_param_type = "\"exact\" | \"claim_ulp\" | \"value_ulp\" | undefined | null"
+    )]
+    unit: JsValue,
+) -> Out<bool> {
+    let claimed = claimed_number(&claimed)?;
+    wide::check_float_error(
+        &value.0,
+        claimed,
+        &error.0,
+        choice_in::<wide::ErrorUnit>(&unit)?,
     )
     .map_err(refused)
 }
@@ -764,21 +897,6 @@ fn indexes_out(values: &[usize]) -> JsValue {
 /// The indexes of an array, each a count.
 fn indexes_in(v: &JsValue, what: &'static str) -> Out<Vec<usize>> {
     list(v, what)?.iter().map(count::<usize>).collect()
-}
-
-/// A pivot rule from its word, `"first"` when none is given.
-fn pivot_in(v: &JsValue) -> Out<wide::Pivot> {
-    let Some(v) = given(v) else {
-        return Ok(wide::Pivot::First);
-    };
-    match v.as_string().as_deref() {
-        Some("first") => Ok(wide::Pivot::First),
-        Some("fewest_bits") => Ok(wide::Pivot::FewestBits),
-        _ => Err(outside(
-            "a pivot rule",
-            format!("{} is not \"first\" or \"fewest_bits\"", show(v)),
-        )),
-    }
 }
 
 /// A matrix of wide fractions, `rows × columns`: `new Matrix(rows, columns, entries, budget)`, the
@@ -1049,8 +1167,11 @@ impl JsWideSolution {
 /// determinant do not depend on the rule. A number past the matrix's budget is `BudgetSpent`, and
 /// nothing partial is returned.
 #[wasm_bindgen]
-pub fn wide_eliminate(a: &JsWideMatrix, pivot: JsValue) -> Out<JsWideElimination> {
-    let pivot = pivot_in(&pivot)?;
+pub fn wide_eliminate(
+    a: &JsWideMatrix,
+    #[wasm_bindgen(unchecked_param_type = "\"first\" | \"fewest_bits\" | undefined | null")] pivot: JsValue,
+) -> Out<JsWideElimination> {
+    let pivot = choice_in::<wide::Pivot>(&pivot)?;
     wide::eliminate(&a.0, pivot)
         .map(JsWideElimination)
         .map_err(refused)
@@ -1067,8 +1188,12 @@ pub fn wide_verify_elimination(a: &JsWideMatrix, claimed: &JsWideElimination) ->
 /// (`"first"` when none is given, or `"fewest_bits"`); `b` an array of one exact number for each
 /// row. A point is the same under either rule; a refutation may differ, and each holds.
 #[wasm_bindgen]
-pub fn wide_solve(a: &JsWideMatrix, b: JsValue, pivot: JsValue) -> Out<JsWideSolution> {
-    let pivot = pivot_in(&pivot)?;
+pub fn wide_solve(
+    a: &JsWideMatrix,
+    b: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "\"first\" | \"fewest_bits\" | undefined | null")] pivot: JsValue,
+) -> Out<JsWideSolution> {
+    let pivot = choice_in::<wide::Pivot>(&pivot)?;
     wide::solve(&a.0, &wide_values(&b)?, pivot)
         .map(JsWideSolution)
         .map_err(refused)

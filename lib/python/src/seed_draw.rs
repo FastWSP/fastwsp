@@ -1,7 +1,7 @@
 //! The binding of `fastwsp::ground::seed`'s rounding onto a grid and weighted draw (SEED-ROUND,
 //! SEED-CHOICE). A stream is given as a seed, a whole number, and a name.
 
-use super::{fraction, refused, Count, Exact};
+use super::{chosen, fraction, refused, Count, Exact};
 use fastwsp::ground::{num, seed};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -156,7 +156,7 @@ impl PySeedChoice {
         draws: Count<u32>,
         refused: Count<u32>,
     ) -> PyResult<Self> {
-        let scale = seed::Scale::read(scale).map_err(self::refused)?;
+        let scale = chosen::<seed::Scale>(scale)?;
         seed::Choice::new(scale, options.0, index.0, at.0, used.0, draws.0, refused.0)
             .map(Self)
             .map_err(self::refused)
@@ -238,7 +238,7 @@ fn seed_choose(
     at: Count<u64>,
     budget: Count<u32>,
 ) -> PyResult<PySeedChoice> {
-    let scale = seed::Scale::read(scale).map_err(refused)?;
+    let scale = chosen::<seed::Scale>(scale)?;
     let weights = weights_of(weights);
     seed::choose(&weights, scale, &stream_of(seed, name), at.0, budget.0)
         .map(PySeedChoice)

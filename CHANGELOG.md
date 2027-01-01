@@ -7,6 +7,56 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::wide::float_steps` and `Zeros` (WIDE-ULPS): the doubles between two doubles, signed, an `i128`, counted
+  by the order of their 64-bit encoding, in which adding one gives the next double away from zero (Brent & Zimmermann
+  2010, §3.1.5). The two infinities sit one place past the largest finite double, and the two zeros one place apart
+  under `Zeros::Same`, the default, as `==` and every walk by the next double count them, or two under
+  `Zeros::Apart`, as the bits count them. A NaN at either end is refused with `OutsideDomain`, operation `the doubles
+  between`.
+- `float_error` and `ErrorUnit` (WIDE-ULPS): a double's exact error against an exact value, the claim less the value,
+  signed, a `WideRational` at the value's budget: `ErrorUnit::Exact`, the default, the fraction itself;
+  `ClaimUlp`, in units in the last place of the double, as Goldberg (1991) measures the error; and `ValueUlp`, in
+  units in the last place of the value's binade, with the exponent unbounded above and the subnormals' 2^-1074 below.
+  A claim that is not a finite number is refused with `OutsideDomain`, and a result past the value's budget with
+  `BudgetSpent`.
+- `check_float_steps` and `check_float_error` (WIDE-ULPS): whether a claimed count or error is the true one, read
+  against the two doubles, or the value and the double, alone. The first counts the doubles binade by binade from
+  their significands and exponents, and the second holds the error times its unit to the double's exact value less
+  the value, with no budget on its products; both call nothing of the methods
+  ([§6.73 of the design](FASTWSP-SPEC-LLD.md#673-the-doubles-between-two-doubles-and-a-doubles-exact-error-against-an-exact-value-wide-ulps)).
+- `Rounding::AwayFromZero` and `Rounding::NearestAway` (WIDE-FLOAT, WIDE-ROUND): rounding away from zero, the mode
+  Brent & Zimmermann name beside the four (2010, p. 87), and to the nearest with a tie rounded away from zero, the
+  rule Goldberg (1991) gives as the VAX's. Both reach every method and checker that takes a rounding, on doubles,
+  whole numbers, decimal places and quotients; the tie to the even one stays the default.
+- `fastwsp::Choice`: a choice whose values cross the bindings as plain words, with its `OPERATION`, `ALL`, `WORDS`,
+  `word()` and `read(word)`, any other word refused with `OutsideDomain` under the operation, the words listed.
+  Sixteen types keep it: `wide`'s `Rounding`, `Edge`, `Pivot`, `Zeros` and `ErrorUnit`, `num::BudgetEnd`,
+  `pick::Method`, `seed::Scale`, `vec`'s `Family` and `Coding`, `span::Unit`, `stat`'s `Tail` and `PairOrder`,
+  `text::Layout`, `count::Layout` and `repair::Winnow`
+  ([§6.10 of the design](FASTWSP-SPEC-LLD.md#610-the-socket-and-the-python-carrier-socket-programmer-socket-zero-feedback-socket-budgeted-socket-recipe-socket-reader-socket-healthy)).
+  `text::Layout` and `count::Layout` gain `Default`, `Dense` and `Weighted`, the layouts both bindings have always
+  given when none is named.
+- Python `fastwsp.ground.wide`: `float_steps(from_, to, zeros=None)`, `check_float_steps(from_, to, claimed,
+  zeros=None)`, with the words `"same"` and `"apart"`, `float_error(value, claimed, unit=None)` and
+  `check_float_error(value, claimed, error, unit=None)`, with the words `"exact"`, `"claim_ulp"` and `"value_ulp"`,
+  the doubles `float`s and the value and the error exact numbers of any size. JavaScript `ground.wide`: `floatSteps`,
+  whose count is a `number` while it is a safe integer and a `BigInt` past it, `checkFloatSteps`, which takes either,
+  `floatError`, whose value and error are `WideRational`s, and `checkFloatError`. Both take the words
+  `"away_from_zero"` and `"nearest_away"` wherever a rounding is taken.
+- Python: every choice takes `None` for its default, and its stub types it as a `Literal` of its words with `| None
+  = None`. JavaScript: every choice is typed as a union of its words.
+
+### Changed
+
+- The refusal of a rounding that is not one of the words names the six, `"nearest_even", "floor", "ceiling",
+  "towards_zero", "away_from_zero" or "nearest_away"`, in both bindings.
+- JavaScript refuses an unknown `Winnow` word in Python's words, `"halve" is not a variant: eliminate or demote`, so
+  that both bindings read it by one reader.
+
 ## 0.9.23
 
 ### Added

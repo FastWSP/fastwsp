@@ -1,6 +1,6 @@
 //! The binding of `fastwsp::ground::pick`.
 
-use super::{fraction, refused, values, Count, Exact};
+use super::{chosen, fraction, refused, values, Count, Exact};
 use fastwsp::ground::{num, pick};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
@@ -182,7 +182,7 @@ impl PyPickShares {
         tied: Vec<Count<usize>>,
         open: Count<u64>,
     ) -> PyResult<Self> {
-        let method = pick::Method::read(method).map_err(refused)?;
+        let method = chosen::<pick::Method>(method)?;
         let sure = sure.into_iter().map(|a| a.0).collect();
         let tied = tied.into_iter().map(|i| i.0).collect();
         pick::Shares::new(method, seats.0, sure, tied, open.0)
@@ -289,7 +289,7 @@ fn pick_verify_decision(scores: Vec<Exact>, decision: &PyPickDecision) -> PyResu
 /// least common denominator or their scaled sum passes 2¹⁰⁰.
 #[pyfunction]
 fn pick_apportion(claims: Vec<Exact>, seats: Count<u64>, method: &str) -> PyResult<PyPickShares> {
-    let method = pick::Method::read(method).map_err(refused)?;
+    let method = chosen::<pick::Method>(method)?;
     pick::apportion(&values(claims), seats.0, method)
         .map(PyPickShares)
         .map_err(refused)

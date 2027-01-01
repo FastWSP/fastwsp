@@ -1,7 +1,7 @@
 //! The binding of `fastwsp::ground::seed`'s rounding onto a grid and weighted draw (SEED-ROUND,
 //! SEED-CHOICE). A stream is given as a seed, a whole number, and a name.
 
-use super::{count, exact, exacts, frozen, refused, s, Out};
+use super::{chosen, count, exact, exacts, frozen, refused, s, Out};
 use fastwsp::ground::{num, seed};
 use js_sys::Array;
 use wasm_bindgen::prelude::*;
@@ -164,7 +164,7 @@ pub struct JsChoice(seed::Choice);
 impl JsChoice {
     #[wasm_bindgen(constructor)]
     pub fn new(
-        scale: &str,
+        #[wasm_bindgen(unchecked_param_type = "\"plain\" | \"exp\"")] scale: &str,
         option_count: JsValue,
         index: JsValue,
         at: JsValue,
@@ -172,7 +172,7 @@ impl JsChoice {
         draws: JsValue,
         refused: JsValue,
     ) -> Out<JsChoice> {
-        let scale = seed::Scale::read(scale).map_err(self::refused)?;
+        let scale = chosen::<seed::Scale>(scale)?;
         seed::Choice::new(
             scale,
             count(&option_count)?,
@@ -247,16 +247,13 @@ impl JsChoice {
 #[wasm_bindgen]
 pub fn seed_choose(
     weights: JsValue,
-    scale: &str,
+    #[wasm_bindgen(unchecked_param_type = "\"plain\" | \"exp\"")] scale: &str,
     seed: JsValue,
     name: &str,
     at: JsValue,
     budget: JsValue,
 ) -> Out<JsChoice> {
-    let (weights, scale) = (
-        weights_of(&weights)?,
-        seed::Scale::read(scale).map_err(refused)?,
-    );
+    let (weights, scale) = (weights_of(&weights)?, chosen::<seed::Scale>(scale)?);
     let stream = stream_of(&seed, name)?;
     seed::choose(&weights, scale, &stream, count(&at)?, count(&budget)?)
         .map(JsChoice)

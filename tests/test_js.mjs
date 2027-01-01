@@ -2624,7 +2624,9 @@ test("the perceptron and its average repair naive Bayes's network, and Winnow le
   }
   assert.equal(String(winnow([[[1, 1, 0], 0]], 2, 1, "demote", 1).edit), "L1.W[1, 0] = 1/2\nL1.W[1, 1] = 1/2");
   assert.throws(() => winnow(disjunction, 1, 2, "demote", 5), refusal("OutsideDomain"));
-  assert.throws(() => winnow(disjunction, 2, 2, "halve", 5), refusal("OutsideDomain"));
+  // A wrong variant is refused in the words Python gives, read by the one reader of every choice.
+  assert.throws(() => winnow(disjunction, 2, 2, "halve", 5),
+    refusal("OutsideDomain", { operation: "Winnow", reason: '"halve" is not a variant: eliminate or demote' }));
   assert.throws(() => winnow([[[1], 0]], "7/5", -1, "demote", 1000), refusal("Overflow"));
   assert.throws(() => perceptron(start, [[[1, 2], 0]], 5), refusal("OutsideDomain"));
 });
@@ -2882,8 +2884,8 @@ test("Capability, Stratum, Band and CheckGroup are the types of the registry's r
 
 test("the registry reads as Python's: every capability, stratum, band and check group, as records", () => {
   const caps = registry.capabilities();
-  assert.equal(caps.length, 190);
-  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 16625);
+  assert.equal(caps.length, 191);
+  assert.equal(caps.reduce((t, c) => t + c.cds, 0), 16715);
   assert.deepEqual(caps.find((c) => c.code === "NET-SCALED"), {
     code: "NET-SCALED", name: "exact fractions at integer speed", stratum: "ground", module: "net",
     entry: ["net::scaled", "net::Scaled"], anchor: "ext 2.2",
@@ -2896,7 +2898,7 @@ test("the registry reads as Python's: every capability, stratum, band and check 
     restsOn: ["NUM-RATIONAL", "NET-VALUE", "NET-FORWARD"], carries: ["NUM-FLOAT"], checkedBy: [],
   });
   assert.deepEqual(caps.find((c) => c.code === "SYM-CANONICAL").checkedBy, ["SYM-PERMUTE", "SYM-RESCALE", "SYM-SIGN-FLIP"]);
-  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 408);
+  assert.equal(caps.reduce((t, c) => t + c.restsOn.length, 0), 411);
   // PROTOCOL-RUN's cost is polynomial; a batch draws itself, and the host rests on the batch.
   const run = caps.find((c) => c.code === "PROTOCOL-RUN");
   assert.deepEqual([run.guarantee, run.k, run.c, run.s, run.cds, run.band], ["E", 25, 15, 10, 90, "Proof"]);

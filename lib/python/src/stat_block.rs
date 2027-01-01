@@ -1,6 +1,6 @@
 //! The binding of `fastwsp::measure::stat`'s block test (STAT-PERMUTATION-BLOCK).
 
-use super::{fraction, refused, Count, Exact};
+use super::{chosen, fraction, refused, Count, Exact};
 use fastwsp::ground::{num, seed};
 use fastwsp::measure::stat;
 use pyo3::prelude::*;
@@ -41,7 +41,7 @@ impl PyBlockTest {
         exact: bool,
         p: Exact,
     ) -> PyResult<Self> {
-        let tail: stat::Tail = tail.parse().map_err(refused)?;
+        let tail = chosen::<stat::Tail>(tail)?;
         let made = stat::BlockTest::new(
             sizes(blocks),
             tail,
@@ -152,7 +152,7 @@ fn stat_block_test(
     seed: Count<u64>,
     name: &str,
 ) -> PyResult<PyBlockTest> {
-    let tail: stat::Tail = tail.parse().map_err(refused)?;
+    let tail = chosen::<stat::Tail>(tail)?;
     let (values, weights, blocks) = (exact(values), exact(weights), sizes(blocks));
     stat::block_test(
         &values,

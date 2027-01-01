@@ -1103,6 +1103,16 @@ pub enum Family {
     Fnv1a64Signed,
 }
 
+impl crate::Choice for Family {
+    const OPERATION: &'static str = OP_SPACE;
+    const ALL: &'static [Self] = &Self::ALL;
+    const WORDS: &'static [&'static str] = &["none", "fnv1a64", "fnv1a64-signed"];
+
+    fn read(word: &str) -> Result<Self, crate::Error> {
+        Family::read(word)
+    }
+}
+
 impl Family {
     /// Every family, in the order of their words.
     pub const ALL: [Family; 3] = [Self::Unhashed, Self::Fnv1a64, Self::Fnv1a64Signed];
@@ -1152,6 +1162,16 @@ pub enum Coding {
     Int8,
     /// Codes of [`Int16Vectors`], in `[−32767, 32767]`.
     Int16,
+}
+
+impl crate::Choice for Coding {
+    const OPERATION: &'static str = OP_SPACE;
+    const ALL: &'static [Self] = &Self::ALL;
+    const WORDS: &'static [&'static str] = &["counts", "int8", "int16"];
+
+    fn read(word: &str) -> Result<Self, crate::Error> {
+        Coding::read(word)
+    }
 }
 
 impl Coding {

@@ -2,7 +2,9 @@
 //! one space share.
 
 use super::vec_int16::JsInt16Vectors;
-use super::{count, frozen, given, list, outside, overflow, refused, s, show, signed, strings};
+use super::{
+    chosen, count, frozen, given, list, outside, overflow, refused, s, show, signed, strings,
+};
 use super::{tally, JsInt8Vectors, Out};
 use fastwsp::ground::vec;
 use js_sys::BigInt;
@@ -39,14 +41,15 @@ impl JsVecSpace {
     #[wasm_bindgen(constructor)]
     pub fn new(
         width: JsValue,
-        coding: &str,
+        #[wasm_bindgen(unchecked_param_type = "\"counts\" | \"int8\" | \"int16\"")] coding: &str,
+        #[wasm_bindgen(unchecked_param_type = "\"none\" | \"fnv1a64\" | \"fnv1a64-signed\"")]
         family: &str,
         splitter: JsValue,
         rules: JsValue,
     ) -> Out<JsVecSpace> {
         let width: u64 = count(&width)?;
-        let coding = vec::Coding::read(coding).map_err(refused)?;
-        let family = vec::Family::read(family).map_err(refused)?;
+        let coding = chosen::<vec::Coding>(coding)?;
+        let family = chosen::<vec::Family>(family)?;
         let splitter = digest_in(&splitter, "a vector space")?;
         let rules = digest_in(&rules, "a vector space")?;
         vec::Space::new(splitter.as_deref(), rules.as_deref(), family, width, coding)

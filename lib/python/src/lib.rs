@@ -46,6 +46,7 @@ use fastwsp::make::{build, data, fault, grow};
 use fastwsp::measure::{ledger, oracle, rank, stat};
 use fastwsp::registry;
 use fastwsp::search::{arm, choose, repair};
+use fastwsp::Choice;
 use pyo3::basic::CompareOp;
 use pyo3::create_exception;
 use pyo3::exceptions::PyException;
@@ -124,6 +125,17 @@ fn refused(e: fastwsp::Error) -> PyErr {
         };
         set.map(|()| err).unwrap_or_else(|e| e)
     })
+}
+
+/// A choice from its word, or its default where the word is `None`; a word that is not one of
+/// the choice's is refused as the core's `Choice::read` refuses it.
+fn choice<T: Choice + Default>(word: Option<&str>) -> PyResult<T> {
+    word.map_or(Ok(T::default()), |w| T::read(w).map_err(refused))
+}
+
+/// A choice from its word, which must be given.
+fn chosen<T: Choice>(word: &str) -> PyResult<T> {
+    T::read(word).map_err(refused)
 }
 
 /// An exact rational as `fractions.Fraction`: exact numbers cross as `Fraction`, never as `float`.
@@ -506,15 +518,16 @@ impl<'py> FromPyObject<'_, 'py> for Label {
 /// The share of the points `(x, label)` the network gets right, as an exact `Fraction`. With
 /// `int` labels it is the share decided right; with values, as on the table of a curve, the
 /// share where the one output equals the value exactly, in exact mode only.
+/// `mode` is `"exact"` when none is given.
 #[pyfunction]
-#[pyo3(signature = (net, points, mode = "exact"))]
+#[pyo3(signature = (net, points, mode = None))]
 fn table_agreement<'py>(
     py: Python<'py>,
     net: &PyNetwork,
     points: Vec<(Vec<Exact>, Label)>,
-    mode: &str,
+    mode: Option<&str>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    let mode: net::Mode = mode.parse().map_err(refused)?;
+    let mode: net::Mode = mode.unwrap_or("exact").parse().map_err(refused)?;
     let mut classes = Vec::new();
     let mut values = Vec::new();
     for (x, y) in points {
@@ -589,8 +602,8 @@ fn labelled(points: Vec<(Vec<Exact>, Count<usize>)>) -> Vec<table::Point> {
 }
 
 /// A fold's policy read from its text: `all`, `commonest k`, `last w`, or `only` and a filter.
-fn keep_of(text: &str) -> PyResult<table::Keep> {
-    text.parse().map_err(refused)
+fn keep_of(text: Option<&str>) -> PyResult<table::Keep> {
+    text.unwrap_or("all").parse().map_err(refused)
 }
 
 /// A fold held behind a lock, so a frozen class can change it.
@@ -626,15 +639,16 @@ fn support_out<'py>(
 /// kept, an exact `Fraction`, at any point. `keep` is `all`, or `only` with a filter on
 /// `outcome` (right or wrong) or `class`; `seen` and `kept` count the points. `bytes()`,
 /// `digest()` and `AgreementFold.read(data)` write it, name it and read it back.
+/// `mode` is `"exact"` when none is given.
 #[pyclass(frozen, module = "fastwsp.law.table", name = "AgreementFold")]
 struct PyAgreementFold(std::sync::Mutex<table::AgreementFold>);
 
 #[pymethods]
 impl PyAgreementFold {
     #[new]
-    #[pyo3(signature = (net, mode = "exact", keep = "all"))]
-    fn new(net: &PyNetwork, mode: &str, keep: &str) -> PyResult<Self> {
-        let mode: net::Mode = mode.parse().map_err(refused)?;
+    #[pyo3(signature = (net, mode = None, keep = None))]
+    fn new(net: &PyNetwork, mode: Option<&str>, keep: Option<&str>) -> PyResult<Self> {
+        let mode: net::Mode = mode.unwrap_or("exact").parse().map_err(refused)?;
         table::AgreementFold::new(net.0.clone(), mode, keep_of(keep)?)
             .map(|f| Self(std::sync::Mutex::new(f)))
             .map_err(refused)
@@ -729,12 +743,12 @@ struct PySupportFold(std::sync::Mutex<table::SupportFold>);
 #[pymethods]
 impl PySupportFold {
     #[new]
-    #[pyo3(signature = (net, domain, parts, keep = "all"))]
+    #[pyo3(signature = (net, domain, parts, keep = None))]
     fn new(
         net: &PyNetwork,
         domain: Vec<Vec<Exact>>,
         parts: Count<usize>,
-        keep: &str,
+        keep: Option<&str>,
     ) -> PyResult<Self> {
         table::SupportFold::new(net.0.clone(), self::domain(domain), parts.0, keep_of(keep)?)
             .map(|f| Self(std::sync::Mutex::new(f)))
@@ -863,20 +877,20 @@ fn sym_canonical(net: &PyNetwork) -> PyResult<PyNetwork> {
 
 /// The size of a compiled rule list, before compiling: `layout="weighted"` or `"layered"`.
 #[pyfunction]
-#[pyo3(signature = (d, steps, rules, actions, layout = "weighted"))]
+#[pyo3(signature = (d, steps, rules, actions, layout = None))]
 fn count_compiled_size(
     d: Width,
     steps: Width,
     rules: Width,
     actions: Width,
-    layout: &str,
+    layout: Option<&str>,
 ) -> PyResult<u128> {
     count::compiled_size(
         d.0,
         steps.0,
         rules.0,
         actions.0,
-        layout.parse().map_err(refused)?,
+        choice::<count::Layout>(layout)?,
     )
     .map_err(refused)
 }
@@ -980,17 +994,18 @@ fn build_compile_symmetric(values: Vec<Exact>) -> PyResult<PyNetwork> {
 
 /// The network of a truth table: `table` has an action for each of the `2^n` inputs in product
 /// order, `x0` the most significant bit. One rule per entry that is not `default`.
+/// `layout` is `"weighted"` when none is given.
 #[pyfunction]
-#[pyo3(signature = (table, default, actions, layout = "weighted", cap = Count(16)))]
+#[pyo3(signature = (table, default, actions, layout = None, cap = Count(16)))]
 fn build_compile_truth_table(
     table: Vec<Count<usize>>,
     default: Count<usize>,
     actions: Count<usize>,
-    layout: &str,
+    layout: Option<&str>,
     cap: Count<u32>,
 ) -> PyResult<PyNetwork> {
     let table: Vec<usize> = table.into_iter().map(|t| t.0).collect();
-    let layout = layout.parse().map_err(refused)?;
+    let layout = choice::<count::Layout>(layout)?;
     build::compile_truth_table(&table, default.0, actions.0, layout, cap.0)
         .map(PyNetwork)
         .map_err(refused)
@@ -1488,16 +1503,16 @@ fn rule(r: PyRule) -> PyResult<build::Rule> {
 /// `range(8)` is 0 to 7. A recipe's `compile_rules` takes `[low, high]` ranges instead.
 /// `layout` is `"weighted"` or `"layered"`.
 #[pyfunction]
-#[pyo3(signature = (rules, default, actions, domain, layout = "weighted"))]
+#[pyo3(signature = (rules, default, actions, domain, layout = None))]
 fn build_compile_rules(
     rules: Vec<PyRule>,
     default: Count<usize>,
     actions: Count<usize>,
     domain: Vec<Vec<Exact>>,
-    layout: &str,
+    layout: Option<&str>,
 ) -> PyResult<PyNetwork> {
     let rules = rules.into_iter().map(rule).collect::<PyResult<Vec<_>>>()?;
-    let layout = layout.parse().map_err(refused)?;
+    let layout = choice::<count::Layout>(layout)?;
     build::compile_rules(&rules, default.0, actions.0, &self::domain(domain), layout)
         .map(PyNetwork)
         .map_err(refused)
@@ -4048,16 +4063,16 @@ impl PyInterval {
 /// none is given). Exact mode refuses a tanh layer with `InexactRefused`; interval mode refuses
 /// tanh with `OutsideDomain`.
 #[pyfunction]
-#[pyo3(signature = (net, x, mode = "exact", radius = None))]
+#[pyo3(signature = (net, x, mode = None, radius = None))]
 fn net_forward<'py>(
     py: Python<'py>,
     net: &PyNetwork,
     x: Vec<Exact>,
-    mode: &str,
+    mode: Option<&str>,
     radius: Option<Exact>,
 ) -> PyResult<Vec<Bound<'py, PyAny>>> {
     let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
-    let mode = net::Mode::named(mode, radius.map(|r| r.0)).map_err(refused)?;
+    let mode = net::Mode::named(mode.unwrap_or("exact"), radius.map(|r| r.0)).map_err(refused)?;
     match net::evaluate(&net.0, &x, mode).map_err(refused)? {
         net::Outputs::Exact(out) => fractions(py, &out),
         net::Outputs::Float(out) => out
@@ -4114,15 +4129,15 @@ fn net_decide(net: &PyNetwork, x: Vec<Exact>) -> PyResult<usize> {
 /// A negative margin, a network with one output and interval mode are refused with
 /// `OutsideDomain`.
 #[pyfunction]
-#[pyo3(signature = (net, x, margin, mode = "exact"))]
+#[pyo3(signature = (net, x, margin, mode = None))]
 fn net_decide_or_abstain(
     net: &PyNetwork,
     x: Vec<Exact>,
     margin: Exact,
-    mode: &str,
+    mode: Option<&str>,
 ) -> PyResult<Option<usize>> {
     let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
-    let mode = net::Mode::named(mode, None).map_err(refused)?;
+    let mode = net::Mode::named(mode.unwrap_or("exact"), None).map_err(refused)?;
     net::decide_or_abstain(&net.0, &x, &margin.0, mode).map_err(refused)
 }
 
@@ -4133,17 +4148,17 @@ fn net_decide_or_abstain(
 /// `exact` or `float`. A negative margin, an index past the outputs, an index given twice and
 /// interval mode are refused with `OutsideDomain`.
 #[pyfunction]
-#[pyo3(signature = (net, x, legal, margin, mode = "exact"))]
+#[pyo3(signature = (net, x, legal, margin, mode = None))]
 fn net_decide_or_abstain_among(
     net: &PyNetwork,
     x: Vec<Exact>,
     legal: Vec<Count<usize>>,
     margin: Exact,
-    mode: &str,
+    mode: Option<&str>,
 ) -> PyResult<Option<usize>> {
     let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
     let legal: Vec<usize> = legal.into_iter().map(|i| i.0).collect();
-    let mode = net::Mode::named(mode, None).map_err(refused)?;
+    let mode = net::Mode::named(mode.unwrap_or("exact"), None).map_err(refused)?;
     net::decide_or_abstain_among(&net.0, &x, &legal, &margin.0, mode).map_err(refused)
 }
 
@@ -4224,22 +4239,30 @@ fn text_parse(text: &str) -> PyResult<PyNetwork> {
 
 /// Writes a network as text: `layout="dense"` or `"sparse"`; `decimals=d` rounds to d digits.
 #[pyfunction]
-#[pyo3(signature = (net, layout = "dense", decimals = None))]
-fn text_render(net: &PyNetwork, layout: &str, decimals: Option<Count<u32>>) -> PyResult<String> {
+#[pyo3(signature = (net, layout = None, decimals = None))]
+fn text_render(
+    net: &PyNetwork,
+    layout: Option<&str>,
+    decimals: Option<Count<u32>>,
+) -> PyResult<String> {
     Ok(text::render(
         &net.0,
-        layout.parse().map_err(refused)?,
+        choice::<text::Layout>(layout)?,
         decimals.map(|d| d.0).into(),
     ))
 }
 
-/// The length of a network's text, in characters.
+/// The length of a network's text, in characters. `layout` is `"dense"` when none is given.
 #[pyfunction]
-#[pyo3(signature = (net, layout = "dense", decimals = None))]
-fn text_length(net: &PyNetwork, layout: &str, decimals: Option<Count<u32>>) -> PyResult<usize> {
+#[pyo3(signature = (net, layout = None, decimals = None))]
+fn text_length(
+    net: &PyNetwork,
+    layout: Option<&str>,
+    decimals: Option<Count<u32>>,
+) -> PyResult<usize> {
     Ok(text::length(
         &net.0,
-        layout.parse().map_err(refused)?,
+        choice::<text::Layout>(layout)?,
         decimals.map(|d| d.0).into(),
     ))
 }
@@ -4980,8 +5003,8 @@ struct PyObservedFold(std::sync::Mutex<data::ObservedFold>);
 #[pymethods]
 impl PyObservedFold {
     #[new]
-    #[pyo3(signature = (domain, classes, keep = "all"))]
-    fn new(domain: Vec<Vec<Exact>>, classes: Vec<String>, keep: &str) -> PyResult<Self> {
+    #[pyo3(signature = (domain, classes, keep = None))]
+    fn new(domain: Vec<Vec<Exact>>, classes: Vec<String>, keep: Option<&str>) -> PyResult<Self> {
         data::ObservedFold::new(&self::domain(domain), &classes, keep_of(keep)?)
             .map(|f| Self(std::sync::Mutex::new(f)))
             .map_err(refused)
@@ -5850,6 +5873,7 @@ fn session_over() -> PyErr {
 /// `view` to the programmer, `offer` the candidates it sends and `score` them in any order or at
 /// once, then `submit` its answer for its `Outcome`. The session holds
 /// the host, with the select and the report part, and nothing else reaches it.
+/// `mode` is `"exact"` when none is given.
 #[pyclass(frozen, module = "fastwsp.host.socket", name = "Session")]
 struct PySocketSession(std::sync::Mutex<Option<socket::Session>>);
 
@@ -5870,7 +5894,7 @@ impl PySocketSession {
 #[pymethods]
 impl PySocketSession {
     #[new]
-    #[pyo3(signature = (setting, task, table, parts, budget, batch = None, mode = "exact", seed = None, max_params = None))]
+    #[pyo3(signature = (setting, task, table, parts, budget, batch = None, mode = None, seed = None, max_params = None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         setting: &str,
@@ -5879,12 +5903,12 @@ impl PySocketSession {
         parts: &PySplit,
         budget: &PyBudget,
         batch: Option<&PyBatch>,
-        mode: &str,
+        mode: Option<&str>,
         seed: Option<Count<u64>>,
         max_params: Option<Count<u128>>,
     ) -> PyResult<Self> {
         let setting: socket::Setting = setting.parse().map_err(refused)?;
-        let mode: net::Mode = mode.parse().map_err(refused)?;
+        let mode: net::Mode = mode.unwrap_or("exact").parse().map_err(refused)?;
         let host = oracle::Host::new(
             &table.0,
             parts.0.clone(),
@@ -6197,17 +6221,17 @@ impl PyHost {
 #[pymethods]
 impl PyHost {
     #[new]
-    #[pyo3(signature = (table, parts, budget, batch = None, mode = "exact", seed = None, max_params = None))]
+    #[pyo3(signature = (table, parts, budget, batch = None, mode = None, seed = None, max_params = None))]
     fn new(
         table: &PyTable,
         parts: &PySplit,
         budget: &PyBudget,
         batch: Option<&PyBatch>,
-        mode: &str,
+        mode: Option<&str>,
         seed: Option<Count<u64>>,
         max_params: Option<Count<u128>>,
     ) -> PyResult<Self> {
-        let mode: net::Mode = mode.parse().map_err(refused)?;
+        let mode: net::Mode = mode.unwrap_or("exact").parse().map_err(refused)?;
         oracle::Host::new(
             &table.0,
             parts.0.clone(),
@@ -7462,8 +7486,8 @@ struct PySelectiveFold(std::sync::Mutex<stat::SelectiveFold>);
 #[pymethods]
 impl PySelectiveFold {
     #[new]
-    #[pyo3(signature = (keep = "all"))]
-    fn new(keep: &str) -> PyResult<Self> {
+    #[pyo3(signature = (keep = None))]
+    fn new(keep: Option<&str>) -> PyResult<Self> {
         stat::SelectiveFold::new(keep_of(keep)?)
             .map(|f| Self(std::sync::Mutex::new(f)))
             .map_err(refused)
@@ -7549,8 +7573,8 @@ struct PySelectivePairedFold(std::sync::Mutex<stat::SelectivePairedFold>);
 #[pymethods]
 impl PySelectivePairedFold {
     #[new]
-    #[pyo3(signature = (keep = "all"))]
-    fn new(keep: &str) -> PyResult<Self> {
+    #[pyo3(signature = (keep = None))]
+    fn new(keep: Option<&str>) -> PyResult<Self> {
         stat::SelectivePairedFold::new(keep_of(keep)?)
             .map(|f| Self(std::sync::Mutex::new(f)))
             .map_err(refused)
@@ -7701,10 +7725,15 @@ impl PyReply {
 /// `decide`'s class, with `tie` when the two largest outputs are equal. `mode` is `exact` or
 /// `float`. Refused as `decide_or_abstain` refuses.
 #[pyfunction]
-#[pyo3(signature = (net, x, margin, mode = "exact"))]
-fn stat_reply(net: &PyNetwork, x: Vec<Exact>, margin: Exact, mode: &str) -> PyResult<PyReply> {
+#[pyo3(signature = (net, x, margin, mode = None))]
+fn stat_reply(
+    net: &PyNetwork,
+    x: Vec<Exact>,
+    margin: Exact,
+    mode: Option<&str>,
+) -> PyResult<PyReply> {
     let x: Vec<num::Rational> = x.into_iter().map(|v| v.0).collect();
-    let mode = net::Mode::named(mode, None).map_err(refused)?;
+    let mode = net::Mode::named(mode.unwrap_or("exact"), None).map_err(refused)?;
     stat::reply(&net.0, &x, &margin.0, mode)
         .map(PyReply)
         .map_err(refused)
@@ -7818,8 +7847,8 @@ impl PySelectiveLeanFold {
 #[pymethods]
 impl PySelectiveLeanFold {
     #[new]
-    #[pyo3(signature = (keep = "all"))]
-    fn new(keep: &str) -> PyResult<Self> {
+    #[pyo3(signature = (keep = None))]
+    fn new(keep: Option<&str>) -> PyResult<Self> {
         stat::SelectiveLeanFold::keeping(keep_of(keep)?)
             .map(|f| Self(std::sync::Mutex::new(f)))
             .map_err(refused)
@@ -7982,7 +8011,7 @@ fn stat_selective_lean_paired(
     key: Vec<Count<usize>>,
     order: &str,
 ) -> PyResult<PySelectiveLeanPaired> {
-    let order: stat::PairOrder = order.parse().map_err(refused)?;
+    let order = chosen::<stat::PairOrder>(order)?;
     stat::selective_lean_paired(&replies(&a), &replies(&b), &keys(key), order)
         .map(PySelectiveLeanPaired)
         .map_err(refused)
@@ -8476,16 +8505,7 @@ fn repair_winnow(
     variant: &str,
     passes: Count<usize>,
 ) -> PyResult<PyLearned> {
-    let variant = match variant {
-        "eliminate" => repair::Winnow::Eliminate,
-        "demote" => repair::Winnow::Demote,
-        other => {
-            return Err(refused(fastwsp::Error::OutsideDomain {
-                operation: "Winnow",
-                reason: format!("{other:?} is not a variant: eliminate or demote"),
-            }))
-        }
-    };
+    let variant = chosen::<repair::Winnow>(variant)?;
     repair::winnow(&labelled(points), alpha.0, theta.0, variant, passes.0)
         .map(PyLearned)
         .map_err(refused)
@@ -8648,6 +8668,7 @@ impl PyLedger {
 
 /// An oracle session that records itself in a ledger: `evaluate(answer)` and `report(answer)` as
 /// the oracle answers them, `ledger` so far, and `finish()`, which ends and returns the ledger.
+/// `mode` is `"exact"` when none is given.
 #[pyclass(frozen, module = "fastwsp.measure.ledger", name = "Session")]
 struct PySession(std::sync::Mutex<Option<ledger::Session>>);
 
@@ -8670,19 +8691,19 @@ impl PySession {
 #[pymethods]
 impl PySession {
     #[new]
-    #[pyo3(signature = (task, seed, budget, batch = None, mode = "exact", rule = None, view = None, before = None))]
+    #[pyo3(signature = (task, seed, budget, batch = None, mode = None, rule = None, view = None, before = None))]
     #[allow(clippy::too_many_arguments)]
     fn new(
         task: &str,
         seed: Count<u64>,
         budget: &PyBudget,
         batch: Option<&PyBatch>,
-        mode: &str,
+        mode: Option<&str>,
         rule: Option<&PySuccessRule>,
         view: Option<String>,
         before: Option<Count<u64>>,
     ) -> PyResult<Self> {
-        let mode: net::Mode = mode.parse().map_err(refused)?;
+        let mode: net::Mode = mode.unwrap_or("exact").parse().map_err(refused)?;
         let (seed, batch) = (seed::Seed(seed.0), batch.map(|b| b.0));
         let declared = ledger::Declared {
             rule: rule.map(|r| r.0.clone()),

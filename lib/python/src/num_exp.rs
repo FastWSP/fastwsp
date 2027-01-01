@@ -1,7 +1,7 @@
 //! The binding of `fastwsp::ground::num`'s exponential in fixed point (NUM-EXP-FIXED).
 
 use super::wide::{int, integer};
-use super::{fraction, refused, Count, Exact};
+use super::{choice, fraction, refused, Count, Exact};
 use fastwsp::ground::num;
 use fastwsp::ground::wide::MAX_LIMBS;
 use pyo3::prelude::*;
@@ -117,18 +117,6 @@ fn verdict_of(word: &str) -> PyResult<num::ExpVerdict> {
     }
 }
 
-/// What a decision does past its budget, from its word.
-fn end_of(word: &str) -> PyResult<num::BudgetEnd> {
-    match word {
-        "refuse" => Ok(num::BudgetEnd::Refuse),
-        "undecided" => Ok(num::BudgetEnd::Undecided),
-        _ => Err(refused(fastwsp::Error::OutsideDomain {
-            operation: "the end of a budget",
-            reason: format!("{word:?} is not \"refuse\" or \"undecided\""),
-        })),
-    }
-}
-
 #[pymethods]
 impl PyExpBelow {
     #[new]
@@ -216,9 +204,14 @@ fn num_verify_exp_fixed(x: Exact, enclosure: &PyExpFixed) -> PyResult<Vec<String
 /// Whether `exp(x) < q`, decided by an enclosure that clears `q`, at 64, 128, … places up to
 /// `budget` evaluations; past the budget `end` is `"refuse"` (the default) or `"undecided"`.
 #[pyfunction]
-#[pyo3(signature = (x, q, budget, end = "refuse"))]
-fn num_exp_below(x: Exact, q: Exact, budget: Count<u32>, end: &str) -> PyResult<PyExpBelow> {
-    let end = end_of(end)?;
+#[pyo3(signature = (x, q, budget, end = None))]
+fn num_exp_below(
+    x: Exact,
+    q: Exact,
+    budget: Count<u32>,
+    end: Option<&str>,
+) -> PyResult<PyExpBelow> {
+    let end = choice::<num::BudgetEnd>(end)?;
     num::exp_below(&x.0, &q.0, budget.0, end)
         .map(PyExpBelow)
         .map_err(refused)

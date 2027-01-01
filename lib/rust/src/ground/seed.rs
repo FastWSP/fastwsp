@@ -513,6 +513,16 @@ pub enum Scale {
     Exp,
 }
 
+impl crate::Choice for Scale {
+    const OPERATION: &'static str = OP_CHOICE;
+    const ALL: &'static [Self] = &Self::ALL;
+    const WORDS: &'static [&'static str] = &["plain", "exp"];
+
+    fn read(word: &str) -> Result<Self, crate::Error> {
+        Scale::read(word)
+    }
+}
+
 impl Scale {
     /// The two scales, in this order.
     pub const ALL: [Scale; 2] = [Scale::Plain, Scale::Exp];

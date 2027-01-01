@@ -572,12 +572,23 @@ pub fn parse(text: &str) -> Result<Network<Rational>, Error> {
 }
 
 /// How a network is written.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Layout {
     /// Two statements a layer, `W` and `b`, each with the whole list of values.
+    #[default]
     Dense,
     /// One statement for each non-zero weight: layer by layer, `W` row by row, then `b`.
     Sparse,
+}
+
+impl crate::Choice for Layout {
+    const OPERATION: &'static str = "rendering a network";
+    const ALL: &'static [Self] = &[Self::Dense, Self::Sparse];
+    const WORDS: &'static [&'static str] = &["dense", "sparse"];
+
+    fn read(word: &str) -> Result<Self, crate::Error> {
+        word.parse()
+    }
 }
 
 impl std::str::FromStr for Layout {

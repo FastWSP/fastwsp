@@ -542,6 +542,16 @@ pub enum Method {
     Webster,
 }
 
+impl crate::Choice for Method {
+    const OPERATION: &'static str = APPORTIONMENT;
+    const ALL: &'static [Self] = &Self::ALL;
+    const WORDS: &'static [&'static str] = &["hamilton", "jefferson", "webster"];
+
+    fn read(word: &str) -> Result<Self, crate::Error> {
+        Method::read(word)
+    }
+}
+
 impl Method {
     /// Every method, in declaration order.
     pub const ALL: [Method; 3] = [Self::Hamilton, Self::Jefferson, Self::Webster];

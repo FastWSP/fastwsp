@@ -188,6 +188,7 @@
 // On docs.rs only: each item behind a feature is marked with the feature it needs.
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+pub mod choice;
 pub mod error;
 pub mod registry;
 
@@ -199,6 +200,7 @@ pub mod make;
 pub mod measure;
 pub mod search;
 
+pub use choice::Choice;
 pub use error::Error;
 pub use registry::CAPABILITIES;
 

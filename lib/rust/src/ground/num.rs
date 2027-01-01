@@ -284,10 +284,11 @@ impl Rational {
         }
     }
 
-    /// A double near the value, within three units in the last place: the numerator and the
-    /// denominator are each rounded once, and their quotient once more, so it can be more than
-    /// two units away (`1252281126245216946637/9938239455012149` is 2.19). Where both are below
-    /// `2^53` they are exact, and it is the nearest double.
+    /// A double near the value, within three units in the last place, of the double and of the
+    /// value's binade alike, as [`float_error`](crate::ground::wide::float_error) measures them:
+    /// the numerator and the denominator are each rounded once, and their quotient once more, so
+    /// it can be more than two units away (`1252281126245216946637/9938239455012149` is 2.19 in
+    /// both). Where both are below `2^53` they are exact, and it is the nearest double.
     pub fn to_f64(&self) -> f64 {
         self.num as f64 / self.den as f64
     }
@@ -1711,6 +1712,12 @@ pub enum BudgetEnd {
     Refuse,
     /// Past the budget, [`ExpVerdict::Undecided`] with the last enclosure.
     Undecided,
+}
+
+impl crate::Choice for BudgetEnd {
+    const OPERATION: &'static str = "the end of a budget";
+    const ALL: &'static [Self] = &[Self::Refuse, Self::Undecided];
+    const WORDS: &'static [&'static str] = &["refuse", "undecided"];
 }
 
 /// Two whole numbers that hold `exp(x)` at `places` binary places, `lo / 2^places <= exp(x) <=

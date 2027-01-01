@@ -221,12 +221,12 @@ class Rules(unittest.TestCase):
             if rng.random() < 0.3 and m > 1:  # a row that repeats another, so that the rank falls short
                 entries[n * (m - 1):] = entries[:n]
             a = Matrix(m, n, entries)
-            first, fewest = eliminate(a), eliminate(a, "fewest_bits")
+            first, fewest = eliminate(a, None), eliminate(a, "fewest_bits")
             self.assertEqual(invariants(first), invariants(fewest))
             holds(self, a, first)
             holds(self, a, fewest)
             b = [rng.randint(-9, 9) for _ in range(m)]
-            x, y = solve(a, b), solve(a, b, "fewest_bits")
+            x, y = solve(a, b, None), solve(a, b, "fewest_bits")
             self.assertEqual(x.is_solved, y.is_solved)
             if x.is_solved:
                 self.assertEqual(x, y)

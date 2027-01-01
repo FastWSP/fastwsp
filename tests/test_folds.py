@@ -72,8 +72,8 @@ def counters(fold):
 class Agreement(unittest.TestCase):
     def test_a_fold_is_agreement_over_the_points_it_keeps(self):
         t, broken = d5()
-        for mode in ("exact", "float"):
-            one = AgreementFold(broken, mode)
+        for mode in ("exact", "float", None):
+            one = AgreementFold(broken, mode, None)
             for x, y in t.points:
                 one.add(x, y)
             self.assertEqual(one.result(), agreement(broken, t.points, mode))

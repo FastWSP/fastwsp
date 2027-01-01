@@ -1242,6 +1242,54 @@ def wide_rounding():
     return wholes, places, quotients, hosts, refusals
 
 
+@case("ground.wide.float_steps", "ground.wide.check_float_steps", "ground.wide.float_error",
+      "ground.wide.check_float_error",
+      needs=("ground.wide.WideRational.to_f64", "ground.wide.WideRational.whole", "ground.wide.WideRational.round_to",
+             "ground.wide.WideInteger.div_rem_rounded"))
+def wide_ulps():
+    import math
+    import struct
+    from fastwsp.ground.wide import (WideInteger, WideRational, check_float_error, check_float_steps, float_error,
+                                     float_steps)
+
+    def refused(call):
+        try:
+            return call()
+        except fastwsp.Refused as e:
+            return f"!{type(e).__name__}: {e}"
+
+    def double(b):
+        return struct.unpack("<d", struct.pack("<Q", b))[0]
+
+    ends = (0.0, -0.0, 5e-324, -5e-324, 1.0, 1.0000000000000002, 0.1, 0.2, -1.0, 1.7976931348623157e308, math.inf,
+            -math.inf, double(0x0010000000000000), double(0x000fffffffffffff))
+    steps = []
+    for a, b in zip(ends, ends[1:] + ends[:1]):
+        for zeros in ("same", "apart"):
+            s = float_steps(a, b, zeros)
+            steps.append((s, check_float_steps(a, b, s, zeros), check_float_steps(a, b, s + 1, zeros)))
+    errors = []
+    for v, c in ((WideRational(1252281126245216946637, 9938239455012149), double(0x40fec3655a9483fd)),
+                 (WideRational(1, 10), 0.1), (WideRational(2**53 - 1, 2**53), 1.0),
+                 (WideRational(3 * 2**54 - 1, 3 * 2**54), 1.0), (WideRational(1, 2**1075, 64), 0.0),
+                 (WideRational(-1, 3), -0.3333333333333333)):
+        for unit in ("exact", "claim_ulp", "value_ulp"):
+            e = float_error(v, c, unit)
+            errors.append((str(e), e.budget, check_float_error(v, c, e, unit), check_float_error(v, c, -e, unit)))
+    directions = ("away_from_zero", "nearest_away")
+    rounded = []
+    for n, d in ((5, 2), (-5, 2), (1, 3), (-7, 4), (2**53 + 1, 1), (1, 2**1075), (2**1024 - 2**970, 1)):
+        x = WideRational(n, d, 64)
+        rounded.append(([str(refused(lambda: x.to_f64(r, "extended"))) for r in directions],
+                        [str(x.whole(r)) for r in directions], [str(x.round_to(1, r)) for r in directions],
+                        [str(WideInteger(n).div_rem_rounded(WideInteger(3), r).quotient) for r in directions]))
+    refusals = [refused(lambda: float_steps(math.nan, 1.0)), refused(lambda: check_float_steps(1.0, math.nan, 0)),
+                refused(lambda: float_steps(1.0, 2.0, "both")), refused(lambda: float_error(1, math.inf)),
+                refused(lambda: float_error(WideRational(1, 3, 16), 5e-324, "claim_ulp")),
+                refused(lambda: check_float_error(1, 1.0, 0, "ulp")), refused(lambda: float_steps(1, 2.0))]
+    return steps, errors, rounded, refusals
+
+
 @case("ground.wide.Elimination", "ground.wide.Matrix", "ground.wide.Solution", "ground.wide.eliminate",
       "ground.wide.solve", "ground.wide.verify_elimination", "ground.wide.verify_solution")
 def wide_matrix():

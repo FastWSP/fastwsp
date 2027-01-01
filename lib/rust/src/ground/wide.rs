@@ -1678,8 +1678,11 @@ pub fn check_nearest(value: &WideRational, claimed: f64) -> Result<bool, Error> 
 /// quotient, as [`WideRational::whole`], [`WideRational::round_to`] and
 /// [`WideInteger::div_rem_rounded`] take it and [`check_whole`], [`check_rounded`] and
 /// [`check_division_rounded`] hold it, the floor, the ceiling, the truncation and the nearest
-/// whole number with a tie to the even one, as Boute (1992, p. 131) states the four. The default
-/// is `NearestEven`, the rounding of [`WideRational::nearest_f64`] and of `Rational::round`.
+/// whole number with a tie to the even one, as Boute (1992, p. 131) states the four. Two more
+/// reach both: away from zero, the mode Brent and Zimmermann name beside the four (p. 87), and
+/// the nearest with a tie away from zero, the rounding Goldberg (1991) sets against a tie to the
+/// even one. The default is `NearestEven`, the rounding of [`WideRational::nearest_f64`] and of
+/// `Rational::round`.
 ///
 /// # Example
 ///
@@ -1691,6 +1694,8 @@ pub fn check_nearest(value: &WideRational, claimed: f64) -> Result<bool, Error> 
 /// assert_eq!(bits(Rounding::Floor)?, 0xbfd5_5555_5555_5556);
 /// assert_eq!(bits(Rounding::Ceiling)?, 0xbfd5_5555_5555_5555);
 /// assert_eq!(bits(Rounding::TowardsZero)?, bits(Rounding::Ceiling)?);
+/// assert_eq!(bits(Rounding::AwayFromZero)?, bits(Rounding::Floor)?);
+/// assert_eq!(bits(Rounding::NearestAway)?, bits(Rounding::NearestEven)?);
 /// assert_eq!(Rounding::default(), Rounding::NearestEven);
 /// # Ok::<(), fastwsp::Error>(())
 /// ```
@@ -1707,6 +1712,30 @@ pub enum Rounding {
     Ceiling,
     /// Towards zero: `Floor` for a value at or above zero, `Ceiling` for one below it.
     TowardsZero,
+    /// Away from zero: `Ceiling` for a value above zero, `Floor` for one below it.
+    AwayFromZero,
+    /// The nearest, and of two equally near the one farther from zero.
+    NearestAway,
+}
+
+impl crate::Choice for Rounding {
+    const OPERATION: &'static str = "a rounding";
+    const ALL: &'static [Self] = &[
+        Self::NearestEven,
+        Self::Floor,
+        Self::Ceiling,
+        Self::TowardsZero,
+        Self::AwayFromZero,
+        Self::NearestAway,
+    ];
+    const WORDS: &'static [&'static str] = &[
+        "nearest_even",
+        "floor",
+        "ceiling",
+        "towards_zero",
+        "away_from_zero",
+        "nearest_away",
+    ];
 }
 
 /// What a rounding gives where its result, the exponent unbounded, passes the largest finite
@@ -1736,13 +1765,20 @@ pub enum Edge {
     /// Refused with `Overflow`, operation "the nearest float".
     #[default]
     Refuse,
-    /// The directions read on the floats with −∞ and +∞ added: `NearestEven` gives the infinity of
-    /// the value's sign, `Floor` the largest of them at or below the value, `Ceiling` the
-    /// smallest at or above it, and `TowardsZero` the largest finite float of the value's sign.
+    /// The directions read on the floats with −∞ and +∞ added: `NearestEven`, `NearestAway` and
+    /// `AwayFromZero` give the infinity of the value's sign, `Floor` the largest of them at or
+    /// below the value, `Ceiling` the smallest at or above it, and `TowardsZero` the largest
+    /// finite float of the value's sign.
     Extended,
     /// The largest finite float with the value's sign, in every direction: a saturation, which
     /// does not hold a value past it (for `Ceiling` of a positive value it lies below the value).
     Largest,
+}
+
+impl crate::Choice for Edge {
+    const OPERATION: &'static str = "an edge";
+    const ALL: &'static [Self] = &[Self::Refuse, Self::Extended, Self::Largest];
+    const WORDS: &'static [&'static str] = &["refuse", "extended", "largest"];
 }
 
 /// The bits of the largest finite float, `2^1024 − 2^971`.
@@ -1752,10 +1788,12 @@ const LARGEST_BITS: u64 = 0x7fef_ffff_ffff_ffff;
 const INFINITE_BITS: u64 = 0x7ff0_0000_0000_0000;
 
 /// What a direction asks of the magnitude once the sign is known (Brent and Zimmermann 2010,
-/// p. 87): the nearest, cut towards zero, or lifted away from it.
+/// p. 87): the nearest with a tie to the even one, the nearest with a tie away from zero, cut
+/// towards zero, or lifted away from it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Nearest,
+    NearestAway,
     Truncate,
     Lift,
 }
@@ -1764,10 +1802,13 @@ enum Step {
 fn step_of(rounding: Rounding, negative: bool) -> Step {
     match (rounding, negative) {
         (Rounding::NearestEven, _) => Step::Nearest,
+        (Rounding::NearestAway, _) => Step::NearestAway,
         (Rounding::TowardsZero, _) | (Rounding::Floor, false) | (Rounding::Ceiling, true) => {
             Step::Truncate
         }
-        (Rounding::Floor, true) | (Rounding::Ceiling, false) => Step::Lift,
+        (Rounding::AwayFromZero, _) | (Rounding::Floor, true) | (Rounding::Ceiling, false) => {
+            Step::Lift
+        }
     }
 }
 
@@ -1831,13 +1872,17 @@ impl WideRational {
         let mut n = quotient.first().copied().unwrap_or(0);
         // The round bit and the sticky bit of the book's Table 3.1, read from the remainder: to
         // nearest, up where the doubled remainder passes the divisor, and at a tie where the
-        // quantity is odd; truncated, never; lifted, wherever the remainder is not zero.
+        // quantity is odd, or always with a tie away; truncated, never; lifted, wherever the
+        // remainder is not zero.
         let up = match step {
             Step::Nearest => match mag_cmp(&mag_add(&remainder, &remainder), &divisor) {
                 Ordering::Greater => true,
                 Ordering::Equal => n % 2 == 1,
                 Ordering::Less => false,
             },
+            Step::NearestAway => {
+                mag_cmp(&mag_add(&remainder, &remainder), &divisor) != Ordering::Less
+            }
             Step::Truncate => false,
             Step::Lift => remainder.iter().any(|&limb| limb != 0),
         };
@@ -1862,12 +1907,14 @@ impl WideRational {
     /// The float `rounding` gives for this fraction with the exponent unbounded, then `edge`
     /// where that passes the largest finite float, `MAX = 2^1024 − 2^971`.
     ///
-    /// `NearestEven` is the nearest, a tie to the even one; `Floor` the largest float at or below
-    /// the value, `Ceiling` the smallest at or above it, and `TowardsZero` the one of the two
-    /// nearer zero. The subnormal floats are kept, and a zero result has the value's sign (`+0.0`
-    /// for 0 in every direction), so `Ceiling` of a value just below zero is `-0.0`. The result
-    /// passes `MAX` exactly from `2^1024 − 2^970` for `NearestEven`, from `2^1024` for `Floor` and
-    /// `TowardsZero`, and from just above `MAX` for `Ceiling`, mirrored below zero. There,
+    /// `NearestEven` is the nearest, a tie to the even one, and `NearestAway` the nearest, a tie to
+    /// the one farther from zero; `Floor` the largest float at or below the value, `Ceiling` the
+    /// smallest at or above it, `TowardsZero` the one of the two nearer zero and `AwayFromZero`
+    /// the one farther from it. The subnormal floats are kept, and a zero result has the value's
+    /// sign (`+0.0` for 0 in every direction), so `Ceiling` of a value just below zero is `-0.0`.
+    /// The result passes `MAX` exactly from `2^1024 − 2^970` for `NearestEven` and `NearestAway`,
+    /// from `2^1024` for `Floor` and `TowardsZero`, and from just above `MAX` for `Ceiling` and
+    /// `AwayFromZero`, mirrored below zero. There,
     /// [`Edge::Refuse`] refuses with `Overflow`, [`Edge::Extended`] gives what the direction
     /// gives on the floats with the two infinities added, and [`Edge::Largest`] gives `MAX` with
     /// the value's sign. `nearest_f64()` is `to_f64(Rounding::NearestEven, Edge::Refuse)`.
@@ -2124,20 +2171,25 @@ fn claim_holds(
 ) -> Result<bool, Error> {
     let sign = value.numerator().signum();
     let negative = sign < 0;
-    // What the direction asks of |value| once its sign is known: the nearest, the float at or
-    // below |value|, or the one at or above it.
+    // What the direction asks of |value| once its sign is known: the nearest with a tie to the
+    // even one, the nearest with a tie to the larger, the float at or below |value|, or the one
+    // at or above it.
     #[derive(PartialEq)]
     enum Side {
         Near,
+        NearUp,
         Low,
         High,
     }
     let side = match (rounding, negative) {
         (Rounding::NearestEven, _) => Side::Near,
+        (Rounding::NearestAway, _) => Side::NearUp,
         (Rounding::TowardsZero, _) | (Rounding::Floor, false) | (Rounding::Ceiling, true) => {
             Side::Low
         }
-        (Rounding::Floor, true) | (Rounding::Ceiling, false) => Side::High,
+        (Rounding::AwayFromZero, _) | (Rounding::Floor, true) | (Rounding::Ceiling, false) => {
+            Side::High
+        }
     };
     // 2^k by squaring, at the ceiling.
     let two_to = |mut k: u64| -> Result<WideInteger, Error> {
@@ -2182,7 +2234,9 @@ fn claim_holds(
             ..=1022 => false,
             1025.. => true,
             _ => match side {
-                Side::Near => against(&scaled((1 << 54) - 1, 970)?) != Ordering::Less,
+                Side::Near | Side::NearUp => {
+                    against(&scaled((1 << 54) - 1, 970)?) != Ordering::Less
+                }
                 Side::Low => against(&scaled(1, 1024)?) != Ordering::Less,
                 Side::High => against(&scaled((1 << 53) - 1, 971)?) == Ordering::Greater,
             },
@@ -2208,6 +2262,7 @@ fn claim_holds(
         || (span <= -1073
             && match side {
                 Side::Near => against(&scaled(1, -1075)?) != Ordering::Greater,
+                Side::NearUp => against(&scaled(1, -1075)?) == Ordering::Less,
                 Side::Low => against(&scaled(1, -1074)?) == Ordering::Less,
                 Side::High => false,
             });
@@ -2239,6 +2294,8 @@ fn claim_holds(
     };
     Ok(match side {
         Side::Near => between(at(m - gap / 2)?, at(m + 2)?, even),
+        // The lower midpoint, in magnitude, taken; the upper one not.
+        Side::NearUp => at(m - gap / 2)? != Ordering::Less && at(m + 2)? == Ordering::Less,
         Side::Low => at(m)? != Ordering::Less && at(m + 4)? == Ordering::Less,
         Side::High => at(m - gap)? == Ordering::Greater && at(m)? != Ordering::Greater,
     })
@@ -2252,9 +2309,10 @@ fn claim_holds(
 /// order of fractions with `MAX` and with powers of two it builds by squaring, then the zeros,
 /// then any other claim `x` by its neighbours among the floats extended past `MAX` by `2^1024`:
 /// `NearestEven` exactly when `|value|` lies between the midpoints to them, on one only where the
-/// last bit of `x` is 0; `Floor` exactly when `x <= value < x⁺`, `Ceiling` exactly when `x⁻ <
-/// value <= x`, and `TowardsZero` as `Floor` at or above zero and `Ceiling` below it. It never
-/// refuses.
+/// last bit of `x` is 0; `NearestAway` exactly when `|value|` lies at or above the lower midpoint
+/// and below the upper; `Floor` exactly when `x <= value < x⁺`, `Ceiling` exactly when `x⁻ <
+/// value <= x`, `TowardsZero` as `Floor` at or above zero and `Ceiling` below it, and
+/// `AwayFromZero` as `Ceiling` at or above zero and `Floor` below it. It never refuses.
 ///
 /// # Example
 ///
@@ -2369,13 +2427,15 @@ fn rounded_quotient(
         ..
     } = long_division(n, d, 64);
     // To nearest, up where the doubled remainder passes the divisor, and at a tie where the
-    // quotient is odd; truncated, never; lifted, wherever the remainder is not zero.
+    // quotient is odd, or always with a tie away; truncated, never; lifted, wherever the
+    // remainder is not zero.
     let up = match step_of(rounding, negative) {
         Step::Nearest => match mag_cmp(&mag_add(&remainder, &remainder), d) {
             Ordering::Greater => true,
             Ordering::Equal => quotient.first().is_some_and(|&low| low % 2 == 1),
             Ordering::Less => false,
         },
+        Step::NearestAway => mag_cmp(&mag_add(&remainder, &remainder), d) != Ordering::Less,
         Step::Truncate => false,
         Step::Lift => !remainder.is_empty(),
     };
@@ -2414,7 +2474,9 @@ fn ten_to(k: u32, budget: u32) -> Result<WideInteger, Error> {
 impl WideRational {
     /// The whole number `rounding` gives of this fraction, at its budget: `Floor` the largest at
     /// or below it, `Ceiling` the smallest at or above it, `TowardsZero` the one of the two nearer
-    /// zero, and `NearestEven` the nearest, of two equally near the even one.
+    /// zero, `AwayFromZero` the one farther from it, `NearestEven` the nearest, of two equally
+    /// near the even one, and `NearestAway` the nearest, of two equally near the one farther from
+    /// zero.
     ///
     /// It is the quotient of the numerator by the denominator under that rounding, by one long
     /// division of whole numbers rounded by its remainder. It never refuses: the result is no
@@ -2494,9 +2556,11 @@ impl WideInteger {
     /// `self − divisor × quotient`, whose magnitude is below the divisor's: `Floor` takes the
     /// remainder on the divisor's side, as Python's `divmod` does; `Ceiling` on the other side;
     /// `TowardsZero` on the dividend's side, as Rust's `/` and `%` on integers and JavaScript's on
-    /// `BigInt` do; and `NearestEven` the remainder of least magnitude, of two equally small the
-    /// one whose quotient is even. [`WideInteger::div_rem`], the Euclidean division, is `Floor`
-    /// for a positive divisor and `Ceiling` for a negative one.
+    /// `BigInt` do; `AwayFromZero` on the side opposite the dividend's; `NearestEven` the
+    /// remainder of least magnitude, of two equally small the one whose quotient is even; and
+    /// `NearestAway` the remainder of least magnitude, of two equally small the one opposite the
+    /// dividend's sign. [`WideInteger::div_rem`], the Euclidean division, is `Floor` for a
+    /// positive divisor and `Ceiling` for a negative one.
     ///
     /// A divisor of zero is `OutsideDomain`, operation "wide division"; a quotient or a remainder
     /// of more limbs than the smaller budget is `BudgetSpent`, as `div_rem` refuses.
@@ -2551,10 +2615,16 @@ fn whole_i128(n: i128, d: i128, rounding: Rounding) -> i128 {
         Rounding::Floor => false,
         Rounding::Ceiling => rest != 0,
         Rounding::TowardsZero => n < 0 && rest != 0,
+        Rounding::AwayFromZero => n > 0 && rest != 0,
         Rounding::NearestEven => match rest.cmp(&(d - rest)) {
             Ordering::Less => false,
             Ordering::Greater => true,
             Ordering::Equal => floor % 2 != 0,
+        },
+        Rounding::NearestAway => match rest.cmp(&(d - rest)) {
+            Ordering::Less => false,
+            Ordering::Greater => true,
+            Ordering::Equal => n > 0,
         },
     };
     // Where it rises the rest is not zero, so d ≥ 2 and floor < n/d ≤ i128::MAX / 2.
@@ -2646,8 +2716,10 @@ fn signed_order(a: (bool, &[u64]), b: (bool, &[u64])) -> Ordering {
 /// Whether the whole number `c` is what `rounding` gives of `p / q`, for a positive `q`, by the
 /// order of fractions on products formed with no budget: `Floor` exactly when
 /// `c·q ≤ p < (c + 1)·q`, `Ceiling` when `(c − 1)·q < p ≤ c·q`, `TowardsZero` as `Floor` for
-/// `p ≥ 0` and `Ceiling` below, and `NearestEven` when `|2p − 2c·q| < q`, or `= q` with `c` even.
-/// Each condition is homogeneous in `(p, q)`, so the parts need not be in lowest terms.
+/// `p ≥ 0` and `Ceiling` below, `AwayFromZero` as `Ceiling` for `p ≥ 0` and `Floor` below,
+/// `NearestEven` when `|2p − 2c·q| < q`, or `= q` with `c` even, and `NearestAway` when
+/// `|2p − 2c·q| < q`, or `= q` with `|c|·q > |p|`. Each condition is homogeneous in `(p, q)`, so
+/// the parts need not be in lowest terms.
 fn whole_holds(p: (bool, &[u64]), q: &[u64], c: (bool, &[u64]), rounding: Rounding) -> bool {
     let cq = mag_mul(c.1, q);
     // Floor's window: c·q ≤ p < (c + 1)·q.
@@ -2667,11 +2739,16 @@ fn whole_holds(p: (bool, &[u64]), q: &[u64], c: (bool, &[u64]), rounding: Roundi
         Rounding::Ceiling => high(),
         Rounding::TowardsZero if p.0 && !p.1.is_empty() => high(),
         Rounding::TowardsZero => low(),
-        Rounding::NearestEven => {
+        Rounding::AwayFromZero if p.0 && !p.1.is_empty() => low(),
+        Rounding::AwayFromZero => high(),
+        Rounding::NearestEven | Rounding::NearestAway => {
             let (_, gap) = signed_add(p.0, p.1, !c.0, &cq);
             match mag_cmp(&mag_add(&gap, &gap), q) {
                 Ordering::Less => true,
-                Ordering::Equal => c.1.first().is_none_or(|&low| low % 2 == 0),
+                Ordering::Equal if rounding == Rounding::NearestEven => {
+                    c.1.first().is_none_or(|&low| low % 2 == 0)
+                }
+                Ordering::Equal => mag_cmp(&cq, p.1) == Ordering::Greater,
                 Ordering::Greater => false,
             }
         }
@@ -2684,8 +2761,10 @@ fn whole_holds(p: (bool, &[u64]), q: &[u64], c: (bool, &[u64]), rounding: Roundi
 /// It is written apart from the method and calls nothing of it: with `value = p/q`, it holds the
 /// claim `c` to the conditions of the direction by the order of fractions, `Floor` exactly when
 /// `c·q ≤ p < (c + 1)·q`, `Ceiling` when `(c − 1)·q < p ≤ c·q`, `TowardsZero` as `Floor` at or above
-/// zero and `Ceiling` below it, and `NearestEven` when `|2p − 2c·q| < q`, or `= q` with `c` even.
-/// The products are formed with no budget, at most `2·MAX_LIMBS + 1` limbs, so it never refuses.
+/// zero and `Ceiling` below it, `AwayFromZero` as `Ceiling` at or above zero and `Floor` below it,
+/// `NearestEven` when `|2p − 2c·q| < q`, or `= q` with `c` even, and `NearestAway` when
+/// `|2p − 2c·q| < q`, or `= q` with `|c|·q > |p|`. The products are formed with no budget, at most
+/// `2·MAX_LIMBS + 1` limbs, so it never refuses.
 ///
 /// # Example
 ///
@@ -2800,8 +2879,10 @@ pub fn check_rounded(
 ///
 /// It is written apart from the method and calls nothing of it: the remainder `r` is below the
 /// divisor `d` in magnitude and on the side of the direction, `Floor` zero or of the sign of `d`,
-/// `Ceiling` zero or of the other sign, `TowardsZero` zero or of the sign of the dividend, and
-/// `NearestEven` with `2|r| < |d|`, or `2|r| = |d|` and the quotient even; then
+/// `Ceiling` zero or of the other sign, `TowardsZero` zero or of the sign of the dividend,
+/// `AwayFromZero` zero or of the other sign, `NearestEven` with `2|r| < |d|`, or `2|r| = |d|` and
+/// the quotient even, and `NearestAway` with `2|r| < |d|`, or `2|r| = |d|` and `r` of the sign
+/// opposite the dividend's; then
 /// `dividend = d × quotient + r`, the product formed with no budget. A divisor of zero is
 /// `OutsideDomain`, operation "wide division"; it refuses nothing else.
 ///
@@ -2840,9 +2921,15 @@ pub fn check_division_rounded(
             Rounding::Floor => r.negative == divisor.negative,
             Rounding::Ceiling => r.negative != divisor.negative,
             Rounding::TowardsZero => r.negative == dividend.negative,
+            Rounding::AwayFromZero => r.negative != dividend.negative,
             Rounding::NearestEven => match mag_cmp(&mag_add(&r.limbs, &r.limbs), &divisor.limbs) {
                 Ordering::Less => true,
                 Ordering::Equal => q.limbs.first().is_none_or(|&low| low % 2 == 0),
+                Ordering::Greater => false,
+            },
+            Rounding::NearestAway => match mag_cmp(&mag_add(&r.limbs, &r.limbs), &divisor.limbs) {
+                Ordering::Less => true,
+                Ordering::Equal => r.negative != dividend.negative,
                 Ordering::Greater => false,
             },
         };
@@ -2858,6 +2945,362 @@ pub fn check_division_rounded(
         &r.limbs,
     );
     Ok(signed_order((negative, &sum), (dividend.negative, &dividend.limbs)) == Ordering::Equal)
+}
+
+/// How [`float_steps`] counts the two zeros: as one place, the default, or as two.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{float_steps, Zeros};
+///
+/// assert_eq!(float_steps(-5e-324, 5e-324, Zeros::Same)?, 2);
+/// assert_eq!(float_steps(-5e-324, 5e-324, Zeros::Apart)?, 3);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Zeros {
+    /// −0.0 and +0.0 are one place, as `==` holds them equal: from −2^−1074 to 2^−1074 is two
+    /// steps.
+    #[default]
+    Same,
+    /// −0.0 is one place below +0.0, as their bits differ: from −2^−1074 to 2^−1074 is three
+    /// steps.
+    Apart,
+}
+
+impl crate::Choice for Zeros {
+    const OPERATION: &'static str = "the zeros";
+    const ALL: &'static [Self] = &[Self::Same, Self::Apart];
+    const WORDS: &'static [&'static str] = &["same", "apart"];
+}
+
+/// The unit [`float_error`] gives an error in: the error itself, the default, or units in the
+/// last place of the claimed double or of the value.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{float_error, ErrorUnit, WideRational};
+///
+/// let tenth = WideRational::parse("1/10", 64)?;
+/// assert_eq!(float_error(&tenth, 0.1, ErrorUnit::Exact)?.to_string(), "1/180143985094819840");
+/// assert_eq!(float_error(&tenth, 0.1, ErrorUnit::ClaimUlp)?.to_string(), "2/5");
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ErrorUnit {
+    /// The claim's exact value less the value, a fraction.
+    #[default]
+    Exact,
+    /// That over the unit in the last place of the claimed double: `2^(E − 1075)` for a biased
+    /// exponent `E` from 1 to 2046, and `2^−1074` for a subnormal and for either zero.
+    ClaimUlp,
+    /// That over the unit in the last place of the binade that holds the value: `2^max(t − 52,
+    /// −1074)` for `2^t <= |v| < 2^(t+1)`, the exponent unbounded above, and `2^−1074` for 0.
+    ValueUlp,
+}
+
+impl crate::Choice for ErrorUnit {
+    const OPERATION: &'static str = "an error unit";
+    const ALL: &'static [Self] = &[Self::Exact, Self::ClaimUlp, Self::ValueUlp];
+    const WORDS: &'static [&'static str] = &["exact", "claim_ulp", "value_ulp"];
+}
+
+/// The refusal of a NaN among the doubles.
+fn no_place() -> Error {
+    Error::OutsideDomain {
+        operation: "the doubles between",
+        reason: "NaN has no place among the doubles".into(),
+    }
+}
+
+/// The place of a double among the doubles, by its 64-bit encoding (Brent and Zimmermann 2010,
+/// §3.1.5): its magnitude's bits, negated below zero, where −0.0 is +0.0's place under
+/// [`Zeros::Same`] and one below it under [`Zeros::Apart`].
+fn place(x: f64, zeros: Zeros) -> Result<i128, Error> {
+    if x.is_nan() {
+        return Err(no_place());
+    }
+    let bits = x.to_bits();
+    let magnitude = i128::from(bits & !(1 << 63));
+    Ok(match (bits >> 63 == 1, zeros) {
+        (false, _) => magnitude,
+        (true, Zeros::Same) => -magnitude,
+        (true, Zeros::Apart) => -magnitude - 1,
+    })
+}
+
+/// The signed number of doubles from `from` to `to`: the place of `to` less the place of
+/// `from`, where a place is a double's 64-bit encoding read as a whole number, its magnitude's
+/// bits negated below zero (Brent and Zimmermann 2010, §3.1.5, p. 84: "Adding 1 to this 64-bit
+/// integer yields the next double-precision number to x, away from zero"). The subnormals are
+/// counted the same way, each `2^−1074` above the last; the two infinities sit one place past
+/// the largest finite double; the two zeros are one place or two as `zeros` says.
+///
+/// It is above zero where `to` lies above `from`, and at most `2·0x7ff0_0000_0000_0000 + 1`
+/// in magnitude, from −∞ to +∞ under [`Zeros::Apart`]. A NaN at either end is `OutsideDomain`;
+/// nothing else is refused.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{float_steps, Zeros};
+///
+/// assert_eq!(float_steps(1.0, 2.0, Zeros::Same)?, 1 << 52);
+/// assert_eq!(float_steps(0.1, 0.2, Zeros::Same)?, 1 << 52);
+/// assert_eq!(float_steps(0.0, -0.0, Zeros::Same)?, 0);
+/// assert_eq!(float_steps(0.0, -0.0, Zeros::Apart)?, -1);
+/// assert_eq!(float_steps(f64::MAX, f64::INFINITY, Zeros::Same)?, 1);
+/// assert!(float_steps(f64::NAN, 1.0, Zeros::Same).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn float_steps(from: f64, to: f64, zeros: Zeros) -> Result<i128, Error> {
+    let start = place(from, zeros)?;
+    Ok(place(to, zeros)? - start)
+}
+
+/// Whether `claimed` is [`float_steps`]`(from, to, zeros)`.
+///
+/// It is written apart from the method and calls nothing of it. Each end is read by its own
+/// decoding of the bits into a sign, a binade and a significand, the sign and magnitude form
+/// `(−1)^s·m·2^e` of Brent and Zimmermann (2010, §3.1), and the doubles from +0.0 to the end's
+/// magnitude are counted binade by binade: `2^52` below the least normal (+0.0 and the
+/// subnormals), `2^52` in each normal binade below the end's, then the end's significand less
+/// `2^52` within its own, and one more for +∞ past the largest. The count is signed by the end's
+/// sign, the zeros as `zeros` says, and the difference held to `claimed`. A NaN end is
+/// `OutsideDomain`, as the method refuses it; it refuses nothing else.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_float_steps, Zeros};
+///
+/// assert!(check_float_steps(-1.0, 1.0, 9_214_364_837_600_034_816, Zeros::Same)?);
+/// assert!(check_float_steps(-1.0, 1.0, 9_214_364_837_600_034_817, Zeros::Apart)?);
+/// assert!(!check_float_steps(-1.0, 1.0, 9_214_364_837_600_034_817, Zeros::Same)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_float_steps(from: f64, to: f64, claimed: i128, zeros: Zeros) -> Result<bool, Error> {
+    // The doubles from +0.0 to an end, counted binade by binade, signed by the end's sign.
+    let counted = |x: f64| -> Result<i128, Error> {
+        let bits = x.to_bits();
+        let negative = bits >> 63 == 1;
+        let biased = i128::from((bits >> 52) & 0x7ff);
+        let fraction = i128::from(bits & ((1 << 52) - 1));
+        let binade: i128 = 1 << 52;
+        let magnitude = match biased {
+            0x7ff if fraction != 0 => {
+                return Err(Error::OutsideDomain {
+                    operation: "the doubles between",
+                    reason: "NaN has no place among the doubles".into(),
+                })
+            }
+            // +∞: the places below the least normal, the 2045 binades below the largest's, the
+            // largest's significand, 2^53 − 1, less 2^52 within its own, and one place more.
+            0x7ff => binade + 2045 * binade + (binade - 1) + 1,
+            // +0.0 and the subnormals, each 2^−1074 above the last.
+            0 => fraction,
+            // The places below the least normal, the binades below the end's, and the
+            // significand, 2^52 + fraction, less 2^52 within its own.
+            _ => {
+                let significand = binade + fraction;
+                binade + (biased - 1) * binade + (significand - binade)
+            }
+        };
+        Ok(match (negative, zeros) {
+            (false, _) => magnitude,
+            (true, Zeros::Same) => -magnitude,
+            (true, Zeros::Apart) => -magnitude - 1,
+        })
+    };
+    let start = counted(from)?;
+    Ok(counted(to)? - start == claimed)
+}
+
+/// The exponent `u` of the unit in the last place of a claimed double, `2^u`: `E − 1075` for a
+/// biased exponent `E` from 1 to 2046, and −1074 for a subnormal and for either zero (Brent
+/// and Zimmermann 2010, §3.1, p. 80: `ulp(x) = β^e` for an integer significand of `n` digits).
+fn claim_unit(claimed: f64) -> i64 {
+    let biased = (claimed.to_bits() >> 52) & 0x7ff;
+    if biased == 0 {
+        -1074
+    } else {
+        biased as i64 - 1075
+    }
+}
+
+/// The exponent `u` of the unit in the last place of the binade that holds `|v|`, `2^u`:
+/// `max(t − 52, −1074)` for `2^t <= |v| < 2^(t+1)`, with the exponent unbounded above, and
+/// −1074 for 0.
+fn value_unit(v: &WideRational) -> i64 {
+    let (p, q) = (&v.numerator.limbs, &v.denominator.limbs);
+    if p.is_empty() {
+        return -1074;
+    }
+    // 2^(k−1) < |p|/q < 2^(k+1) for k the difference of the bit lengths; t is k where |p| is at
+    // least q·2^k, and k − 1 otherwise.
+    let k = v.numerator.bits() as i64 - v.denominator.bits() as i64;
+    let at_least = if k >= 0 {
+        mag_cmp(p, &shifted_up(q, k as u64)) != Ordering::Less
+    } else {
+        mag_cmp(&shifted_up(p, k.unsigned_abs()), q) != Ordering::Less
+    };
+    let t = if at_least { k } else { k - 1 };
+    (t - 52).max(-1074)
+}
+
+/// The error of the double `claimed` against the exact `value`, in `unit`: the claim's exact
+/// value less the value, signed, above zero where the claim lies above the value, an exact
+/// fraction in lowest terms; with [`ErrorUnit::ClaimUlp`] over the unit in the last place of the
+/// claim, and with [`ErrorUnit::ValueUlp`] over that of the binade holding the value. Its
+/// magnitude in the claim's unit is Goldberg's error in units in the last place (1991, "Relative
+/// Error and Ulps"); the units are Brent and Zimmermann's (2010, §3.1, p. 80), the value's
+/// continued past the largest double with the exponent unbounded, as their rounding is first
+/// taken (§3.1.9, p. 88).
+///
+/// The result is at the value's budget. A claim that is a NaN or an infinity is
+/// `OutsideDomain`, as [`WideRational::from_f64`] refuses it; then `BudgetSpent` where the
+/// claim's exact value, the error or its quotient by the unit needs more limbs than the value's
+/// budget (a claim needs at most 17 a part).
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{float_error, ErrorUnit, WideRational};
+///
+/// let below_one = WideRational::parse("9007199254740991/9007199254740992", 64)?; // 1 − 2^−53
+/// assert_eq!(float_error(&below_one, 1.0, ErrorUnit::ClaimUlp)?.to_string(), "1/2");
+/// // The value lies in the binade below the claim's, whose unit is half the claim's.
+/// assert_eq!(float_error(&below_one, 1.0, ErrorUnit::ValueUlp)?.to_string(), "1");
+/// assert!(float_error(&below_one, f64::INFINITY, ErrorUnit::Exact).is_err());
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn float_error(
+    value: &WideRational,
+    claimed: f64,
+    unit: ErrorUnit,
+) -> Result<WideRational, Error> {
+    let budget = value.budget();
+    let error = WideRational::from_f64(claimed, budget)?.checked_sub(value)?;
+    let unit = match unit {
+        ErrorUnit::Exact => return Ok(error),
+        ErrorUnit::ClaimUlp => claim_unit(claimed),
+        ErrorUnit::ValueUlp => value_unit(value),
+    };
+    // The error over 2^unit, in lowest terms under the value's budget.
+    let (n, d) = (&error.numerator, &error.denominator);
+    if unit >= 0 {
+        lowest(
+            n.negative,
+            n.limbs.clone(),
+            shifted_up(&d.limbs, unit as u64),
+            budget,
+        )
+    } else {
+        lowest(
+            n.negative,
+            shifted_up(&n.limbs, unit.unsigned_abs()),
+            d.limbs.clone(),
+            budget,
+        )
+    }
+}
+
+/// Whether `error` is [`float_error`]`(value, claimed, unit)`.
+///
+/// It is written apart from the method and calls nothing of it. It reads the claim's exact value
+/// `m·2^k` by its own decoding of the bits, and the unit as a power `2^u`: for
+/// [`ErrorUnit::ClaimUlp`] from that decoding, for [`ErrorUnit::ValueUlp`] from the bit lengths
+/// of the value's parts and one comparison with `2^t`, each power of two built by its own
+/// squaring. Then, for `value = p/q` and `error = a/b`, it holds `a·q·2^u = b·(m·2^k·q − p)`
+/// (with `u = 0` for [`ErrorUnit::Exact`]) by products on magnitudes with no budget, both sides
+/// times one power of two that makes every exponent whole, so that it answers for every value
+/// the constructors take. A NaN or infinite claim is `OutsideDomain`, as the method refuses it;
+/// it refuses nothing else.
+///
+/// # Example
+///
+/// ```
+/// use fastwsp::ground::wide::{check_float_error, ErrorUnit, WideRational};
+///
+/// let w = |text: &str| WideRational::parse(text, 64);
+/// assert!(check_float_error(&w("1/10")?, 0.1, &w("2/5")?, ErrorUnit::ClaimUlp)?);
+/// assert!(!check_float_error(&w("1/10")?, 0.1, &w("2/5")?, ErrorUnit::Exact)?);
+/// # Ok::<(), fastwsp::Error>(())
+/// ```
+pub fn check_float_error(
+    value: &WideRational,
+    claimed: f64,
+    error: &WideRational,
+    unit: ErrorUnit,
+) -> Result<bool, Error> {
+    let bits = claimed.to_bits();
+    let negative = bits >> 63 == 1;
+    let (biased, fraction) = ((bits >> 52) & 0x7ff, bits & ((1 << 52) - 1));
+    if biased == 0x7ff {
+        return Err(Error::OutsideDomain {
+            operation: "an exact float",
+            reason: format!("{claimed} is not a finite number"),
+        });
+    }
+    // The claim (−1)^s·m·2^k, a subnormal or a zero with the least normal's k.
+    let (m, k) = if biased == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | 1 << 52, biased as i64 - 1075)
+    };
+    let m = if m == 0 { Vec::new() } else { vec![m] };
+    // 2^n by squaring.
+    let two_to = |n: i64| {
+        let (mut out, mut base, mut n) = (vec![1], vec![2], n as u64);
+        while n > 0 {
+            if n & 1 == 1 {
+                out = mag_mul(&out, &base);
+            }
+            n >>= 1;
+            if n > 0 {
+                base = mag_mul(&base, &base);
+            }
+        }
+        out
+    };
+    let (p, q) = (&value.numerator, &value.denominator);
+    let u = match unit {
+        ErrorUnit::Exact => 0,
+        ErrorUnit::ClaimUlp => k,
+        ErrorUnit::ValueUlp if p.limbs.is_empty() => -1074,
+        ErrorUnit::ValueUlp => {
+            // 2^(j−1) < |p|/q < 2^(j+1) for j the difference of the bit lengths, and t = j where
+            // |p| is at least q·2^j, j − 1 otherwise.
+            let length = |limbs: &[u64]| {
+                64 * limbs.len() as i64
+                    - limbs.last().map_or(0, |top| i64::from(top.leading_zeros()))
+            };
+            let j = length(&p.limbs) - length(&q.limbs);
+            let at_least = if j >= 0 {
+                mag_cmp(&p.limbs, &mag_mul(&q.limbs, &two_to(j))) != Ordering::Less
+            } else {
+                mag_cmp(&mag_mul(&p.limbs, &two_to(-j)), &q.limbs) != Ordering::Less
+            };
+            (if at_least { j } else { j - 1 } - 52).max(-1074)
+        }
+    };
+    // a·q·2^(u+s) = b·(m·q·2^(k+s) − p·2^s), with s making every exponent whole.
+    let s = 0.max(-u).max(-k);
+    let (a, b) = (&error.numerator, &error.denominator);
+    let left = mag_mul(&mag_mul(&a.limbs, &q.limbs), &two_to(u + s));
+    let claim = mag_mul(&mag_mul(&m, &q.limbs), &two_to(k + s));
+    let (difference_negative, difference) = signed_add(
+        negative,
+        &claim,
+        !p.negative,
+        &mag_mul(&p.limbs, &two_to(s)),
+    );
+    let right = mag_mul(&b.limbs, &difference);
+    Ok(signed_order((a.negative, &left), (difference_negative, &right)) == Ordering::Equal)
 }
 
 /// The most rows of a [`Matrix`], and the most columns: 64.
@@ -2926,6 +3369,12 @@ pub enum Pivot {
     /// The row not yet taken whose entry in the pivot column, a whole number held, has the fewest
     /// bits; of those, the first.
     FewestBits,
+}
+
+impl crate::Choice for Pivot {
+    const OPERATION: &'static str = "a pivot rule";
+    const ALL: &'static [Self] = &[Self::First, Self::FewestBits];
+    const WORDS: &'static [&'static str] = &["first", "fewest_bits"];
 }
 
 /// A matrix of wide fractions, every entry held at one budget of at most [`MAX_MATRIX_LIMBS`].
@@ -5729,11 +6178,13 @@ mod tests {
         }
     }
 
-    const DIRECTIONS: [Rounding; 4] = [
+    const DIRECTIONS: [Rounding; 6] = [
         Rounding::NearestEven,
         Rounding::Floor,
         Rounding::Ceiling,
         Rounding::TowardsZero,
+        Rounding::AwayFromZero,
+        Rounding::NearestAway,
     ];
     const EDGES: [Edge; 3] = [Edge::Refuse, Edge::Extended, Edge::Largest];
     const MAX_BITS: u64 = 0x7fef_ffff_ffff_ffff;
@@ -6066,8 +6517,9 @@ mod tests {
 
     #[test]
     fn each_direction_passes_the_largest_float_at_its_threshold() {
-        // For v > 0 the result passes MAX from 2^1024 − 2^970 (NearestEven), 2^1024 (Floor and
-        // TowardsZero) and just above MAX (Ceiling); mirrored below zero. A hair either side of
+        // For v > 0 the result passes MAX from 2^1024 − 2^970 (NearestEven and NearestAway),
+        // 2^1024 (Floor and TowardsZero) and just above MAX (Ceiling and AwayFromZero); mirrored
+        // below zero. A hair either side of
         // each threshold, under every edge, held by the method and by both checkers.
         let hair = times_two_to(1, -1200);
         let thresholds = [
@@ -6082,7 +6534,7 @@ mod tests {
                 (v.clone(), false)
             };
             match (d, negative) {
-                (Rounding::NearestEven, _) => a >= thresholds[1],
+                (Rounding::NearestEven | Rounding::NearestAway, _) => a >= thresholds[1],
                 (Rounding::TowardsZero, _)
                 | (Rounding::Floor, false)
                 | (Rounding::Ceiling, true) => a >= thresholds[2],
@@ -6210,7 +6662,8 @@ mod tests {
                 x == f64::INFINITY || (x != f64::NEG_INFINITY && exact(x) >= v)
             };
             for e in EDGES {
-                let [near, floor, ceiling, zero] = DIRECTIONS.map(|d| rounded(&v, d, e));
+                let [near, floor, ceiling, zero, away, near_away] =
+                    DIRECTIONS.map(|d| rounded(&v, d, e));
                 let a = if negative { v.negated() } else { v.clone() };
                 let saturated = e == Edge::Largest && a > exact(f64::MAX);
                 // Floor and Ceiling hold the value, the nearest one of the two.
@@ -6236,8 +6689,20 @@ mod tests {
                     assert!(Some(x) == floor || Some(x) == ceiling);
                 }
                 assert_eq!(zero, if negative { ceiling } else { floor });
+                assert_eq!(away, if negative { floor } else { ceiling });
+                // The two nearest differ only at a tie, where NearestAway takes the one farther
+                // from zero.
+                if near_away != near {
+                    let (lo, hi) = (floor.unwrap(), ceiling.unwrap());
+                    let mid = exact(f64::from_bits(lo)).checked_add(&exact(f64::from_bits(hi)));
+                    assert!(mid.unwrap() == v.checked_add(&v).unwrap(), "{v}");
+                    assert_eq!(near_away, away, "{v}");
+                }
                 // The edges agree wherever Refuse gives a result.
-                for (d, got) in DIRECTIONS.iter().zip([near, floor, ceiling, zero]) {
+                for (d, got) in DIRECTIONS
+                    .iter()
+                    .zip([near, floor, ceiling, zero, away, near_away])
+                {
                     if let Some(refused_not) = rounded(&v, *d, Edge::Refuse) {
                         assert_eq!(got, Some(refused_not));
                     }
@@ -6249,6 +6714,8 @@ mod tests {
                     assert_eq!(rounded(&w, Rounding::Floor, e), flip(ceiling));
                     assert_eq!(rounded(&w, Rounding::NearestEven, e), flip(near));
                     assert_eq!(rounded(&w, Rounding::TowardsZero, e), flip(zero));
+                    assert_eq!(rounded(&w, Rounding::AwayFromZero, e), flip(away));
+                    assert_eq!(rounded(&w, Rounding::NearestAway, e), flip(near_away));
                 }
                 // The nearest is nearest_f64's under Refuse.
                 if e == Edge::Refuse {
@@ -6284,6 +6751,8 @@ mod tests {
         });
         let mut differ = 0;
         let mut count = 0;
+        let three = WideRational::parse("3", 64).unwrap();
+        let (mut largest, mut largest_at) = (WideRational::parse("0", 64).unwrap(), String::new());
         for (n, d) in extremes.into_iter().chain(seeded) {
             let r = Rational::new(n, d).unwrap();
             let wide = WideRational::from_rational(&r, 2).unwrap();
@@ -6300,6 +6769,20 @@ mod tests {
             assert!(exact(lo) <= wide && wide <= exact(hi));
             assert!(x.to_bits() == lo.to_bits() || x.to_bits() == hi.to_bits());
             let crude = r.to_f64();
+            // Within three units in the last place, of the claim and of the value.
+            let held = wide.with_budget(64).unwrap();
+            for unit in [ErrorUnit::ClaimUlp, ErrorUnit::ValueUlp] {
+                let e = float_error(&held, crude, unit).unwrap();
+                let size = if e.numerator().signum() < 0 {
+                    e.negated()
+                } else {
+                    e
+                };
+                assert!(size < three, "{r} {unit:?} {size}");
+                if size > largest {
+                    (largest, largest_at) = (size, format!("{r} in {unit:?}"));
+                }
+            }
             count += 1;
             if crude.to_bits() != x.to_bits() {
                 differ += 1;
@@ -6308,6 +6791,9 @@ mod tests {
         // Rational's to_f64 is not the nearest on a share of them: 23,043 of 100,007 in the release build.
         assert!(differ > 0 && differ < count, "{differ} of {count}");
         println!("Rational::to_f64 is not the nearest float in {differ} of {count}");
+        // The module's example, 2.19 units, is among them.
+        assert!(largest > WideRational::parse("2", 64).unwrap());
+        println!("its largest error is {largest} units, at {largest_at}");
     }
 
     #[test]
@@ -6539,12 +7025,15 @@ mod tests {
         assert_eq!(check_nearest_exact(&share, &share), Ok(false));
     }
 
-    /// The directions in the order of the worked figures: floor, ceiling, towards zero, nearest.
-    const FCTN: [Rounding; 4] = [
+    /// The directions in the order of the worked figures: floor, ceiling, towards zero, nearest;
+    /// then away from zero and the nearest with a tie away, whose worked figures are their own.
+    const FCTN: [Rounding; 6] = [
         Rounding::Floor,
         Rounding::Ceiling,
         Rounding::TowardsZero,
         Rounding::NearestEven,
+        Rounding::AwayFromZero,
+        Rounding::NearestAway,
     ];
 
     /// The worked whole numbers: the value, and its whole number in the four directions of `FCTN`.
@@ -6757,6 +7246,144 @@ mod tests {
     }
 
     #[test]
+    fn away_from_zero_and_the_nearest_with_a_tie_away_give_their_worked_figures() {
+        let (af, na) = (Rounding::AwayFromZero, Rounding::NearestAway);
+        // Whole numbers: the value, then AwayFromZero and NearestAway; 5/2 is where NearestAway
+        // and NearestEven part.
+        for (v, a, n) in [
+            ("7/2", 4, 4),
+            ("-7/2", -4, -4),
+            ("5/2", 3, 3),
+            ("-5/2", -3, -3),
+            ("1/3", 1, 0),
+            ("-1/3", -1, 0),
+            ("5/3", 2, 2),
+            ("2", 2, 2),
+            ("-2", -2, -2),
+            ("0", 0, 0),
+        ] {
+            let v = r(v);
+            for (d, c) in [(af, a), (na, n)] {
+                assert_eq!(v.whole(d), m(c), "{v} {d:?}");
+                assert_eq!(whole_of(&v.to_rational().unwrap(), d), c);
+                assert_eq!(check_whole(&v, &m(c), d), Ok(true));
+                assert_eq!(check_whole(&v, &m(c + 1), d), Ok(false));
+            }
+        }
+        assert_eq!(r("5/2").whole(Rounding::NearestEven), m(2));
+        // Decimal places: the value, the places, then the two.
+        for (v, digits, a, n) in [
+            ("1/4", 1, "3/10", "3/10"),
+            ("-1/4", 1, "-3/10", "-3/10"),
+            ("1/8", 2, "13/100", "13/100"),
+            ("1/3", 1, "2/5", "3/10"),
+            ("2/3", 3, "667/1000", "667/1000"),
+            ("1250", -2, "1300", "1300"),
+            ("-1250", -2, "-1300", "-1300"),
+        ] {
+            let v = r(v);
+            for (d, c) in [(af, r(a)), (na, r(n))] {
+                assert_eq!(v.round_to(digits, d), Ok(c.clone()), "{v} {digits} {d:?}");
+                let exact = v.to_rational().unwrap();
+                assert_eq!(round_of(&exact, digits, d), Ok(c.to_rational().unwrap()));
+                assert_eq!(check_rounded(&v, digits, &c, d), Ok(true));
+            }
+        }
+        // Quotients: dividend, divisor, then (quotient, remainder) for the two.
+        for (n, dv, a, b) in [
+            (7, 2, (4, -1), (4, -1)),
+            (-7, 2, (-4, 1), (-4, 1)),
+            (7, -2, (-4, -1), (-4, -1)),
+            (-7, -2, (4, 1), (4, 1)),
+            (1, 3, (1, -2), (0, 1)),
+            (5, 3, (2, -1), (2, -1)),
+            (-5, 3, (-2, 1), (-2, 1)),
+            (6, 2, (3, 0), (3, 0)),
+        ] {
+            for (d, (q0, r0)) in [(af, a), (na, b)] {
+                let want = Division::new(m(q0), m(r0));
+                assert_eq!(
+                    m(n).div_rem_rounded(&m(dv), d),
+                    Ok(want.clone()),
+                    "{n} {dv} {d:?}"
+                );
+                assert_eq!(check_division_rounded(&m(n), &m(dv), &want, d), Ok(true));
+            }
+        }
+        // Doubles, under Refuse: the value, then the bits of AwayFromZero and NearestAway.
+        let tiny = |count: i128, k: u64| q(&m(count), &power(k));
+        let rows = [
+            (r("1/10"), 0x3fb9_9999_9999_999a, 0x3fb9_9999_9999_999a),
+            (r("1/3"), 0x3fd5_5555_5555_5556, 0x3fd5_5555_5555_5555),
+            (r("-1/3"), 0xbfd5_5555_5555_5556, 0xbfd5_5555_5555_5555),
+            (
+                r("9007199254740993"),
+                0x4340_0000_0000_0001,
+                0x4340_0000_0000_0001,
+            ),
+            (
+                r("-9007199254740993"),
+                0xc340_0000_0000_0001,
+                0xc340_0000_0000_0001,
+            ),
+            (
+                r("9007199254740995"),
+                0x4340_0000_0000_0002,
+                0x4340_0000_0000_0002,
+            ),
+            (
+                r("9007199254740993/9007199254740992"),
+                0x3ff0_0000_0000_0001,
+                0x3ff0_0000_0000_0001,
+            ),
+            (tiny(1, 1075), 1, 1),
+            (tiny(3, 1076), 1, 1),
+            (tiny(-1, 1075), 0x8000_0000_0000_0001, 0x8000_0000_0000_0001),
+            (tiny(1, 1076), 1, 0),
+            (tiny(-1, 1076), 0x8000_0000_0000_0001, 0x8000_0000_0000_0000),
+            (r("0"), 0, 0),
+        ];
+        for (v, a, n) in &rows {
+            for (d, bits) in [(af, *a), (na, *n)] {
+                assert_eq!(rounded(v, d, Edge::Refuse), Some(bits), "{v} {d:?}");
+                assert_eq!(
+                    check_f64(v, f64::from_bits(bits), d, Edge::Refuse),
+                    Ok(true)
+                );
+                if let Ok(exact) = v.to_rational() {
+                    assert_eq!(f64_of(&exact, d).to_bits(), bits);
+                }
+            }
+        }
+        // 2^53 + 1 and 2^−1075 are ties: NearestEven takes the even neighbour, the other two the
+        // one away from zero.
+        assert_eq!(
+            rounded(&rows[3].0, Rounding::NearestEven, Edge::Refuse),
+            Some(0x4340_0000_0000_0000)
+        );
+        assert_eq!(
+            rounded(&rows[7].0, Rounding::NearestEven, Edge::Refuse),
+            Some(0)
+        );
+        // The edge: just above MAX passes it away from zero and not to nearest; at the tie
+        // 2^1024 − 2^970 the nearest of either tie passes it.
+        let just_above = times_two_to((1 << 53) - 1, 971)
+            .checked_add(&times_two_to(1, -1200))
+            .unwrap();
+        let tie = times_two_to((1 << 54) - 1, 970);
+        for (v, a, n) in [(&just_above, None, Some(MAX_BITS)), (&tie, None, None)] {
+            assert_eq!(rounded(v, af, Edge::Refuse), a);
+            assert_eq!(rounded(v, na, Edge::Refuse), n);
+            assert_eq!(
+                rounded(&v.negated(), af, Edge::Extended),
+                Some(INF_BITS | 1 << 63)
+            );
+            assert_eq!(rounded(v, af, Edge::Largest), Some(MAX_BITS));
+        }
+        assert_eq!(rounded(&tie, na, Edge::Extended), Some(INF_BITS));
+    }
+
+    #[test]
     fn the_rounding_checkers_decide_every_claim_near_the_answer() {
         for num in -40i128..=40 {
             for den in 1..=9 {
@@ -6846,7 +7473,7 @@ mod tests {
         let sample = rounding_sample(rounds, 8);
         let half = q(&m(1), &m(2));
         for v in &sample {
-            let [fl, ce, tz, ne] = FCTN.map(|rounding| v.whole(rounding));
+            let [fl, ce, tz, ne, af, na] = FCTN.map(|rounding| v.whole(rounding));
             let as_fraction = |x: &WideInteger| WideRational::integer(x);
             // L3: order.
             assert!(as_fraction(&fl) <= *v && *v <= as_fraction(&ce), "{v}");
@@ -6862,6 +7489,8 @@ mod tests {
                 }
             );
             assert!(ne == fl || ne == ce);
+            let positive = v.numerator().signum() > 0;
+            assert_eq!(af, if positive { ce.clone() } else { fl.clone() }, "{v}");
             let distance = v.checked_sub(&as_fraction(&ne)).unwrap();
             let distance = if distance.numerator().signum() < 0 {
                 distance.negated()
@@ -6871,6 +7500,9 @@ mod tests {
             assert!(distance <= half, "{v}");
             if distance == half {
                 assert_eq!(ne.limbs.first().copied().unwrap_or(0) % 2, 0, "{v}");
+                assert_eq!(na, af, "{v}");
+            } else {
+                assert_eq!(na, ne, "{v}");
             }
             // L4: sign.
             let minus = v.negated();
@@ -6878,13 +7510,19 @@ mod tests {
             assert_eq!(minus.whole(Rounding::Ceiling), fl.negated());
             assert_eq!(minus.whole(Rounding::TowardsZero), tz.negated());
             assert_eq!(minus.whole(Rounding::NearestEven), ne.negated());
+            assert_eq!(minus.whole(Rounding::AwayFromZero), af.negated());
+            assert_eq!(minus.whole(Rounding::NearestAway), na.negated());
             // L5: whole shifts.
             for k in [-3i128, -2, -1, 1, 2, 3] {
                 let shifted = v.checked_add(&WideRational::integer(&m(k))).unwrap();
                 for rounding in FCTN {
+                    let same_side = (v.numerator().signum() > 0
+                        && shifted.numerator().signum() > 0)
+                        || (v.numerator().signum() < 0 && shifted.numerator().signum() < 0);
                     let holds = match rounding {
                         Rounding::NearestEven => k % 2 == 0 || distance != half,
-                        Rounding::TowardsZero => {
+                        Rounding::NearestAway => distance != half || same_side,
+                        Rounding::TowardsZero | Rounding::AwayFromZero => {
                             (v.numerator().signum() >= 0 && shifted.numerator().signum() >= 0)
                                 || (v.numerator().signum() <= 0
                                     && shifted.numerator().signum() <= 0)
@@ -6960,9 +7598,23 @@ mod tests {
             (euclid - 1, d.unsigned_abs() - rest.unsigned_abs())
         };
         let ceiling = if above == 0 { floor } else { floor + 1 };
+        let below_zero = (n < 0) != (d < 0);
         let q = match rounding {
             Rounding::Floor => floor,
             Rounding::Ceiling => ceiling,
+            Rounding::AwayFromZero => {
+                if below_zero {
+                    floor
+                } else {
+                    ceiling
+                }
+            }
+            Rounding::NearestAway => match (2 * above).cmp(&d.unsigned_abs()) {
+                Ordering::Less => floor,
+                Ordering::Greater => ceiling,
+                Ordering::Equal if below_zero => floor,
+                Ordering::Equal => ceiling,
+            },
             Rounding::TowardsZero => {
                 if floor < 0 {
                     ceiling
@@ -7077,9 +7729,15 @@ mod tests {
                         Rounding::Floor => assert_eq!(got.remainder.signum(), d.signum()),
                         Rounding::Ceiling => assert_eq!(got.remainder.signum(), -d.signum()),
                         Rounding::TowardsZero => assert_eq!(got.remainder.signum(), n.signum()),
+                        Rounding::AwayFromZero => assert_eq!(got.remainder.signum(), -n.signum()),
                         Rounding::NearestEven => {
                             assert_ne!(mag_cmp(&mag_add(r, r), dm), Ordering::Greater)
                         }
+                        Rounding::NearestAway => match mag_cmp(&mag_add(r, r), dm) {
+                            Ordering::Less => {}
+                            Ordering::Equal => assert_eq!(got.remainder.signum(), -n.signum()),
+                            Ordering::Greater => panic!("{n} {d}"),
+                        },
                     }
                 }
                 assert_eq!(check_division_rounded(&n, &d, &got, rounding), Ok(true));
@@ -8717,6 +9375,401 @@ mod tests {
                     ".div_rem",
                 ] {
                     assert!(!checker.contains(name), "a matrix checker names {name}");
+                }
+            }
+        }
+    }
+
+    // WIDE-ULPS: the doubles between two doubles, and a double's error against a value.
+
+    const UNITS: [ErrorUnit; 3] = [ErrorUnit::Exact, ErrorUnit::ClaimUlp, ErrorUnit::ValueUlp];
+    const BOTH_ZEROS: [Zeros; 2] = [Zeros::Same, Zeros::Apart];
+
+    fn no_place_refusal() -> Error {
+        Error::OutsideDomain {
+            operation: "the doubles between",
+            reason: "NaN has no place among the doubles".into(),
+        }
+    }
+
+    #[test]
+    fn the_steps_between_two_doubles_give_their_worked_figures() {
+        let b = f64::from_bits;
+        let rows: [(f64, f64, i128, i128); 12] = [
+            (0.0, -0.0, 0, -1),
+            (-0.0, 0.0, 0, 1),
+            (0.0, 5e-324, 1, 1),
+            (-5e-324, 5e-324, 2, 3),
+            (1.0, 1.000_000_000_000_000_2, 1, 1),
+            (1.0, 2.0, 1 << 52, 1 << 52),
+            (0.1, 0.2, 1 << 52, 1 << 52),
+            (
+                -1.0,
+                1.0,
+                9_214_364_837_600_034_816,
+                9_214_364_837_600_034_817,
+            ),
+            (f64::MAX, f64::INFINITY, 1, 1),
+            (
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                18_437_736_874_454_810_624,
+                18_437_736_874_454_810_625,
+            ),
+            (f64::MIN_POSITIVE, b(0x000f_ffff_ffff_ffff), -1, -1),
+            (b(0x40fe_c365_5a94_83fb), b(0x40fe_c365_5a94_83fd), 2, 2),
+        ];
+        for (from, to, same, apart) in rows {
+            for (zeros, want) in [(Zeros::Same, same), (Zeros::Apart, apart)] {
+                assert_eq!(
+                    float_steps(from, to, zeros),
+                    Ok(want),
+                    "{from} {to} {zeros:?}"
+                );
+                assert_eq!(float_steps(to, from, zeros), Ok(-want));
+                assert_eq!(check_float_steps(from, to, want, zeros), Ok(true));
+                assert_eq!(check_float_steps(to, from, -want, zeros), Ok(true));
+                for forged in [want - 1, want + 1, -want - 1, i128::MAX, i128::MIN] {
+                    assert_eq!(check_float_steps(from, to, forged, zeros), Ok(false));
+                }
+            }
+        }
+        // A NaN at either end, of either sign and any payload, is refused by both alike, and
+        // nothing else is.
+        for x in [
+            f64::NAN,
+            -f64::NAN,
+            b(0x7ff0_0000_0000_0001),
+            b(0xfff8_0000_0000_0001),
+        ] {
+            for zeros in BOTH_ZEROS {
+                assert_eq!(float_steps(x, 1.0, zeros), Err(no_place_refusal()));
+                assert_eq!(float_steps(1.0, x, zeros), Err(no_place_refusal()));
+                assert_eq!(float_steps(x, x, zeros), Err(no_place_refusal()));
+                for claimed in [0, 1, i128::MIN] {
+                    assert_eq!(
+                        check_float_steps(x, 1.0, claimed, zeros),
+                        Err(no_place_refusal())
+                    );
+                    assert_eq!(
+                        check_float_steps(1.0, x, claimed, zeros),
+                        Err(no_place_refusal())
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_steps_keep_their_laws() {
+        let rounds = if cfg!(debug_assertions) {
+            3_000
+        } else {
+            200_000
+        };
+        let mut words = Words(2_027_010_101);
+        let mut xs = vec![
+            0.0,
+            -0.0,
+            5e-324,
+            -5e-324,
+            f64::MIN_POSITIVE,
+            -f64::MIN_POSITIVE,
+            1.0,
+            -1.0,
+            f64::MAX,
+            f64::MIN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        while xs.len() < 12 + rounds {
+            // Seeded bit patterns, a third of them near zero or near the largest.
+            let bits = match words.next() % 3 {
+                0 => words.next() & 0x800f_ffff_ffff_ffff,
+                1 => words.next() | 0x7fe0_0000_0000_0000,
+                _ => words.next(),
+            };
+            if !f64::from_bits(bits).is_nan() {
+                xs.push(f64::from_bits(bits));
+            }
+        }
+        let most = 2 * 0x7ff0_0000_0000_0000_i128 + 1;
+        for t in xs.windows(3) {
+            let (a, b, c) = (t[0], t[1], t[2]);
+            for zeros in BOTH_ZEROS {
+                let steps = |x: f64, y: f64| float_steps(x, y, zeros).unwrap();
+                let s = steps(a, b);
+                assert_eq!(steps(b, a), -s);
+                assert_eq!(s + steps(b, c), steps(a, c));
+                assert!(s.abs() <= most);
+                match a.partial_cmp(&b).unwrap() {
+                    Ordering::Less => assert!(s > 0),
+                    Ordering::Greater => assert!(s < 0),
+                    Ordering::Equal => {
+                        let same = a.to_bits() == b.to_bits() || zeros == Zeros::Same;
+                        assert_eq!(s == 0, same, "{a} {b}");
+                    }
+                }
+                assert_eq!(check_float_steps(a, b, s, zeros), Ok(true));
+                assert_eq!(check_float_steps(a, b, s + 1, zeros), Ok(false));
+                assert_eq!(check_float_steps(a, b, -s - 1, zeros), Ok(false));
+                // One step to the next double up, two from −0.0 under Apart, past +0.0.
+                if a != f64::INFINITY {
+                    let one = if a.to_bits() == (-0.0f64).to_bits() && zeros == Zeros::Apart {
+                        2
+                    } else {
+                        1
+                    };
+                    assert_eq!(steps(a, a.next_up()), one, "{a}");
+                    assert_eq!(check_float_steps(a, a.next_up(), one, zeros), Ok(true));
+                }
+            }
+        }
+        // The doubles strictly between two places, walked one at a time from the least
+        // subnormal below zero, number the steps less one.
+        let mut x: f64 = -4.0 * 5e-324;
+        let mut walked = 0;
+        while x < 4.0 * 5e-324 {
+            x = x.next_up();
+            walked += 1;
+        }
+        assert_eq!(
+            float_steps(-4.0 * 5e-324, 4.0 * 5e-324, Zeros::Same),
+            Ok(walked)
+        );
+        assert_eq!(walked, 8);
+    }
+
+    #[test]
+    fn the_error_of_a_double_gives_its_worked_figures() {
+        let b = f64::from_bits;
+        let example = "1252281126245216946637/9938239455012149";
+        let rows: [(WideRational, f64, &str, &str, &str); 6] = [
+            (
+                r(example),
+                b(0x40fe_c365_5a94_83fb),
+                "1864503952677367/682950615025504691802865664",
+                "1864503952677367/9938239455012149",
+                "1864503952677367/9938239455012149",
+            ),
+            (
+                r(example),
+                b(0x40fe_c365_5a94_83fd),
+                "21740982862701665/682950615025504691802865664",
+                "21740982862701665/9938239455012149",
+                "21740982862701665/9938239455012149",
+            ),
+            (r("1/10"), 0.1, "1/180143985094819840", "2/5", "2/5"),
+            (
+                r("9007199254740991/9007199254740992"),
+                1.0,
+                "1/9007199254740992",
+                "1/2",
+                "1",
+            ),
+            (
+                r("54043195528445951/54043195528445952"),
+                1.0,
+                "1/54043195528445952",
+                "1/12",
+                "1/6",
+            ),
+            (times_two_to(1, -1075), 0.0, "", "-1/2", "-1/2"),
+        ];
+        let hair = times_two_to(1, -3000);
+        for (value, claim, exact_text, claim_text, value_text) in rows {
+            let exact_error = if exact_text.is_empty() {
+                times_two_to(-1, -1075)
+            } else {
+                r(exact_text)
+            };
+            for (unit, want) in [
+                (ErrorUnit::Exact, exact_error),
+                (ErrorUnit::ClaimUlp, r(claim_text)),
+                (ErrorUnit::ValueUlp, r(value_text)),
+            ] {
+                let got = float_error(&value, claim, unit).unwrap();
+                assert_eq!(got, want, "{value} {claim} {unit:?}");
+                assert_eq!(got.budget(), value.budget());
+                assert_eq!(
+                    float_error(&value.negated(), -claim, unit),
+                    Ok(want.negated())
+                );
+                assert_eq!(check_float_error(&value, claim, &want, unit), Ok(true));
+                for forged in [want.negated(), want.checked_add(&hair).unwrap()] {
+                    assert_eq!(check_float_error(&value, claim, &forged, unit), Ok(false));
+                }
+            }
+        }
+        // The fourth and fifth rows are the factor of two between the units: the value lies just
+        // below 1, in the binade whose unit is half the claim's.
+        let e = float_error(&r("1/3"), 1.0 / 3.0, ErrorUnit::ClaimUlp).unwrap();
+        assert_eq!(
+            e,
+            float_error(&r("1/3"), 1.0 / 3.0, ErrorUnit::ValueUlp).unwrap()
+        );
+        assert_eq!(e, r("-1/3"));
+    }
+
+    #[test]
+    fn the_error_keeps_its_laws() {
+        let rounds = if cfg!(debug_assertions) { 30 } else { 800 };
+        let (half, one) = (r("1/2"), r("1"));
+        let hair = times_two_to(1, -3000);
+        let below = |e: &WideRational, bound: &WideRational, strict: bool| {
+            let (a, b) = (e.clone(), e.negated());
+            if strict {
+                a < *bound && b < *bound
+            } else {
+                a <= *bound && b <= *bound
+            }
+        };
+        for v in sample(rounds) {
+            let is_float = rounded(&v, Rounding::Floor, Edge::Extended)
+                == rounded(&v, Rounding::Ceiling, Edge::Extended);
+            let sign = v.numerator().signum();
+            for d in DIRECTIONS {
+                let Ok(c) = v.to_f64(d, Edge::Refuse) else {
+                    continue;
+                };
+                let exact_error = float_error(&v, c, ErrorUnit::Exact).unwrap();
+                let from = exact(c).with_budget(v.budget()).unwrap();
+                assert_eq!(exact_error, from.checked_sub(&v).unwrap());
+                let at = exact_error.numerator().signum();
+                // Zero exactly where the value is a double; of the direction's sign.
+                assert_eq!(at == 0, is_float, "{v} {d:?}");
+                match d {
+                    Rounding::Floor => assert!(at <= 0),
+                    Rounding::Ceiling => assert!(at >= 0),
+                    Rounding::TowardsZero => assert!(at * sign <= 0),
+                    Rounding::AwayFromZero => assert!(at * sign >= 0),
+                    _ => {}
+                }
+                for unit in UNITS {
+                    let e = float_error(&v, c, unit).unwrap();
+                    assert_eq!(e.numerator().signum(), at);
+                    if unit != ErrorUnit::Exact {
+                        // Within half a unit for the nearest, below one for a direction.
+                        let nearest = matches!(d, Rounding::NearestEven | Rounding::NearestAway);
+                        if nearest {
+                            assert!(below(&e, &half, false), "{v} {d:?} {unit:?} {e}");
+                        } else {
+                            assert!(below(&e, &one, true), "{v} {d:?} {unit:?} {e}");
+                        }
+                    }
+                    assert_eq!(float_error(&v.negated(), -c, unit), Ok(e.negated()));
+                    assert_eq!(check_float_error(&v, c, &e, unit), Ok(true));
+                    let forged = e.checked_add(&hair).unwrap();
+                    assert_eq!(check_float_error(&v, c, &forged, unit), Ok(false));
+                    if at != 0 {
+                        assert_eq!(check_float_error(&v, c, &e.negated(), unit), Ok(false));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_error_refuses_a_claim_that_is_no_number_and_a_claim_past_the_budget() {
+        let third = r("1/3");
+        let small = WideRational::parse("1/3", 16).unwrap();
+        for c in [f64::NAN, -f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for unit in UNITS {
+                for v in [&third, &small] {
+                    for got in [
+                        float_error(v, c, unit).map(|_| false),
+                        check_float_error(v, c, &third, unit),
+                    ] {
+                        assert!(
+                            matches!(&got, Err(Error::OutsideDomain { operation: "an exact float", reason })
+                                if reason.ends_with("is not a finite number")),
+                            "{got:?}"
+                        );
+                    }
+                }
+            }
+        }
+        // The least subnormal holds 17 limbs: past a budget of 16, answered at 17, and the
+        // checker answers at 16.
+        for unit in UNITS {
+            assert_eq!(float_error(&small, 5e-324, unit), Err(spent(16)));
+            let at17 = WideRational::parse("1/3", 17).unwrap();
+            let e = float_error(&at17, 5e-324, unit).unwrap();
+            assert_eq!(e, float_error(&third, 5e-324, unit).unwrap());
+            assert_eq!(check_float_error(&small, 5e-324, &e, unit), Ok(true));
+        }
+        // A value at one limb and a claim that fits it.
+        let tiny = WideRational::parse("1/3", 1).unwrap();
+        assert_eq!(
+            float_error(&tiny, 0.25, ErrorUnit::ClaimUlp),
+            Ok(WideRational::parse("-4503599627370496/3", 1).unwrap())
+        );
+    }
+
+    #[test]
+    fn the_error_checker_answers_at_the_ceiling() {
+        // Just above 1 by 2^−262143, and the largest whole number of 4,096 limbs.
+        let near_one = q(&power(262_143).checked_add(&m(1)).unwrap(), &power(262_143));
+        let largest = WideRational::integer(&top());
+        for (v, c) in [(near_one, 1.0), (largest, f64::MAX)] {
+            for unit in UNITS {
+                let e = float_error(&v, c, unit).unwrap();
+                assert_eq!(check_float_error(&v, c, &e, unit), Ok(true), "{unit:?}");
+                assert_eq!(check_float_error(&v, c, &e.negated(), unit), Ok(false));
+            }
+        }
+    }
+
+    #[test]
+    fn the_steps_and_error_checkers_call_nothing_of_the_methods() {
+        let source = include_str!("wide.rs");
+        for text in [
+            source.to_string(),
+            source.replace("\r\n", "\n").replace('\n', "\r\n"),
+        ] {
+            let close = if text.contains("\r\n") {
+                "\r\n}\r\n"
+            } else {
+                "\n}\n"
+            };
+            // The body of each, from its first brace, so that its own name is not read.
+            let inside = |head: &str| {
+                let start = text.find(head).expect("the checker");
+                let end = start + text[start..].find(close).expect("its end");
+                let open = start + text[start..end].find('{').expect("its body");
+                text[open..end].to_string()
+            };
+            let checkers = [
+                inside("pub fn check_float_steps("),
+                inside("pub fn check_float_error("),
+            ];
+            assert!(checkers[0].len() > 600 && checkers[1].len() > 1_500);
+            for checker in &checkers {
+                for name in [
+                    "float_steps",
+                    "float_error",
+                    "place(",
+                    "no_place",
+                    "claim_unit",
+                    "value_unit",
+                    "from_f64",
+                    "claim_of_bits",
+                    "claim_of_value",
+                    "shifted_up",
+                    "lowest",
+                    "mag_gcd",
+                    "long_division",
+                    "checked_",
+                    "from_parts",
+                    "WideRational::new",
+                    "with_budget",
+                    ".bits()",
+                    "to_f64",
+                    " as f64",
+                    "f64::from",
+                    "powi",
+                ] {
+                    assert!(!checker.contains(name), "a checker names {name}");
                 }
             }
         }

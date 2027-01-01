@@ -54,6 +54,7 @@ use fastwsp::make::{build, data, fault, grow};
 use fastwsp::measure::{ledger, oracle, rank, stat};
 use fastwsp::registry;
 use fastwsp::search::{arm, choose, repair};
+use fastwsp::Choice;
 use js_sys::{Array, BigInt, Object, Reflect, Uint8Array};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -102,6 +103,41 @@ fn refused(e: fastwsp::Error) -> JsValue {
 
 fn outside(operation: &'static str, reason: String) -> JsValue {
     refused(fastwsp::Error::OutsideDomain { operation, reason })
+}
+
+/// A choice from its word, or its default where the value is `undefined` or `null`; a word
+/// that is not one of the choice's is refused as the core's `Choice::read` refuses it.
+fn choice_in<T: Choice + Default>(v: &JsValue) -> Out<T> {
+    given(v).map_or(Ok(T::default()), chosen_in)
+}
+
+/// A choice from its word, which must be given: `undefined`, `null` and any other value that is
+/// not text are refused as a word that is not one of the choice's, the value shown in its place.
+fn chosen_in<T: Choice>(v: &JsValue) -> Out<T> {
+    if let Some(word) = v.as_string() {
+        return chosen(&word);
+    }
+    // The core's refusal names the word first, as `{word:?}`: that of the empty word, which no
+    // choice has, with the value shown in its place.
+    Err(match T::read("") {
+        Err(fastwsp::Error::OutsideDomain { operation, reason }) => {
+            match reason.strip_prefix("\"\"") {
+                Some(rest) => outside(operation, format!("{}{rest}", show(v))),
+                None => outside(operation, format!("{} is not a word", show(v))),
+            }
+        }
+        _ => outside(T::OPERATION, format!("{} is not a word", show(v))),
+    })
+}
+
+/// A choice from its word, given as text.
+fn chosen<T: Choice>(word: &str) -> Out<T> {
+    T::read(word).map_err(refused)
+}
+
+/// A choice from its word, or its default where none is given.
+fn choice<T: Choice + Default>(word: Option<String>) -> Out<T> {
+    word.map_or(Ok(T::default()), |w| chosen(&w))
 }
 
 fn overflow(operation: &'static str) -> JsValue {
@@ -971,28 +1007,32 @@ pub fn text_parse(text: &str) -> Out<JsNetwork> {
     text::parse(text).map(JsNetwork).map_err(refused)
 }
 
-fn layout(layout: Option<String>, decimals: &JsValue) -> Out<(text::Layout, Option<u32>)> {
-    let layout = layout
-        .as_deref()
-        .unwrap_or("dense")
-        .parse()
-        .map_err(refused)?;
-    let decimals = given(decimals).map(count::<u32>).transpose()?;
-    Ok((layout, decimals))
+fn decimals(decimals: &JsValue) -> Out<Option<u32>> {
+    given(decimals).map(count::<u32>).transpose()
 }
 
 /// Writes a network as text: layout `"dense"` (the default) or `"sparse"`; `decimals` rounds
 /// to that many digits.
 #[wasm_bindgen]
-pub fn text_render(net: &JsNetwork, layout: Option<String>, decimals: JsValue) -> Out<String> {
-    let (layout, decimals) = self::layout(layout, &decimals)?;
+pub fn text_render(
+    net: &JsNetwork,
+    #[wasm_bindgen(unchecked_param_type = "\"dense\" | \"sparse\" | undefined | null")]
+    layout: Option<String>,
+    decimals: JsValue,
+) -> Out<String> {
+    let (layout, decimals) = (choice::<text::Layout>(layout)?, self::decimals(&decimals)?);
     Ok(text::render(&net.0, layout, decimals.into()))
 }
 
 /// The length of a network's text, in characters.
 #[wasm_bindgen]
-pub fn text_length(net: &JsNetwork, layout: Option<String>, decimals: JsValue) -> Out<usize> {
-    let (layout, decimals) = self::layout(layout, &decimals)?;
+pub fn text_length(
+    net: &JsNetwork,
+    #[wasm_bindgen(unchecked_param_type = "\"dense\" | \"sparse\" | undefined | null")]
+    layout: Option<String>,
+    decimals: JsValue,
+) -> Out<usize> {
+    let (layout, decimals) = (choice::<text::Layout>(layout)?, self::decimals(&decimals)?);
     Ok(text::length(&net.0, layout, decimals.into()))
 }
 
@@ -3324,13 +3364,9 @@ pub fn count_compiled_size(
     steps: JsValue,
     rules: JsValue,
     actions: JsValue,
-    layout: Option<String>,
+    #[wasm_bindgen(unchecked_param_type = "\"weighted\" | \"layered\" | undefined | null")] layout: Option<String>,
 ) -> Out<JsValue> {
-    let layout = layout
-        .as_deref()
-        .unwrap_or("weighted")
-        .parse()
-        .map_err(refused)?;
+    let layout = choice::<count::Layout>(layout)?;
     count::compiled_size(
         width(&d)?,
         width(&steps)?,
@@ -3873,14 +3909,10 @@ pub fn build_compile_truth_table(
     table: JsValue,
     default: JsValue,
     actions: JsValue,
-    layout: Option<String>,
+    #[wasm_bindgen(unchecked_param_type = "\"weighted\" | \"layered\" | undefined | null")] layout: Option<String>,
     cap: JsValue,
 ) -> Out<JsNetwork> {
-    let layout = layout
-        .as_deref()
-        .unwrap_or("weighted")
-        .parse()
-        .map_err(refused)?;
+    let layout = choice::<count::Layout>(layout)?;
     let cap = given(&cap).map(count).transpose()?.unwrap_or(16);
     build::compile_truth_table(
         &indices(&table, "a truth table")?,
@@ -3944,13 +3976,9 @@ pub fn build_compile_rules(
     default: JsValue,
     actions: JsValue,
     domain: JsValue,
-    layout: Option<String>,
+    #[wasm_bindgen(unchecked_param_type = "\"weighted\" | \"layered\" | undefined | null")] layout: Option<String>,
 ) -> Out<JsNetwork> {
-    let layout = layout
-        .as_deref()
-        .unwrap_or("weighted")
-        .parse()
-        .map_err(refused)?;
+    let layout = choice::<count::Layout>(layout)?;
     build::compile_rules(
         &rules_in(&rules)?,
         count(&default)?,
@@ -6416,9 +6444,10 @@ pub fn stat_selective_lean_paired(
     a: JsValue,
     b: JsValue,
     key: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "\"right-asked-wrong\" | \"right-or-not\"")]
     order: String,
 ) -> Out<JsSelectiveLeanPaired> {
-    let order: stat::PairOrder = order.parse().map_err(refused)?;
+    let order = chosen::<stat::PairOrder>(&order)?;
     stat::selective_lean_paired(&replies(&a)?, &replies(&b)?, &keys(&key)?, order)
         .map(JsSelectiveLeanPaired)
         .map_err(refused)
@@ -8304,20 +8333,11 @@ pub fn repair_winnow(
     points: JsValue,
     alpha: JsValue,
     theta: JsValue,
-    variant: &str,
+    #[wasm_bindgen(unchecked_param_type = "\"eliminate\" | \"demote\"")] variant: &str,
     passes: JsValue,
 ) -> Out<JsLearned> {
     let points = labelled(&points, "Winnow")?;
-    let variant = match variant {
-        "eliminate" => repair::Winnow::Eliminate,
-        "demote" => repair::Winnow::Demote,
-        _ => {
-            return Err(outside(
-                "Winnow",
-                format!("the variant {variant:?} is neither \"eliminate\" nor \"demote\""),
-            ))
-        }
-    };
+    let variant = chosen::<repair::Winnow>(variant)?;
     repair::winnow(
         &points,
         exact(&alpha)?,

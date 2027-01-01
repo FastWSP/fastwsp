@@ -1,15 +1,10 @@
 //! The binding of `fastwsp::ground::token`.
 
 use super::span::{JsSpan, JsUnitIndex};
-use super::{count, frozen, list, outside, refused, show, JsSplitter, Out};
+use super::{chosen, count, frozen, list, outside, refused, show, JsSplitter, Out};
 use fastwsp::ground::{span, token};
 use js_sys::Reflect;
 use wasm_bindgen::prelude::*;
-
-/// A unit of offsets by its name: `"byte"`, `"scalar"` or `"utf16"`.
-fn token_unit(name: &str) -> Out<span::Unit> {
-    span::Unit::named(name).map_err(refused)
-}
 
 /// Pieces as the crate's intervals: an array of `Span`s, or of records with `start`, `end` and
 /// `label`. They are read through their properties, so a caller's `Span` stays usable.
@@ -56,9 +51,13 @@ impl JsTokens {
         #[wasm_bindgen(unchecked_param_type = "number")] length: JsValue,
         #[wasm_bindgen(unchecked_param_type = "readonly Span[]")] pieces: JsValue,
     ) -> Out<JsTokens> {
-        token::Tokens::new(token_unit(unit)?, count(&length)?, &token_pieces(&pieces)?)
-            .map(JsTokens)
-            .map_err(refused)
+        token::Tokens::new(
+            chosen::<span::Unit>(unit)?,
+            count(&length)?,
+            &token_pieces(&pieces)?,
+        )
+        .map(JsTokens)
+        .map_err(refused)
     }
 
     /// The unit its offsets are counted in: `"byte"`, `"scalar"` or `"utf16"`.
@@ -117,7 +116,7 @@ impl JsTokens {
         #[wasm_bindgen(unchecked_param_type = "\"byte\" | \"scalar\" | \"utf16\"")] target: &str,
     ) -> Out<JsTokens> {
         self.0
-            .convert(text, &index.0, token_unit(target)?)
+            .convert(text, &index.0, chosen::<span::Unit>(target)?)
             .map(JsTokens)
             .map_err(refused)
     }

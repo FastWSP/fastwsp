@@ -46,7 +46,7 @@ class Counts(unittest.TestCase):
 
     def test_the_signature_and_the_compiled_size(self):
         self.assertEqual(signature(self.ref), (F(31, 57), 7))
-        self.assertEqual((compiled_size(3, 2, 4, 3), compiled_size(3, 2, 4, 3, "layered")), (51, 71))
+        self.assertEqual((compiled_size(3, 2, 4, 3, None), compiled_size(3, 2, 4, 3, "layered")), (51, 71))
 
     def test_rounding_moves_a_unit_by_at_most_its_shift(self):
         # δ(‖x‖₁ + 1) with δ = 1/(2·10^decimals): (1/200)(1/2 + 3 + 1).

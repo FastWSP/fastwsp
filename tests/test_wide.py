@@ -1154,13 +1154,15 @@ def _model(x, rounding, edge):
     if x == 0:
         return 0.0
     negative, a = x < 0, abs(x)
-    away = {"nearest_even": None, "floor": negative, "ceiling": not negative, "towards_zero": False}[rounding]
+    away = {"nearest_even": None, "nearest_away": None, "floor": negative, "ceiling": not negative,
+            "towards_zero": False, "away_from_zero": True}[rounding]
     beyond, m = True, None
     if a < 2**1024:
         g, upper = _down_up(a)
         if away is None:
             low, high = a - Fraction(g), upper - a
-            up = high < low or (high == low and double_bits(g) % 2 == 1)
+            tie_up = rounding == "nearest_away" or double_bits(g) % 2 == 1
+            up = high < low or (high == low and tie_up)
         else:
             up = away and Fraction(g) != a
         beyond = up and upper == 2**1024
@@ -1469,11 +1471,11 @@ class WideFloats(unittest.TestCase):
             _w(LIMIT).to_f64()
         for call, word in [(lambda: third.to_f64("down"), "down"), (lambda: third.to_f64("Floor"), "Floor"),
                            (lambda: f64_of(1, "nearest"), "nearest"), (lambda: check_f64(third, 0.5, "up"), "up"),
-                           (lambda: check_f64_exact(third, 1, "away_from_zero"), "away_from_zero")]:
+                           (lambda: check_f64_exact(third, 1, "away"), "away")]:
             with self.assertRaises(fastwsp.OutsideDomain) as e:
                 call()
             self.assertEqual(e.exception.operation, "a rounding")
-            self.assertIn(f'"{word}" is not "nearest_even", "floor", "ceiling" or "towards_zero"', str(e.exception))
+            self.assertIn(f'"{word}" is not "nearest_even", "floor", "ceiling", "towards_zero", "away_from_zero" or "nearest_away"', str(e.exception))
         for call in (lambda: third.to_f64("floor", "saturate"), lambda: third.enclose_f64("saturate"),
                      lambda: check_f64(third, 0.5, "floor", "saturate"),
                      lambda: check_enclosure(third, 0.25, 0.5, "saturate")):
@@ -1482,6 +1484,11 @@ class WideFloats(unittest.TestCase):
             self.assertEqual(e.exception.operation, "an edge")
             self.assertIn('"saturate" is not "refuse", "extended" or "largest"', str(e.exception))
         self.assertRaises(TypeError, lambda: third.to_f64(1))
+        # None is each default: nearest_even and refuse
+        self.assertEqual((third.to_f64(None, None), third.enclose_f64(None), f64_of(Fraction(1, 3), None)),
+                         (third.nearest_f64(), third.enclose_f64(), nearest_f64_of(Fraction(1, 3))))
+        self.assertTrue(check_f64(third, 1 / 3, None, None) and check_f64_exact(third, Fraction(1 / 3), None, None))
+        self.assertTrue(check_enclosure(third, 0.3333333333333333, 0.33333333333333337, None))
 
     def test_a_share_goes_to_its_double_and_back_exactly(self):
         share = pairs_in_order([3, 2, 2, 1], [2, 1, 0]).share
@@ -1862,7 +1869,7 @@ class ReferenceDirections(unittest.TestCase):
                 with self.assertRaises(fastwsp.OutsideDomain) as e:
                     call()
                 self.assertEqual(e.exception.operation, "a rounding")
-                self.assertEqual(e.exception.reason, f'{word!r}'.replace("'", '"') + ' is not "nearest_even", "floor", "ceiling" or "towards_zero"')
+                self.assertEqual(e.exception.reason, f'{word!r}'.replace("'", '"') + ' is not "nearest_even", "floor", "ceiling", "towards_zero", "away_from_zero" or "nearest_away"')
                 self.assertEqual(said(lambda: ref.to_f64(Fraction(1), word)), ("OutsideDomain", "a rounding"))
         for word in ("Refuse", "saturate", "", "infinite"):
             for call in (lambda: x.to_f64("floor", word), lambda: x.enclose_f64(word), lambda: check_f64(x, 0.5, "floor", word),
@@ -1992,7 +1999,11 @@ def defined_whole(v, rounding):
         return ceiling
     if rounding == "towards_zero":
         return floor if v >= 0 else ceiling
+    if rounding == "away_from_zero":
+        return ceiling if v >= 0 else floor
     gap = v - floor
+    if rounding == "nearest_away":
+        return floor if gap < Fraction(1, 2) or (gap == Fraction(1, 2) and v < 0) else ceiling
     return floor if gap < Fraction(1, 2) or (gap == Fraction(1, 2) and floor % 2 == 0) else ceiling
 
 
@@ -2327,6 +2338,32 @@ class WideRound(unittest.TestCase):
 
 # ---- WIDE-ROUND and Python's protocols, against tests/reference/wide.py ----
 
+class TwoMoreDirections(unittest.TestCase):
+    def test_away_from_zero_and_the_nearest_with_a_tie_away_are_their_definitions(self):
+        # Each value at the edges and each small fraction, under every edge; the ties 2^53 + 1, 5/2 and 1/8 among them.
+        values = _at_the_edges() + [Fraction(p, q) for p in range(-9, 10) for q in (1, 2, 3, 8)] + [Fraction(2**53 + 1)]
+        for rounding in ("away_from_zero", "nearest_away"):
+            for x in values:
+                for edge in SIDES:
+                    want = _expected(x, rounding, edge)
+                    self.assertEqual(_given(lambda: _w(x).to_f64(rounding, edge)), want, (x, rounding, edge))
+                    if not isinstance(want, tuple):
+                        self.assertTrue(check_f64(_w(x), from_bits(want), rounding, edge))
+            for x in [Fraction(p, q) for p in range(-12, 13) for q in range(1, 9)]:
+                c = defined_whole(x, rounding)
+                self.assertEqual(int(_w(x).whole(rounding)), c, (x, rounding))
+                self.assertTrue(_rr_check_whole(_w(x), WideInteger(c), rounding))
+                self.assertEqual(_rr_whole_of(Rational(x.numerator, x.denominator), rounding), c)
+                self.assertEqual(Fraction(_rr_q(_w(x).round_to(1, rounding))), Fraction(defined_whole(x * 10, rounding), 10))
+            for n in range(-9, 10):
+                for d in (-4, -3, -2, 2, 3, 4):
+                    q, r = defined_quotient(n, d, rounding)
+                    got = WideInteger(n).div_rem_rounded(WideInteger(d), rounding)
+                    self.assertEqual(_rr_div(got), (q, r), (n, d, rounding))
+                    self.assertTrue(_rr_check_division(WideInteger(n), WideInteger(d), got, rounding))
+        self.assertEqual((int(_w(Fraction(5, 2)).whole("nearest_away")), int(_w(Fraction(5, 2)).whole())), (3, 2))
+
+
 from fastwsp.ground.wide import (check_division_rounded as _rr_check_division, check_rounded as _rr_check_rounded,  # noqa: E402
                                  check_whole as _rr_check_whole, round_of as _rr_round_of, whole_of as _rr_whole_of)
 
@@ -2614,11 +2651,17 @@ class ReferenceRounding(unittest.TestCase):
                  lambda w: _rr_check_whole(x, WideInteger(4), w), lambda w: _rr_check_rounded(x, 1, x, w),
                  lambda w: _rr_check_division(n, WideInteger(2), Division(WideInteger(3), WideInteger(1)), w)]
         for call in calls:
-            for word in ("", "Floor", "nearest", "away_from_zero", "nearest_even "):
+            for word in ("", "Floor", "nearest", "away", "nearest_even "):
                 self.assertEqual(built(lambda: call(word)), ("OutsideDomain", "a rounding"), word)
-            for word in (None, 1, b"floor"):
+            for word in (1, b"floor"):
                 with self.assertRaises(TypeError):
                     call(word)
+        # None is the default, nearest_even, where Python has one; the two divisions have none
+        for call in calls[:2] + calls[3:7]:
+            self.assertEqual(built(lambda: call(None)), built(lambda: call("nearest_even")))
+        for call in (calls[2], calls[7]):
+            with self.assertRaises(TypeError):
+                call(None)
         # the defaults: nearest_even where Python has one, none for the two divisions
         self.assertEqual((int(x.whole()), _rr_q(x.round_to(0)), _rr_whole_of(Rational(5, 2)), _rr_q(_rr_round_of(Rational(5, 2), 0))),
                          (4, 4, 2, 2))
@@ -2750,6 +2793,147 @@ class ForgedRoundedClaims(unittest.TestCase):
         for m in RR_WAYS:
             self.assertEqual(built(lambda: _rr_check_division(WideInteger(5), WideInteger(0), Division(WideInteger(0), WideInteger(5)), m)),
                              ("OutsideDomain", "wide division"))
+
+
+# ---- WIDE-ULPS: the doubles between two doubles, and a double's error against a value ----
+
+from fastwsp.ground.wide import check_float_error, check_float_steps, float_error, float_steps  # noqa: E402
+
+UNITS = ("exact", "claim_ulp", "value_ulp")
+STEPS = [  # from, to, under "same", under "apart"
+    (0.0, -0.0, 0, -1), (-0.0, 0.0, 0, 1), (0.0, 5e-324, 1, 1), (-5e-324, 5e-324, 2, 3),
+    (1.0, 1.0000000000000002, 1, 1), (1.0, 2.0, 2**52, 2**52), (0.1, 0.2, 2**52, 2**52),
+    (-1.0, 1.0, 9214364837600034816, 9214364837600034817), (TOP_DOUBLE, math.inf, 1, 1),
+    (-math.inf, math.inf, 18437736874454810624, 18437736874454810625),
+    (from_bits(0x0010000000000000), from_bits(0x000fffffffffffff), -1, -1),
+    (from_bits(0x40fec3655a9483fb), from_bits(0x40fec3655a9483fd), 2, 2),
+]
+
+
+def _place(x, zeros):
+    """A double's place by its definition: its bits with the sign bit cleared, negated below zero, -0.0 one below
+    +0.0 under "apart"."""
+    b = double_bits(x)
+    m = b & ~(1 << 63)
+    return m if b >> 63 == 0 else (-m if zeros == "same" else -m - 1)
+
+
+def _unit(x):
+    """The unit in the last place of the binade holding |x|, a Fraction: 2^max(t - 52, -1074) for 2^t <= |x| <
+    2^(t+1), the exponent unbounded above, and 2^-1074 for 0; for a double it is math.ulp's."""
+    x = abs(Fraction(x))
+    if x == 0:
+        return Fraction(1, 2**1074)
+    t = x.numerator.bit_length() - x.denominator.bit_length()
+    if x < Fraction(2) ** t:
+        t -= 1
+    return Fraction(2) ** max(t - 52, -1074)
+
+
+def _error(v, c, unit):
+    e = Fraction(c) - v
+    return e if unit == "exact" else e / (_unit(c) if unit == "claim_ulp" else _unit(v))
+
+
+class Ulps(unittest.TestCase):
+    def test_the_steps_between_two_doubles_are_their_places_apart(self):
+        for a, b, same, apart in STEPS:
+            for zeros, want in (("same", same), ("apart", apart)):
+                self.assertEqual(float_steps(a, b, zeros), want)
+                self.assertEqual(float_steps(b, a, zeros), -want)
+                self.assertEqual(want, _place(b, zeros) - _place(a, zeros))
+                self.assertTrue(check_float_steps(a, b, want, zeros))
+                for forged in (want + 1, want - 1, -want - 1):
+                    self.assertFalse(check_float_steps(a, b, forged, zeros))
+            self.assertEqual(float_steps(a, b), float_steps(a, b, None), same)
+            self.assertTrue(check_float_steps(a, b, same))
+        # Seeded doubles of every kind: the places, the laws, one step by math.nextafter, the checker.
+        rng = random.Random(20270101)
+        xs = [from_bits(rng.getrandbits(64)) for _ in range(3000)] + [0.0, -0.0, 5e-324, -5e-324, math.inf, -math.inf]
+        xs = [x for x in xs if not math.isnan(x)]
+        for a, b in zip(xs, xs[1:]):
+            for zeros in ("same", "apart"):
+                s = float_steps(a, b, zeros)
+                self.assertEqual(s, _place(b, zeros) - _place(a, zeros))
+                self.assertEqual(s > 0, a < b)
+                self.assertTrue(check_float_steps(a, b, s, zeros))
+                self.assertFalse(check_float_steps(a, b, s + 1, zeros))
+                if a != math.inf:
+                    up = math.nextafter(a, math.inf)
+                    one = 2 if zeros == "apart" and double_bits(a) == double_bits(-0.0) else 1
+                    self.assertEqual(float_steps(a, up, zeros), one, a)
+        # A NaN at either end is refused by both; an end that is not a float, or a wrong word, is refused.
+        for call in (lambda: float_steps(math.nan, 1.0), lambda: float_steps(1.0, -math.nan, "apart"),
+                     lambda: check_float_steps(math.nan, 1.0, 0), lambda: check_float_steps(1.0, math.nan, 0, "apart")):
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                call()
+            self.assertEqual((e.exception.operation, e.exception.reason),
+                             ("the doubles between", "NaN has no place among the doubles"))
+        for call in (lambda: float_steps(1, 2.0), lambda: check_float_steps(1.0, Fraction(2), 0)):
+            self.assertEqual(built(call), ("OutsideDomain", "a claimed float"))
+        for call in (lambda: float_steps(1.0, 2.0, "both"), lambda: check_float_steps(1.0, 2.0, 0, "Same")):
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                call()
+            self.assertEqual(e.exception.operation, "the zeros")
+            self.assertIn('is not "same" or "apart"', e.exception.reason)
+        with self.assertRaises(TypeError):
+            float_steps(1.0, 2.0, 1)
+
+    def test_the_error_of_a_double_is_its_exact_value_less_the_value_in_its_unit(self):
+        example = Fraction(1252281126245216946637, 9938239455012149)
+        rows = [  # value, claim, exact, claim_ulp, value_ulp
+            (example, from_bits(0x40fec3655a9483fb), Fraction(1864503952677367, 682950615025504691802865664),
+             Fraction(1864503952677367, 9938239455012149), Fraction(1864503952677367, 9938239455012149)),
+            (example, from_bits(0x40fec3655a9483fd), Fraction(21740982862701665, 682950615025504691802865664),
+             Fraction(21740982862701665, 9938239455012149), Fraction(21740982862701665, 9938239455012149)),
+            (Fraction(1, 10), 0.1, Fraction(1, 180143985094819840), Fraction(2, 5), Fraction(2, 5)),
+            (1 - Fraction(1, 2**53), 1.0, Fraction(1, 2**53), Fraction(1, 2), Fraction(1)),
+            (1 - Fraction(1, 3 * 2**54), 1.0, Fraction(1, 54043195528445952), Fraction(1, 12), Fraction(1, 6)),
+            (Fraction(1, 2**1075), 0.0, -Fraction(1, 2**1075), Fraction(-1, 2), Fraction(-1, 2)),
+        ]
+        for v, c, *wants in rows:
+            for unit, want in zip(UNITS, wants):
+                self.assertEqual(want, _error(v, c, unit))
+                got = float_error(v, c, unit)
+                self.assertIsInstance(got, WideRational)
+                self.assertEqual(frac(got), want)
+                self.assertEqual(frac(float_error(-v, -c, unit)), -want)
+                self.assertTrue(check_float_error(v, c, want, unit))
+                self.assertTrue(check_float_error(_w(v), c, got, unit))
+                self.assertFalse(check_float_error(v, c, want + Fraction(1, 2**3000), unit))
+            self.assertEqual(frac(float_error(v, c)), frac(float_error(v, c, None)), wants[0])
+            self.assertTrue(check_float_error(v, c, wants[0]))
+        # Every direction of small fractions and of the edges: the definition, within half a unit for the nearest
+        # and below one for the others, each checked.
+        values = _at_the_edges() + [Fraction(p, q) for p in range(-9, 10) for q in (1, 3, 7, 10)]
+        for x in values:
+            for rounding in ("nearest_even", "floor", "ceiling", "towards_zero", "away_from_zero", "nearest_away"):
+                try:
+                    c = _w(x).to_f64(rounding)
+                except fastwsp.Overflow:
+                    continue
+                for unit in UNITS:
+                    e = _error(x, c, unit)
+                    self.assertEqual(frac(float_error(_w(x), c, unit)), e, (x, rounding, unit))
+                    self.assertTrue(check_float_error(_w(x), c, e, unit))
+                    if unit != "exact":
+                        self.assertTrue(abs(e) <= Fraction(1, 2) if rounding.startswith("nearest") else abs(e) < 1)
+        # The result is at the value's budget; a claim past it, a NaN or an infinite claim, and a wrong word, are
+        # refused, and the checker answers at any budget.
+        self.assertEqual(float_error(WideRational(1, 3, 17), 5e-324).budget, 17)
+        self.assertEqual(built(lambda: float_error(WideRational(1, 3, 16), 5e-324, "claim_ulp")), ("BudgetSpent", 16))
+        self.assertTrue(check_float_error(WideRational(1, 3, 16), 5e-324, float_error(WideRational(1, 3, 17), 5e-324)))
+        for c in (math.nan, math.inf, -math.inf):
+            for call in (lambda: float_error(1, c), lambda: check_float_error(1, c, 0, "value_ulp")):
+                self.assertEqual(built(call), ("OutsideDomain", "an exact float"))
+        for call in (lambda: float_error(1, 1.0, "ulp"), lambda: check_float_error(1, 1.0, 0, "Exact")):
+            with self.assertRaises(fastwsp.OutsideDomain) as e:
+                call()
+            self.assertEqual(e.exception.operation, "an error unit")
+            self.assertIn('is not "exact", "claim_ulp" or "value_ulp"', e.exception.reason)
+        self.assertEqual(built(lambda: float_error(1, 1)), ("OutsideDomain", "a claimed float"))
+        with self.assertRaises(fastwsp.InexactRefused):
+            float_error(1.5, 1.5)
 
 
 if __name__ == "__main__":
