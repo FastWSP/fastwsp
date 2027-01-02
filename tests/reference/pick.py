@@ -20,7 +20,7 @@ from math import gcd
 
 TOP, LOW = 2**127 - 1, -(2**127)
 MAX_OPTIONS, MAX_CLAIMS, MAX_SEATS, MAX_TOTAL = 2**20, 2**16, 2**20, 2**100
-METHODS = ("hamilton", "jefferson", "webster")
+METHODS = ("hamilton", "jefferson", "webster", "adams", "dean", "huntington")
 
 
 class Refusal(Exception):
@@ -85,9 +85,24 @@ def scale(claims, seats):
     return whole, sum(whole)
 
 
-def signpost(method, k):
-    """Twice the signpost after `k` seats: Jefferson rounds down, Webster at one half."""
-    return 2 * k + 2 if method == "jefferson" else 2 * k + 1
+def rank(method, c, k):
+    """`c / D(k)` as a key that orders as the value does, with Balinski and Young's divisors: `k + 1` (Jefferson),
+    `k + 1/2` (Webster), `k` (Adams), `2k(k + 1)/(2k + 1)` (Dean) and `sqrt(k(k + 1))` (Huntington), the last by its
+    square, which orders as it does. Where `D(0)` is 0 the key is `(1, c)`, their convention that `p/0 > q/0` for
+    `p > q`; every other key is `(0, a fraction)`, and a claim of 0 is 0."""
+    if c == 0:
+        return 0, Fraction(0)
+    if method == "jefferson":
+        return 0, Fraction(c, k + 1)
+    if method == "webster":
+        return 0, Fraction(2 * c, 2 * k + 1)
+    if k == 0:
+        return 1, c
+    if method == "adams":
+        return 0, Fraction(c, k)
+    if method == "dean":
+        return 0, Fraction(c * (2 * k + 1), 2 * k * (k + 1))
+    return 0, Fraction(c * c, k * (k + 1))
 
 
 def fair(claims, seats, method, answer):
@@ -105,8 +120,8 @@ def fair(claims, seats, method, answer):
         down = [r for r, a, f in zip(left, answer, floors) if a == f]
         up = [r for r, a, f in zip(left, answer, floors) if a == f + 1]
         return not down or not up or max(down) <= min(up)
-    most = max(Fraction(c, signpost(method, a)) for c, a in zip(whole, answer))
-    least = min(Fraction(c, signpost(method, a - 1)) for c, a in zip(whole, answer) if a >= 1)
+    most = max(rank(method, c, a) for c, a in zip(whole, answer))
+    least = min(rank(method, c, a - 1) for c, a in zip(whole, answer) if a >= 1)
     return most <= least
 
 
@@ -141,7 +156,7 @@ def shares(claims, seats, method):
         sure = [c * seats // total for c in whole]
         asks = [(Fraction(c * seats % total), i) for i, c in enumerate(whole)]
     else:
-        asks = [(Fraction(c, signpost(method, k)), i) for i, c in enumerate(whole) if c > 0 for k in range(seats)]
+        asks = [(rank(method, c, k), i) for i, c in enumerate(whole) if c > 0 for k in range(seats)]
     left = seats - sum(sure)
     if left == 0:
         return tuple(sure), (), 0

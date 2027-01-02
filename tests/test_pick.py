@@ -11,7 +11,7 @@ import fastwsp
 from fastwsp.ground.pick import Decision, Rule, Shares, apportion, decide, verify_decision, verify_shares
 
 TOP, LOW = 2**127 - 1, -2**127
-METHODS = ("hamilton", "jefferson", "webster")
+METHODS = ("hamilton", "jefferson", "webster", "adams", "dean", "huntington")
 # What is not a count, with the refusal the reader of a whole number gives it.
 NOT_COUNTS = ((1.0, fastwsp.OutsideDomain), (True, fastwsp.OutsideDomain), (-1, fastwsp.OutsideDomain),
               (2**64, fastwsp.Overflow), (TOP, fastwsp.Overflow), (LOW, fastwsp.OutsideDomain))
@@ -181,7 +181,7 @@ class Apportion(unittest.TestCase):
         self.assertEqual(shared([6, 6, 2], 10, "hamilton")[0], (4, 4, 2))
         self.assertEqual(shared([6, 6, 2], 11, "hamilton")[0], (5, 5, 1))
 
-    def test_the_three_methods_differ_on_one_table_and_round_as_the_record_read_says(self):
+    def test_the_methods_give_the_tables_of_the_records_read_and_round_as_they_say(self):
         claims = [46000, 25100, 12210, 8350, 8340]
         self.assertEqual(shared(claims, 21, "jefferson"), ((11, 6, 2, 1, 1), (), 0))
         self.assertEqual(shared(claims, 21, "webster"), ((9, 5, 3, 2, 2), (), 0))
@@ -191,6 +191,20 @@ class Apportion(unittest.TestCase):
         # Quotients 3.99 and 3.01 round down to three each; 3.51 and 3.49 round at one half to four and three.
         self.assertEqual(shared([399, 301], 6, "jefferson")[0], (3, 3))
         self.assertEqual(shared([351, 349], 7, "webster")[0], (4, 3))
+        # Huntington (1928): Example 9 under his five methods (p. 101), a tie of equal proportions (p. 99), and the
+        # divisor of no seats, 0 for the last three, the larger claim first.
+        five = dict(zip(("adams", "dean", "huntington", "webster", "jefferson"),
+                        ((7, 5, 4), (7, 6, 3), (7, 6, 3), (7, 6, 3), (8, 5, 3))))
+        for m, seats in five.items():
+            self.assertEqual(shared([726, 539, 335], 16, m), (seats, (), 0), m)
+        self.assertEqual(apportion([726, 539, 335], 16, "huntington").digest(),
+                         "9b739ed85e8119e3a8fe0ce34b40d79f189fc5b8df7c4b81530b7520e7465eca")
+        self.assertEqual(shared([10, 1], 27, "huntington"), ((24, 2), (0, 1), 1))
+        for m in ("adams", "dean", "huntington"):
+            self.assertEqual(shared([5, 3, 3, 1], 2, m), ((1, 0, 0, 0), (1, 2), 1), m)
+            self.assertEqual(shared([2**100 - 1, 1], 2**20, m), ((2**20 - 1, 1), (), 0), m)
+        for m in METHODS[1:]:
+            self.assertEqual(shared([2**99, 2**99 - 1], 2**20, m), ((2**19, 2**19), (), 0), m)
 
     def test_a_tie_is_given_whole(self):
         for m in METHODS:
@@ -263,8 +277,8 @@ class Apportion(unittest.TestCase):
             for bad, refusal in NOT_COUNTS:
                 with self.assertRaises(refusal, msg=bad):
                     apportion([1], bad, m)
-        for word in ("dhondt", "", "Hamilton"):
-            with self.assertRaises(fastwsp.OutsideDomain):
+        for word in ("dhondt", "", "Hamilton", "huntington_hill"):
+            with self.assertRaisesRegex(fastwsp.OutsideDomain, "webster, adams, dean or huntington$"):
                 apportion([1], 1, word)
             with self.assertRaises(fastwsp.OutsideDomain):
                 Shares(word, 1, [1], [], 0)
@@ -317,8 +331,19 @@ class Apportion(unittest.TestCase):
                 down = [r for x, (f, r) in zip(a, quotas) if x == f]
                 up = [r for x, (f, r) in zip(a, quotas) if x == f + 1]
                 return not down or not up or max(down) <= min(up)
-            d = (lambda k: 2 * k + 1) if m == "webster" else (lambda k: 2 * k + 2)
-            return all(F(ci, d(ai)) <= F(cj, d(aj - 1)) for ci, ai in zip(claims, a) for cj, aj in zip(claims, a) if aj)
+            if m in ("jefferson", "webster"):
+                d = (lambda k: 2 * k + 1) if m == "webster" else (lambda k: 2 * k + 2)
+                return all(F(ci, d(ai)) <= F(cj, d(aj - 1)) for ci, ai in zip(claims, a) for cj, aj in zip(claims, a) if aj)
+
+            # Balinski and Young's d(k) = k, 2k(k + 1)/(2k + 1) and sqrt(k(k + 1)), the last by its square, as
+            # (p/0 or not, c/d(k)), with p/0 > q/0 for p > q, and a claim of 0 at 0.
+            def rank(c, k):
+                if c == 0:
+                    return 0, F(0)
+                if k == 0:
+                    return 1, c
+                return 0, {"adams": F(c, k), "dean": F(c * (2 * k + 1), 2 * k * (k + 1))}.get(m, F(c * c, k * (k + 1)))
+            return all(rank(ci, ai) <= rank(cj, aj - 1) for ci, ai in zip(claims, a) for cj, aj in zip(claims, a) if aj)
 
         def vectors(n, total):
             if n == 0:
@@ -343,7 +368,7 @@ class Apportion(unittest.TestCase):
                         if m != "hamilton" and s.only is not None and later.only is not None:
                             self.assertTrue(all(x <= y for x, y in zip(s.only, later.only)))
                         cases += 1
-        self.assertEqual(cases, (3 + 15 + 63) * 6 * 3)
+        self.assertEqual(cases, (3 + 15 + 63) * 6 * 6)
 
 
 
@@ -495,7 +520,7 @@ class AgainstAPlainReference(unittest.TestCase):
                 for chosen in itertools.combinations(s.tied, s.open):
                     self.assertIn(tuple(s.answer(list(chosen))), fair)
                 cases += 1
-        self.assertEqual(cases, (4 + 24 + 124 + 80) * 6 * 3)
+        self.assertEqual(cases, (4 + 24 + 124 + 80) * 6 * 6)
         self.assertGreater(kept, 500)
 
     def test_a_forged_value_of_shares_is_refused_and_the_true_one_passes(self):

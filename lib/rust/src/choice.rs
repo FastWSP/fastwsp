@@ -152,7 +152,7 @@ mod tests {
             holds::<count::Layout>(),
             holds::<repair::Winnow>(),
         ];
-        assert_eq!(sizes, [6, 3, 2, 2, 3, 2, 3, 2, 3, 3, 3, 3, 2, 2, 2, 2]);
+        assert_eq!(sizes, [6, 3, 2, 2, 3, 2, 6, 2, 3, 3, 3, 3, 2, 2, 2, 2]);
         assert!(defaults::<wide::Rounding>() && defaults::<wide::Edge>());
         assert!(defaults::<wide::Pivot>() && defaults::<num::BudgetEnd>());
         assert!(defaults::<wide::Zeros>() && defaults::<wide::ErrorUnit>());

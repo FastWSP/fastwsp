@@ -7,6 +7,29 @@ design](FASTWSP-SPEC-LLD.md#8-the-road-to-10) sets out the rule.
 
 Releases up to 0.5.0 are recorded by their tags; from 0.2.0 on, each tag's GitHub Release lists the commits it holds.
 
+## Unreleased
+
+### Added
+
+- `ground::pick::Method::Adams`, `Dean` and `Huntington` (PICK-APPORTION): three more divisor methods, each with its
+  divisor as Balinski & Young (1980) give it, `D(k) = k`, the harmonic mean `2k(k + 1)/(2k + 1)` and the geometric
+  mean `√(k(k + 1))`, the method of equal proportions, whose bids are compared by their squares, as Huntington (1928)
+  compares them. The divisor of no seats is 0 for the three, so that a claim above 0 holding no seat stands above
+  every finite bid, the larger claim first, as Balinski & Young's convention orders `p/0`, and a claim of 0 stands at
+  0: with at least as many seats as claims above 0, each holds a seat before any holds two. Every comparison is
+  exact, in `i128` where the products fit and as `WideInteger`s past 128 bits; a tie is given whole, where Huntington
+  gives it to the larger claim. `verify_shares` checks the three by ranks and limb products of its own
+  ([§6.46 of the design](FASTWSP-SPEC-LLD.md#646-choosing-and-sharing-out-a-tie-never-broken-pick-decide-pick-apportion)).
+- Python and JavaScript `ground.pick`: the words `"adams"`, `"dean"` and `"huntington"` wherever a method is taken.
+
+### Changed
+
+- `Method::ALL` is a `[Method; 6]`, with the three after `Webster`, so code that names its type as `[Method; 3]`
+  stops compiling. The words of the released three and every value they give, its text and its digest, are
+  unchanged.
+- The refusal of a method that is not one of the words names the six, `hamilton, jefferson, webster, adams, dean or
+  huntington`, in both bindings.
+
 ## 0.9.24
 
 ### Added

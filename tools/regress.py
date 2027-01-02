@@ -976,6 +976,23 @@ def pick_apportion():
     return out, forged.text(), verify_shares([3, 1], forged), forged == apportion([3, 1], 2, "jefferson")
 
 
+@case("ground.pick.Shares", "ground.pick.apportion", "ground.pick.verify_shares")
+def pick_divisors():
+    from fastwsp.ground.pick import Shares, apportion, verify_shares
+    tables = [([726, 539, 335], (15, 16, 17)), ([10, 1], (27,)), ([5, 3, 3, 1], (1, 2, 4)), ([1, 1, 1], (2,)),
+              ([0, 5], (1, 3)), ([2, 1], (2,)), ([3, 1], (2,)), ([F(1, 2), F(1, 3), F(1, 6)], (0, 5)),
+              ([2**100 - 1, 1], (2**20,)), ([2**99, 2**99 - 1], (2**20,)), ([], (0,))]
+    out = []
+    for claims, sizes in tables:
+        for seats in sizes:
+            for method in ("adams", "dean", "huntington"):
+                s = apportion(claims, seats, method)
+                out.append((s.text(), s.digest(), s.method, s.seats, s.sure, s.tied, s.open, s.only,
+                            s.answer(s.tied[:s.open]), s.contains(s.sure), verify_shares(claims, s), s.bytes()))
+    forged = [Shares(m, 2, [0, 0, 0, 0], [0, 1, 2], 2) for m in ("adams", "dean", "huntington")]
+    return out, [(f.text(), verify_shares([5, 3, 3, 1], f)) for f in forged]
+
+
 @case("ground.tally.PairFold", "ground.tally.check_pairs")
 def tally_pairs():
     from fastwsp.ground.tally import PairFold, check_pairs

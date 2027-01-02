@@ -22,15 +22,24 @@
 //! - by largest remainders ([`Method::Hamilton`]) when every `a` is `f` or `f + 1` and no claim
 //!   rounded down has a larger remainder than one rounded up;
 //! - by a divisor method when the largest `c / D(a)` is no more than the smallest `c / D(a − 1)`
-//!   over the claims that hold a seat, with `D(k) = k + 1` for [`Method::Jefferson`] and
-//!   `D(k) = k + 1/2` for [`Method::Webster`]: some one divisor rounds every claim to its seats,
-//!   down for the first and at one half for the second.
+//!   over the claims that hold a seat, with `D(k) = k + 1` for [`Method::Jefferson`],
+//!   `D(k) = k + 1/2` for [`Method::Webster`], `D(k) = k` for [`Method::Adams`],
+//!   `D(k) = 2k(k + 1)/(2k + 1)` for [`Method::Dean`] and `D(k) = √(k(k + 1))` for
+//!   [`Method::Huntington`], as Balinski and Young give them: some one divisor rounds every claim
+//!   to its seats, down, at one half, up, at the harmonic mean and at the geometric mean of `k`
+//!   and `k + 1`.
+//!
+//! Where `D(0)` is 0, the last three, a claim above 0 with no seat stands above every finite
+//! value, and of two such the larger claim first, by their convention that `p > q` implies
+//! `p/0 > q/0`; a claim of 0 stands at 0. The geometric mean is compared by squares, and every
+//! comparison is exact, past 128 bits where it must be.
 //!
 //! [`Shares`] stands for the set of all fair answers: the seats every one of them gives, the
 //! claims that tie, and how many seats are left open among them.
 
 use crate::ground::num::Rational;
 use crate::ground::text::{hex, sha256};
+use crate::ground::wide::WideInteger;
 use crate::Error;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -525,7 +534,8 @@ pub fn verify_decision(scores: &[Rational], decision: &Decision) -> Result<Vec<S
 ///
 /// ```
 /// use fastwsp::ground::pick::Method;
-/// assert_eq!(Method::ALL.map(Method::as_str), ["hamilton", "jefferson", "webster"]);
+/// let words = ["hamilton", "jefferson", "webster", "adams", "dean", "huntington"];
+/// assert_eq!(Method::ALL.map(Method::as_str), words);
 /// assert_eq!(Method::read("webster")?, Method::Webster);
 /// assert!(Method::read("Webster").is_err());
 /// # Ok::<(), fastwsp::Error>(())
@@ -540,28 +550,73 @@ pub enum Method {
     Jefferson,
     /// The divisor method that rounds every quotient at one half.
     Webster,
+    /// The divisor method of smallest divisors, `D(k) = k`, which rounds every quotient up, so
+    /// that no claim holds two seats while a claim above 0 holds none.
+    Adams,
+    /// The divisor method of the harmonic mean, `D(k) = 2k(k + 1)/(2k + 1)`.
+    Dean,
+    /// The divisor method of equal proportions, the geometric mean, `D(k) = √(k(k + 1))`,
+    /// compared exactly by squares.
+    Huntington,
 }
 
 impl crate::Choice for Method {
     const OPERATION: &'static str = APPORTIONMENT;
     const ALL: &'static [Self] = &Self::ALL;
-    const WORDS: &'static [&'static str] = &["hamilton", "jefferson", "webster"];
+    const WORDS: &'static [&'static str] = &[
+        "hamilton",
+        "jefferson",
+        "webster",
+        "adams",
+        "dean",
+        "huntington",
+    ];
 
     fn read(word: &str) -> Result<Self, crate::Error> {
         Method::read(word)
     }
 }
 
+/// The budget of the wide comparison, in limbs: the product of any three `i128` factors needs
+/// fewer than 384 bits, so no product it forms can pass it.
+const WIDE_LIMBS: u32 = 6;
+
+/// The order of `x₀ x₁ x₂` against `y₀ y₁ y₂`, every factor at least 0: in `i128` where both
+/// products fit, and as [`WideInteger`]s where either does not.
+fn products(x: [i128; 3], y: [i128; 3]) -> Ordering {
+    let small = |f: [i128; 3]| f[0].checked_mul(f[1])?.checked_mul(f[2]);
+    if let (Some(p), Some(q)) = (small(x), small(y)) {
+        return p.cmp(&q);
+    }
+    let wide = |f: [i128; 3]| {
+        let w = |v: i128| WideInteger::new(v, WIDE_LIMBS);
+        let product = w(f[0]).and_then(|p| p.checked_mul(&w(f[1])?));
+        let product = product.and_then(|p| p.checked_mul(&w(f[2])?));
+        product.expect("three factors below 2¹²⁷ make fewer than 384 bits")
+    };
+    wide(x).cmp(&wide(y))
+}
+
 impl Method {
     /// Every method, in declaration order.
-    pub const ALL: [Method; 3] = [Self::Hamilton, Self::Jefferson, Self::Webster];
+    pub const ALL: [Method; 6] = [
+        Self::Hamilton,
+        Self::Jefferson,
+        Self::Webster,
+        Self::Adams,
+        Self::Dean,
+        Self::Huntington,
+    ];
 
-    /// Its word: `hamilton`, `jefferson` or `webster`.
+    /// Its word: `hamilton`, `jefferson`, `webster`, `adams`, `dean` or `huntington`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Hamilton => "hamilton",
             Self::Jefferson => "jefferson",
             Self::Webster => "webster",
+            Self::Adams => "adams",
+            Self::Dean => "dean",
+            Self::Huntington => "huntington",
         }
     }
 
@@ -573,7 +628,9 @@ impl Method {
             .ok_or_else(|| {
                 outside(
                     APPORTIONMENT,
-                    format!("{word:?} is not a method: hamilton, jefferson or webster"),
+                    format!(
+                        "{word:?} is not a method: hamilton, jefferson, webster, adams, dean or huntington"
+                    ),
                 )
             })
     }
@@ -581,6 +638,26 @@ impl Method {
     /// Twice the signpost after `k` seats: `2k + 2` rounds down, `2k + 1` rounds at one half.
     const fn signpost(self, k: u64) -> i128 {
         2 * k as i128 + if matches!(self, Self::Webster) { 1 } else { 2 }
+    }
+
+    /// The order of the bid of a claim `a` holding `j` seats against that of a claim `b` holding
+    /// `k`, `a / D(j)` against `b / D(k)`, by cross-multiplying whole numbers: no quotient and no
+    /// root is taken. Where `D(0)` is 0 a bid with no seat stands above every other, and of two
+    /// such the larger claim's first.
+    fn compare_bids(self, a: i128, j: u64, b: i128, k: u64) -> Ordering {
+        let (x, y) = (i128::from(j), i128::from(k));
+        match self {
+            Self::Adams | Self::Dean | Self::Huntington if j == 0 || k == 0 => {
+                let first = (j == 0).cmp(&(k == 0));
+                first.then(if j == 0 { a.cmp(&b) } else { Ordering::Equal })
+            }
+            Self::Adams => (a * y).cmp(&(b * x)),
+            Self::Dean => products([a, 2 * x + 1, y * (y + 1)], [b, 2 * y + 1, x * (x + 1)]),
+            Self::Huntington => products([a, a, y * (y + 1)], [b, b, x * (x + 1)]),
+            Self::Hamilton | Self::Jefferson | Self::Webster => {
+                (a * self.signpost(k)).cmp(&(b * self.signpost(j)))
+            }
+        }
     }
 }
 
@@ -818,18 +895,20 @@ fn scale(claims: &[Rational], seats: u64) -> Result<(Vec<i128>, i128), Error> {
     Ok((scaled, total))
 }
 
-/// One claim's bid for its next seat, `claim / signpost`, ordered by its value.
+/// One claim's bid for its next seat, `claim / D(count)` under its method, ordered by its value.
 #[derive(PartialEq, Eq)]
 struct Bid {
     claim: i128,
-    signpost: i128,
+    count: u64,
     index: usize,
+    method: Method,
 }
 
 impl Bid {
-    /// By value: cross-multiplied, which fits under the stated sizes.
+    /// By value, exactly: [`Method::compare_bids`].
     fn level(&self, o: &Self) -> Ordering {
-        (self.claim * o.signpost).cmp(&(o.claim * self.signpost))
+        self.method
+            .compare_bids(self.claim, self.count, o.claim, o.count)
     }
 }
 
@@ -850,10 +929,11 @@ impl PartialOrd for Bid {
 /// The value is exact and never breaks a tie. Where one answer is fair, it is [`Shares::only`].
 /// Where several are, they are `sure` plus one seat for each claim of any `open` of the `tied`,
 /// and exactly those. A claim of 0 gets no seat; where every quota is whole each method gives the
-/// quotas; multiplying every claim by one positive fraction changes nothing. Under
-/// [`Method::Jefferson`] and [`Method::Webster`] a claim never loses a seat when a seat is added,
-/// where both answers are single; under [`Method::Hamilton`] it can. With no seats every claim
-/// gets none.
+/// quotas; multiplying every claim by one positive fraction changes nothing. Under every divisor
+/// method a claim never loses a seat when a seat is added, where both answers are single; under
+/// [`Method::Hamilton`] it can. Under [`Method::Adams`], [`Method::Dean`] and
+/// [`Method::Huntington`] no claim holds two seats while a claim above 0 holds none, and with
+/// fewer seats than claims above 0 the largest take them. With no seats every claim gets none.
 ///
 /// The claims are never copied as fractions; beyond them it holds `96 n + 8 t + 256` bytes at
 /// most for `n` claims and `t` tied, and the divisor methods take one heap step a seat.
@@ -917,8 +997,9 @@ pub fn apportion(claims: &[Rational], seats: u64, method: Method) -> Result<Shar
         for (index, claim) in scaled.iter().enumerate().filter(|(_, c)| **c > 0) {
             bids.push(Bid {
                 claim: *claim,
-                signpost: method.signpost(0),
+                count: 0,
                 index,
+                method,
             });
         }
         let (mut left, mut level) = (seats, Vec::with_capacity(n));
@@ -941,8 +1022,9 @@ pub fn apportion(claims: &[Rational], seats: u64, method: Method) -> Result<Shar
                 sure[*index] += 1;
                 bids.push(Bid {
                     claim: scaled[*index],
-                    signpost: method.signpost(sure[*index]),
+                    count: sure[*index],
                     index: *index,
+                    method,
                 });
             }
         }
@@ -967,6 +1049,11 @@ pub fn apportion(claims: &[Rational], seats: u64, method: Method) -> Result<Shar
 /// seat held was won by a bid strictly greater. The strict signs are what make the value the whole
 /// set: an equality would be a swap that is also fair.
 ///
+/// Its ranks are its own: each is a pair of whole numbers compared by cross-multiplying, past 128
+/// bits on 64-bit limbs of its own. Where `D(0)` is 0 a claim above 0 with no seat ranks above
+/// every finite rank, the larger claim first, and a claim of 0 ranks 0 at every count, so a seat it
+/// holds is one any claim above 0 bids more for.
+///
 /// Refused as [`apportion`] refuses the claims.
 ///
 /// # Example
@@ -984,6 +1071,47 @@ pub fn apportion(claims: &[Rational], seats: u64, method: Method) -> Result<Shar
 /// # Ok::<(), fastwsp::Error>(())
 /// ```
 pub fn verify_shares(claims: &[Rational], shares: &Shares) -> Result<Vec<String>, Error> {
+    /// A whole number below 2²⁵⁶ as four 64-bit limbs, least first.
+    type Limbs = [u64; 4];
+    /// A rank `n / d`, with `n` and `d` at least 0: with `n` 0 it is 0, and with `d` 0 and `n`
+    /// above 0 it stands above every rank of a `d` above 0, ordered by `n` among its kind.
+    #[derive(Clone, Copy)]
+    struct Rank {
+        n: Limbs,
+        d: Limbs,
+    }
+    fn limbs(v: u128) -> Limbs {
+        [v as u64, (v >> 64) as u64, 0, 0]
+    }
+    /// `a · b` by the schoolbook, in the eight limbs no product of two four-limb numbers passes.
+    fn times(a: &Limbs, b: &Limbs) -> [u64; 8] {
+        let mut out = [0u64; 8];
+        for (i, x) in a.iter().enumerate() {
+            let mut carry = 0u128;
+            for (j, y) in b.iter().enumerate() {
+                let t = u128::from(*x) * u128::from(*y) + u128::from(out[i + j]) + carry;
+                out[i + j] = t as u64;
+                carry = t >> 64;
+            }
+            out[i + 4] = carry as u64;
+        }
+        out
+    }
+    fn order(a: &Rank, b: &Rank) -> Ordering {
+        let none = |x: &Limbs| x.iter().all(|l| *l == 0);
+        match (none(&a.n), none(&b.n), none(&a.d), none(&b.d)) {
+            (true, true, _, _) => Ordering::Equal,
+            (true, false, _, _) => Ordering::Less,
+            (false, true, _, _) => Ordering::Greater,
+            (_, _, true, true) => a.n.iter().rev().cmp(b.n.iter().rev()),
+            (_, _, true, false) => Ordering::Greater,
+            (_, _, false, true) => Ordering::Less,
+            _ => times(&a.n, &b.d)
+                .iter()
+                .rev()
+                .cmp(times(&b.n, &a.d).iter().rev()),
+        }
+    }
     const OVER: Error = Error::Overflow {
         operation: APPORTIONMENT,
     };
@@ -1035,10 +1163,32 @@ pub fn verify_shares(claims: &[Rational], shares: &Shares) -> Result<Vec<String>
     if seats == 0 {
         return Ok(reasons);
     }
-    // (numerator, denominator) of a value; `None` is a side with no member.
-    type Value = Option<(i128, i128)>;
-    let less = |a: (i128, i128), b: (i128, i128)| a.0 * b.1 < b.0 * a.1;
-    let same = |a: (i128, i128), b: (i128, i128)| a.0 * b.1 == b.0 * a.1;
+    // The rank of a claim `c` holding `k` seats under a divisor method, as `n / d`: `c / D(k)`
+    // itself, half of it (the first two, `D(k)` doubled), twice it (the harmonic mean, the 2 of
+    // `2k(k + 1)` cancelled) or its square (the geometric mean). Each orders one method's claims
+    // as `c / D(k)` does.
+    let rank = |c: i128, k: u64| {
+        let (c, k) = (c.unsigned_abs(), u128::from(k));
+        let (n, d) = match shares.method {
+            Method::Jefferson => (limbs(c), limbs(2 * k + 2)),
+            Method::Webster => (limbs(c), limbs(2 * k + 1)),
+            Method::Adams => (limbs(c), limbs(k)),
+            Method::Dean => (limbs(c * (2 * k + 1)), limbs(k * (k + 1))),
+            // Hamilton has no divisor and is read apart below.
+            Method::Huntington | Method::Hamilton => {
+                let square = times(&limbs(c), &limbs(c));
+                (
+                    [square[0], square[1], square[2], square[3]],
+                    limbs(k * (k + 1)),
+                )
+            }
+        };
+        Rank { n, d }
+    };
+    // `None` is a side with no member.
+    type Value = Option<Rank>;
+    let less = |a: Rank, b: Rank| order(&a, &b).is_lt();
+    let same = |a: Rank, b: Rank| order(&a, &b).is_eq();
     let (mut hi, mut lo, mut level): (Value, Value, Value) = (None, None, None);
     let (mut at, mut split) = (0, false);
     for (i, c) in claims.iter().enumerate() {
@@ -1048,7 +1198,11 @@ pub fn verify_shares(claims: &[Rational], shares: &Shares) -> Result<Vec<String>
         // What the claim would bid for one seat more, and what its last seat was won at.
         let (bid, won) = if shares.method == Method::Hamilton {
             let (product, seats) = (c * i128::from(seats), i128::from(seats));
-            let (floor, r) = ((product / total) as u64, (product % total, 1));
+            let floor = (product / total) as u64;
+            let r = Rank {
+                n: limbs((product % total).unsigned_abs()),
+                d: limbs(1),
+            };
             if a != floor && (named || a != floor + 1) {
                 reasons.push(format!(
                     "claim {i} holds {a}, and its quota is {c} of {total} of {seats}"
@@ -1056,15 +1210,7 @@ pub fn verify_shares(claims: &[Rational], shares: &Shares) -> Result<Vec<String>
             }
             (r, (a > floor).then_some(r))
         } else {
-            let d = |k: u64| {
-                2 * i128::from(k)
-                    + if shares.method == Method::Webster {
-                        1
-                    } else {
-                        2
-                    }
-            };
-            ((c, d(a)), (a > 0).then(|| (c, d(a - 1))))
+            (rank(c, a), (a > 0).then(|| rank(c, a - 1)))
         };
         if named {
             split |= level.is_some_and(|v| !same(v, bid));
@@ -1337,10 +1483,23 @@ mod tests {
         }
         assert_eq!(
             Method::ALL.map(Method::as_str),
-            ["hamilton", "jefferson", "webster"]
+            [
+                "hamilton",
+                "jefferson",
+                "webster",
+                "adams",
+                "dean",
+                "huntington"
+            ]
         );
-        for word in ["dhondt", "", "Hamilton", "webster "] {
-            outside_domain(Method::read(word));
+        for word in ["dhondt", "", "Hamilton", "webster ", "huntington_hill"] {
+            let Err(Error::OutsideDomain { reason, .. }) = Method::read(word) else {
+                panic!("{word:?} read");
+            };
+            assert_eq!(
+                reason,
+                format!("{word:?} is not a method: hamilton, jefferson, webster, adams, dean or huntington")
+            );
         }
         assert_eq!(
             [Verdict::Nothing, Verdict::Chosen, Verdict::Tied].map(Verdict::as_str),
@@ -1369,7 +1528,7 @@ mod tests {
     }
 
     #[test]
-    fn the_three_methods_differ_on_one_table() {
+    fn the_methods_give_the_tables_of_the_records_read() {
         let claims = rs(&[46000, 25100, 12210, 8350, 8340]);
         let want = [
             (Method::Jefferson, [11, 6, 2, 1, 1]),
@@ -1383,6 +1542,143 @@ mod tests {
             apportion(&claims, 21, Method::Webster).unwrap().digest(),
             "6b539a08a8c2a3a3918f12db7c970360c7a6b028ea4fd4a7215c021e1f340d91"
         );
+        // Huntington's tables (1928, pp. 92 to 103), each method he prints, in his order of the
+        // five: smallest divisors, harmonic mean, equal proportions, major fractions, greatest
+        // divisors.
+        use Method::{Adams, Dean, Huntington, Jefferson, Webster};
+        // The claims, the seats, the methods printed and the seats of each.
+        type Table<'a> = (&'a [i128], u64, &'a [Method], &'a [&'a [u64]]);
+        let five = [Adams, Dean, Huntington, Webster, Jefferson];
+        let tables: [Table; 12] = [
+            (
+                &[729, 534, 337],
+                16,
+                &[Dean, Huntington, Webster],
+                &[&[7, 5, 4], &[7, 6, 3], &[8, 5, 3]],
+            ),
+            (
+                &[726, 539, 335],
+                16,
+                &five,
+                &[&[7, 5, 4], &[7, 6, 3], &[7, 6, 3], &[7, 6, 3], &[8, 5, 3]],
+            ),
+            (
+                &[729, 726, 539, 534, 337, 335],
+                32,
+                &five,
+                &[
+                    &[7, 7, 5, 5, 4, 4],
+                    &[7, 7, 6, 5, 4, 3],
+                    &[7, 7, 6, 6, 3, 3],
+                    &[8, 7, 6, 5, 3, 3],
+                    &[8, 8, 5, 5, 3, 3],
+                ],
+            ),
+            (
+                &[762, 758, 555, 351, 174],
+                26,
+                &five,
+                &[
+                    &[7, 7, 6, 4, 2],
+                    &[8, 7, 5, 4, 2],
+                    &[8, 7, 6, 3, 2],
+                    &[8, 8, 5, 3, 2],
+                    &[8, 8, 6, 3, 1],
+                ],
+            ),
+            (
+                &[9061, 7179, 5259, 3319, 1182],
+                26,
+                &five,
+                &[
+                    &[9, 7, 5, 3, 2],
+                    &[9, 7, 5, 4, 1],
+                    &[9, 7, 6, 3, 1],
+                    &[9, 8, 5, 3, 1],
+                    &[10, 7, 5, 3, 1],
+                ],
+            ),
+            (
+                &[987, 157, 156],
+                13,
+                &[Huntington, Webster],
+                &[&[9, 2, 2], &[9, 2, 2]],
+            ),
+            (
+                &[731, 535, 334],
+                16,
+                &[Huntington, Webster],
+                &[&[8, 5, 3], &[8, 5, 3]],
+            ),
+            (
+                &[729, 535, 336],
+                16,
+                &[Huntington, Webster],
+                &[&[7, 6, 3], &[7, 6, 3]],
+            ),
+            (
+                &[5117, 4400, 162, 161, 160],
+                100,
+                &[Huntington, Webster],
+                &[&[51, 43, 2, 2, 2], &[51, 43, 2, 2, 2]],
+            ),
+            (
+                &[5189, 4400, 138, 137, 136],
+                100,
+                &[Huntington, Webster],
+                &[&[52, 45, 1, 1, 1], &[52, 45, 1, 1, 1]],
+            ),
+            (
+                &[9215, 159, 158, 157, 156, 155],
+                100,
+                &[Huntington, Webster],
+                &[&[90, 2, 2, 2, 2, 2], &[90, 2, 2, 2, 2, 2]],
+            ),
+            (
+                &[8785, 126, 125, 124, 123, 122, 121, 120, 119, 118, 117],
+                100,
+                &[Huntington, Webster],
+                &[
+                    &[90, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                    &[90, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+                ],
+            ),
+        ];
+        for (claims, seats, methods, want) in tables {
+            for (m, want) in methods.iter().zip(want) {
+                assert_eq!(
+                    shared(&rs(claims), seats, *m),
+                    single(want),
+                    "{claims:?} {m:?}"
+                );
+            }
+        }
+        // One value of each new method, by its text and its digest.
+        let ex9 = rs(&[726, 539, 335]);
+        for (m, sure, digest) in [
+            (
+                Adams,
+                "7 5 4",
+                "5db51e7af196edcdfcbfaacd6cc6fb8b766809bdd09d488a8961a4e99b2deef4",
+            ),
+            (
+                Dean,
+                "7 6 3",
+                "b0ccd16e46ec7bc0d87a6d12379f9936693744a788add937047951a9cac56f19",
+            ),
+            (
+                Huntington,
+                "7 6 3",
+                "9b739ed85e8119e3a8fe0ce34b40d79f189fc5b8df7c4b81530b7520e7465eca",
+            ),
+        ] {
+            let s = apportion(&ex9, 16, m).unwrap();
+            let text = format!(
+                "pick-shares\nmethod {}\nseats 16\nsure {sure}\ntied none\nopen 0\n",
+                m.as_str()
+            );
+            assert_eq!((s.text(), s.digest().as_str()), (text, digest));
+        }
     }
 
     #[test]
@@ -1440,6 +1736,50 @@ mod tests {
             shared(&sixths, 5, Jefferson),
             (vec![2, 1, 0], vec![0, 1, 2], 2)
         );
+        // Huntington's ties of equal proportions (1928, p. 99), the only ones of serial numbers up
+        // to 100, and the triple tie of major fractions (p. 100): each given whole, where he gives
+        // a tie to the larger claim.
+        use Method::{Adams, Dean, Huntington};
+        for (claims, seats, sure) in [
+            ([10, 1], 27, [24, 2]),
+            ([14, 1], 52, [48, 3]),
+            ([35, 6], 58, [49, 8]),
+            ([18, 1], 85, [80, 4]),
+        ] {
+            assert_eq!(
+                shared(&rs(&claims), seats, Huntington),
+                tie(&sure),
+                "{claims:?}"
+            );
+        }
+        let s = apportion(&rs(&[10, 1]), 27, Huntington).unwrap();
+        assert_eq!(
+            s.digest(),
+            "95e0911f0d6e2280ea5e766dbf0a4a8ba1cb656346703a24a19104999d709777"
+        );
+        assert_eq!(
+            shared(&rs(&[11000, 7000, 3000]), 10, Webster),
+            (vec![5, 3, 1], vec![0, 1, 2], 1)
+        );
+        // The divisor of no seats is 0 for the last three: a claim with no seat stands above every
+        // finite bid, and of two such the larger claim first.
+        for m in [Adams, Dean, Huntington] {
+            let claims = rs(&[5, 3, 3, 1]);
+            assert_eq!(shared(&claims, 1, m), single(&[1, 0, 0, 0]), "{m:?}");
+            assert_eq!(
+                shared(&claims, 2, m),
+                (vec![1, 0, 0, 0], vec![1, 2], 1),
+                "{m:?}"
+            );
+            assert_eq!(shared(&claims, 4, m), single(&[1, 1, 1, 1]), "{m:?}");
+            assert_eq!(
+                shared(&rs(&[1, 1, 1]), 2, m),
+                (vec![0; 3], vec![0, 1, 2], 2),
+                "{m:?}"
+            );
+            assert_eq!(shared(&rs(&[2, 1]), 2, m), single(&[1, 1]), "{m:?}");
+            assert_eq!(shared(&rs(&[3, 1]), 2, m), single(&[1, 1]), "{m:?}");
+        }
     }
 
     #[test]
@@ -1458,6 +1798,17 @@ mod tests {
             single(&[MAX_SEATS, 0])
         );
         assert_eq!(shared(&[q(1, top)], 3, Method::Jefferson), single(&[3]));
+        // Where the divisor of no seats is 0, the small claim's one seat comes before the large
+        // claim's second. Equal proportions compares these by squares past 2²⁰⁰, and the
+        // harmonic mean the two near claims past 2¹⁵⁰: each passed by the checker on its own limbs.
+        let (near, half) = (rs(&[1 << 99, (1 << 99) - 1]), MAX_SEATS / 2);
+        for m in [Method::Adams, Method::Dean, Method::Huntington] {
+            let s = shared(&rs(&[top - 1, 1]), MAX_SEATS, m);
+            assert_eq!(s, single(&[MAX_SEATS - 1, 1]), "{m:?}");
+        }
+        for m in Method::ALL.into_iter().filter(|m| *m != Method::Hamilton) {
+            assert_eq!(shared(&near, MAX_SEATS, m), single(&[half, half]), "{m:?}");
+        }
         for m in Method::ALL {
             let many = vec![r(1); MAX_CLAIMS + 1];
             outside_domain(apportion(&many, 1, m));
@@ -1584,6 +1935,55 @@ mod tests {
                 .unwrap()
                 .is_empty());
         }
+        // Where the divisor of no seats is 0: a tie given as one answer, a small claim seated
+        // before a larger, a claim left without a seat, a claim of 0 seated, and the extremes'
+        // answers of the released methods, which only the checker's own limbs can tell apart.
+        let claims = rs(&[5, 3, 3, 1]);
+        let top = rs(&[MAX_TOTAL - 1, 1]);
+        let near = rs(&[1 << 99, (1 << 99) - 1]);
+        let (most, half) = (MAX_SEATS, MAX_SEATS / 2);
+        for m in [Method::Adams, Method::Dean, Method::Huntington] {
+            for f in [
+                new(m, 2, &[1, 1, 0, 0], &[], 0),
+                new(m, 2, &[1, 0, 0, 1], &[], 0),
+                new(m, 2, &[2, 0, 0, 0], &[], 0),
+                new(m, 2, &[1, 0, 0, 0], &[1, 2, 3], 1),
+                new(m, 2, &[0, 0, 0, 0], &[0, 1, 2], 2),
+                new(m, 5, &[2, 2, 1, 0], &[], 0),
+            ] {
+                assert!(
+                    !verify_shares(&claims, &f).unwrap().is_empty(),
+                    "{m:?} {f:?}"
+                );
+            }
+            let zero = new(m, 2, &[1, 1], &[], 0);
+            assert!(!verify_shares(&rs(&[0, 5]), &zero).unwrap().is_empty());
+            let released = new(m, most, &[most, 0], &[], 0);
+            assert!(!verify_shares(&top, &released).unwrap().is_empty(), "{m:?}");
+            for off in [
+                new(m, most, &[half + 1, half - 1], &[], 0),
+                new(m, most, &[half, half - 1], &[0, 1], 1),
+            ] {
+                assert!(!verify_shares(&near, &off).unwrap().is_empty(), "{m:?}");
+            }
+        }
+        // The checker's own text names nothing of the method: not its value, its comparison or
+        // the crate's wide numbers, in the file as checked out and with carriage returns.
+        let source = include_str!("pick.rs");
+        for text in [source.to_string(), source.replace('\n', "\r\n")] {
+            let at = text.find("pub fn verify_shares").expect("the checker");
+            let body = &text[at..at + text[at..].find("\n}").expect("its end")];
+            for name in [
+                "apportion(",
+                "compare_bids",
+                "products(",
+                "signpost",
+                "WideInteger",
+                "Bid",
+            ] {
+                assert!(!body.contains(name), "{name}");
+            }
+        }
     }
 
     /// Whether `a` is a fair answer, straight from the definition, in small whole numbers.
@@ -1614,11 +2014,39 @@ mod tests {
                     .zip(side(true).min())
                     .is_none_or(|(d, u)| d <= u);
         }
-        let d = |k: i128| 2 * k + if method == Method::Webster { 1 } else { 2 };
+        if matches!(method, Method::Jefferson | Method::Webster) {
+            let d = |k: i128| 2 * k + if method == Method::Webster { 1 } else { 2 };
+            return claims.iter().zip(a).all(|(ci, ai)| {
+                let held = claims.iter().zip(a).filter(|(_, aj)| **aj >= 1);
+                held.into_iter()
+                    .all(|(cj, aj)| ci * d(aj - 1) <= cj * d(*ai))
+            });
+        }
+        // Balinski and Young's divisor criteria d(k) = k, 2k(k + 1)/(2k + 1) and √(k(k + 1)), the
+        // last by its square, as (p/0 or not, numerator, denominator) of c/d(k), with their
+        // convention that p/0 > q/0 for p > q, and a claim of 0 at 0.
+        let rank = |c: i128, k: i128| {
+            if c == 0 {
+                return (false, 0, 1);
+            }
+            let (n, d) = match method {
+                Method::Adams => (c, k),
+                Method::Dean => (c * (2 * k + 1), 2 * k * (k + 1)),
+                _ => (c * c, k * (k + 1)),
+            };
+            (d == 0, n, d)
+        };
+        let at_most =
+            |(x0, xn, xd): (bool, i128, i128), (y0, yn, yd): (bool, i128, i128)| match (x0, y0) {
+                (true, true) => xn <= yn,
+                (true, false) => false,
+                (false, true) => true,
+                (false, false) => xn * yd <= yn * xd,
+            };
         claims.iter().zip(a).all(|(ci, ai)| {
             let held = claims.iter().zip(a).filter(|(_, aj)| **aj >= 1);
             held.into_iter()
-                .all(|(cj, aj)| ci * d(aj - 1) <= cj * d(*ai))
+                .all(|(cj, aj)| at_most(rank(*ci, *ai), rank(*cj, aj - 1)))
         })
     }
 
@@ -1695,7 +2123,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cases, (4 + 24 + 124) * 7 * 3);
+        assert_eq!(cases, (4 + 24 + 124) * 7 * 6);
         assert!(whole > 1000, "{whole}");
     }
 

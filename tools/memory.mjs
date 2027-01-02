@@ -22,7 +22,8 @@ const CASES = ["load", "forward", "stream", "stream-block", "result", "table-250
   "claim-record", "in-force", "exposure",
   "many-coders", "block-test",
   "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong",
-  "score-pairs", "wide-sqrt-4096", "wide-nearest-4096", "wide-matrix-64", "wide-matrix-cap", "num-exp"];
+  "score-pairs", "wide-sqrt-4096", "wide-nearest-4096", "wide-matrix-64", "wide-matrix-cap", "num-exp",
+  "pick-divisors"];
 // The lex case's text, as lib/rust/tests/memory.rs makes it: 100 paragraphs of 20 sentences of twelve words.
 const WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
   "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
@@ -882,6 +883,21 @@ if (isMainThread) {
       }
     } else {
       line = false; // a release from before the exponential
+    }
+  } else if (name === "pick-divisors") {
+    let carried = true;
+    try {
+      ground.pick.apportion([1], 1, "adams").free();
+    } catch {
+      carried = false;
+    }
+    if (carried) {
+      const claims = Array.from({ length: 10000 }, (_, i) => 2n ** 64n + BigInt(i % 89));
+      before = memory();
+      held = { sets: ["adams", "dean", "huntington"].map((method) => ground.pick.apportion(claims, 100000, method)) };
+      if (held.sets.some((s) => s.seats !== 100000)) throw new Error("memory: pick-divisors shared out other seats");
+    } else {
+      line = false; // a release from before the methods of Adams, Dean and Huntington
     }
   }
   // The line is read first and posted last, so an error in freeing what the case holds ends the run on every

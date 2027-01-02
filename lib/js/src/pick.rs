@@ -183,9 +183,9 @@ impl JsPickDecision {
 
 /// The fair answers of an apportionment (PICK-APPORTION), as one value: the seats every fair
 /// answer gives each claim (`sure`), the claims that tie (`tied`), and how many seats are left
-/// open among them (`open`). `method` is `"hamilton"`, `"jefferson"` or `"webster"`. Built as a
-/// certificate to be checked by `verifyShares`; refused with `OutsideDomain` where its parts
-/// cannot stand together.
+/// open among them (`open`). `method` is `"hamilton"`, `"jefferson"`, `"webster"`, `"adams"`,
+/// `"dean"` or `"huntington"`. Built as a certificate to be checked by `verifyShares`; refused
+/// with `OutsideDomain` where its parts cannot stand together.
 #[wasm_bindgen(js_name = pick_Shares)]
 pub struct JsPickShares(pick::Shares);
 
@@ -193,7 +193,10 @@ pub struct JsPickShares(pick::Shares);
 impl JsPickShares {
     #[wasm_bindgen(constructor)]
     pub fn new(
-        #[wasm_bindgen(unchecked_param_type = "\"hamilton\" | \"jefferson\" | \"webster\"")] method: &str,
+        #[wasm_bindgen(
+            unchecked_param_type = "\"hamilton\" | \"jefferson\" | \"webster\" | \"adams\" | \"dean\" | \"huntington\""
+        )]
+        method: &str,
         seats: JsValue,
         #[wasm_bindgen(unchecked_param_type = "readonly number[]")] sure: JsValue,
         #[wasm_bindgen(unchecked_param_type = "readonly number[]")] tied: JsValue,
@@ -305,8 +308,10 @@ pub fn pick_verify_decision(scores: JsValue, decision: &JsPickDecision) -> Out<V
 }
 
 /// `seats` whole seats shared out by `claims` (PICK-APPORTION), as the set of every fair answer.
-/// `method` is `"hamilton"` (largest remainders), `"jefferson"` (the divisor method that rounds
-/// down) or `"webster"` (the one that rounds at one half). A tie is never broken. Refused with
+/// `method` is `"hamilton"` (largest remainders), or a divisor method: `"jefferson"` (rounding
+/// down), `"webster"` (at one half), `"adams"` (up, so that no claim holds two seats while a claim
+/// above 0 holds none), `"dean"` (at the harmonic mean) or `"huntington"` (equal proportions, at
+/// the geometric mean, compared by squares). A tie is never broken. Refused with
 /// `OutsideDomain` for more than 2¹⁶ claims, more than 2²⁰ seats, a negative claim, a word that
 /// is no method, or seats to share and no claim above 0; and with `Overflow` where the claims'
 /// least common denominator or their scaled sum passes 2¹⁰⁰.
@@ -314,7 +319,9 @@ pub fn pick_verify_decision(scores: JsValue, decision: &JsPickDecision) -> Out<V
 pub fn pick_apportion(
     claims: JsValue,
     seats: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "\"hamilton\" | \"jefferson\" | \"webster\"")]
+    #[wasm_bindgen(
+        unchecked_param_type = "\"hamilton\" | \"jefferson\" | \"webster\" | \"adams\" | \"dean\" | \"huntington\""
+    )]
     method: &str,
 ) -> Out<JsPickShares> {
     let method = chosen::<pick::Method>(method)?;

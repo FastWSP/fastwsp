@@ -1,6 +1,4 @@
 # Differences from the last release that a change makes on purpose: one line each, `<case> <why>`.
 # tools/regress.py --compare accepts a declared case only if it differs, so this list is emptied after each release.
-registry_capabilities WIDE-ULPS is added after WIDE-ROUND: the doubles between two doubles and a double's exact error against an exact value, as a fraction or in units in the last place, each checked; WIDE-FLOAT and WIDE-ROUND add rounding away from zero and to the nearest with a tie away from zero, with Goldberg 1991 in their credit
-registry_records the registry holds 191 capabilities, with WIDE-ULPS
-wide_float_directions the refusal of an unknown direction names the six, away_from_zero and nearest_away added
-wide_rounding the refusal of an unknown direction names the six, away_from_zero and nearest_away added
+pick_divisors adams, dean and huntington are added to ground.pick's methods; the last release refuses their words
+registry_capabilities PICK-APPORTION adds the methods of Adams, Dean and Huntington, rests on WIDE-INTEGER for its comparisons past 128 bits, and credits Balinski & Young 1980 and Huntington 1928

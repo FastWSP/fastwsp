@@ -2,7 +2,7 @@
 
 # Levels and the tree
 
-The 191 capabilities declare 411 edges they rest on, 250 of them in the tree; 119 they carry; and 49 to a capability that checks them. They fall into 8 levels.
+The 191 capabilities declare 412 edges they rest on, 251 of them in the tree; 119 they carry; and 49 to a capability that checks them. They fall into 8 levels.
 
 A capability rests on the capabilities its result is built from. Level 0 rests on nothing, and level i on something of level i − 1 and nothing higher (Parnas, Proc. 3rd ICSE, 1978, p. 269). The tree keeps each edge that no longer path implies, the transitive reduction (Aho, Garey & Ullman, SIAM J. Comput. 1(2), 1972); the edges it drops are listed beside it.
 
@@ -71,7 +71,7 @@ A capability rests on the capabilities its result is built from. Level 0 rests o
 | SCAN-TRIE | 0 |  |  |  |  |
 | SCAN-AHO-CORASICK | 1 | SCAN-TRIE |  |  |  |
 | PICK-DECIDE | 1 | NUM-RATIONAL |  |  |  |
-| PICK-APPORTION | 1 | NUM-RATIONAL |  |  |  |
+| PICK-APPORTION | 1 | NUM-RATIONAL, WIDE-INTEGER |  |  |  |
 | TALLY-PAIRS | 0 |  |  |  |  |
 | TALLY-HEAVY | 0 |  |  |  |  |
 | TALLY-ASSOCIATION | 3 | LEX-DUNNING, TALLY-PAIRS | NUM-RATIONAL, NUM-LOG2-FIXED |  |  |

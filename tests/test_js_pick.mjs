@@ -6,7 +6,7 @@ import { ground } from "@fastwsp/fastwsp";
 
 const { Decision, Rule, Shares, apportion, decide, verifyDecision, verifyShares } = ground.pick;
 const TOP = 2n ** 127n - 1n, LOW = -(2n ** 127n);
-const METHODS = ["hamilton", "jefferson", "webster"];
+const METHODS = ["hamilton", "jefferson", "webster", "adams", "dean", "huntington"];
 const refused = (name) => (e) => e instanceof Error && e.name === name;
 // What is not a count, with the refusal the reader of a whole number gives it.
 const NOT_COUNTS = [[1.5, "OutsideDomain"], [true, "OutsideDomain"], [-1, "OutsideDomain"], ["1", "OutsideDomain"],
@@ -128,7 +128,7 @@ test("ground.pick.Decision: refused where its parts cannot stand, and a forged o
   assert.ok(verifyDecision([4, 4], new Decision(plain, 2, 4, [0, 1], 1)).length > 0);
 });
 
-test("ground.pick.apportion: the three methods on the worked tables, and the record's own quotients", () => {
+test("ground.pick.apportion: the methods on the worked tables, and the records' own quotients", () => {
   let claims = [1500, 1500, 900, 500, 500, 200];
   assert.deepEqual(shared(claims, 25, "hamilton"), [[7, 7, 4, 3, 3, 1], [], 0]);
   assert.deepEqual(shared(claims, 26, "hamilton"), [[8, 8, 5, 2, 2, 1], [], 0]);
@@ -152,6 +152,17 @@ test("ground.pick.apportion: the three methods on the worked tables, and the rec
   // Quotients 3.99 and 3.01 round down to three each; 3.51 and 3.49 round at one half to four and three.
   assert.deepEqual(shared([399, 301], 6, "jefferson")[0], [3, 3]);
   assert.deepEqual(shared([351, 349], 7, "webster")[0], [4, 3]);
+  // Huntington (1928): Example 9 under his five methods (p. 101), a tie of equal proportions (p. 99), and the
+  // divisor of no seats, 0 for the last three, the larger claim first.
+  const five = { adams: [7, 5, 4], dean: [7, 6, 3], huntington: [7, 6, 3], webster: [7, 6, 3], jefferson: [8, 5, 3] };
+  for (const [m, seats] of Object.entries(five)) assert.deepEqual(shared([726, 539, 335], 16, m), [seats, [], 0], m);
+  assert.equal(apportion([726, 539, 335], 16, "huntington").digest(), "9b739ed85e8119e3a8fe0ce34b40d79f189fc5b8df7c4b81530b7520e7465eca");
+  assert.deepEqual(shared([10, 1], 27, "huntington"), [[24, 2], [0, 1], 1]);
+  for (const m of ["adams", "dean", "huntington"]) {
+    assert.deepEqual(shared([5, 3, 3, 1], 2, m), [[1, 0, 0, 0], [1, 2], 1], m);
+    assert.deepEqual(shared([2n ** 100n - 1n, 1], 2 ** 20, m), [[2 ** 20 - 1, 1], [], 0], m);
+  }
+  for (const m of METHODS.slice(1)) assert.deepEqual(shared([2n ** 99n, 2n ** 99n - 1n], 2 ** 20, m), [[2 ** 19, 2 ** 19], [], 0], m);
 });
 
 test("ground.pick.apportion: a tie is given whole, and an answer takes the open seats and no others", () => {
@@ -213,8 +224,8 @@ test("ground.pick.apportion: the largest sizes are shared and the next are refus
     assert.throws(() => verifyShares([0.5], s), refused("InexactRefused"));
     for (const [bad, name] of NOT_COUNTS) assert.throws(() => apportion([1], bad, m), refused(name), `${bad}`);
   }
-  for (const word of ["dhondt", "", "Hamilton"]) {
-    assert.throws(() => apportion([1], 1, word), refused("OutsideDomain"));
+  for (const word of ["dhondt", "", "Hamilton", "huntington_hill"]) {
+    assert.throws(() => apportion([1], 1, word), (e) => refused("OutsideDomain")(e) && e.message.endsWith("webster, adams, dean or huntington"));
     assert.throws(() => new Shares(word, 1, [1], [], 0), refused("OutsideDomain"));
   }
 });
@@ -259,8 +270,19 @@ test("ground.pick.apportion: the value is exactly the set of fair answers on eve
       const up = quotas.filter(([f], i) => a[i] === f + 1).map(([, r]) => r);
       return down.length === 0 || up.length === 0 || Math.max(...down) <= Math.min(...up);
     }
-    const d = (k) => 2 * k + (m === "webster" ? 1 : 2);
-    return claims.every((ci, i) => claims.every((cj, j) => a[j] === 0 || ci * d(a[j] - 1) <= cj * d(a[i])));
+    if (m === "jefferson" || m === "webster") {
+      const d = (k) => 2 * k + (m === "webster" ? 1 : 2);
+      return claims.every((ci, i) => claims.every((cj, j) => a[j] === 0 || ci * d(a[j] - 1) <= cj * d(a[i])));
+    }
+    // Balinski and Young's d(k) = k, 2k(k + 1)/(2k + 1) and sqrt(k(k + 1)), the last by its square, as
+    // [p/0 or not, numerator, denominator], with p/0 > q/0 for p > q, and a claim of 0 at 0.
+    const rank = (c, k) => {
+      if (c === 0) return [false, 0, 1];
+      const [n, d] = m === "adams" ? [c, k] : m === "dean" ? [c * (2 * k + 1), 2 * k * (k + 1)] : [c * c, k * (k + 1)];
+      return [d === 0, n, d];
+    };
+    const atMost = ([x0, xn, xd], [y0, yn, yd]) => (x0 && y0 ? xn <= yn : x0 ? false : y0 ? true : xn * yd <= yn * xd);
+    return claims.every((ci, i) => claims.every((cj, j) => a[j] === 0 || atMost(rank(ci, a[i]), rank(cj, a[j] - 1))));
   };
   const vectors = (n, total) => (n === 0 ? (total === 0 ? [[]] : [])
     : Array.from({ length: total + 1 }, (_, first) => vectors(n - 1, total - first).map((rest) => [first, ...rest])).flat());
@@ -281,5 +303,5 @@ test("ground.pick.apportion: the value is exactly the set of fair answers on eve
       }
     }
   }
-  assert.equal(cases, (3 + 15 + 63) * 6 * 3);
+  assert.equal(cases, (3 + 15 + 63) * 6 * 6);
 });

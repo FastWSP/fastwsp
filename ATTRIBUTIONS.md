@@ -73,6 +73,16 @@ If something of yours is used here and not credited, or credited wrongly, please
 
 In order of publication. The notebook cites each one in the section that uses it, and lists them under Sources.
 
+- Huntington, E. V. (1928). The apportionment of representatives in Congress. Transactions of the American
+  Mathematical Society, 30, 85–110. The method of equal proportions: a state holding `x` seats bids for the next by
+  its population over `√(x(x + 1))`, the bids compared "by the process of squaring and taking reciprocals, without
+  extracting square roots"; and, in his summary table, the condition under which one state rather than another
+  takes a seat under each of five methods, smallest divisors, the harmonic mean, equal proportions, major fractions
+  and greatest divisors. He names J. A. Hill's report of 1911 for the first use of the geometric mean, in a method
+  he says differs from his; that report has not been read here. Credited in `PICK-APPORTION`, extended: his
+  tables of seats under the five methods, his four ties of equal proportions and his tie of major fractions are
+  worked cases of the crate; where he gives a tie to the larger population, the crate gives it whole, as the set
+  of fair answers.
 - Young, R. C. (1931). [The algebra of many-valued quantities](https://doi.org/10.1007/BF01457934). Mathematische
   Annalen, 104, 260–290. An early arithmetic of intervals. Credited in `NUM-INTERVAL`.
 - McCulloch, W. S., & Pitts, W. (1943). [A logical calculus of the ideas immanent in nervous
@@ -355,6 +365,15 @@ In order of publication. The notebook cites each one in the section that uses it
   weight, taken from the three counts of a class, exact, and none where its denominator is 0; no weight other than
   equal is given. Van Rijsbergen gives recall and precision as two of six quantities Cleverdon listed in 1966, a list
   which has not yet been read here.
+- Balinski, M. L., & Young, H. P. (1980). The Webster method of apportionment. Proceedings of the National Academy of
+  Sciences of the USA, 77(1), 1–4. A divisor method as the method whose rank is `p/d(a)` for a divisor criterion
+  `d`, fair where the largest rank of a seat sought is no more than the smallest of a seat held, with the convention
+  that `p > q` implies `p/0 > q/0`; and five such methods by their divisors, `a` for John Quincy Adams,
+  `2a(a + 1)/(2a + 1)` for James Dean, `√(a(a + 1))` for the "equal proportions" method of E. V. Huntington,
+  `a + 1/2` for Daniel Webster and `a + 1` for Thomas Jefferson, credited "in terms of earliest discovery"; the
+  texts they cite for Adams and Dean have not been read here. Credited in `PICK-APPORTION`, extended: the seats are
+  given and every fair answer is kept, a tie given whole, with a checker; their populations are all above 0, and a
+  claim of 0 is the crate's, at 0 under every divisor.
 - Porter, M. F. (1980). [An algorithm for suffix stripping](https://doi.org/10.1108/eb046814). Program, 14(3),
   130–137. Suffix rules in steps, each written `(condition) S1 -> S2` over the measure m of the stem, the longest
   matching suffix tried in each step. Credited in `LEX-PORTER`, extended: the rules, their alphabet and the shortest

@@ -70,7 +70,7 @@
 //! 20,000 hits of the names joined by spaces;
 //! `pick`, a decision over 100,000 scores, score `i` being `(i mod 97)/7`, under a margin of 1,
 //! then 100,000 seats shared out by 10,000 claims, claim `i` being `1 + i mod 89`, by each of the
-//! three methods, the decision and the three shares kept;
+//! methods of Hamilton, Jefferson and Webster, the decision and the three shares kept;
 //! `tally-pairs`, the pairs at reach 5 under a budget of 8,192 entries over 100,000 tokens of 64
 //! names, pushed 1,000 at a time, token `i` the name `w` followed by `⌊64 h / 2^32⌋` with
 //! `h = 2654435761 i mod 2^32`; `tally-heavy`, the frequent tokens under 64 counters over 100,000
@@ -152,7 +152,10 @@
 //! top 20 bits of the next value, in the second each 500 values, least significant first, the
 //! last with its high bit set; and `num-exp`, exp(4,096) between two bounds at 65,536 places, the
 //! heaviest enclosure, then its check, and exp(1/(3 · 2^24)) set against the sum of the first
-//! five terms of its series, decided at the third evaluation, with a budget of 11.
+//! five terms of its series, decided at the third evaluation, with a budget of 11; and
+//! `pick-divisors`, 100,000 seats shared out by 10,000 claims, claim `i` being `2^64 + i mod 89`,
+//! by each of the methods of Adams, Dean and Huntington, the three shares kept, Huntington's
+//! comparisons past 128 bits.
 //! Inputs are made before a case's count begins, as Python and JavaScript make theirs in their own
 //! heaps, and the two texts are read from the repository's `tests/`.
 //!
@@ -1012,7 +1015,8 @@ fn main() {
     let rule = Rule::new(None, None, Rational::ONE).expect("the rule");
     let (peak, held, (decision, shares)) = measure(|| {
         let decision = decide(&scores, &rule).expect("the decision");
-        let shares = Method::ALL.map(|m| apportion(&claims, 100_000, m).expect("the shares"));
+        let released = [Method::Hamilton, Method::Jefferson, Method::Webster];
+        let shares = released.map(|m| apportion(&claims, 100_000, m).expect("the shares"));
         (decision, shares)
     });
     assert_eq!((decision.tied().len(), shares[2].seats()), (8241, 100_000));
@@ -1741,6 +1745,31 @@ fn main() {
         "{peak} {check} {deciding} {bound}"
     );
     print("num-exp", (peak.max(check).max(deciding), held));
+
+    let claims: Vec<Rational> = (0..10_000)
+        .map(|i| Rational::integer((1_i128 << 64) + i % 89))
+        .collect();
+    let divisors = [Method::Adams, Method::Dean, Method::Huntington];
+    // The bound apportion's text gives, 96 n + 8 t + 256 bytes, with no claim tied, held by each
+    // method on its own, Huntington's products passing 128 bits: on these claims, and on the two
+    // claims 2^100 − 1 and 1, where every comparison of Huntington's takes them.
+    let two = [Rational::integer((1 << 100) - 1), Rational::ONE];
+    for m in divisors {
+        let (peak, _, s) = measure(|| apportion(&claims, 100_000, m).expect("the shares"));
+        assert!(
+            s.only().is_some() && peak <= 96 * claims.len() + 256,
+            "{m:?} {peak}"
+        );
+        let (peak, _, s) = measure(|| apportion(&two, 1 << 20, m).expect("the shares"));
+        assert!(
+            s.only().is_some() && peak <= 96 * two.len() + 256,
+            "{m:?} {peak}"
+        );
+    }
+    let (peak, held, shares) =
+        measure(|| divisors.map(|m| apportion(&claims, 100_000, m).expect("the shares")));
+    assert!(shares.iter().all(|s| s.seats() == 100_000));
+    print("pick-divisors", (peak, held));
 }
 
 /// The next of the sequence s ← 6364136223846793005 s + 1442695040888963407 mod 2^64 that both

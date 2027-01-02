@@ -11,7 +11,7 @@ points added 1,000 times; `stream-block`, the same with the points given as two 
 `result`, the first fold's result read, which compiles its lookup into a network; `table-250` and `table-1000`, an
 observed table of that many distinct inputs over a 64 x 64 domain; `tiling`, `bm25`, `rank`, `bayes`, `lex`, `vectors`,
 `vectors-int16`, `two-way`, `permutation`, `learning`, `averaged`, `rows`, `pagerank`, `bits`, `gain`, `ranking`, `mcnemar`, `punkt`,
-`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association`, `meeting`, `seed-choice`, `pairing`, `cheapest`, `concept`, `align-runs`, `strong`, `score-pairs`, `wide-sqrt-4096`, `wide-nearest-4096`, `wide-matrix-64`, `wide-matrix-cap` and `num-exp`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
+`likelihood`, `punkt-token`, `align`, `span`, `strict`, `collection-bytes`, `scan-names`, `scan-matcher`, `pick`, `tally-pairs`, `tally-heavy`, `wide-64`, `wide-4096`, `token`, `claims`, `horn`, `score-confusion`, `components`, `sample`, `fact-store`, `fact-merge`, `match`, `bayes-prefix`, `pattern-growth`, `pattern-shared`, `claim-record`, `in-force`, `exposure`, `many-coders`, `block-test`, `tally-association`, `meeting`, `seed-choice`, `pairing`, `cheapest`, `concept`, `align-runs`, `strong`, `score-pairs`, `wide-sqrt-4096`, `wide-nearest-4096`, `wide-matrix-64`, `wide-matrix-cap`, `num-exp` and `pick-divisors`, as lib/rust/tests/memory.rs's module text says. A package that does not have what a case uses, as a
 release from before blocks, gives no line for it. A line is
 
     memory <library> <version> <case> peak <bytes> [held <bytes>]
@@ -41,7 +41,8 @@ CASES = ["load", "forward", "stream", "stream-block", "result", "table-250", "ta
          "claim-record", "in-force", "exposure",
          "many-coders", "block-test",
          "tally-association", "meeting", "seed-choice", "pairing", "cheapest", "concept", "align-runs", "strong",
-         "score-pairs", "wide-sqrt-4096", "wide-nearest-4096", "wide-matrix-64", "wide-matrix-cap", "num-exp"]
+         "score-pairs", "wide-sqrt-4096", "wide-nearest-4096", "wide-matrix-64", "wide-matrix-cap", "num-exp",
+         "pick-divisors"]
 WORDS = ["connection", "connected", "running", "generalization", "relational", "hopefully", "agreed", "caresses",
          "ponies", "cats", "feed", "motoring", "singing", "conditional", "rational", "valency", "digitizer", "radically",
          "differently", "analogous", "vietnamization", "predication", "operator", "feudalism", "decisiveness",
@@ -825,6 +826,17 @@ def case(name):
         d = exp_below(Fraction(1, 3 << 24), q, 11)
         if e.terms != 5916 or verify_exp_fixed(4096, e) or (d.verdict, d.evaluations) != ("at_least", 3):
             raise SystemExit("memory: num-exp found another enclosure")
+    elif name == "pick-divisors":
+        from fastwsp.ground.pick import apportion
+        try:
+            apportion([1], 1, "adams")
+        except fastwsp.OutsideDomain:
+            return None  # a release from before the methods of Adams, Dean and Huntington: no line
+        claims = [2**64 + i % 89 for i in range(10000)]
+        before = peak_rss()
+        shares = [apportion(claims, 100000, method) for method in ("adams", "dean", "huntington")]
+        if any(s.seats != 100000 for s in shares):
+            raise SystemExit("memory: pick-divisors shared out other seats")
     else:
         raise SystemExit(f"memory: no case {name}; the cases are {', '.join(CASES)}")
     report(fastwsp.__version__, name, peak_rss() - before)
